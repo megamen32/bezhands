@@ -427,3 +427,17 @@ func TestARepeatedRequestIsOneCallOnAllPages(t *testing.T) {
 		t.Fatalf("got %v, want %s", got, want)
 	}
 }
+
+// These two IDs have the same CRC32.
+func TestCallsWithSimilarIDsAreBothShown(t *testing.T) {
+	dir := t.TempDir()
+	ids := []string{"0124bfc579143c2a18a04c45b339f206", "083c8d42dbc3c203293ed1906aaf7706"}
+	for i, id := range ids {
+		writeSegment(t, dir, time.Now().Add(time.Duration(i)*time.Second), Call{ID: id, At: int64(i + 1), Scope: "a", Tool: "shell_exec"})
+	}
+	first := read(t, dir, Query{Scope: "a", Limit: 1})
+	second := read(t, dir, Query{Scope: "a", Limit: 1, Cursor: first.Next})
+	if both := read(t, dir, Query{Scope: "a", Limit: 5}); len(both.Calls) != 2 || len(second.Calls) != 1 || second.Calls[0].ID != ids[0] {
+		t.Fatalf("one page %v, second page %v", both.Calls, second.Calls)
+	}
+}

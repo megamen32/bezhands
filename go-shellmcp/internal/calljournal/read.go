@@ -5,11 +5,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -115,7 +115,7 @@ type cursor struct {
 	Block int       `json:"b"`
 	Line  int       `json:"l"`
 	Ends  []Outcome `json:"e,omitempty"`
-	// Seen holds four bytes for each of the last calls shown.
+	// Seen holds eight bytes for each of the last calls shown.
 	Seen []byte `json:"s,omitempty"`
 }
 
@@ -127,7 +127,7 @@ func (c cursor) encode() string {
 func decodeCursor(s string) (cursor, error) {
 	var c cursor
 	raw, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil || json.Unmarshal(raw, &c) != nil || c.File == "" || c.File != filepath.Base(c.File) || c.Block < 0 || c.Line < 0 || len(c.Ends) > maxCarried || len(c.Seen) > 4*maxSeen || len(c.Seen)%4 != 0 {
+	if err != nil || json.Unmarshal(raw, &c) != nil || c.File == "" || c.File != filepath.Base(c.File) || c.Block < 0 || c.Line < 0 || len(c.Ends) > maxCarried || len(c.Seen) > 8*maxSeen || len(c.Seen)%8 != 0 {
 		return c, errors.New("invalid journal cursor")
 	}
 	return c, nil
@@ -273,17 +273,17 @@ type matcher struct {
 	ids  [][]byte
 	text []byte
 	ends map[string]Outcome
-	seen map[uint32]bool
-	last []uint32 // seen, oldest first
+	seen map[uint64]bool
+	last []uint64 // seen, oldest first
 }
 
 func newMatcher(q Query, at cursor) *matcher {
-	m := &matcher{q: q, ends: map[string]Outcome{}, seen: map[uint32]bool{}}
+	m := &matcher{q: q, ends: map[string]Outcome{}, seen: map[uint64]bool{}}
 	for _, o := range at.Ends {
 		m.ends[o.ID] = o
 	}
-	for i := 0; i+4 <= len(at.Seen); i += 4 {
-		m.show(binary.BigEndian.Uint32(at.Seen[i:]))
+	for i := 0; i+8 <= len(at.Seen); i += 8 {
+		m.show(binary.BigEndian.Uint64(at.Seen[i:]))
 	}
 	for _, id := range q.IDs {
 		m.ids = append(m.ids, []byte(id))
@@ -297,10 +297,14 @@ func newMatcher(q Query, at cursor) *matcher {
 	return m
 }
 
-// callMark tells the calls of neighbouring pages apart.
-func callMark(id string) uint32 { return crc32.ChecksumIEEE([]byte(id)) }
+// callMark stands for an ID in a cursor, which must stay short. A short checksum
+// would hide a call whose ID happens to match.
+func callMark(id string) uint64 {
+	sum := sha256.Sum256([]byte(id))
+	return binary.BigEndian.Uint64(sum[:8])
+}
 
-func (m *matcher) show(mark uint32) {
+func (m *matcher) show(mark uint64) {
 	m.seen[mark] = true
 	m.last = append(m.last, mark)
 }
@@ -379,7 +383,7 @@ func (m *matcher) finish(page Page, next cursor) (Page, error) {
 		next.Ends = append(next.Ends, o)
 	}
 	for _, mark := range m.last[max(0, len(m.last)-maxSeen):] {
-		next.Seen = binary.BigEndian.AppendUint32(next.Seen, mark)
+		next.Seen = binary.BigEndian.AppendUint64(next.Seen, mark)
 	}
 	page.Next = next.encode()
 	return page, nil
