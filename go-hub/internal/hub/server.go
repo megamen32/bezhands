@@ -7604,6 +7604,12 @@ func (s *Server) callHubToolForRequest(r *http.Request, name string, args map[st
 		if len(changed) == 0 {
 			return map[string]any{"ok": true, "settings": s.hubSettingsLocked(), "revision": s.settingsRevision, "changed": changed}, http.StatusOK
 		}
+		if changingToolLists {
+			if err := s.shareToolListsLocked(); err != nil {
+				s.settings.Values = previousSettings
+				return map[string]any{"error": err.Error()}, http.StatusServiceUnavailable
+			}
+		}
 		revision := s.recordSettingsRevisionLocked(s.actorForRequest(r), "mcp_or_admin", changed)
 		var removed []string
 		if _, bindingChange := changed["public_app_bindings"]; !bindingChange && !changingToolLists {
@@ -7641,6 +7647,12 @@ func (s *Server) callHubToolForRequest(r *http.Request, name string, args map[st
 		revision, err := s.rollbackSettingsLocked(revisionID, s.actorForRequest(r), "rollback")
 		if err != nil {
 			return map[string]any{"error": err.Error()}, http.StatusNotFound
+		}
+		if fmt.Sprint(previousSettings[connectionToolListsSetting]) != fmt.Sprint(s.settings.Values[connectionToolListsSetting]) {
+			if err := s.shareToolListsLocked(); err != nil {
+				s.settings.Values, s.settingsRevision, s.settingsHistory = previousSettings, previousRevision, previousHistory
+				return map[string]any{"error": err.Error()}, http.StatusServiceUnavailable
+			}
 		}
 		s.addAuditLocked("hub_settings_rollback", map[string]any{"target_revision": revisionID, "new_revision": revision.Revision, "actor": revision.Actor})
 		if err := s.saveRegistryStateLocked(); err != nil {
