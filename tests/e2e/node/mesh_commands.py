@@ -249,7 +249,10 @@ def exercise(root, namespaces, in_node, run, nodes, processes, launch, stop, con
         phase('direct path', 'direct', carried)
         for index, address in ((0, '192.0.2.3'), (1, '192.0.2.2')):
             run(*namespaces[index][0], 'iptables', '-I', 'OUTPUT', '-p', 'udp', '-d', address, '-j', 'DROP')
-        wait_event('iroh moved to the relay', lambda: all((route(i)['path'] or {}).get('kind') == 'relay' for i in (0, 1)), 40)
+        # A Hub that met the dead path uses HTTPS for five seconds more, even when
+        # iroh is on the relay already: count only once it asks the mesh again.
+        wait_event('both Hubs moved to the relay', lambda: all(
+            not state['down'] and (state['path'] or {}).get('kind') == 'relay' for state in map(route, (0, 1))), 40)
         phase('direct path blocked', 'relay', carried)
         print(f'MESH COMMANDS stopping meshd at {time.monotonic() - begun:.0f}s', flush=True)
         stop(processes[1][0])
