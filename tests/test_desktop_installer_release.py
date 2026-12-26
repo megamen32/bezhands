@@ -21,9 +21,17 @@ def test_windows_wizard_uses_exact_candidate_before_publication():
     if not workflows.exists():
         workflows = root / '.github/workflows'
     native = yaml.safe_load((workflows / 'native-installers.yml').read_text())
-    for job in ('windows-package', 'windows'):
+    # "Re-run failed jobs" keeps the packages under the attempt that built them.
+    for job, names in {'windows-package': ['gptadmin-full-windows_amd64'],
+                       'windows': ['native-windows-build', 'gptadmin-full-windows_amd64']}.items():
         steps = native['jobs'][job]['steps']
-        assert any(step.get('with', {}).get('name') == 'gptadmin-full-windows_amd64-${{ github.sha }}-${{ github.run_attempt }}' for step in steps)
+        downloads = [i for i, step in enumerate(steps) if 'download-artifact' in step.get('uses', '')]
+        assert [steps[i]['with']['pattern'] for i in downloads] == [name + '-${{ github.sha }}-*' for name in names]
+        for i, name in zip(downloads, names):
+            chosen = steps[i + 1]
+            assert f'tools/ci_newest_artifacts.py {name} --directory {steps[i]["with"]["path"]} ' in chosen['run']
+            assert '--source "$GITHUB_SHA" --attempt "$GITHUB_RUN_ATTEMPT"' in chosen['run']
+            assert chosen.get('if') == steps[i].get('if')
     assert '/OFFLINE' in (root / 'tests/e2e/install/windows_gui.ps1').read_text()
 
 

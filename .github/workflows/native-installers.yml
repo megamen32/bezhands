@@ -77,8 +77,15 @@ jobs:
         if: inputs.candidate_packages
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: gptadmin-full-windows_amd64-${{ github.sha }}-${{ github.run_attempt }}
-          path: build/windows-candidate
+          pattern: gptadmin-full-windows_amd64-${{ github.sha }}-*
+          path: .tmp/windows-packages
+          merge-multiple: false
+      - name: Take the Windows packages of the newest attempt that built it
+        if: inputs.candidate_packages
+        shell: bash
+        run: |
+          python3 tools/ci_newest_artifacts.py gptadmin-full-windows_amd64 --directory .tmp/windows-packages \
+            --source "$GITHUB_SHA" --attempt "$GITHUB_RUN_ATTEMPT" --output build/windows-candidate
       - name: Build the versioned Windows executable
         run: |
           set -euo pipefail
@@ -90,7 +97,7 @@ jobs:
       - name: Transfer the exact executable to Windows acceptance
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: native-windows-build-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          name: native-windows-build-${{ github.sha }}-${{ github.run_attempt }}
           if-no-files-found: error
           path: |
             build/native/bezhands-setup.exe
@@ -108,11 +115,17 @@ jobs:
     steps:
       - name: Checkout the exact source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: Download this attempt's exact Windows executable
+      - name: Download this run's exact Windows executable
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: native-windows-build-${{ github.sha }}-attempt-${{ github.run_attempt }}
-          path: build/native
+          pattern: native-windows-build-${{ github.sha }}-*
+          path: .tmp/windows-build
+          merge-multiple: false
+      - name: Take the Windows executable of the newest attempt that built it
+        shell: bash
+        run: |
+          python tools/ci_newest_artifacts.py native-windows-build --directory .tmp/windows-build \
+            --source "$GITHUB_SHA" --attempt "$GITHUB_RUN_ATTEMPT" --output build/native
       - name: Verify the transferred source, version and executable bytes
         shell: pwsh
         run: |
@@ -128,8 +141,15 @@ jobs:
         if: inputs.candidate_packages
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: gptadmin-full-windows_amd64-${{ github.sha }}-${{ github.run_attempt }}
-          path: build/windows-candidate
+          pattern: gptadmin-full-windows_amd64-${{ github.sha }}-*
+          path: .tmp/windows-packages
+          merge-multiple: false
+      - name: Take the Windows packages of the newest attempt that built it
+        if: inputs.candidate_packages
+        shell: bash
+        run: |
+          python tools/ci_newest_artifacts.py gptadmin-full-windows_amd64 --directory .tmp/windows-packages \
+            --source "$GITHUB_SHA" --attempt "$GITHUB_RUN_ATTEMPT" --output build/windows-candidate
       - name: Exercise the real wizard, both roles, update and uninstall
         shell: powershell
         run: |
