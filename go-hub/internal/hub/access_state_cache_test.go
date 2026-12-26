@@ -79,6 +79,9 @@ func allocationsPerUse(t *testing.T, keys int) map[string]float64 {
 // Parsing takes tens of allocations per key. While the files are unchanged, what
 // a request costs must not depend on how many keys the hub has.
 func TestUnchangedAccessFilesAreNotParsedPerRequest(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("without a change time the files are read every time")
+	}
 	few, many := allocationsPerUse(t, 20), allocationsPerUse(t, 850)
 	for name := range few {
 		t.Logf("%s: %.0f allocations with 20 keys, %.0f with 850", name, few[name], many[name])
@@ -158,9 +161,6 @@ func TestRevocationOnDiskActsOnTheNextRequest(t *testing.T) {
 
 // Same size, same file, same modification time: only the change time differs.
 func TestSameSizeEditInPlaceIsNoticed(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("this system reports no separate change time")
-	}
 	path := filepath.Join(t.TempDir(), "state.json")
 	if err := os.WriteFile(path, []byte(`{"tokens":{"a":{"id":"a","scope":"one"}}}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -212,6 +212,7 @@ func TestAccessFileVersionDecision(t *testing.T) {
 		"just written":        {version, written.Add(accessFileSettleTime - 1), false},
 		"touched just now":    {accessFileVersion{info: info, changed: written.Add(time.Hour)}, written.Add(time.Hour), false},
 		"file from tomorrow":  {version, written.Add(-24 * time.Hour), false},
+		"no change time":      {accessFileVersion{info: info}, written.Add(time.Hour), false},
 		"no observation":      {accessFileVersion{}, written.Add(time.Hour), false},
 		"clock not available": {version, time.Time{}, false},
 	} {

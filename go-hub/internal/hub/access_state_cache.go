@@ -36,9 +36,11 @@ func (v accessFileVersion) same(other accessFileVersion) bool {
 		v.info.Size() == other.info.Size() && v.info.ModTime().Equal(other.info.ModTime()) && v.changed.Equal(other.changed)
 }
 
-// settled is false for a file from the future too: its clock says nothing.
+// settled is false for a file from the future too: its clock says nothing. It is
+// also false without a change time, because nothing else tells an edit that keeps
+// the size and the modification time.
 func (v accessFileVersion) settled(now time.Time) bool {
-	return v.info != nil && now.Sub(v.info.ModTime()) >= accessFileSettleTime && now.Sub(v.changed) >= accessFileSettleTime
+	return v.info != nil && !v.changed.IsZero() && now.Sub(v.info.ModTime()) >= accessFileSettleTime && now.Sub(v.changed) >= accessFileSettleTime
 }
 
 func openAccessFileVersion(f *os.File) (accessFileVersion, error) {
