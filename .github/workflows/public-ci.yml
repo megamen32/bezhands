@@ -454,6 +454,9 @@ jobs:
         mesh=(sudo unshare -n env GPTADMIN_QA_MESH_COMMANDS="$fixture/bin/iroh-relay")
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_mesh.py "$fixture/bin/gptadmin-node" "$fixture/bin" --member-recovery --ws-recovery
         "${mesh[@]}" GPTADMIN_QA_TRANSPORT_ONLY=1 python3 -B tests/e2e/node/ordered_mesh.py "$fixture/bin/gptadmin-node" "$fixture/bin" --member-recovery --ws-recovery
+        # The writer restarts with its meshd, which comes back on another port.
+        "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario node --bound 4
+        "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario crash --bound 15
     - name: Verify ordered task transport isolation
       if: matrix.suite == 'ordered'
       timeout-minutes: 4

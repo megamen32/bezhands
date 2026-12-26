@@ -47,7 +47,7 @@ def stop(proc):
         proc.wait()
 
 
-def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, commit_handoff=False, node_replacement=False, legacy_transition=False, legacy_lifecycle=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False):
+def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, commit_handoff=False, node_replacement=False, legacy_transition=False, legacy_lifecycle=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None):
     try:
         assert os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino
     except PermissionError:
@@ -121,6 +121,8 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         relays = [{"url": RELAY_URL, "class": "own"}]
         for node in nodes:
             node["relay_url"] = RELAY_URL
+            if roaming:
+                del node["addrs_hint"]
     now = int(time.time())
     draft = dict(domain_id="t11", format="mesh-roster/2", serial=1, issued_at=now,
                  expires_at=now+86400, max_staleness=86400, revoked_nodes=[], nodes=nodes, relays=relays)
@@ -151,7 +153,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         env=dict(common, HOME=str(d))
         if client_access and i == 1:
             env['GPTADMIN_ACTION_SYNC_WAIT_MS'] = '1'
-        cfg=dict(key_path=str(d/"node.key"),domain_pubkey=domain,roster_file=str(root/"signed"),roster_cache=str(d/"cache"),status_file=str(d/"status"),use_n0_public_relays=False,bind_addr=node["addrs_hint"][0])
+        cfg=dict(key_path=str(d/"node.key"),domain_pubkey=domain,roster_file=str(root/"signed"),roster_cache=str(d/"cache"),status_file=str(d/"status"),use_n0_public_relays=False,**({} if roaming else dict(bind_addr=node["addrs_hint"][0])))
         (d/"mesh.json").write_text(json.dumps(cfg))
         if member_recovery:
             daemon = dict(cfg, socket_path=str(d/"core.sock"), load_interval_secs=2)
@@ -163,7 +165,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
             if update and i == 1:
                 with (d/'meshd.toml').open('a') as f:
                     print(f'gptadmin-update = "{d}/update.sock"', file=f)
-            meshd = launch([mesh/"meshd","--config",d/"meshd.toml"],d,env)
+            meshd = launch([(member_mesh if member_mesh and i else mesh)/"meshd","--config",d/"meshd.toml"],d,env)
         else:
             meshd = launch([mesh/"mesh-node","--config",d/"mesh.json"],d,env)
         cfg=dict(node_id=node["node_id"],peers=peers,status_file=str(d/"status"),tls_key_file=str(d/"tls.key"),tls_cert_file=str(d/"tls.crt"),tls_ca_file=str(ca))

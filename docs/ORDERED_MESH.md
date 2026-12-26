@@ -108,6 +108,14 @@ measures three members through the production resolver: a Hub restarted within
 a second, a stop held past the mirror's freshness, and an isolated mesh where
 every member self-elects. Each must recover within 30 seconds and stay recovered.
 
+A Node restarts together with its MeshD, which comes back on another UDP port.
+The stopping MeshD closes its connections, so the other members ask it anew
+instead of waiting for the old connection to expire, and the role does not move.
+`--scenario node` measures this and allows 4 seconds. After a crash nobody
+says goodbye: `--scenario crash` allows 15 seconds. Both need a relay binary in
+`GPTADMIN_QA_MESH_COMMANDS`. `--member-mesh` gives the two other members the
+MeshD of another version.
+
 Run `--scenario fleet` in a fresh network namespace with `socat` installed to
 enroll both readers and route the loopback-only successor through a private
 forwarder. The original writer stays down until public discovery of the

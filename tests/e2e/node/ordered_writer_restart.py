@@ -163,9 +163,12 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
         return process
 
     stopped = timeline.at()
-    if args.scenario in ('autoheal', 'held', 'fleet'):
+    if args.scenario in ('autoheal', 'held', 'fleet', 'node', 'crash'):
+        if args.scenario == 'crash':
+            for process in processes[0]:
+                process.kill()
         stop(processes[0][1])
-        if args.scenario in ('held', 'fleet'):
+        if args.scenario in ('held', 'fleet', 'node', 'crash'):
             stop(processes[0][0])
             if args.scenario == 'fleet':
                 def successor():
@@ -182,8 +185,9 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
                     return reply.get('status') == 'completed' and reply.get('response', {}).get('exposures') == []
                 wait('third member did not serve the public read with the original writer down', successor)
                 print(f'confirmed public read on c after {timeline.at() - stopped:.2f}s', flush=True)
-            else:
+            elif args.scenario == 'held':
                 timeline.done.wait(args.outage_seconds)
+            (root / 'a' / 'core.sock').unlink(missing_ok=True)  # as the Node does before it starts its observer
             processes[0] = (relaunch(args.mesh / 'meshd', '--config', root / 'a' / 'meshd.toml'), processes[0][1])
             wait('restarted observer', (root / 'a' / 'core.sock').exists)
         else:
@@ -257,13 +261,19 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('mesh', type=Path)
-    parser.add_argument('--scenario', choices=['autoheal', 'held', 'fleet', 'partition', 'partition-write'], default='held')
+    parser.add_argument('--scenario', choices=['autoheal', 'held', 'node', 'crash', 'fleet', 'partition', 'partition-write'], default='held')
     parser.add_argument('--outage-seconds', type=float, default=12)
     parser.add_argument('--observe', type=float, default=45)
     parser.add_argument('--bound', type=float, default=30)
+    parser.add_argument('--member-mesh', type=Path, help='mesh binaries of the two other members, for a mixed-version mesh')
     args = parser.parse_args()
     checked_outcome()
     args.binary, args.mesh = args.binary.resolve(strict=True), args.mesh.resolve(strict=True)
+    # A Node restarts with its observer, which comes back on another port.
+    roaming = args.scenario in ('node', 'crash')
+    if roaming and not os.environ.get('GPTADMIN_QA_MESH_COMMANDS'):
+        parser.error('GPTADMIN_QA_MESH_COMMANDS must name a relay binary')
     with TemporaryDirectory(prefix='gptadmin-writer-restart-') as tmp, ExitStack() as resources:
         main(Path(tmp), resources, args.binary, args.mesh, member_recovery=True, update=exercise,
-             third_member=True, fleet=args.scenario == 'fleet')
+             third_member=True, fleet=args.scenario == 'fleet', roaming=roaming,
+             member_mesh=args.member_mesh and args.member_mesh.resolve(strict=True))
