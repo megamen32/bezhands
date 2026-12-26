@@ -167,7 +167,7 @@ func TestVisibleRecordOfTheBitwardenView(t *testing.T) {
 	for _, c := range []struct {
 		owner, external string
 		want            bool
-	}{{"me", "", true}, {sharedVault, "bitwarden:1", true}, {sharedVault, "", false}, {decoyVault, "", false},
+	}{{"me", "", true}, {sharedVault, "bitwarden:1", true}, {sharedVault, "", false}, {decoyVault, "", true},
 		{profileVault + "ops", "", false}, {setVault + "a", "", false}, {"other", "bitwarden:1", false}} {
 		if got := visibleRecord(owners, map[string]string{"a": "A"}, persistedSecretRequest{OwnerFingerprint: c.owner, External: c.external}); got != c.want {
 			t.Errorf("%s %q: %v", c.owner, c.external, got)

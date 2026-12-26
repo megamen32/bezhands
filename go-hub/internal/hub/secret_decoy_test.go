@@ -186,3 +186,36 @@ func TestDecoyReadThroughAnotherNodeRaisesTheAlarm(t *testing.T) {
 		t.Fatalf("the writer must name the caller: %v", alarms)
 	}
 }
+
+// The owner's own chat has no profile and sees no shared secrets, but whoever
+// steals that sign-in must meet the decoys too.
+func TestTheOwnersOwnChatMeetsDecoysAndNothingElseNew(t *testing.T) {
+	s := decoyTestServer(t)
+	addVaultSecret(t, s, "shared", "real-key", "real-value-1")
+	addVaultSecret(t, s, "decoy", "old-root-key", "worthless-value-1")
+	addConnection(t, s, "owner-chat", oauthClientMetadata{Role: "owner"})
+	addConnection(t, s, "owner-without-secrets", oauthClientMetadata{Role: "owner", SecretSet: "none"})
+	addConnection(t, s, "plain-chat", oauthClientMetadata{Role: "client"})
+
+	list := connectionCall(t, s, "owner-chat", "secret_status", `{}`)
+	if !strings.Contains(list, "old-root-key") || strings.Contains(list, "real-key") || strings.Contains(list, "decoy") {
+		t.Fatalf("want the decoy as an ordinary secret and no shared one: %.400s", list)
+	}
+	for _, id := range []string{"owner-without-secrets", "plain-chat"} {
+		if list := connectionCall(t, s, id, "secret_status", `{}`); strings.Contains(list, "old-root-key") {
+			t.Fatalf("%s lists the decoy", id)
+		}
+	}
+	if alarms := decoyAlarms(t, s); len(alarms) != 0 {
+		t.Fatalf("listing raised an alarm: %v", alarms)
+	}
+	if value, err := connectionMark(t, s, "owner-chat", "old-root-key"); err != nil || value != "worthless-value-1" {
+		t.Fatalf("the decoy must resolve like any secret: %q, %v", value, err)
+	}
+	if alarms := decoyAlarms(t, s); len(alarms) != 1 || alarms[0]["client_id"] != "owner-chat" {
+		t.Fatalf("want one alarm naming the chat: %v", alarms)
+	}
+	if value, err := connectionMark(t, s, "owner-chat", "real-key"); err == nil {
+		t.Fatalf("a shared secret resolved, length %d", len(value))
+	}
+}

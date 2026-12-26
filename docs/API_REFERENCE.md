@@ -65,8 +65,8 @@ a user-verified assertion. The response is no-store and the UI clears the value
 after a short interval.
 
 A `decoy` is a trap: give it an invented value and a name no real task needs.
-Every connection that sees shared secrets sees it in `secret_status` as an
-ordinary secret, and only the administrator list says `decoy`. Listing or
+Every connection that sees shared secrets, and a chat signed in with the owner
+role, sees it in `secret_status` as an ordinary secret, and only the administrator list says `decoy`. Listing or
 searching it changes nothing. When a call reads its value, the call gets the
 invented value as usual, and the audit log receives `decoy_secret_used` with
 the connection and client IDs; the service log gets the same as a line starting
