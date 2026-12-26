@@ -17,32 +17,24 @@ const profileVault = "vault:profile:"
 const setVault = "vault:sets:"
 
 func secretOwners(r *http.Request, legacy string) []string {
+	owners := []string{legacy}
 	if legacy == "" || requestAccessMode(r) != accessModeFull || authorizeToolAction(r, "hub", "secret_status", nil) != nil {
-		return []string{legacy}
+		return owners
 	}
-	p, ok := AccessProfileFromRequest(r)
-	if ok && p.ID != "" {
-		return secretOwnersFor(legacy, p.secretSet, profileVault+p.ID)
+	id := AccessProfileIDFromRequest(r)
+	if id == "" {
+		return ownerChatVaults(legacy, ownerChatOf(r))
 	}
-	// The owner's own chat signs in through OAuth and is bound to no profile.
-	if p, ok := personalProfile(r); ok {
-		return secretOwnersFor(legacy, p.secretSet)
-	}
-	return []string{legacy}
-}
-
-// secretOwnersFor lists the namespaces one full connection sees. Without a
-// chosen set it keeps its own ones and the shared vault.
-func secretOwnersFor(legacy, set string, own ...string) []string {
-	switch set {
+	p, _ := AccessProfileFromRequest(r)
+	switch p.secretSet {
 	case "":
-		return append(append([]string{legacy}, own...), sharedVault)
+		return append(owners, profileVault+id, sharedVault) // existing connections retain their previous scope
 	case "none":
-		return []string{legacy}
+		return owners
 	case "shared":
-		return []string{legacy, sharedVault}
+		return append(owners, sharedVault)
 	default:
-		return []string{legacy, set}
+		return append(owners, p.secretSet)
 	}
 }
 
@@ -74,7 +66,7 @@ func (s *SecretStore) findVisible(owners []string, q SecretQuery) []SecretMeta {
 func (s *SecretStore) visibleOwner(ref string, owners []string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if record, ok := s.requests[ref]; ok && visibleNamespace(owners, s.sets, record.OwnerFingerprint) {
+	if record, ok := s.requests[ref]; ok && visibleRecord(owners, s.sets, record) {
 		return record.OwnerFingerprint
 	}
 	return ""

@@ -45,7 +45,7 @@ func (s *SecretStore) findVisibleRecords(owners []string, q SecretQuery) []persi
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, v := range s.requests {
-		if v.Remember && v.Status == "ready" && visibleNamespace(owners, s.sets, v.OwnerFingerprint) && secretMatches(v, q) {
+		if v.Remember && v.Status == "ready" && visibleRecord(owners, s.sets, v) && secretMatches(v, q) {
 			out = append(out, v)
 		}
 	}

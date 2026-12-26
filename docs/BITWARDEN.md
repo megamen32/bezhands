@@ -36,10 +36,10 @@ the bin, and items the hub cannot decrypt (those stay as they are).
 
 ## Who sees them
 
-Every full connection that sees shared secrets: one bound to a full profile, and
-the owner's own chat (claude.ai or ChatGPT, signed in with the owner role and
-bound to no profile). A secret set chosen for the connection still decides:
-`none` hides them.
+Every full connection that sees shared secrets, and the owner's own chats
+(claude.ai or ChatGPT signed in with the owner role). Such a chat sees only the
+logins of this folder, not the other shared secrets. A secret set chosen for the
+connection can still hide them, for example `none`.
 
 ## Changes on both sides
 

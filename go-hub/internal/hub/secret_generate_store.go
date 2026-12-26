@@ -138,7 +138,7 @@ func (s *SecretStore) promoteNamed(owner string, owners []string, name string) (
 func (s *SecretStore) visibleFunc(owners []string) func(persistedSecretRequest) bool {
 	sets := s.sets
 	return func(request persistedSecretRequest) bool {
-		return visibleNamespace(owners, sets, request.OwnerFingerprint)
+		return visibleRecord(owners, sets, request)
 	}
 }
 
