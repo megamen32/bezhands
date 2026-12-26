@@ -116,35 +116,53 @@ def outcome(samples, stopped, changed, bound):
     return outage, recovery, late, end * STEP - changed
 
 
-def member_stop(processes, in_node, seconds=20):
+def member_faults(rows, pollers, end):
+    """Why the rows (start, poller, seconds, role) do not prove a steady writer until `end`; empty when they do."""
+    last = {poller: max((at for at, name, _, _ in rows if name == poller), default=None) for poller in range(pollers)}
+    silent = [poller for poller, at in last.items() if at is None or at < end - 1]
+    unfit = [row for row in rows if row[3] != 'writer']
+    slow = [row for row in rows if row[2] >= .75]
+    return dict((name, found[:5]) for name, found in dict(silent=silent, unfit=unfit, slow=slow).items() if found)
+
+
+def member_stop(processes, in_node, seconds=20, pollers=8):
     """The writer must stay fit to serve while another member is gone.
 
     Until that member counts as lost, every confirmation asks it in vain.
     """
     rows, done = [], threading.Event()
 
-    def poll():
-        while not done.is_set():
-            at = time.monotonic()
+    def role():
+        try:
             with in_node(0):
                 status, body, _ = request('http://127.0.0.1:4300/healthz', 5)
-            rows.append((time.monotonic() - at, status == 200 and json.loads(body).get('role')))
+            return json.loads(body).get('role') if status == 200 else f'status {status}'
+        except Exception as error:  # A broken answer is an observation too.
+            return 'error ' + type(error).__name__
+
+    def poll(poller):
+        while not done.is_set():
+            at = time.monotonic()
+            answer = role()
+            rows.append((at, poller, time.monotonic() - at, answer))
             done.wait(.05)
 
-    pollers = [threading.Thread(target=poll, daemon=True) for _ in range(8)]
-    for thread in pollers:
+    threads = [threading.Thread(target=poll, args=(poller,), daemon=True) for poller in range(pollers)]
+    for thread in threads:
         thread.start()
     time.sleep(2)
     for process in reversed(processes[2]):
         stop(process)
     time.sleep(seconds)
+    end = time.monotonic()
     done.set()
-    for thread in pollers:
+    for thread in threads:
         thread.join(timeout=6)
-    unfit = [row for row in rows if row[1] != 'writer']
-    slowest = max(row[0] for row in rows)
-    print(f'member: {len(rows)} answers from the writer, not writer {len(unfit)}, slowest {slowest:.2f} s', flush=True)
-    assert not unfit and slowest < .75, (unfit[:5], slowest)
+    unfit = sum(row[3] != 'writer' for row in rows)
+    print(f'member: {len(rows)} answers from the writer, not writer {unfit}, '
+          f'slowest {max(row[2] for row in rows):.2f} s', flush=True)
+    faults = member_faults(rows, pollers, end)
+    assert not faults, faults
 
 
 def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
