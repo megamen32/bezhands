@@ -49,8 +49,12 @@ type Config struct {
 	V06AuthorityAnchor  string
 	V06RightsSync       string
 	// ConnectionRightsKey is the pinned public key that signs access decisions
-	// for ordinary queued commands. Empty keeps the previous admission.
+	// for ordinary queued commands to a separate executor. Empty keeps the
+	// previous admission.
 	ConnectionRightsKey string
+	// ConnectionRightsSource replaces the pinned key inside a node: it returns
+	// the key that the node's own Hub holds now, or nothing before the first one.
+	ConnectionRightsSource func() string
 	// OutputFilter masks what the containing Hub knows as secret, and what it knew
 	// when the command started: OutputSecrets recorded that, in the Hub's own form.
 	OutputFilter       func(jobID string, start ...[]byte) (func(string, bool) (string, int), func(any) (any, error), error) `json:"-"`
@@ -356,6 +360,7 @@ type Server struct {
 	callbackStopping         chan struct{}                     // closed once, when callbacks begin to stop
 
 	callbackCancels       map[string]context.CancelFunc
+	callbackDetached      map[string]bool // callbacks that only follow a separate worker
 	childInteractions     childInteractionTable
 	operationCallbacks    int
 	pendingClaim          *pendingDispatchClaim
@@ -385,9 +390,6 @@ func New(cfg Config) *Server {
 	}
 	if cfg.V06RightsSync == "" {
 		cfg.V06RightsSync = os.Getenv("SHELLMCP_V06_RIGHTS_SYNC")
-	}
-	if cfg.ConnectionRightsKey == "" {
-		cfg.ConnectionRightsKey = strings.TrimSpace(os.Getenv("SHELLMCP_CONNECTION_RIGHTS_KEY"))
 	}
 	if os.Getenv("SHELLMCP_OPERATION_SEQUENCE_V1") == "1" {
 		cfg.OperationSequenceV1 = true
@@ -542,6 +544,7 @@ func New(cfg Config) *Server {
 		oauthManager:       oauthManager,
 		connectionInstance: connectionInstance,
 		callbackCancels:    map[string]context.CancelFunc{},
+		callbackDetached:   map[string]bool{},
 		callbackCancelled:  map[string]bool{},
 		callbackStopping:   make(chan struct{}),
 		storage:            storageKeeper{changed: make(chan struct{}, 1), urgent: make(chan struct{}, 1)},
