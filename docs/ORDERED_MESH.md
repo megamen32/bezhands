@@ -76,7 +76,8 @@ A refusal names its cause. The resolver answers 403 with
 `X-GPTAdmin-Writer-Reason` and logs `ordered ingress refused reason=… peer=…`;
 the destination fence keeps `detail` and adds `reason`. `peer_unanswered` is a
 failure to establish an agreed writer, `coordinator_disagreement` and
-`coordinator_in_transition` are views that have not converged, `writer_behind`
+`coordinator_in_transition` are views that have not converged, such as a member
+that still waits before it gives a returning owner its role back, `writer_behind`
 and `divergent_authority` are a returning owner behind this reader,
 `writer_not_writable` is the routed writer before its own authority is ready.
 Log `$gptadmin_writer_reason` beside the request to attribute a 503 window

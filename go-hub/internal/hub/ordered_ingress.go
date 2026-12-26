@@ -365,8 +365,8 @@ func (s *Server) rosterIngressAttempt(ctx context.Context) (string, string) {
 	}
 	// The writer must not lag the local authority or carry a different one at
 	// the local generation, whichever pair agreed on it.
-	if !rosterWriterAgreed(local, remotes, writer) {
-		return "", "writer_behind"
+	if refusal := rosterWriterRefusal(local, remotes, writer); refusal != "" {
+		return "", refusal
 	}
 	if current, owner, reason := s.ordered.liveElection(ctx); reason != "" || owner != writer || current.fingerprint != local.Roster {
 		return "", "coordinator_changed"
@@ -447,27 +447,32 @@ func rosterSettled(writer string, local orderedObservation, remotes []orderedObs
 	return silent == 0 || local.Node == writer
 }
 
-// rosterWriterAgreed is the final writer check, applied to every answer the
+// rosterWriterRefusal is the final writer check, applied to every answer the
 // resolver collected. A remote writer must not lag the local authority or
 // carry a different one at the local generation, and no answering reader may
 // be ahead of it: such a reader saw a newer authority. Readers are compared
 // with the writer only, so two readers of different generations both agree
 // with a newer writer. The local writer is its own authority; readers ahead
 // of it are compared with it the same way.
-func rosterWriterAgreed(local orderedObservation, remotes []orderedObservation, writer string) bool {
+func rosterWriterRefusal(local orderedObservation, remotes []orderedObservation, writer string) string {
 	writerView := writerObservation(local, remotes, writer)
 	if writerView.Node == "" {
-		return false
+		return "observation_missing"
 	}
-	if local.Node != writer && agreementRefusal(local, writerView) != "" {
-		return false
-	}
-	for _, remote := range remotes {
-		if remote.Node != "" && !remote.Writable && remote.Node != writer && remote.Writer == writer && agreementRefusal(remote, writerView) != "" {
-			return false
+	if local.Node != writer {
+		if refusal := agreementRefusal(local, writerView); refusal != "" {
+			return refusal
 		}
 	}
-	return true
+	for _, remote := range remotes {
+		if remote.Node == "" || remote.Writable || remote.Node == writer || remote.Writer != writer {
+			continue
+		}
+		if refusal := agreementRefusal(remote, writerView); refusal != "" {
+			return refusal
+		}
+	}
+	return ""
 }
 
 // rosterObservations asks every other roster member at once and stops once the
