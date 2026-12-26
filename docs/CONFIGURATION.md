@@ -89,9 +89,14 @@ stale `expected_revision` is refused. Each list must keep `exec` or `ro`. The
 change applies to the next `tools/list` without a restart, and other connections
 keep the full list. Send `{}`, or use `settings_rollback`, to undo it.
 
-Server settings belong to one Node. Apply the same change on every Node that
-answers the public address. A client that caches its tool list, such as ChatGPT,
-shows the new list only after it refreshes the app's tools.
+In a mesh of several Nodes the coordinator passes the lists to the others within
+seconds, so every Node offers the same tools. Without a majority of the signed
+Nodes the change is refused and nothing changes. Other server settings, such as
+storage limits, still belong to one Node. A Node older than 1278 keeps its own
+lists until it is updated. In `raft` mode apply the change on every Node.
+
+A client that caches its tool list, such as ChatGPT, shows the new list only
+after it refreshes the app's tools.
 
 A build older than 1277 does not know this setting and drops it, so set it again
 after you roll back to such a build and return.

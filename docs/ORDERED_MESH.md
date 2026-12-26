@@ -8,12 +8,13 @@ Set `GPTADMIN_ORDERED_CONFIG_FILE` or supply `ordered.json` under the config dir
 
 ## First-start migration
 
-On the first ordered start, GPTAdmin imports missing keys from the node's local projections of the old control state. The sequence is enrollment registry, access profiles, membership nodes and grants, `exposures.json` grants plus HMAC/base-domain metadata, and the persisted idempotency reservations with their remaining TTL. Each import receives a fresh HLC record only when that namespace/key is absent, so restarting the process or rerunning the upgrade is safe. A node without a readable local projection starts with an empty replica and learns records through the existing ordered peer digest exchange. The old Raft files are retained for rollback and are not opened by an ordered node.
+On the first ordered start, GPTAdmin imports missing keys from the node's local projections of the old control state. The sequence is access profiles, tool lists per connection, enrollment registry, membership nodes and grants, `exposures.json` grants plus HMAC/base-domain metadata, and the persisted idempotency reservations with their remaining TTL. Each import receives a fresh HLC record only when that namespace/key is absent, so restarting the process or rerunning the upgrade is safe. A node without a readable local projection starts with an empty replica and learns records through the existing ordered peer digest exchange. The old Raft files are retained for rollback and are not opened by an ordered node.
 
 | Record | Current Raft behavior | Ordered mode |
 | --- | --- | --- |
 | Executor enrollment | The owner-local baseline includes registry enrollment identity, approval and credential digests. | LWW enrollment per executor. |
 | Access policy | The auth bundle carries profiles along with managed token and OAuth client state. | Access profiles replicate per profile ID. |
+| Tool list per connection | Stays in the settings of one Hub. | LWW record per connection. Every Hub that can answer `tools/list` offers the same tools. |
 | Service routes | Exposure grants, base domain and signing material use the exposure authority image with local-file fallback. The owner-local authority allowlist omits this domain. | One record per exposure plus shared exposure settings. |
 | Authority | Raft persists election term and voter configuration. The Hub also projects the writer and membership epoch. | mesh-node publishes the local coordinator view. |
 | Request keys | Owner-local Raft tracks scoped key, fingerprint, witness, owner, job handle and terminal expiry. | Local reservations use the existing operation transitions with TTL and stay on their Hub. The executor's journal decides a retry. |

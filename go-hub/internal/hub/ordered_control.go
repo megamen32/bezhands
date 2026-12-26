@@ -371,6 +371,7 @@ func (s *Server) startOrdered(ctx context.Context) error {
 		return err
 	}
 	s.mu.Lock()
+	s.applySharedToolListsLocked()
 	err = s.applyOrderedEnrollmentsLocked()
 	s.mu.Unlock()
 	if err != nil {
@@ -454,6 +455,11 @@ func (s *Server) seedOrderedFromLocal() error {
 	}
 	for id, profile := range s.accessProfiles {
 		if err := seed("policy", id, profile, 0); err != nil {
+			return err
+		}
+	}
+	for id, names := range s.connectionToolListsLocked() {
+		if err := seed(connectionToolListsDomain, id, names, 0); err != nil {
 			return err
 		}
 	}
@@ -659,14 +665,21 @@ func orderedJSON(value any) []byte {
 	return raw
 }
 func (s *Server) projectOrdered(records []quorum.ControlRecord) error {
-	var registry, membership bool
+	var registry, membership, toolLists bool
 	for _, r := range records {
 		switch r.Namespace {
+		case connectionToolListsDomain:
+			toolLists = true
 		case "enrollment":
 			registry = true
 		case "member", "grant":
 			membership = true
 		}
+	}
+	if toolLists {
+		s.mu.Lock()
+		s.applySharedToolListsLocked()
+		s.mu.Unlock()
 	}
 	if registry {
 		s.mu.Lock()

@@ -7609,13 +7609,12 @@ func (s *Server) callHubToolForRequest(r *http.Request, name string, args map[st
 		if _, bindingChange := changed["public_app_bindings"]; !bindingChange && !changingToolLists {
 			removed = s.cleanupStaleMCPAgentsLocked()
 		}
-		s.addAuditLocked("hub_settings_changed", map[string]any{"revision": revision.Revision, "actor": revision.Actor, "changed": changed, "removed_stale_mcp": removed})
-		if err := s.saveRegistryStateLocked(); err != nil {
-			s.settings.Values = previousSettings
-			s.settingsRevision = previousRevision
-			s.settingsHistory = previousHistory
-			return map[string]any{"error": "failed to persist settings"}, http.StatusInternalServerError
+		if err, status := s.storeSettingsLocked(previousSettings, func() {
+			s.settings.Values, s.settingsRevision, s.settingsHistory = previousSettings, previousRevision, previousHistory
+		}); err != nil {
+			return map[string]any{"error": err.Error()}, status
 		}
+		s.addAuditLocked("hub_settings_changed", map[string]any{"revision": revision.Revision, "actor": revision.Actor, "changed": changed, "removed_stale_mcp": removed})
 		return map[string]any{"ok": true, "settings": s.hubSettingsLocked(), "revision": revision, "changed": changed, "removed_stale_mcp": removed}, http.StatusOK
 	case "settings_history":
 		history := append([]settingsRevision(nil), s.settingsHistory...)
@@ -7642,13 +7641,12 @@ func (s *Server) callHubToolForRequest(r *http.Request, name string, args map[st
 		if err != nil {
 			return map[string]any{"error": err.Error()}, http.StatusNotFound
 		}
-		s.addAuditLocked("hub_settings_rollback", map[string]any{"target_revision": revisionID, "new_revision": revision.Revision, "actor": revision.Actor})
-		if err := s.saveRegistryStateLocked(); err != nil {
-			s.settings.Values = previousSettings
-			s.settingsRevision = previousRevision
-			s.settingsHistory = previousHistory
-			return map[string]any{"error": "failed to persist settings"}, http.StatusInternalServerError
+		if err, status := s.storeSettingsLocked(previousSettings, func() {
+			s.settings.Values, s.settingsRevision, s.settingsHistory = previousSettings, previousRevision, previousHistory
+		}); err != nil {
+			return map[string]any{"error": err.Error()}, status
 		}
+		s.addAuditLocked("hub_settings_rollback", map[string]any{"target_revision": revisionID, "new_revision": revision.Revision, "actor": revision.Actor})
 		return map[string]any{"ok": true, "settings": s.hubSettingsLocked(), "revision": revision}, http.StatusOK
 	case "stale_cleanup_preview":
 		items := s.registryCleanupCandidatesLocked(true)
