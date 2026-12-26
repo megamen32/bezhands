@@ -371,10 +371,8 @@ func (s *Server) startOrdered(ctx context.Context) error {
 		return err
 	}
 	s.mu.Lock()
+	s.applySharedToolListsLocked()
 	err = s.applyOrderedEnrollmentsLocked()
-	if err == nil {
-		err = s.applySharedToolListsLocked()
-	}
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -680,11 +678,8 @@ func (s *Server) projectOrdered(records []quorum.ControlRecord) error {
 	}
 	if toolLists {
 		s.mu.Lock()
-		err := s.applySharedToolListsLocked()
+		s.applySharedToolListsLocked()
 		s.mu.Unlock()
-		if err != nil {
-			return err
-		}
 	}
 	if registry {
 		s.mu.Lock()
