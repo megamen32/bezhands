@@ -11,9 +11,10 @@ import (
 // does not change and an older build simply shows decoys to nobody.
 const decoyVault = "vault:decoy"
 
-// decoyVisible lets everyone who sees shared secrets see the decoys too.
+// decoyVisible lets everyone who sees shared secrets see the decoys too, and
+// the owner's own chat, which sees only the Bitwarden part of them.
 func decoyVisible(owners []string, sets map[string]string) bool {
-	if containsString(owners, sharedVault) {
+	if containsString(owners, sharedVault) || containsString(owners, bitwardenView) {
 		return true
 	}
 	return len(owners) == 2 && (owners[1] == "owner" || sets[owners[1]] != "")
