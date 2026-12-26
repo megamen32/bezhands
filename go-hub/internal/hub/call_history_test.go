@@ -409,3 +409,25 @@ func TestCallIsFoundByTheIDOfItsAnswer(t *testing.T) {
 		}
 	}
 }
+
+// A machine whose journal had to skip records must not look complete.
+func TestCallsRecentSaysThatRecordsWereLost(t *testing.T) {
+	h, dir := startOpHub(t, t.TempDir()), t.TempDir()
+	startOpExecutor(t, observeOpQueue(t, h), dir)
+	opReceipt(t, h, opStart(t, h, "printf operation-done", ""))
+	if page := opCalls(t, h, `{}`); page["complete"] != nil || page["lost_records"] != nil {
+		t.Fatalf("nothing was lost: %v", page)
+	}
+	var b bytes.Buffer
+	gz := gzip.NewWriter(&b)
+	_, _ = io.WriteString(gz, `{"lost":3,"t":1}`+"\n")
+	_ = gz.Close()
+	name := filepath.Join(dir, "identity", "calls", "calls-"+time.Now().Add(-time.Hour).UTC().Format("20060102T150405.000Z")+"-1-0001.jsonl.gz")
+	if err := os.WriteFile(name, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	page := opCalls(t, h, `{}`)
+	if page["complete"] != false || fmt.Sprint(mapValue(page["lost_records"])["shell:remote"]) != "3" || len(sliceValue(page["calls"])) != 1 {
+		t.Fatalf("lost records are not named: %v", page)
+	}
+}
