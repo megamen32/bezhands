@@ -155,7 +155,7 @@ func TestCallsMergeMachinesAndNameSilentOnes(t *testing.T) {
 	}
 	stop()
 	page := opCalls(t, h, `{}`)
-	if page["complete"] != false || firstString(mapValue(page["unavailable_machines"]), "shell:alpha") == "" || len(sliceValue(page["calls"])) != 3 {
+	if page["complete"] != false || fmt.Sprint(page["incomplete_because"]) != "map[no_answer:[alpha]]" || len(sliceValue(page["calls"])) != 3 {
 		t.Fatalf("silent machine is not named: %v", page)
 	}
 }
@@ -415,7 +415,7 @@ func TestCallsRecentSaysThatRecordsWereLost(t *testing.T) {
 	h, dir := startOpHub(t, t.TempDir()), t.TempDir()
 	startOpExecutor(t, observeOpQueue(t, h), dir)
 	opReceipt(t, h, opStart(t, h, "printf operation-done", ""))
-	if page := opCalls(t, h, `{}`); page["complete"] != nil || page["lost_records"] != nil {
+	if page := opCalls(t, h, `{}`); page["complete"] != nil || page["incomplete_because"] != nil {
 		t.Fatalf("nothing was lost: %v", page)
 	}
 	var b bytes.Buffer
@@ -427,7 +427,7 @@ func TestCallsRecentSaysThatRecordsWereLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := opCalls(t, h, `{}`)
-	if page["complete"] != false || fmt.Sprint(mapValue(page["lost_records"])["shell:remote"]) != "3" || len(sliceValue(page["calls"])) != 1 {
+	if page["complete"] != false || fmt.Sprint(mapValue(mapValue(page["incomplete_because"])["lost_records"])["remote"]) != "3" || len(sliceValue(page["calls"])) != 1 {
 		t.Fatalf("lost records are not named: %v", page)
 	}
 }
