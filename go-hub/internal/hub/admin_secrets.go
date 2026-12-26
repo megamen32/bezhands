@@ -17,21 +17,32 @@ const profileVault = "vault:profile:"
 const setVault = "vault:sets:"
 
 func secretOwners(r *http.Request, legacy string) []string {
-	owners := []string{legacy}
-	id := AccessProfileIDFromRequest(r)
-	if legacy == "" || id == "" || requestAccessMode(r) != accessModeFull || authorizeToolAction(r, "hub", "secret_status", nil) != nil {
-		return owners
+	if legacy == "" || requestAccessMode(r) != accessModeFull || authorizeToolAction(r, "hub", "secret_status", nil) != nil {
+		return []string{legacy}
 	}
-	p, _ := AccessProfileFromRequest(r)
-	switch p.secretSet {
+	p, ok := AccessProfileFromRequest(r)
+	if ok && p.ID != "" {
+		return secretOwnersFor(legacy, p.secretSet, profileVault+p.ID)
+	}
+	// The owner's own chat signs in through OAuth and is bound to no profile.
+	if p, ok := personalProfile(r); ok {
+		return secretOwnersFor(legacy, p.secretSet)
+	}
+	return []string{legacy}
+}
+
+// secretOwnersFor lists the namespaces one full connection sees. Without a
+// chosen set it keeps its own ones and the shared vault.
+func secretOwnersFor(legacy, set string, own ...string) []string {
+	switch set {
 	case "":
-		return append(owners, profileVault+id, sharedVault) // existing connections retain their previous scope
+		return append(append([]string{legacy}, own...), sharedVault)
 	case "none":
-		return owners
+		return []string{legacy}
 	case "shared":
-		return append(owners, sharedVault)
+		return []string{legacy, sharedVault}
 	default:
-		return append(owners, p.secretSet)
+		return []string{legacy, set}
 	}
 }
 

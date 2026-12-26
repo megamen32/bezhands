@@ -77,6 +77,7 @@ func (s *Server) withLaunchConnection(r *http.Request, claims map[string]any) *h
 		}
 	} else if !managed && registered && oauthHasFullOwnerShape(client) && oauthUnrestrictedOwnerProfile(s.accessProfiles["owner-superuser"]) {
 		personal = s.accessProfiles["owner-superuser"]
+		personal.secretSet = client.SecretSet
 	}
 	s.mu.Unlock()
 	r = r.WithContext(context.WithValue(r.Context(), personalRootKey{}, personal))
