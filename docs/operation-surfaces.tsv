@@ -224,7 +224,7 @@ HTTP	go-hub/internal/hub	GET /connect/callback	s.browserOAuthCallback)	browser_o
 HTTP	go-hub/internal/hub	GET /internal/ordered/sync	s.orderedSync)	ordered_control.go:orderedSync	ba567c1c4c8103d6	no verified counterpart
 HTTP	go-hub/internal/hub	GET /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	23eb6250f33cf9d3	no verified counterpart
 HTTP	go-hub/internal/hub	GET /mcp-relay/grepmesh	s.requireCtl(s.mcpRelayGrepMeshTopology))	grepmesh_topology.go:mcpRelayGrepMeshTopology	c1353bb425b8d6fd	no verified counterpart
-HTTP	go-hub/internal/hub	GET /mcp-relay/poll/	s.mcpRelayPoll)	server.go:mcpRelayPoll	027a2e611e44f909	no verified counterpart
+HTTP	go-hub/internal/hub	GET /mcp-relay/poll/	s.mcpRelayPoll)	server.go:mcpRelayPoll	7fbca0a3b0a2cac9	no verified counterpart
 HTTP	go-hub/internal/hub	GET /metrics	s.hubMetrics)	hub_metrics.go:hubMetrics	8f2b0ac82dd3416a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /oauth/authorize	s.oauthAuthorize)	server.go:oauthAuthorize	a19fa349b4fd2b52	alias: authorization
 HTTP	go-hub/internal/hub	GET /oauth/child-callback/	s.childOAuthCallback)	child_oauth_callback.go:childOAuthCallback	9021d19c4cf3b068	no verified counterpart
