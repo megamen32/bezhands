@@ -88,34 +88,34 @@ func (s *Server) callsRecent(r *http.Request, args map[string]any) (map[string]a
 	if result.Next != "" && id == "" {
 		out["next_cursor"] = result.Next
 	}
-	if missing := result.unavailable(); len(missing) > 0 {
-		out["complete"], out["unavailable_machines"] = false, missing
-	}
-	if lost := result.lost(); len(lost) > 0 {
-		out["complete"], out["lost_records"] = false, lost
+	if gaps := result.gaps(); len(gaps) > 0 {
+		out["complete"], out["incomplete_because"] = false, gaps
 	}
 	return out, http.StatusOK
 }
 
-// lost counts per machine the records its journal had to skip on this page.
-func (c callsResult) lost() map[string]int64 {
-	out := map[string]int64{}
+// gaps says why calls may be missing: the machines by reason, and how many
+// records a machine had to skip on this page. Most machines share a reason, so
+// this stays shorter than the calls.
+func (c callsResult) gaps() map[string]any {
+	machines, lost := map[string][]string{}, map[string]int64{}
 	for _, m := range c.Machines {
+		switch {
+		case m.Problem != "":
+			machines[m.Problem] = append(machines[m.Problem], m.Machine)
+		case m.Page.Off && len(m.Page.Rows) == 0:
+			machines["journal_off"] = append(machines["journal_off"], m.Machine)
+		}
 		if m.Page.Lost > 0 {
-			out["shell:"+m.Machine] = m.Page.Lost
+			lost[m.Machine] = m.Page.Lost
 		}
 	}
-	return out
-}
-
-func (c callsResult) unavailable() map[string]string {
-	out := map[string]string{}
-	for _, m := range c.Machines {
-		if m.Problem != "" {
-			out["shell:"+m.Machine] = m.Problem
-		} else if m.Page.Off && len(m.Page.Rows) == 0 {
-			out["shell:"+m.Machine] = "journal_off"
-		}
+	out := map[string]any{}
+	for reason, names := range machines {
+		out[reason] = names
+	}
+	if len(lost) > 0 {
+		out["lost_records"] = lost
 	}
 	return out
 }
