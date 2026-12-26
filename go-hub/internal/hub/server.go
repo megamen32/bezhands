@@ -726,6 +726,8 @@ type Server struct {
 	unanswered                *unansweredOperations
 
 	stoppingPolls        bool            // guarded by mu
+	pollGeneration       int             // guarded by mu; a planned stop ends the polls of earlier ones
+	linkCalls            linkCalls
 	drainingPolls        bool            // guarded by mu
 	stopSubscriptions    <-chan struct{} // set before serving; ordinary calls keep their shutdown grace
 	schemaResources      mcpSchemaResourceCache
@@ -2023,7 +2025,8 @@ func (s *Server) ServeContext(ctx context.Context, listener net.Listener) error 
 }
 
 // ServeWithExecutor keeps the embedded queue available until admitted HTTP
-// calls finish, then stops the executor before closing the task store.
+// calls finish, then stops the executor, and only then closes the listener:
+// see stopServing.
 func (s *Server) ServeWithExecutor(ctx context.Context, listener net.Listener, start func(http.Handler) func()) error {
 	return s.ServeWithReader(ctx, listener, start, nil)
 }
@@ -2098,7 +2101,8 @@ func (s *Server) ServeWithReader(ctx context.Context, listener net.Listener, sta
 		defer stop()
 	}
 	listener, public := s.withOriginTLS(listener, handler)
-	srv := &http.Server{Addr: s.cfg.Addr, Handler: public, ReadHeaderTimeout: 10 * time.Second}
+	active := &activeRequests{}
+	srv := &http.Server{Addr: s.cfg.Addr, Handler: public, ReadHeaderTimeout: 10 * time.Second, ConnState: active.observe}
 	s.setNodeHandoffHTTPServer(srv)
 	defer srv.Close()
 	done := make(chan error, 2)
@@ -2116,11 +2120,12 @@ func (s *Server) ServeWithReader(ctx context.Context, listener net.Listener, sta
 	meshSrv := s.serveMeshPeers(handler)
 	defer meshSrv.Close()
 	go func() { done <- srv.Serve(listener) }()
+	var stopExecutor func()
 	if start != nil {
-		stop := start(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stopExecutor = sync.OnceFunc(start(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), embeddedQueueKey{}, true)))
-		}))
-		defer stop()
+		})))
+		defer stopExecutor()
 	}
 	select {
 	case err := <-done:
@@ -2129,29 +2134,7 @@ func (s *Server) ServeWithReader(ctx context.Context, listener net.Listener, sta
 		}
 		return err
 	case <-ctx.Done():
-		// Idle executors can reconnect immediately. Do not hold the listener
-		// handoff open for their entire long-poll timeout.
-		s.mu.Lock()
-		s.stoppingPolls = true
-		s.cond.Broadcast()
-		s.mu.Unlock()
-		grace := s.cfg.ShutdownGrace
-		if grace <= 0 {
-			grace = 10 * time.Second
-		}
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), grace)
-		defer cancel()
-		if err := meshSrv.Shutdown(shutdownCtx); err != nil {
-			return err
-		}
-		if privateSrv != nil {
-			if err := privateSrv.Shutdown(shutdownCtx); err != nil {
-				return err
-			}
-		}
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			return err
-		}
+		s.stopServing(active, stopExecutor, meshSrv, privateSrv, srv)
 		return nil
 	}
 }
@@ -4563,7 +4546,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 		tokenMatches(r, s.localExecutorTokens["shell:"+name]) {
 		localWindow, remoteSeconds = memberFallbackPollWindows(timeout)
 	}
-	pollStarted := time.Now()
+	pollStarted, generation := time.Now(), s.pollGeneration
 	deadline := pollStarted.Add(localWindow)
 	var fairUntil time.Time
 	if !s.executorOwnsQueueCredentialLocked(r, name) {
@@ -4595,7 +4578,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "unauthorized"})
 			return
 		}
-		if s.stoppingPolls && !embedded {
+		if (s.stoppingPolls || s.pollGeneration != generation) && !embedded {
 			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
 			return
 		}
@@ -5443,9 +5426,9 @@ func (s *Server) mcpRelayPoll(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	timeout := boundedQueryDuration(r, "timeout", s.shellQueuePollMaxLocked())
-	deadline := time.Now().Add(timeout)
+	deadline, generation := time.Now().Add(timeout), s.pollGeneration
 	for {
-		if s.stoppingPolls {
+		if s.stoppingPolls || s.pollGeneration != generation {
 			writeJSON(w, http.StatusOK, map[string]any{})
 			return
 		}
@@ -7340,7 +7323,7 @@ func (s *Server) waitRelay(jobID string, timeout time.Duration) map[string]any {
 			return relayJobResponse(job)
 		}
 		remaining := time.Until(deadline)
-		if remaining <= 0 {
+		if remaining <= 0 || s.stoppingPolls {
 			return map[string]any{"server_id": job.AgentID, "status": "running", "background": true, "job_id": jobID, "message": "MCP relay job is still running"}
 		}
 		waitCond(s.cond, minDuration(remaining, 500*time.Millisecond))
@@ -8021,7 +8004,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 			return shellJobResponse(j)
 		}
 		remaining := time.Until(deadline)
-		if remaining <= 0 {
+		if remaining <= 0 || s.stoppingPolls {
 			if attach && j.Status == "queued" {
 				change := s.beginTaskMutationLocked(job.ID)
 				s.cancelTaskLocked(job.ID)
