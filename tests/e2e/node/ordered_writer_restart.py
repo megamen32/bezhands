@@ -116,6 +116,37 @@ def outcome(samples, stopped, changed, bound):
     return outage, recovery, late, end * STEP - changed
 
 
+def member_stop(processes, in_node, seconds=20):
+    """The writer must stay fit to serve while another member is gone.
+
+    Until that member counts as lost, every confirmation asks it in vain.
+    """
+    rows, done = [], threading.Event()
+
+    def poll():
+        while not done.is_set():
+            at = time.monotonic()
+            with in_node(0):
+                status, body, _ = request('http://127.0.0.1:4300/healthz', 5)
+            rows.append((time.monotonic() - at, status == 200 and json.loads(body).get('role')))
+            done.wait(.05)
+
+    pollers = [threading.Thread(target=poll, daemon=True) for _ in range(8)]
+    for thread in pollers:
+        thread.start()
+    time.sleep(2)
+    for process in reversed(processes[2]):
+        stop(process)
+    time.sleep(seconds)
+    done.set()
+    for thread in pollers:
+        thread.join(timeout=6)
+    unfit = [row for row in rows if row[1] != 'writer']
+    slowest = max(row[0] for row in rows)
+    print(f'member: {len(rows)} answers from the writer, not writer {len(unfit)}, slowest {slowest:.2f} s', flush=True)
+    assert not unfit and slowest < .75, (unfit[:5], slowest)
+
+
 def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
     start_ingress(root, namespaces[1][0], nodes, stack, stop, fleet=args.scenario == 'fleet')
     letter = {node['node_id']: node['name'] for node in nodes}
@@ -149,6 +180,8 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
         return ' | '.join(row)
 
     wait('production ordered ingress healthy', lambda: answered(INGRESS + '/healthz', 4)[0] == 200)
+    if args.scenario == 'member':
+        return member_stop(processes, in_node)
     timeline = Timeline()
     stack.callback(timeline.done.set)
     timeline.start(dict(resolver=resolver, healthz=lambda: answered(INGRESS + '/healthz', 4),
@@ -261,7 +294,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('mesh', type=Path)
-    parser.add_argument('--scenario', choices=['autoheal', 'held', 'node', 'crash', 'fleet', 'partition', 'partition-write'], default='held')
+    parser.add_argument('--scenario', choices=['autoheal', 'held', 'node', 'crash', 'member', 'fleet', 'partition', 'partition-write'], default='held')
     parser.add_argument('--outage-seconds', type=float, default=12)
     parser.add_argument('--observe', type=float, default=45)
     parser.add_argument('--bound', type=float, default=30)
@@ -270,7 +303,7 @@ if __name__ == '__main__':
     checked_outcome()
     args.binary, args.mesh = args.binary.resolve(strict=True), args.mesh.resolve(strict=True)
     # A Node restarts with its observer, which comes back on another port.
-    roaming = args.scenario in ('node', 'crash')
+    roaming = args.scenario in ('node', 'crash', 'member')
     if roaming and not os.environ.get('GPTADMIN_QA_MESH_COMMANDS'):
         parser.error('GPTADMIN_QA_MESH_COMMANDS must name a relay binary')
     with TemporaryDirectory(prefix='gptadmin-writer-restart-') as tmp, ExitStack() as resources:

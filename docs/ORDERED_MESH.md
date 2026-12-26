@@ -125,7 +125,9 @@ A Node restarts together with its MeshD, which comes back on another UDP port.
 The stopping MeshD closes its connections, so the other members ask it anew
 instead of waiting for the old connection to expire, and the role does not move.
 `--scenario node` measures this and allows 4 seconds. After a crash nobody
-says goodbye: `--scenario crash` allows 15 seconds. Both need a relay binary in
+says goodbye: `--scenario crash` allows 15 seconds, because the old connection
+ends after 10 seconds of silence. `--scenario member` stops another member and
+checks that the writer answers at once all the time. All three need a relay binary in
 `GPTADMIN_QA_MESH_COMMANDS`. `--member-mesh` gives the two other members the
 MeshD of another version.
 
