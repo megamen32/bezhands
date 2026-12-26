@@ -227,24 +227,27 @@ func (s *Server) accessProfilesStatePath() string {
 }
 
 func readAccessProfilesState(statePath string) (map[string]AccessProfile, error) {
-	profiles := map[string]AccessProfile{}
+	return loadAccessProfilesFile(&accessFileCache{}, statePath, time.Time{})
+}
+
+// loadAccessProfilesFile returns profiles that belong to the caller.
+func loadAccessProfilesFile(files *accessFileCache, statePath string, now time.Time) (map[string]AccessProfile, error) {
 	if statePath == "" {
-		return profiles, nil
+		return map[string]AccessProfile{}, nil
 	}
-	b, err := os.ReadFile(statePath)
-	if errors.Is(err, os.ErrNotExist) {
-		return profiles, nil
-	}
+	file, err := loadAccessFile(files, statePath, accessProfileStateMaxBytes, now, parseAccessProfilesState)
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > accessProfileStateMaxBytes {
-		return nil, fmt.Errorf("access profile state exceeds %d bytes", accessProfileStateMaxBytes)
-	}
+	return cloneAccessProfiles(file.value), nil
+}
+
+func parseAccessProfilesState(data []byte) (map[string]AccessProfile, error) {
 	var state accessProfilesState
-	if err := json.Unmarshal(b, &state); err != nil {
+	if err := json.Unmarshal(data, &state); err != nil {
 		return nil, err
 	}
+	profiles := make(map[string]AccessProfile, len(state.Profiles))
 	for id, profile := range state.Profiles {
 		if id == "" || profile.ID != id || profile.Version < 1 {
 			return nil, fmt.Errorf("invalid access profile %q in state", id)
@@ -253,7 +256,7 @@ func readAccessProfilesState(statePath string) (map[string]AccessProfile, error)
 		if err != nil {
 			return nil, fmt.Errorf("invalid access profile %q in state: %w", id, err)
 		}
-		profiles[id] = cloneAccessProfile(normalized)
+		profiles[id] = normalized
 	}
 	return profiles, nil
 }
@@ -1385,7 +1388,7 @@ func (s *Server) accessProfileBinding(claims map[string]any) (AccessProfile, str
 }
 
 func (s *Server) readControlProfiles(path string) (map[string]AccessProfile, error) {
-	profiles, err := readAccessProfilesState(path)
+	profiles, err := loadAccessProfilesFile(&s.accessFiles, path, s.now())
 	if err == nil && s.ordered != nil {
 		err = overlayOrdered(s.ordered, "policy", profiles)
 	}

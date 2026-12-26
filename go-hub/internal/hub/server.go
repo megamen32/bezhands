@@ -833,6 +833,8 @@ type Server struct {
 	membershipRouteMeta           map[string]map[string]any
 	authMu                        sync.RWMutex
 	authState                     authSnapshotState
+	authSlotMemory                atomic.Pointer[authSlot]
+	accessFiles                   accessFileCache
 	admissionState                atomic.Pointer[orderedObservation]
 	admissionCommitting           atomic.Pointer[orderedObservation]
 	stateLocks                    lockWatch
