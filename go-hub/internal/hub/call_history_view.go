@@ -91,7 +91,21 @@ func (s *Server) callsRecent(r *http.Request, args map[string]any) (map[string]a
 	if missing := result.unavailable(); len(missing) > 0 {
 		out["complete"], out["unavailable_machines"] = false, missing
 	}
+	if lost := result.lost(); len(lost) > 0 {
+		out["complete"], out["lost_records"] = false, lost
+	}
 	return out, http.StatusOK
+}
+
+// lost counts per machine the records its journal had to skip on this page.
+func (c callsResult) lost() map[string]int64 {
+	out := map[string]int64{}
+	for _, m := range c.Machines {
+		if m.Page.Lost > 0 {
+			out["shell:"+m.Machine] = m.Page.Lost
+		}
+	}
+	return out
 }
 
 func (c callsResult) unavailable() map[string]string {

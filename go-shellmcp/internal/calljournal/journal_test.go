@@ -372,3 +372,58 @@ func TestUntilFindsCallsOlderThanTheirFile(t *testing.T) {
 		t.Fatalf("calls %v, %v", page.Calls, err)
 	}
 }
+
+// writeSegment stores one closed file that begins at the given moment.
+func writeSegment(t *testing.T, dir string, start time.Time, records ...any) {
+	t.Helper()
+	var b bytes.Buffer
+	gz := gzip.NewWriter(&b)
+	for _, r := range records {
+		line, err := encodeLine(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = gz.Write(line)
+	}
+	_ = gz.Close()
+	name := filepath.Join(dir, segmentPrefix+start.UTC().Format(segmentTime)+"-1-0001"+segmentSuffix)
+	if err := os.WriteFile(name, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUntilStillShowsHowALongCallEnded(t *testing.T) {
+	dir, began := t.TempDir(), time.Now().Add(-48*time.Hour)
+	writeSegment(t, dir, began, Call{ID: "long", At: began.UnixMilli(), Scope: "a", Tool: "shell_exec"})
+	ended := began.Add(30 * time.Hour)
+	writeSegment(t, dir, ended, Call{ID: "later", At: ended.UnixMilli(), Scope: "a", Tool: "shell_exec"},
+		Outcome{ID: "long", At: ended.UnixMilli(), Code: code(3)})
+	for _, failed := range []bool{false, true} {
+		page := read(t, dir, Query{Scope: "a", Until: began.UnixMilli(), Failed: failed, Limit: 5})
+		if len(page.Calls) != 1 || page.Calls[0].ID != "long" || page.Calls[0].End == nil || *page.Calls[0].End.Code != 3 {
+			t.Fatalf("failed=%v: %+v", failed, page.Calls)
+		}
+	}
+}
+
+// After a crash the same request can be recorded again: it is one call.
+func TestARepeatedRequestIsOneCallOnAllPages(t *testing.T) {
+	dir, now := t.TempDir(), time.Now()
+	call := func(id string, at int64) Call { return Call{ID: id, At: at, Scope: "a", Tool: "shell_exec"} }
+	writeSegment(t, dir, now, call("old", 1), call("twice", 2), call("between", 3), call("twice", 4),
+		Outcome{ID: "twice", At: 5, Code: code(0)}, call("new", 6))
+	var got []string
+	q := Query{Scope: "a", Limit: 1}
+	for range 8 {
+		page := read(t, dir, q)
+		for _, c := range page.Calls {
+			got = append(got, c.ID)
+		}
+		if q.Cursor = page.Next; q.Cursor == "" {
+			break
+		}
+	}
+	if want := "[new twice between old]"; fmt.Sprint(got) != want {
+		t.Fatalf("got %v, want %s", got, want)
+	}
+}
