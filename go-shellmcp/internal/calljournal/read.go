@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,9 +18,13 @@ import (
 	"time"
 )
 
-// startLag is how much older than its file a call may be: records wait in memory
-// while the disk does not answer.
-const startLag = int64(time.Hour / time.Millisecond)
+// longestCall is how much later than the start of a call its end is looked for.
+// Reading all newer files for it would take minutes in a large journal.
+const longestCall = int64(7 * 24 * time.Hour / time.Millisecond)
+
+// maxSeen bounds the calls a cursor remembers as shown. A repeated request
+// follows the first within minutes.
+const maxSeen = 50
 
 const segmentTime = "20060102T150405.000Z"
 
@@ -109,6 +115,8 @@ type cursor struct {
 	Block int       `json:"b"`
 	Line  int       `json:"l"`
 	Ends  []Outcome `json:"e,omitempty"`
+	// Seen holds eight bytes for each of the last calls shown.
+	Seen []byte `json:"s,omitempty"`
 }
 
 func (c cursor) encode() string {
@@ -119,7 +127,7 @@ func (c cursor) encode() string {
 func decodeCursor(s string) (cursor, error) {
 	var c cursor
 	raw, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil || json.Unmarshal(raw, &c) != nil || c.File == "" || c.File != filepath.Base(c.File) || c.Block < 0 || c.Line < 0 || len(c.Ends) > maxCarried {
+	if err != nil || json.Unmarshal(raw, &c) != nil || c.File == "" || c.File != filepath.Base(c.File) || c.Block < 0 || c.Line < 0 || len(c.Ends) > maxCarried || len(c.Seen) > 8*maxSeen || len(c.Seen)%8 != 0 {
 		return c, errors.New("invalid journal cursor")
 	}
 	return c, nil
@@ -145,11 +153,11 @@ func Read(ctx context.Context, dir string, q Query) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
-	m := newMatcher(q, at.Ends)
+	m := newMatcher(q, at)
 	page := Page{}
 	for i := len(segments) - 1; i >= 0; i-- {
 		s := segments[i]
-		if at.File != "" && s.name > at.File || q.Until > 0 && s.start > q.Until+startLag || q.Since > 0 && s.modified < q.Since {
+		if at.File != "" && s.name > at.File || q.Until > 0 && s.start > q.Until+longestCall || q.Since > 0 && s.modified < q.Since {
 			continue
 		}
 		block, line := toEnd, toEnd
@@ -265,13 +273,17 @@ type matcher struct {
 	ids  [][]byte
 	text []byte
 	ends map[string]Outcome
-	seen map[string]bool
+	seen map[uint64]bool
+	last []uint64 // seen, oldest first
 }
 
-func newMatcher(q Query, carried []Outcome) *matcher {
-	m := &matcher{q: q, ends: map[string]Outcome{}, seen: map[string]bool{}}
-	for _, o := range carried {
+func newMatcher(q Query, at cursor) *matcher {
+	m := &matcher{q: q, ends: map[string]Outcome{}, seen: map[uint64]bool{}}
+	for _, o := range at.Ends {
 		m.ends[o.ID] = o
+	}
+	for i := 0; i+8 <= len(at.Seen); i += 8 {
+		m.show(binary.BigEndian.Uint64(at.Seen[i:]))
 	}
 	for _, id := range q.IDs {
 		m.ids = append(m.ids, []byte(id))
@@ -283,6 +295,18 @@ func newMatcher(q Query, carried []Outcome) *matcher {
 		}
 	}
 	return m
+}
+
+// callMark stands for an ID in a cursor, which must stay short. A short checksum
+// would hide a call whose ID happens to match.
+func callMark(id string) uint64 {
+	sum := sha256.Sum256([]byte(id))
+	return binary.BigEndian.Uint64(sum[:8])
+}
+
+func (m *matcher) show(mark uint64) {
+	m.seen[mark] = true
+	m.last = append(m.last, mark)
 }
 
 // line takes records newest first, so the ending of a call always comes before
@@ -317,10 +341,10 @@ func (m *matcher) line(page *Page, line []byte) {
 	page.Oldest = c.At
 	end, ended := m.ends[c.ID]
 	delete(m.ends, c.ID)
-	if m.seen[c.ID] || !m.wanted(c, line, end, ended) {
+	if m.seen[callMark(c.ID)] || !m.wanted(c, line, end, ended) {
 		return
 	}
-	m.seen[c.ID] = true // A redelivered request is recorded twice.
+	m.show(callMark(c.ID)) // A redelivered request is recorded twice.
 	e := Entry{Call: c}
 	if ended {
 		e.End = &end
@@ -357,6 +381,9 @@ func (m *matcher) finish(page Page, next cursor) (Page, error) {
 			break
 		}
 		next.Ends = append(next.Ends, o)
+	}
+	for _, mark := range m.last[max(0, len(m.last)-maxSeen):] {
+		next.Seen = binary.BigEndian.AppendUint64(next.Seen, mark)
 	}
 	page.Next = next.encode()
 	return page, nil

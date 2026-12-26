@@ -403,17 +403,17 @@ func (s *Server) acquireAuthSnapshotAdmission(r *http.Request, guard *authAdmiss
 	state := s.authState
 	s.mu.Unlock()
 	var err error
-	var bundle authSnapshot
+	var slot *authSlot
 	if !initialized || state.Pending || state.Generation == 0 {
 		err = errors.New("auth snapshot is not ready")
 	} else if s.effectiveAuthMode() == "reader" && state.WriterID != s.cfg.AuthSourceID && state.WriterID != s.authLocalID {
 		err = errors.New("auth source differs from enrolled writer")
 	} else {
-		bundle, err = s.readAuthSlot(state)
+		slot, err = s.loadAuthSlot(state)
 		if err != nil {
 			err = accessStateError("snapshot", err)
 		}
-		if err == nil && s.effectiveAuthMode() == "reader" && (state.ReadOnly || state.WriterID != s.authLocalID) && authSnapshotDigest(bundle) != state.Digest {
+		if err == nil && s.effectiveAuthMode() == "reader" && (state.ReadOnly || state.WriterID != s.authLocalID) && slot.digest(state.WriterID) != state.Digest {
 			err = errors.New("auth generation was modified outside snapshot apply")
 		}
 	}
@@ -422,7 +422,7 @@ func (s *Server) acquireAuthSnapshotAdmission(r *http.Request, guard *authAdmiss
 		return r, err
 	}
 	if offlineShellMCP(r) {
-		r = r.WithContext(context.WithValue(r.Context(), memberOfflineSnapshotKey{}, memberOfflineSnapshot{state: state, bundle: bundle}))
+		r = r.WithContext(context.WithValue(r.Context(), memberOfflineSnapshotKey{}, memberOfflineSnapshot{state: state, bundle: slot.snapshot()}))
 	}
 	if s.quorumControlOnly() {
 		r = r.WithContext(context.WithValue(r.Context(), localShellAuthStateKey{}, state))
@@ -439,53 +439,70 @@ func authSnapshotDigest(bundle authSnapshot) string {
 }
 
 func (s *Server) readAuthSlot(state authSnapshotState) (authSnapshot, error) {
-	bundle := authSnapshot{Version: 1, WriterID: state.WriterID, Generation: state.Generation, Tokens: &managedMCPTokenState{}, Clients: &oauthClientsState{}}
+	slot, err := s.loadAuthSlot(state)
+	if err != nil {
+		return authSnapshot{}, err
+	}
+	return slot.snapshot(), nil
+}
+
+// loadAuthSlot checks the files of a slot and answers from memory while they are
+// the ones it parsed before. The slot is shared: use snapshot for a copy.
+func (s *Server) loadAuthSlot(state authSnapshotState) (*authSlot, error) {
 	dir := s.authSlotDir(state.Slot)
 	info, err := os.Lstat(dir)
 	if err != nil {
-		return bundle, err
+		return nil, err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return bundle, errors.New("invalid auth slot directory")
+		return nil, errors.New("invalid auth slot directory")
 	}
-	for name, dest := range map[string]any{"mcp_tokens_state.json": bundle.Tokens, oauthClientsStateFilename: bundle.Clients} {
-		path := filepath.Join(dir, name)
-		if err := regularAuthPath(path, false); err != nil {
-			return bundle, err
-		}
-		if err := readAccessStateJSON(path, authSnapshotMaxBudget, dest); err != nil {
-			return bundle, err
-		}
+	var files authSlotFiles
+	if files.tokens, err = loadAuthSlotFile[managedMCPTokenState](s, dir, "mcp_tokens_state.json", authSnapshotMaxBudget); err != nil {
+		return nil, err
 	}
-	path := filepath.Join(dir, accessProfilesStateFilename)
+	if files.clients, err = loadAuthSlotFile[oauthClientsState](s, dir, oauthClientsStateFilename, authSnapshotMaxBudget); err != nil {
+		return nil, err
+	}
 	if state.ProfilesPresent {
-		if err := regularAuthPath(path, false); err != nil {
-			return bundle, err
+		if files.profiles, err = loadAuthSlotFile[accessProfilesState](s, dir, accessProfilesStateFilename, accessProfileStateMaxBytes); err != nil {
+			return nil, err
 		}
-		bundle.Profiles = &accessProfilesState{}
-		if err := readAccessStateJSON(path, accessProfileStateMaxBytes, bundle.Profiles); err != nil {
-			return bundle, err
-		}
-	} else if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		return bundle, errors.New("unexpected optional auth profile store")
+	} else if _, err := os.Lstat(filepath.Join(dir, accessProfilesStateFilename)); !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("unexpected optional auth profile store")
 	}
 	if state.ClientAccessPresent {
-		path := filepath.Join(dir, clientAccessJournalFilename)
-		if err := regularAuthPath(path, false); err != nil {
-			return bundle, err
-		}
-		bundle.ClientAccess = &clientAccessJournal{}
-		if err := readAccessStateJSON(path, authSnapshotMaxBudget, bundle.ClientAccess); err != nil {
-			return bundle, err
-		}
-		if clientAccessJournalDigest(bundle.ClientAccess) != state.ClientAccessDigest {
-			return bundle, errors.New("client access receipt digest mismatch")
-		}
-		if err := validateClientAccessJournal(bundle.ClientAccess); err != nil {
-			return bundle, err
+		if files.receipts, err = loadAuthSlotFile[clientAccessJournal](s, dir, clientAccessJournalFilename, authSnapshotMaxBudget); err != nil {
+			return nil, err
 		}
 	}
-	return bundle, nil
+	if known := s.authSlotMemory.Load(); known.is(state, files) {
+		return known, nil
+	}
+	slot := &authSlot{state: state, files: files, bundle: authSnapshot{Version: 1, WriterID: state.WriterID, Generation: state.Generation,
+		Tokens: &files.tokens.value, Clients: &files.clients.value}}
+	if files.profiles != nil {
+		slot.bundle.Profiles = &files.profiles.value
+	}
+	if files.receipts != nil {
+		slot.bundle.ClientAccess = &files.receipts.value
+		if clientAccessJournalDigest(slot.bundle.ClientAccess) != state.ClientAccessDigest {
+			return nil, errors.New("client access receipt digest mismatch")
+		}
+		if err := validateClientAccessJournal(slot.bundle.ClientAccess); err != nil {
+			return nil, err
+		}
+	}
+	s.authSlotMemory.Store(slot)
+	return slot, nil
+}
+
+func loadAuthSlotFile[T any](s *Server, dir, name string, limit int64) (*accessFile[T], error) {
+	path := filepath.Join(dir, name)
+	if err := regularAuthPath(path, false); err != nil {
+		return nil, err
+	}
+	return loadAccessJSON[T](&s.accessFiles, path, limit, s.now())
 }
 
 func (s *Server) validateAuthSnapshot(bundle authSnapshot) error {
@@ -569,8 +586,9 @@ func (s *Server) excludeSnapshotControlCredentials(bundle *authSnapshot) {
 }
 
 func excludeSnapshotControlCredentials(bundle *authSnapshot, ctlToken string) {
+	ctlDigest := configuredMCPBearerDigest(ctlToken)
 	for id, record := range bundle.Tokens.Tokens {
-		if record.TokenKind == "legacy_ctl" || (ctlToken != "" && (record.TokenValue == ctlToken || record.TokenDigest == configuredMCPBearerDigest(ctlToken))) {
+		if record.TokenKind == "legacy_ctl" || (ctlToken != "" && (record.TokenValue == ctlToken || record.TokenDigest == ctlDigest)) {
 			delete(bundle.Tokens.Tokens, id)
 		}
 	}

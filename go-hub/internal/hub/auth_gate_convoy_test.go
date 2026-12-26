@@ -74,7 +74,7 @@ func TestUnchangedControlBundleDecision(t *testing.T) {
 		"new bytes":         {stale, stale, bundle, false},
 		"another writer":    {seen, seen, foreign, false},
 	} {
-		if got, ok := unchangedControlBundle(tc.before, tc.after, tc.bundle, "local", "source"); ok != tc.want || ok && got.WriterID != "source" {
+		if got, ok := unchangedControlBundle(tc.before, tc.after, &authSlot{bundle: tc.bundle}, "local", "source"); ok != tc.want || ok && got.WriterID != "source" {
 			t.Errorf("%s: served=%v bundle=%+v", name, ok, got)
 		}
 	}
