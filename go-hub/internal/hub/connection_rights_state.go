@@ -327,13 +327,12 @@ func (s *Server) settledConnectionRights() string {
 		return s.authState
 	}
 	before := state()
-	slot, err := s.readAuthSlot(before)
+	slot, err := s.loadAuthSlot(before)
 	if err != nil || before.Pending {
 		return ""
 	}
-	slot.WriterID = s.orderedControlSourceID(slot.WriterID)
 	bundle, _ := s.connectionRights.current()
-	if authSnapshotDigest(slot) != before.Digest || toolSwitchDigest(slot) != before.ToolSwitchDigest ||
+	if slot.digest(s.orderedControlSourceID(slot.bundle.WriterID)) != before.Digest || toolSwitchDigest(slot.bundle) != before.ToolSwitchDigest ||
 		bundle.Generation != before.Generation || state() != before {
 		return ""
 	}

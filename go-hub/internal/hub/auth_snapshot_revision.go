@@ -28,12 +28,14 @@ type controlObservation struct {
 
 // unchangedControlBundle decides whether a slot read between two observations
 // may be served as is. It returns the bundle under its public source ID.
-func unchangedControlBundle(before, after controlObservation, bundle authSnapshot, localID, sourceID string) (authSnapshot, bool) {
-	if !before.ready || !after.ready || before.state != after.state || bundle.WriterID != localID || bundle.Generation == 0 {
+func unchangedControlBundle(before, after controlObservation, slot *authSlot, localID, sourceID string) (authSnapshot, bool) {
+	if !before.ready || !after.ready || before.state != after.state || slot.bundle.WriterID != localID || slot.bundle.Generation == 0 ||
+		slot.digest(sourceID) != before.state.Digest {
 		return authSnapshot{}, false
 	}
+	bundle := slot.snapshot()
 	bundle.WriterID = sourceID
-	return bundle, authSnapshotDigest(bundle) == before.state.Digest
+	return bundle, true
 }
 
 func (s *Server) observeControlState() controlObservation {
@@ -48,11 +50,11 @@ func (s *Server) unchangedWriterControlBundle() (authSnapshot, bool) {
 	if !before.ready {
 		return authSnapshot{}, false
 	}
-	slot, err := s.readAuthSlot(before.state)
+	slot, err := s.loadAuthSlot(before.state)
 	if err != nil {
 		return authSnapshot{}, false
 	}
-	bundle, ok := unchangedControlBundle(before, s.observeControlState(), slot, s.authLocalID, s.orderedControlSourceID(slot.WriterID))
+	bundle, ok := unchangedControlBundle(before, s.observeControlState(), slot, s.authLocalID, s.orderedControlSourceID(slot.bundle.WriterID))
 	if !ok {
 		return authSnapshot{}, false
 	}
