@@ -85,14 +85,16 @@ func (s *Server) beginCallbackLocked(id string, acceptedPoll bool) (context.Cont
 // the node closes its local router. With ShutdownGrace set (planned stops),
 // already-running commands may finish inside the grace window; only the
 // stragglers are cancelled. The legacy behavior (no grace) cancels at once.
-func (s *Server) StopCallbacks() {
+func (s *Server) StopCallbacks() { s.StopCallbacksWithin(s.cfg.ShutdownGrace) }
+
+// StopCallbacksWithin is StopCallbacks with what is left of the grace.
+func (s *Server) StopCallbacksWithin(grace time.Duration) {
 	s.callbackMu.Lock()
 	if !s.callbackClosed {
 		// Commands in a separate worker go on without this process.
 		close(s.callbackStopping)
 	}
 	s.callbackClosed = true
-	grace := s.cfg.ShutdownGrace
 	if grace <= 0 {
 		s.stopCallbacksLocked()
 	}

@@ -110,6 +110,17 @@ measures three members through the production resolver: a Hub restarted within
 a second, a stop held past the mirror's freshness, and an isolated mesh where
 every member self-elects. Each must recover within 30 seconds and stay recovered.
 
+A planned stop keeps the entrance open. systemd holds the listening socket, so a
+connection that the Node no longer accepts waits instead of being refused, and on
+the member behind the public address everybody waits with it. The Node therefore
+finishes in this order, within `GPTADMIN_SHUTDOWN_GRACE_SECS`: idle polls end at
+once; requests in progress get a third of the grace; commands without a worker of
+their own get the rest; the listener closes last, for at most five seconds. After a
+handoff new connections wait for the successor for one second, then this Node
+accepts them again. In the last step a caller that waits for a command gets
+`running` with its task ID, and a call from the writer over the node connection
+gets a retryable `503` with `executed: false`.
+
 A Node restarts together with its MeshD, which comes back on another UDP port.
 The stopping MeshD closes its connections, so the other members ask it anew
 instead of waiting for the old connection to expire, and the role does not move.
