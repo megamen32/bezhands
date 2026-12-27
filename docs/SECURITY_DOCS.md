@@ -63,6 +63,8 @@ therefore passes `env` and `secret_env` past `sudo`, on the first line of
 standard input; a small `sh` step reads it and starts the command. Nodes before
 1279 passed them through `sudo`: on hosts with classic `sudo` their old logs can
 hold secrets that were used that way.
+If `sudoers` turns on `log_input`, `sudo` records standard input, and the
+values with it. Do not turn it on for the account the node runs as.
 
 The secure defaults are:
 
