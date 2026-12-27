@@ -43,7 +43,7 @@ The harness requires nginx, OpenSSL, iproute2 and network namespace privileges.
 
 ```sh
 set -e
-go -C go-hub test -tags stagedcommit ./internal/hub/quorum -run 'Ordered|StagedCommit'
+go -C go-hub test -tags stagedcommit ./internal/hub/controlstore -run 'Ordered|StagedCommit'
 go -C go-hub build -tags stagedcommit -o "$D/node" ./cmd/gptadmin-node
 for slot in 0 1 controller; do
   go -C go-hub build -tags stagedcommit -ldflags "-X main.slot=$slot" \
