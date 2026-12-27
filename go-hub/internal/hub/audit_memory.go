@@ -103,13 +103,18 @@ func (s *Server) auditSnapshot(recentWindow ...int) ([]auditEvent, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Include current events whose disk append failed, without duplicating
+	// successfully persisted events. Do not retain decoded history in Server.
+	return mergeAudit(history, current, limit), nil
+}
+
+// mergeAudit adds the events that history lacks and keeps the newest ones.
+func mergeAudit(history, current []auditEvent, limit int) []auditEvent {
 	seen := make(map[string]bool, len(history))
 	for _, event := range history {
 		encoded, _ := json.Marshal(event)
 		seen[string(encoded)] = true
 	}
-	// Include current events whose disk append failed, without duplicating
-	// successfully persisted events. Do not retain decoded history in Server.
 	for _, event := range current {
 		encoded, _ := json.Marshal(event)
 		if !seen[string(encoded)] {
@@ -125,5 +130,5 @@ func (s *Server) auditSnapshot(recentWindow ...int) ([]auditEvent, error) {
 		clear(history[:excess])
 		history = history[excess:]
 	}
-	return history, nil
+	return history
 }

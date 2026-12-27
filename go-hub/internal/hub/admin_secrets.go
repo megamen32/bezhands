@@ -210,6 +210,7 @@ func (s *Server) adminSecrets(w http.ResponseWriter, r *http.Request) {
 		result["set_id"] = id
 		s.addSecurityAudit("vault_"+in.Action, map[string]any{"set_id": id})
 	case "list":
+		s.auditVaultList(r)
 	case "add", "replace", "delete", "update":
 		if !in.Confirm {
 			deny(400)

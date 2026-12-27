@@ -719,6 +719,7 @@ type idempotencyEntry struct {
 }
 
 type Server struct {
+	vaultListSeen map[string]int64 // sessions whose opening of the secret list is recorded this hour
 	originalSenders           map[string]*originalSender
 	durableProbeDiagnostic    durableProbeDiagnostic
 	sequenceAdmissionBindings *sequenceAdmissionSnapshot
@@ -8903,7 +8904,10 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var all []auditEvent
-	if r.URL.Query().Get("recent") == "1" {
+	security := query.Get("security") == "1"
+	if security || securityEvent(strings.TrimSpace(query.Get("name"))) {
+		all, err = s.securityAuditSnapshot()
+	} else if query.Get("recent") == "1" {
 		all, err = s.auditSnapshot(5000)
 	} else {
 		all, err = s.auditSnapshot()
@@ -9555,23 +9559,32 @@ func (s *Server) addAuditLocked(name string, fields map[string]any) {
 	event := auditEvent{Time: time.Now().Format(time.RFC3339), Name: name, Fields: fields}
 	s.appendAuditMemoryLocked(event)
 	s.enqueueTelemetryAudit(event)
-	if path := s.auditStatePath(); path != "" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-			log.Printf("audit state directory failed path=%s err=%v", path, err)
-			return
-		}
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
-		if err != nil {
-			log.Printf("audit state append failed path=%s err=%v", path, err)
-			return
-		}
-		_ = file.Chmod(0o600)
-		if err := json.NewEncoder(file).Encode(event); err != nil {
-			log.Printf("audit state encode failed path=%s err=%v", path, err)
-		}
-		if err := file.Close(); err != nil {
-			log.Printf("audit state close failed path=%s err=%v", path, err)
-		}
+	path := s.auditStatePath()
+	appendAuditFile(path, event)
+	if securityEvent(name) {
+		appendAuditFile(securityAuditPath(path), event)
+	}
+}
+
+func appendAuditFile(path string, event auditEvent) {
+	if path == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		log.Printf("audit state directory failed path=%s err=%v", path, err)
+		return
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		log.Printf("audit state append failed path=%s err=%v", path, err)
+		return
+	}
+	_ = file.Chmod(0o600)
+	if err := json.NewEncoder(file).Encode(event); err != nil {
+		log.Printf("audit state encode failed path=%s err=%v", path, err)
+	}
+	if err := file.Close(); err != nil {
+		log.Printf("audit state close failed path=%s err=%v", path, err)
 	}
 }
 
