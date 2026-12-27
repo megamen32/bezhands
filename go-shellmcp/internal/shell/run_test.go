@@ -110,7 +110,7 @@ func TestDefaultUserSelection(t *testing.T) {
 	}
 }
 
-func TestDownshiftPreservesOnlyEnvironmentNamesInArgv(t *testing.T) {
+func TestDownshiftKeepsTheEnvironmentOutOfArgv(t *testing.T) {
 	secretValue := `{"title":"disk","body":"private telemetry"}`
 	command, _ := buildCommand(context.Background(), Request{
 		Cmd:       `printf '%s' "$GPTADMIN_WEBHOOK_VALUE_0"`,
@@ -118,10 +118,7 @@ func TestDownshiftPreservesOnlyEnvironmentNamesInArgv(t *testing.T) {
 		Env:       map[string]string{"GPTADMIN_WEBHOOK_VALUE_0": secretValue},
 	})
 	arguments := strings.Join(command.Args, " ")
-	if !strings.Contains(arguments, "--preserve-env=GPTADMIN_WEBHOOK_VALUE_0") {
-		t.Fatalf("sudo command does not preserve the allowed environment name: %q", arguments)
-	}
-	if strings.Contains(arguments, secretValue) {
+	if strings.Contains(arguments, "--preserve-env") || strings.Contains(arguments, secretValue) {
 		t.Fatalf("environment value leaked into argv: %q", arguments)
 	}
 }
