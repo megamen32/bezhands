@@ -100,7 +100,7 @@ POST /mcp-relay/call
 
 ### Troubleshooting
 
-- **"Action not found"** — schema URL isn't reachable from ChatGPT's side. The hub must be on public HTTPS (Cloudflare Tunnel, public domain, or a `become.bezrabotnyi.com`-style mirror); `http://localhost` won't work.
+- **"Action not found"** — schema URL isn't reachable from ChatGPT's side. The hub must be on public HTTPS (Cloudflare Tunnel, public domain, or a `became.bezrabotnyi.com`-style mirror); `http://localhost` won't work.
 - **401 on every call** — reopen the Server connection page and complete OAuth
   again; an expired or mismatched scoped connection must be renewed.
 - **Schema imports, tools don't show** — the GPT editor caches schemas aggressively. Re-import.

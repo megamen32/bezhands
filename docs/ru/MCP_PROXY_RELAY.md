@@ -1,62 +1,62 @@
-# Bez Hands как безопасный прокси/ретранслятор MCP
+# BezHands как защищённый MCP-прокси и ретранслятор
 
-Bez Hands может предоставлять доступ к каждому зарегистрированному серверу MCP через два общедоступных уровня совместимости с проверкой подлинности:
+BezHands может открыть каждый зарегистрированный MCP-сервер через два публичных слоя совместимости с аутентификацией:
 
-1. **MCP-совместимая конечная точка** для клиентов MCP, таких как Claude Desktop, Codex, OpenCode, инструментов, подобных Cursor, или любого клиента, который может использовать MCP через HTTP.
-2. **Конечная точка действия OpenAPI** для пользовательских GPT ChatGPT и других клиентов действий OpenAPI.
+1. **MCP-совместимый эндпоинт** для MCP-клиентов: Claude Desktop, Codex, OpenCode, инструментов вроде Cursor и любых клиентов, умеющих MCP поверх HTTP.
+2. **Эндпоинт OpenAPI Action** для Custom GPT в ChatGPT и других клиентов OpenAPI Actions.
 
-Это позволяет вам размещать настоящие серверы MCP на частных машинах, за NAT, за stdio или за внутренним туннелем, одновременно предоставляя внешним клиентам AI одну точку входа HTTPS с аутентификацией Bez Hands, ведением журнала аудита, маршрутизацией, очередями и обработкой вывода.
+Настоящие MCP-серверы можно оставить на частных машинах, за NAT, за stdio или за внутренним туннелем, а внешним ИИ-клиентам дать одну HTTPS-точку входа с аутентификацией BezHands, журналом аудита, маршрутизацией, очередями и обработкой вывода.
 
-`network-proxy` и `webhooks` — это отдельные возможности виртуального MCP. По умолчанию они отключены и появляются только после того, как оператор включит их.
+`network-proxy` и `webhooks` — отдельные виртуальные MCP-возможности. По умолчанию они выключены и появляются только после того, как оператор их включит.
 
-## Зачем использовать Bez Hands в качестве входной двери
+## Зачем ставить BezHands на входе
 
-— Одна общедоступная конечная точка HTTPS вместо предоставления доступа к множеству серверов MCP.
-- Защита носителя/OAuth на шлюзе.
-- Стабильные URL-адреса и пули для каждого сервера.
-- Работает со стандартным MCP, удаленным MCP, соединителями оболочки и внутренними инструментами концентратора Bez Hands.
-— Схемы OpenAPI генерируются на основе ответа вышестоящего сервера MCP `tools/list`, поэтому схема действий соответствует реальному набору инструментов.
-- Звонки пересылаются только на выбранный сервер MCP; Пользовательский GPT может видеть только OpenMemory, только FileShare или любой другой отдельный сервер, не видя полного ретранслятора Bez Hands.
+- Один публичный HTTPS-эндпоинт вместо множества выставленных наружу MCP-серверов.
+- Защита bearer/OAuth на шлюзе.
+- Стабильные URL и slug для каждого сервера.
+- Работает со stdio MCP, удалёнными MCP, shell-коннекторами и внутренними инструментами BezHands (hub).
+- Схемы OpenAPI генерируются из ответа `tools/list` вышестоящего MCP-сервера, поэтому схема Action соответствует реальному набору инструментов.
+- Вызовы проксируются только на выбранный MCP-сервер: Custom GPT может видеть только OpenMemory, только FileShare или любой другой один сервер, не видя всего ретранслятора BezHands.
 
-## Дополнительные возможности виртуального MCP
+## Необязательные виртуальные MCP
 
-| Возможность | По умолчанию | Дает | Включить | Проверить | Использование |
+| Возможность | По умолчанию | Что даёт | Включить | Проверить | Использовать |
 |-----------|---------|-------|--------|-------|-----|
-| `network-proxy` | выключен | инструменты ограниченного сетевого туннеля: `network_proxy_request`, `network_proxy_approve`, `network_proxy_issue`, `network_proxy_open`, `network_proxy_status`, `network_proxy_revoke` | `curl -X PUT -H "Authorization: Bearer <admin-credential>" -H 'Content-Type: application/json' https://<your-server>/admin/api/virtual-mcps/network-proxy -d '{"enabled":true}'` | `curl -H "Authorization: Bearer <admin-credential>" https://<your-server>/admin/api/virtual-mcps` | `https://<your-server>/server/network-proxy/mcp` · `https://<your-server>/server/network-proxy/actions/openapi.yaml` |
-| `webhooks` | выключен | маршрут CRUD без секретного веб-перехватчика и поиск работы: `webhook_routes_list`, `webhook_route_create`, `webhook_route_replace`, `webhook_route_delete`, `webhook_job_get` | `curl -X PUT -H "Authorization: Bearer <admin-credential>" -H 'Content-Type: application/json' https://<your-server>/admin/api/virtual-mcps/webhooks -d '{"enabled":true}'` | `curl -H "Authorization: Bearer <admin-credential>" https://<your-server>/admin/api/virtual-mcps` | `https://<your-server>/server/webhooks/mcp` · `https://<your-server>/server/webhooks/actions/openapi.yaml` |
+| `network-proxy` | выключено | ограниченные инструменты Network Tunnel: `network_proxy_request`, `network_proxy_approve`, `network_proxy_issue`, `network_proxy_open`, `network_proxy_status`, `network_proxy_revoke` | `curl -X PUT -H "Authorization: Bearer <admin-credential>" -H 'Content-Type: application/json' https://<your-server>/admin/api/virtual-mcps/network-proxy -d '{"enabled":true}'` | `curl -H "Authorization: Bearer <admin-credential>" https://<your-server>/admin/api/virtual-mcps` | `https://<your-server>/server/network-proxy/mcp` · `https://<your-server>/server/network-proxy/actions/openapi.yaml` |
+| `webhooks` | выключено | CRUD маршрутов вебхуков без раскрытия секретов и поиск заданий: `webhook_routes_list`, `webhook_route_create`, `webhook_route_replace`, `webhook_route_delete`, `webhook_job_get` | `curl -X PUT -H "Authorization: Bearer <admin-credential>" -H 'Content-Type: application/json' https://<your-server>/admin/api/virtual-mcps/webhooks -d '{"enabled":true}'` | `curl -H "Authorization: Bearer <admin-credential>" https://<your-server>/admin/api/virtual-mcps` | `https://<your-server>/server/webhooks/mcp` · `https://<your-server>/server/webhooks/actions/openapi.yaml` |
 
-## Макет URL-адреса
+## Структура URL
 
-Предположим, ваш хаб опубликован по адресу:
+Допустим, ваш Server опубликован по адресу:
 
 ```text
 https://hub.example.com
 ```
 
-Каждый зарегистрированный сервер MCP получает пул, видимый в `/admin` и в `GET /mcp-relay/servers` под `meta.public_mcp_slug`.
+Каждый зарегистрированный MCP-сервер получает slug. Он виден в `/admin` и в `GET /mcp-relay/servers` в поле `meta.public_mcp_slug`.
 
-| Цель | URL-адрес |
+| Назначение | URL |
 |---------|-----|
-| Конечная точка, совместимая с MCP | `https://hub.example.com/server/{slug}/mcp` |
-| Серверная карта/обнаружение | `https://hub.example.com/server/{slug}/card` |
-| Здоровье | `https://hub.example.com/server/{slug}/health` |
-| Схема действий OpenAPI | `https://hub.example.com/server/{slug}/actions/openapi.yaml` |
-| Схема действий OpenAPI, JSON | `https://hub.example.com/server/{slug}/actions/openapi.json` |
-| Вызов инструмента действий OpenAPI | `POST https://hub.example.com/server/{slug}/actions/tools/{tool_name}` |
+| MCP-совместимый эндпоинт | `https://hub.example.com/server/{slug}/mcp` |
+| Карточка сервера / обнаружение | `https://hub.example.com/server/{slug}/card` |
+| Состояние | `https://hub.example.com/server/{slug}/health` |
+| Схема OpenAPI Action | `https://hub.example.com/server/{slug}/actions/openapi.yaml` |
+| Схема OpenAPI Action в JSON | `https://hub.example.com/server/{slug}/actions/openapi.json` |
+| Вызов инструмента через OpenAPI Action | `POST https://hub.example.com/server/{slug}/actions/tools/{tool_name}` |
 
-Устаревший маршрут `/agent/{slug}/...` сохраняется как псевдоним совместимости, но новым клиентам следует использовать `/server/{slug}/...`.
+Старый маршрут `/agent/{slug}/...` оставлен как алиас для совместимости, но новым клиентам следует использовать `/server/{slug}/...`.
 
-## Пример: предоставить пользовательскому GPT только OpenMemory
+## Пример: дать Custom GPT только OpenMemory
 
-Используйте этот URL-адрес схемы в редакторе GPT. Импорт действий:
+В редакторе GPT при импорте Action укажите этот URL схемы:
 
 ```text
 https://hub.example.com/server/openmemory/actions/openapi.yaml
 ```
 
-Настройте аутентификацию как ключ API/токен носителя и предоставьте токен Bez Hands, принимаемый вашим концентратором.
+Настройте аутентификацию как API key / bearer-токен и укажите токен BezHands, который принимает ваш Server.
 
-Сгенерированная схема будет содержать такие инструменты OpenMemory, как:
+В сгенерированной схеме будут инструменты OpenMemory, например:
 
 ```text
 openmemory_query
@@ -65,7 +65,7 @@ openmemory_store
 openmemory_list
 ```
 
-Он не будет включать инструменты ретрансляции Bez Hands, такие как `call_mcp_tool`, если выбранный сервер не является внутренним сервером `hub`.
+Инструментов ретранслятора BezHands, таких как `call_mcp_tool`, там не будет, если выбран не внутренний сервер `hub`.
 
 Прямой вызов Action выглядит так:
 
@@ -77,7 +77,7 @@ curl -fsS \
   https://hub.example.com/server/openmemory/actions/tools/openmemory_query
 ```
 
-Форма ответа:
+Формат ответа:
 
 ```json
 {
@@ -92,15 +92,15 @@ curl -fsS \
 }
 ```
 
-## Пример: подключение MCP-совместимого клиента
+## Пример: подключить MCP-совместимый клиент
 
-Используйте URL-адрес MCP для каждого сервера, если клиент уже говорит на MCP:
+Если клиент сам говорит по MCP, используйте MCP URL конкретного сервера:
 
 ```text
 https://hub.example.com/server/openmemory/mcp
 ```
 
-Эта конечная точка принимает стандартные методы MCP JSON-RPC, такие как:
+Эндпоинт принимает стандартные методы MCP JSON-RPC, например:
 
 ```text
 initialize
@@ -112,13 +112,13 @@ prompts/list
 prompts/get
 ```
 
-Для полной поверхности концентратора Bez Hands используйте:
+Для полного набора инструментов BezHands (hub) используйте:
 
 ```text
 https://hub.example.com/server/hub/mcp
 ```
 
-Для одного вышестоящего сервера используйте его пул:
+Для одного вышестоящего сервера используйте его slug:
 
 ```text
 https://hub.example.com/server/fileshare/mcp
@@ -132,28 +132,30 @@ https://hub.example.com/server/openmemory/mcp
 
 ```text
 GET /server/{slug}/actions/openapi.yaml
-```Bez Hands разрешает `{slug}` ровно одному зарегистрированному серверу MCP, вызывает `tools/list` и преобразует каждый дескриптор инструмента MCP в операцию OpenAPI `POST /server/{slug}/actions/tools/{tool_name}`. MCP `inputSchema` становится схемой тела запроса OpenAPI.
+```
 
-Это означает:
+BezHands находит по `{slug}` ровно один зарегистрированный MCP-сервер, вызывает `tools/list` и превращает каждое описание инструмента MCP в операцию OpenAPI `POST /server/{slug}/actions/tools/{tool_name}`. `inputSchema` из MCP становится схемой тела запроса OpenAPI.
 
-— добавление нового инструмента MCP автоматически обновляет схему действий OpenAPI;
-- удаление инструмента удаляет его из сгенерированной схемы;
-- пользовательские GPT для каждого сервера остаются небольшими и целенаправленными;
-- пользователям не нужно вручную поддерживать большие файлы OpenAPI.
-- включенные виртуальные MCP получают собственную схему для каждого сервера; концентратор по умолчанию `/actions/openapi.yaml` остается только ретрансляционным и пропускает `network-proxy` и `webhooks`.
+Это значит:
 
-## Примечания по безопасности
+- новый инструмент MCP автоматически появляется в схеме OpenAPI Action;
+- удалённый инструмент пропадает из сгенерированной схемы;
+- Custom GPT под отдельный сервер остаётся небольшим и узкоспециализированным;
+- не нужно вручную поддерживать большие файлы OpenAPI;
+- у включённых виртуальных MCP есть собственные схемы; стандартная `/actions/openapi.yaml` остаётся только ретрансляционной и не содержит `network-proxy` и `webhooks`.
 
-- Не предоставляйте необработанные серверы MCP stdio непосредственно в Интернет; поставьте Bez Hands впереди.
-- Используйте HTTPS для общедоступных хабов.
-– Используйте надежные учетные данные носителя/OAuth и чередуйте их, если они используются клиентом Custom GPT или MCP.
-– Отдавайте предпочтение схемам OpenAPI для каждого сервера для пользовательских GPT, когда GPT требуется только одна возможность.
-- Концентратор по умолчанию `/actions/openapi.yaml` предназначен для импорта пользовательских GPT только с ретрансляцией; он не включает дополнительные виртуальные MCP.
-– Используйте `/server/hub/mcp` или SDK Bez Hands Apps только в том случае, если клиенту действительно необходимы полные возможности ретрансляции/администрирования.
+## Замечания по безопасности
+
+- Не выставляйте stdio MCP-серверы напрямую в интернет; ставьте перед ними BezHands.
+- Для публичного Server используйте HTTPS.
+- Используйте стойкие bearer/OAuth-учётные данные и заменяйте их, если они передавались в Custom GPT или MCP-клиент.
+- Если GPT нужна только одна возможность, берите для Custom GPT схему OpenAPI отдельного сервера.
+- Стандартная `/actions/openapi.yaml` предназначена для импорта в Custom GPT только ретранслятора; необязательные виртуальные MCP в неё не входят.
+- `/server/hub/mcp` или BezHands Apps SDK используйте только тогда, когда клиенту действительно нужны все возможности ретранслятора и администрирования.
 
 ## См. также
 
-- [Справочник API](./API_REFERENCE.md)
+- [Справочник по API](./API_REFERENCE.md)
 - [Интеграции](./INTEGRATIONS.md)
 - [Безопасность](./SECURITY_DOCS.md)
-- [Хаб](./HUB.md)
+- [Server](./HUB.md)
