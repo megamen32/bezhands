@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -235,5 +237,29 @@ func TestLongRefusalShowsOnTheClientCard(t *testing.T) {
 		"meta": map[string]any{"connection_problem": "for 12 min: why"}}, "")
 	if card["problem"] != "for 12 min: why" {
 		t.Fatalf("the card hides the problem: %v", card)
+	}
+}
+
+func TestClientDoesNotBackOffFromAnEntryWithoutCoordinator(t *testing.T) {
+	status := http.StatusServiceUnavailable
+	entry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	defer entry.Close()
+	for _, tc := range []struct {
+		name           string
+		status         int
+		previous, want time.Duration
+	}{
+		{"no coordinator yet", http.StatusServiceUnavailable, 20 * time.Second, nodeConnDialBackoffMin},
+		{"refused", http.StatusForbidden, 20 * time.Second, 40 * time.Second},
+		{"refused for long", http.StatusForbidden, 50 * time.Second, nodeConnDialBackoffMax},
+	} {
+		status = tc.status
+		_, err := dialNodeConn(context.Background(), entry.URL, "key", entry.Client())
+		if err == nil {
+			t.Fatalf("%s: the dial must fail", tc.name)
+		}
+		if got := nodeConnRetryAfter(tc.previous, err); got != tc.want {
+			t.Errorf("%s: retry after %s, want %s", tc.name, got, tc.want)
+		}
 	}
 }

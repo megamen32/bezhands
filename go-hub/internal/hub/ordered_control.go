@@ -103,12 +103,6 @@ func (o *orderedControl) writable() error {
 	return o.confirmWrite("")
 }
 
-// health reports the decision inputs behind the write gate so ingress and
-// update admission can tell a fenced reader from a node without an observer.
-func (o *orderedControl) health() map[string]any {
-	return o.healthContext(context.Background())
-}
-
 func (o *orderedControl) healthContext(parent context.Context) map[string]any {
 	// Leave response time inside the updater's one-second health deadline.
 	ctx, cancel := context.WithTimeout(parent, 750*time.Millisecond)
@@ -368,15 +362,11 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	}
 	s.peerTLS = transport
 	if cfg.ObserverConfig != "" {
-		if err := retireObserverLoad(cfg.ObserverConfig); err != nil {
-			log.Printf("ordered observer config keeps publishing load: %v", err)
-		}
 		s.superviseOrdered(ctx, cfg)
 	}
 	if err := s.seedOrderedFromLocal(); err != nil {
 		return err
 	}
-	s.importPreviousRefreshFolder()
 	if err := s.loadAccessProfilesState(); err != nil {
 		return err
 	}
@@ -608,10 +598,8 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 	}
 	if len(request.Body) > 0 && request.Body[0] == '{' {
 		var vote struct {
-			Refresh *refreshRequest   `json:"oauth-rotation-v1"`
-			Write   *orderedWriteVote `json:"ordered-write-v1"`
-			Renew   *renewalProposal  `json:"ordered-renew-v2"`
-
+			Write  *orderedWriteVote     `json:"ordered-write-v1"`
+			Renew  *renewalProposal      `json:"ordered-renew-v2"`
 			Rights *orderedRightsRequest `json:"ordered-rights-v1"`
 		}
 		if json.Unmarshal(request.Body, &vote) != nil {
@@ -632,12 +620,6 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 				_, _ = conn.Write(orderedJSON(orderedWriteAck{Node: s.ordered.id, Vote: *vote.Write}))
 			} else {
 				_, _ = conn.Write([]byte("false"))
-			}
-			return
-		}
-		if vote.Refresh != nil {
-			if request.Peer != s.ordered.id {
-				_ = json.NewEncoder(conn).Encode(s.answerPreviousRefresh(request.Peer, *vote.Refresh))
 			}
 			return
 		}

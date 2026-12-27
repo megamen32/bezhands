@@ -77,7 +77,7 @@ func orderedSignedProof(t *testing.T, b SequenceBinding, author ed25519.PrivateK
 	if err != nil {
 		t.Fatal(err)
 	}
-	digest, err := handoffFileDigest(image)
+	digest, err := fileSHA256(image)
 	if err != nil {
 		t.Fatal(err)
 	}

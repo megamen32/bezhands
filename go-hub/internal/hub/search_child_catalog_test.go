@@ -131,10 +131,6 @@ func TestChildSearchCacheDescriptorChangeAndDisableInvalidation(t *testing.T) {
 	if childSearchFingerprint(s, changed) == oldFingerprint {
 		t.Fatal("descriptor change did not change schema cache fingerprint")
 	}
-	s.invalidateChildSearchSchemas("shell:fixture")
-	if got := childSearchToolDefinitions(s, child.AgentID); len(got) != 0 {
-		t.Fatalf("parent invalidation retained stale schemas: %v", got)
-	}
 
 	// A disabled descriptor is omitted by childMCPAgents and the request cache
 	// reconciliation removes it from the active profile partition.

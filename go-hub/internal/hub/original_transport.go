@@ -55,7 +55,7 @@ func (s *Server) originalRouteAllowedLocked(job *shellJob, route transport.Route
 	target := "shell:" + job.Server
 	if !job.originalPush || job.Status != "queued" || job.StartedAt != 0 || job.DoneAt != 0 || job.Revision <= 0 ||
 		job.ApprovalID != "" || job.CancelPending || job.ReceiptTarget != target || job.sequenceAdmissionSelector == "" ||
-		s.taskOwner == nil || job.OwnerID != s.taskOwner.id || job.pendingUnmaterialized || s.taskStatePath() == "" {
+		s.taskOwner == nil || job.OwnerID != s.taskOwner.id || job.pendingUnmaterialized || s.taskDatabasePath() == "" {
 		return false
 	}
 	agent := s.agents[target]

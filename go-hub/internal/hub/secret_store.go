@@ -106,12 +106,6 @@ type persistedSecretState struct {
 	Requests map[string]persistedSecretRequest `json:"requests"`
 }
 
-type secretIngressState struct {
-	Sets     map[string]string                 `json:"sets,omitempty"`
-	Requests map[string]persistedSecretRequest `json:"requests"`
-	Values   map[string]string                 `json:"values"`
-}
-
 type persistedSecretRecord struct {
 	Nonce      string `json:"nonce"`
 	Ciphertext string `json:"ciphertext"`
@@ -130,11 +124,6 @@ type SecretStore struct {
 	cipher   cipher.AEAD
 	requests map[string]persistedSecretRequest
 	sets     map[string]string
-}
-
-// NewSecretStore loads or creates the AES-256-GCM key and persistent request state.
-func NewSecretStore(configDir, storeDir, keyFile string, now func() time.Time) (*SecretStore, error) {
-	return newSecretStore(configDir, storeDir, keyFile, filepath.Join(storeDir, "requests.json"), now)
 }
 
 // NewSecretStoreWithStateFile is the configurable constructor used by Hub deployments.
@@ -396,83 +385,6 @@ func (s *SecretStore) saveStateLocked() error {
 		return fmt.Errorf("marshal secret state: %w", err)
 	}
 	return writeSecretFileAtomic(s.stateFile, append(data, '\n'), s.configDir)
-}
-
-func (s *SecretStore) authorityState() (secretIngressState, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	state := secretIngressState{
-		Sets:     s.sets,
-		Requests: make(map[string]persistedSecretRequest, len(s.requests)),
-		Values:   map[string]string{},
-	}
-	for ref, request := range s.requests {
-		state.Requests[ref] = request
-		if request.Status != "ready" {
-			continue
-		}
-		value, err := s.decryptRecord(ref)
-		if err != nil {
-			return secretIngressState{}, err
-		}
-		state.Values[ref] = value
-	}
-	return state, nil
-}
-
-func (s *SecretStore) restoreAuthorityState(state secretIngressState) error {
-	if state.Requests == nil || state.Values == nil {
-		return fmt.Errorf("restore secret ingress: %w", ErrSecretStoreCorrupt)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for ref, request := range state.Requests {
-		if ref == "" || request.Ref != ref || request.TokenHash == "" || request.OwnerFingerprint == "" || request.Label == "" || !validSecretEnvName.MatchString(request.EnvName) {
-			return fmt.Errorf("validate secret ingress: %w", ErrSecretStoreCorrupt)
-		}
-		switch request.Status {
-		case "pending":
-			if _, exists := state.Values[ref]; exists {
-				return fmt.Errorf("pending secret request carries a value: %w", ErrSecretStoreCorrupt)
-			}
-		case "ready":
-			if _, exists := state.Values[ref]; !exists {
-				return fmt.Errorf("ready secret request is missing its value: %w", ErrSecretStoreCorrupt)
-			}
-		default:
-			return fmt.Errorf("validate secret status %q: %w", request.Status, ErrSecretStoreCorrupt)
-		}
-	}
-	for ref := range state.Values {
-		if _, exists := state.Requests[ref]; !exists {
-			return fmt.Errorf("orphan secret value: %w", ErrSecretStoreCorrupt)
-		}
-	}
-	for ref, value := range state.Values {
-		if err := s.writeEncryptedRecord(ref, []byte(value)); err != nil {
-			return err
-		}
-	}
-	data, err := json.MarshalIndent(persistedSecretState{Requests: state.Requests, Sets: state.Sets}, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := writeSecretFileAtomic(s.stateFile, append(data, '\n'), s.configDir); err != nil {
-		return err
-	}
-	for ref := range s.requests {
-		if _, exists := state.Requests[ref]; !exists {
-			if err := os.Remove(s.recordPath(ref)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-		}
-	}
-	s.requests = make(map[string]persistedSecretRequest, len(state.Requests))
-	s.sets = state.Sets
-	for ref, request := range state.Requests {
-		s.requests[ref] = request
-	}
-	return nil
 }
 
 func (s *SecretStore) writeEncryptedRecord(ref string, value []byte) error {

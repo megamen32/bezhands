@@ -253,11 +253,6 @@ func (s *Server) stopExposeRun(id string) {
 	s.exposeTunnels.stop(id)
 }
 
-// exposeHostID extracts the exposure id from <port>-<host>-<id>.<base>.
-func exposeHostID(host string) (string, string, bool) {
-	return publisher.HostID(host, exposeBaseDomain())
-}
-
 // restoreBaseDomain makes saved exposure hosts recognizable on the first HTTP
 // request after a restart. Read only metadata here: view would materialize local
 // state and scan every ordered route even for requests to the Hub itself.

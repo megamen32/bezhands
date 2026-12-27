@@ -400,10 +400,6 @@ func (t *taskTransaction) prune(taskCutoff, idempotencyCutoff float64) error {
 	return nil
 }
 
-// readTaskState is a full export/test read; startup and normal saves never
-// load or serialize unrelated completed results.
-func (s *Server) readTaskState() (persistedTaskState, error) { return s.readTaskRecords() }
-
 func (s *Server) readTaskRecords(ids ...string) (persistedTaskState, error) {
 	return s.readTaskRecordsQuery("", false, ids...)
 }
@@ -527,37 +523,11 @@ func (s *Server) initializeLocalTaskSchema(store *taskTransaction) error {
 	err = tx.QueryRow(`SELECT version FROM task_store_meta WHERE id=1`).Scan(&version)
 
 	if errors.Is(err, sql.ErrNoRows) {
-		// The legacy snapshot is a read-only migration source/rollback backup. Import
-		// and the migration marker share one transaction, including after a crash.
-		err = withStateFileLock(s.taskStatePath(), func() error {
-			data, readErr := os.ReadFile(s.taskStatePath())
-			if errors.Is(readErr, os.ErrNotExist) {
-				return nil
-			}
-			if readErr != nil {
-				return readErr
-			}
-			var legacy persistedTaskState
-			if err := json.Unmarshal(data, &legacy); err != nil {
-				return fmt.Errorf("task snapshot migration: %w", err)
-			}
-			return store.save(legacy)
-		})
-		if err != nil {
-			return err
-		}
 		if _, err = tx.Exec(`INSERT INTO task_store_meta(id,version) VALUES(1,2)`); err != nil {
 			return err
 		}
 	} else if err != nil {
 		return err
-	} else if version == 1 {
-		if _, err = tx.Exec(`ALTER TABLE task_records ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(`UPDATE task_store_meta SET version=2 WHERE id=1`); err != nil {
-			return err
-		}
 	} else if version != 2 {
 		return fmt.Errorf("unsupported task database version %d", version)
 	}

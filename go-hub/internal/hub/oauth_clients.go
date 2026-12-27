@@ -144,11 +144,6 @@ func oauthRedirectURIsFromRequest(raw any) ([]string, error) {
 	return validateOAuthRedirectURIs(redirects)
 }
 
-func (s *Server) oauthClientAllowsRedirect(clientID, redirectURI string) bool {
-	allowed, registered := s.oauthClientRedirectPolicy(clientID, redirectURI)
-	return !registered || allowed
-}
-
 func (s *Server) oauthClientRedirectPolicy(clientID, redirectURI string) (bool, bool) {
 	s.mu.Lock()
 	if err := s.refreshOAuthClientsStateLocked(); err != nil {
