@@ -289,7 +289,7 @@ func (s *Server) inspectionExecutorIdentityLocked(server, target string) string 
 // this grant to legacy queues authenticated only by the fleet-wide shell key.
 func (s *Server) inspectionExecutorCredentialBoundLocked(r *http.Request, server string) bool {
 	target := "shell:" + server
-	if r.Context().Value(memberExecutorKey{}) == target || r.Context().Value(attestedVoterKey{}) == target || s.localExecutorTokens[target] != "" {
+	if r.Context().Value(memberExecutorKey{}) == target || s.localExecutorTokens[target] != "" {
 		return true
 	}
 	agent := s.agents[target]

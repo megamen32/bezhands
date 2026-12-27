@@ -42,14 +42,6 @@ type codexCallerBanCache struct {
 
 var codexCallerBanState codexCallerBanCache
 
-// resetCodexCallerBanCache drops the cached rule so a test or an operator
-// action takes effect immediately.
-func resetCodexCallerBanCache() {
-	codexCallerBanState.Lock()
-	codexCallerBanState.loadedAt = time.Time{}
-	codexCallerBanState.Unlock()
-}
-
 func codexCallerBanPath() string {
 	if path := strings.TrimSpace(os.Getenv("GPTADMIN_CODEX_CALLER_BAN_FILE")); path != "" {
 		return path

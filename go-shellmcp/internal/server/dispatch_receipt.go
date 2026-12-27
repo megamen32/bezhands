@@ -204,8 +204,9 @@ func loadDispatchBucket(path string) (*dispatchBucket, error) {
 		return nil, err
 	}
 
+	// REMOVE_AFTER(2027-03-31): the import of .ids files and the V1 filter.
 	// v1 did not distinguish acknowledged from unknown. Keep the original
-	// evidence untouched, stream each digest once under the same claims.lock.
+	// evidence untouched, stream each digest once under the shard lock.
 	legacy, err := os.Open(strings.TrimSuffix(path, ".v2") + ".ids")
 	if os.IsNotExist(err) {
 		return b, nil
@@ -276,14 +277,8 @@ func (s *Server) changeDispatchBucket(wait context.Context, shard byte, create b
 		wait, cancel = context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 	}
-	// The previous version takes claims.lock alone and keeps every shard out.
-	// Commands of this version share it and exclude each other by shard: one
-	// disk write must not delay the commands of the other 255.
-	claims := flock.New(filepath.Join(journal, "claims.lock"), flock.SetPermissions(0600))
-	defer claims.Close()
-	if err := dispatchLocked(claims.TryRLockContext(wait, 10*time.Millisecond)); err != nil {
-		return err
-	}
+	// Commands exclude each other by shard: one disk write must not delay the
+	// commands of the other 255.
 	own := flock.New(path+".lock", flock.SetPermissions(0600))
 	defer own.Close()
 	if err := dispatchLocked(own.TryLockContext(wait, 10*time.Millisecond)); err != nil {

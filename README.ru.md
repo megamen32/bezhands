@@ -42,4 +42,4 @@ iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 2. Подключите MCP-клиент к адресу с `/mcp`, войдите и проверьте доступные инструменты. Custom GPT Action импортирует `/actions/openapi.yaml`.
 3. Подтвердите устройство по отпечатку и запросите безопасную команду, например `pwd` на Unix. В ответе должен быть путь к текущей папке.
 
-По умолчанию используется [Ordered Mesh](docs/ORDERED_MESH.md); при разделении сети исключительность записи не гарантирована. [Raft-кворум](docs/QUORUM_FAILOVER.md) — отдельная опция. Подробнее: [клиенты](docs/ru/ADAPTERS.md) · [безопасность](docs/ru/SECURITY_DOCS.md).
+По умолчанию используется [Ordered Mesh](docs/ORDERED_MESH.md); при разделении сети исключительность записи не гарантирована. Подробнее: [клиенты](docs/ru/ADAPTERS.md) · [безопасность](docs/ru/SECURITY_DOCS.md).

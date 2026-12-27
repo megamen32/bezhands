@@ -65,7 +65,7 @@ func loadSequenceLease(path string, a sequenceLeaseApproval, prior sequenceLease
 		return denied, false
 	}
 	var next SequenceOwnerLease
-	if _, err := sequenceReadDocument(path, authorityHandoffBudget, &next); err != nil {
+	if _, err := sequenceReadDocument(path, stateFileBudget, &next); err != nil {
 		return denied, false
 	}
 	deadline, ok := sequenceLeaseDeadline(a, prior, next, time.Now())

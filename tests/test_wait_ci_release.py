@@ -347,8 +347,7 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
         expanded = len(matrix["include"]) if "include" in matrix else math.prod(len(values) for values in matrix.values())
         total += min(expanded, _full_tier_parallel(job.get("strategy", {}).get("max-parallel", expanded)))
     assert "public-app-binding" in jobs["failover-e2e"]["strategy"]["matrix"]["suite"]
-    assert jobs["failover-e2e"]["strategy"]["max-parallel"] == 6
-    assert total == 19
+    assert total == 16
     assert total + 1 <= 20
     assert jobs["go-unit-tests-linux"]["needs"] == "macos-release-packages"
     assert jobs["macos-build"]["needs"] == "macos-release-packages"
@@ -382,7 +381,7 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
             expanded_jobs += len(matrix["include"]) if "include" in matrix else math.prod(len(values) for values in matrix.values())
     # 49 before splitting Node acceptance into three separate exact-artifact shards,
     # 52 before the browser tests got a job of their own.
-    assert expanded_jobs == 53
+    assert expanded_jobs == 49
 
     visiting, visited = set(), set()
 

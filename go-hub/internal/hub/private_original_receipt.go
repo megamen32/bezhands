@@ -7,11 +7,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/gofrs/flock"
-	rt "github.com/megamen32/gptadmin/go-shellmcp/runtime"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/gofrs/flock"
+	rt "github.com/megamen32/gptadmin/go-shellmcp/runtime"
 )
 
 func privateOriginalCompletionKey(id string, digest [32]byte) string {
@@ -24,7 +25,7 @@ func (s *Server) commitPrivateOriginalReceipt(ctx context.Context, name, token, 
 	target := "shell:" + name
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.privateOriginalLocalOnlyLocked() || !s.privateOriginalCredentialLocked(target, sha256.Sum256([]byte(token))) || s.receiptCopyGeneration() != "" {
+	if !s.privateOriginalLocalOnlyLocked() || !s.privateOriginalCredentialLocked(target, sha256.Sum256([]byte(token))) {
 		return errPrivateOriginalPoll
 	}
 	pin := s.localShellIdentityLocked(target)
@@ -56,11 +57,11 @@ func (s *Server) commitPrivateOriginalReceipt(ctx context.Context, name, token, 
 		s.requestTTLExpiredLocked(row.CreatedAt) || len(row.SealedPending) == 0 || s.relayJobs[id] != nil {
 		return errPrivateOriginalPoll
 	}
-	plain, err := s.openLocalPendingValue(quorumPendingShellNamespace, id, row.SealedPending)
+	plain, err := s.openPendingValue(pendingShellNamespace, id, row.SealedPending)
 	if err != nil {
 		return errPrivateOriginalPoll
 	}
-	var input quorumPendingShellInput
+	var input pendingShellInput
 	if json.Unmarshal(plain, &input) != nil || sha256.Sum256(input.OriginalCommand) != digest || ctx.Err() != nil || len(input.OriginalCommand) == 0 ||
 		input.Cmd != "" || input.Cwd != "" || len(input.Arguments) != 0 || len(input.Env) != 0 || len(input.SecretValues) != 0 || input.FilesystemACL != nil {
 		return errPrivateOriginalPoll
@@ -112,7 +113,7 @@ func (s *Server) recoverPrivateOriginalTerminalLocked(ctx context.Context, row p
 	row.Result = visible
 	row.SealedPending = nil
 	if err := s.withTaskDatabase(func(tx *taskTransaction) error {
-		if ctx.Err() != nil || tx.ownerControl != nil || tx.quorumEnabled {
+		if ctx.Err() != nil || tx.ownerControl != nil {
 			return errPrivateOriginalPoll
 		}
 		return tx.save(persistedTaskState{Shell: map[string]persistedShellTask{row.ID: row}})

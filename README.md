@@ -44,7 +44,7 @@ If the landing host is unavailable, use the GitHub scripts for [Linux/macOS](htt
 
 New installations default to [Ordered Mesh](docs/ORDERED_MESH.md). Each node observes a signed candidate list and selects a coordinator by priority and node ID. This is not majority consensus: a network partition can leave each side with a writer. The optional guarded ingress has its own admission checks.
 
-Alternatively, an installation can explicitly use [Raft quorum](docs/QUORUM_FAILOVER.md): in a three-voter configuration any two voters can elect a leader. [Standby recovery](docs/FAILOVER.md) is a separate mode. Task output normally remains on its accepting Server and can be unavailable while that owner is offline.
+[Standby recovery](docs/FAILOVER.md) is a separate mode. Task output normally remains on its accepting Server and can be unavailable while that owner is offline.
 
 An existing legacy compatibility token remains valid until its owner explicitly rotates or removes it.
 

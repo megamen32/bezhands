@@ -46,7 +46,7 @@ func (s *Server) handleAdminMCPAttach(w http.ResponseWriter, r *http.Request, ac
 	fail := func(status int, detail string) { writeJSON(w, status, map[string]any{"detail": detail}) }
 	// The new mutation is for the dashboard owner or existing direct CTL auth.
 	// Delegated OAuth admin access does not acquire a new mutation surface.
-	if !(s.cfg.AdminPassword != "" && s.adminSessionValid(r)) && !(s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken) && s.legacyCtlTokenAllowed()) {
+	if !(s.cfg.AdminPassword != "" && s.adminSessionValid(r)) && !(s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken)) {
 		fail(http.StatusForbidden, "MCP attachment requires owner or CTL authentication")
 		return
 	}

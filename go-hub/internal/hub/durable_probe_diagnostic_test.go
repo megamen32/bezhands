@@ -54,7 +54,6 @@ func TestDurableProbeLocalDiagnosticPreservesHTTP(t *testing.T) {
 	// Isolate the pre-existing downstream ownership denial without inventing a
 	// way to make malformed credentials pass the HTTP admission middleware.
 	check(s.queue, "fixture-wrong-secret", http.StatusUnauthorized, denied)
-	s.memberQuorumHubs.Set([]string{writer.URL})
 	s.nodePeerClient = writer.Client()
 	check(func(w http.ResponseWriter, r *http.Request) {
 		s.proxyMemberRequest(w, r, writer.URL, true)

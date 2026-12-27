@@ -53,11 +53,11 @@ func observeSequenceHost(root, registry, physical, executable string) (sequenceO
 		Name     string `json:"name"`
 		ServerID string `json:"server_id"`
 	}
-	if err := handoffReadJSON(physical, &disk, false, 16<<10); err != nil || !sequenceText(disk.Name) || !sequenceText(disk.ServerID) {
+	if err := readStateJSON(physical, &disk, false, 16<<10); err != nil || !sequenceText(disk.Name) || !sequenceText(disk.ServerID) {
 		return o, p, errors.New("physical executor identity required")
 	}
 	target := "shell:" + disk.Name
-	identity, _, err := handoffLocalExecutor(cfg, target, disk.ServerID, physical)
+	identity, _, err := pinnedLocalExecutor(cfg, target, disk.ServerID, physical)
 	if err != nil {
 		return o, p, err
 	}
@@ -65,7 +65,7 @@ func observeSequenceHost(root, registry, physical, executable string) (sequenceO
 	if err != nil || !sequenceText(strings.TrimSpace(string(boot))) {
 		return o, p, errors.New("host boot ID unavailable")
 	}
-	artifact, err := handoffFileDigest(executable)
+	artifact, err := fileSHA256(executable)
 	if err != nil || !stable() || !sequenceQueueIdentity(queue, uint64(st.Dev), uint64(st.Ino)) {
 		return o, p, errors.New("host evidence unavailable or changed during collection")
 	}
@@ -109,13 +109,13 @@ func installedSequenceProposal(p sequencePaths) (sequenceProposal, *SequenceOwne
 	if !trustedSequencePath(p.registration) || !trustedSequencePath(p.lease) {
 		return plan, nil, errSequenceProvision
 	}
-	if _, err := sequenceReadDocument(p.registration, authorityHandoffBudget, &r); err != nil || !sequenceDigest(r.ManifestSHA256) || r.MaxManifestBytes <= 0 || r.MaxManifestBytes > authorityHandoffBudget || len(r.Verifier) != ed25519.PublicKeySize {
+	if _, err := sequenceReadDocument(p.registration, stateFileBudget, &r); err != nil || !sequenceDigest(r.ManifestSHA256) || r.MaxManifestBytes <= 0 || r.MaxManifestBytes > stateFileBudget || len(r.Verifier) != ed25519.PublicKeySize {
 		return plan, nil, errSequenceProvision
 	}
 	if _, err := sequenceReadDocument(p.marker, r.MaxManifestBytes, &signed); err != nil || signed.Manifest.Digest() != r.ManifestSHA256 || !ed25519.Verify(r.Verifier, signed.Manifest.SigningBytes(), signed.Signature) {
 		return plan, nil, errors.New("installed signed manifest required")
 	}
-	if _, err := sequenceReadDocument(p.lease, authorityHandoffBudget, &old); err != nil {
+	if _, err := sequenceReadDocument(p.lease, stateFileBudget, &old); err != nil {
 		return plan, nil, err
 	}
 	plan = sequenceProposal{LocalRole: r.LocalRole, LocalPath: r.LocalPath, Verifier: r.Verifier, LeaseKey: r.LeaseKey,
@@ -164,7 +164,7 @@ func CollectSequenceRequest(root, registry, physical, executable, proposal strin
 		return nil, err
 	}
 	raw, err := json.Marshal(q)
-	if err != nil || len(raw) > authorityHandoffBudget {
+	if err != nil || len(raw) > stateFileBudget {
 		return nil, errSequenceProvision
 	}
 	return raw, nil

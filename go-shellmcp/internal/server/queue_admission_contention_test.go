@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +20,12 @@ import (
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/hub"
 )
 
+// claimLock is the lock of the claim journal shard that holds id.
+func claimLock(dir, id string) string {
+	key := sha256.Sum256([]byte(id))
+	return filepath.Join(dir, "shellmcp-dispatch", fmt.Sprintf("%02x.v2.lock", key[0]))
+}
+
 // The owner issues this command once. The executor must retain it after a
 // missed lock acquisition and permit a normal drain to observe the handoff.
 func TestIssuedQueueJobSurvivesBusyClaimJournal(t *testing.T) {
@@ -29,12 +37,12 @@ func TestIssuedQueueJobSurvivesBusyClaimJournal(t *testing.T) {
 	if err := os.Mkdir(journal, 0700); err != nil {
 		t.Fatal(err)
 	}
-	lock := flock.New(filepath.Join(journal, "claims.lock"))
+	const id = "ot1.YQ.busy-claim"
+	lock := flock.New(claimLock(dir, id))
 	if err := lock.Lock(); err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	const id = "ot1.YQ.busy-claim"
 	const cancelledID = "ot1.YQ.already-cancelled"
 	job := hub.QueueJob{ID: id, Cmd: "printf x >> effects", Cwd: dir, Arguments: map[string]any{"run_as_user": currentTestUser()}}
 	jobs := make(chan hub.QueueJob)
@@ -118,6 +126,8 @@ func TestIssuedQueueJobSurvivesBusyClaimJournal(t *testing.T) {
 	}
 	// A real owner control delivered before this lease must still win
 	// after disk contention. Its response certifies no execution.
+	lock = flock.New(claimLock(dir, cancelledID))
+	defer lock.Close()
 	if err := lock.Lock(); err != nil {
 		t.Fatal(err)
 	}
@@ -161,12 +171,12 @@ func TestDelayedAdmissionHonorsCancelAndShutdown(t *testing.T) {
 			if err := os.Mkdir(filepath.Join(dir, "shellmcp-dispatch"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			lock := flock.New(filepath.Join(dir, "shellmcp-dispatch", "claims.lock"))
+			const id = "ot1.YQ.pending-policy"
+			lock := flock.New(claimLock(dir, id))
 			if err := lock.Lock(); err != nil {
 				t.Fatal(err)
 			}
 			defer lock.Close()
-			const id = "ot1.YQ.pending-policy"
 			got := make(chan hub.TaskResult, 1)
 			owner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if !strings.HasSuffix(r.URL.Path, "/result") {

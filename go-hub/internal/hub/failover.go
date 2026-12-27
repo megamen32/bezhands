@@ -15,6 +15,9 @@ import (
 	"time"
 )
 
+// REMOVE_AFTER(1279): the standby Hub scheme (HAOS add-on, watchdog, promotion
+// controller, admin screen). The ordered mesh moves the role and the entry itself.
+
 type FailoverNode struct {
 	ServerID     string `json:"server_id"`
 	Rank         int    `json:"rank"`

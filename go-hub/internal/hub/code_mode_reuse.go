@@ -189,7 +189,7 @@ func (s *Server) saveCodeDraft(r *http.Request, d codeModeDraft) string {
 		return ""
 	}
 	store, err := s.contentStoreForExec()
-	if err != nil || store.standby != nil {
+	if err != nil {
 		return ""
 	}
 	entry, err := store.SaveFormatted(principal, "private-draft", "private-draft", "json", string(encoded))

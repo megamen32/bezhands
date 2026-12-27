@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// This store is deliberately independent of task and quorum snapshots.
+// This store is deliberately independent of task snapshots.
 func (s *Server) independentVaultHistory(id string) ([]vaultUsage, error) {
 	out := []vaultUsage{}
 	if s.cfg.ConfigDir == "" {

@@ -246,49 +246,6 @@ func webhookHubTools() []map[string]any {
 	}
 }
 
-func webhookAppsTools(readSecurity, execSecurity []map[string]any, readMeta, execMeta map[string]any) []map[string]any {
-	definitions := webhookHubTools()
-	result := make([]map[string]any, 0, len(definitions))
-	for _, definition := range definitions {
-		name := firstString(definition, "name")
-		readOnly := name == webhookRoutesListTool || name == webhookJobGetTool
-		security := execSecurity
-		meta := execMeta
-		if readOnly {
-			security = readSecurity
-			meta = readMeta
-		}
-		result = append(result, map[string]any{
-			"name":            name,
-			"description":     definition["description"],
-			"inputSchema":     compactWebhookAppsInputSchema(name, definition["inputSchema"]),
-			"outputSchema":    map[string]any{"type": "object"},
-			"annotations":     map[string]any{"readOnlyHint": readOnly, "destructiveHint": name == webhookRouteDeleteTool, "openWorldHint": false},
-			"securitySchemes": security,
-			"_meta":           meta,
-		})
-	}
-	return result
-}
-
-func compactWebhookAppsInputSchema(name string, fallback any) any {
-	route := map[string]any{"type": "object", "additionalProperties": true}
-	switch name {
-	case webhookRoutesListTool:
-		return map[string]any{"type": "object"}
-	case webhookRouteCreateTool:
-		return map[string]any{"type": "object", "properties": map[string]any{"route": route}, "required": []string{"route"}, "additionalProperties": false}
-	case webhookRouteReplaceTool:
-		return map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}, "route": route}, "required": []string{"id", "route"}, "additionalProperties": false}
-	case webhookRouteDeleteTool:
-		return map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}, "confirm": map[string]any{"type": "boolean"}}, "required": []string{"id", "confirm"}}
-	case webhookJobGetTool:
-		return map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}, "required": []string{"id"}}
-	default:
-		return fallback
-	}
-}
-
 type webhookJobSummary struct {
 	ID             string    `json:"job_id"`
 	RouteID        string    `json:"route_id"`

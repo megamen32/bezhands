@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +21,7 @@ import (
 	shell "github.com/megamen32/gptadmin/go-shellmcp/runtime"
 )
 
-// An ordered coordinator with no Raft handle owns the member executor queue:
+// An ordered coordinator owns the member executor queue:
 // a reader's embedded executor polls its own hub, the hub forwards the poll
 // with the node credential, and the command runs once on the reader.
 func TestOrderedCoordinatorServesMemberExecutorQueue(t *testing.T) {
@@ -62,13 +63,12 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 	}
 	defer cluster.Close()
 
-	reader := New(Config{ConfigDir: filepath.Join(dir, "reader"), RegistryStateFile: filepath.Join(dir, "reader", "registry_state.json"), PollMaxTimeout: time.Second})
+	reader := New(Config{ConfigDir: filepath.Join(dir, "reader"), AuthMode: "reader", RegistryStateFile: filepath.Join(dir, "reader", "registry_state.json"), PollMaxTimeout: time.Second})
 	defer reader.Close()
 	local := httptest.NewServer(reader.Handler())
 	defer local.Close()
 	reader.nodePeerClient = cluster.Client()
-	reader.memberQuorumHubs.Set([]string{cluster.URL})
-	reader.nodeIdentity = &nodeIdentity{NodeID: "mac", NodeKey: localKey}
+	reader.nodeIdentity = &nodeIdentity{NodeID: "mac", NodeKey: localKey, WriterURL: cluster.URL}
 
 	// Before the observer names a coordinator the same request must stay
 	// unanswered: a reader never keeps a queue of its own.
@@ -78,9 +78,6 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 	unnamed.memberExecutorQueue(response, httptest.NewRequest(http.MethodGet, memberQueuePrefix+"mac", nil))
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("ordered node without the coordinator role answered HTTP %d", response.Code)
-	}
-	if unnamed.remoteMemberExecutorLocked("shell:mac") {
-		t.Fatal("ordered node without the coordinator role claims a remote executor")
 	}
 
 	workerConfig := shell.Config{OperationSequenceV1: sequenced, Name: "mac", Token: strings.Repeat("w", 32), HubURL: local.URL,
@@ -440,13 +437,24 @@ func newOrderedStandaloneHub(t *testing.T, dir, label string) *Server {
 	cfg := FromEnv()
 	cfg.MeshMode = "ordered"
 	cfg.OrderedConfigFile = filepath.Join(cfg.ConfigDir, "missing-ordered.json")
-	cfg.QuorumConfigFile = filepath.Join(cfg.ConfigDir, "legacy-raft.json")
 	s := New(cfg)
 	if err := s.startOrdered(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if s.ordered == nil || s.quorumNode != nil {
-		t.Fatal("fixture is not an ordered node without a Raft handle")
+	if s.ordered == nil {
+		t.Fatal("fixture is not an ordered node")
+	}
+	return s
+}
+
+func orderedCoordinatorHub(t *testing.T) *Server {
+	t.Helper()
+	s := newOrderedStandaloneHub(t, t.TempDir(), "owner")
+	t.Cleanup(func() { s.Close() })
+	s.ordered.statusFile = filepath.Join(s.cfg.ConfigDir, "owner-status.json")
+	view := fmt.Sprintf(`{"roles":{"coordinator":{"owner_node_id":%[1]q}},"alive_table":{%[1]q:{}}}`, s.ordered.id)
+	if err := os.WriteFile(s.ordered.statusFile, []byte(view), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	return s
 }
@@ -476,16 +484,6 @@ func mustJSONString(value string) string {
 		panic(err)
 	}
 	return string(raw)
-}
-
-func taskID(raw []byte) string {
-	var rpc struct {
-		Result struct {
-			TaskID string `json:"taskId"`
-		} `json:"result"`
-	}
-	_ = json.Unmarshal(raw, &rpc)
-	return rpc.Result.TaskID
 }
 
 func installSequenceFixturePin(s *Server, target string) {

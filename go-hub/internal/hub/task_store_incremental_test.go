@@ -1,8 +1,6 @@
 package hub
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,38 +12,6 @@ import (
 	"testing"
 	"time"
 )
-
-func TestTaskSaveDoesNotRewriteLegacySnapshot(t *testing.T) {
-	dir := t.TempDir()
-	now := nowFloat()
-	legacy := persistedTaskState{Shell: map[string]persistedShellTask{
-		"history": {ID: "history", CreatedAt: now - 3, DoneAt: now - 2, Status: "completed", Result: map[string]any{"stdout": "preserve history"}},
-	}}
-	before, err := json.Marshal(legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, taskStateFilename)
-	if err := os.WriteFile(path, before, 0600); err != nil {
-		t.Fatal(err)
-	}
-	s := New(Config{ConfigDir: dir})
-	s.shellJobs["fresh"] = &shellJob{ID: "fresh", CreatedAt: now - 1, DoneAt: now, Status: "completed", Result: "new result"}
-	if err := s.saveTaskStateLocked(); err != nil {
-		t.Fatal(err)
-	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(before, after) {
-		t.Fatal("saving one task rewrote the legacy full-history snapshot")
-	}
-	restored := New(Config{ConfigDir: dir})
-	if restored.shellJobs["history"] == nil || restored.shellJobs["fresh"] == nil {
-		t.Fatal("migration/restart lost old or new task")
-	}
-}
 
 func TestTaskStoreOnlyUpdatesSelectedRecord(t *testing.T) {
 	s := New(Config{ConfigDir: t.TempDir()})
@@ -180,29 +146,6 @@ func TestPersistedTaskResultsAreBoundedWithoutChangingLiveResults(t *testing.T) 
 
 	if _, err := boundPersistedResult(map[string]any{"bad": make(chan int)}); err == nil {
 		t.Fatal("unserializable result must fail instead of being silently truncated")
-	}
-}
-
-func TestTaskStoreCorruptMigrationIsRetryable(t *testing.T) {
-	dir := t.TempDir()
-	s := &Server{cfg: Config{ConfigDir: dir}}
-	path := filepath.Join(dir, taskStateFilename)
-	if err := os.WriteFile(path, []byte("{broken"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.readTaskState(); err == nil {
-		t.Fatal("corrupt migration accepted")
-	}
-	valid := []byte(`{"shell_jobs":{"recover":{"id":"recover","status":"completed","created_at":1,"completed_at":2,"result":"recovered"}}}`)
-	if err := os.WriteFile(path, valid, 0600); err != nil {
-		t.Fatal(err)
-	}
-	state, err := s.readTaskState()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.Shell["recover"].Result != "recovered" {
-		t.Fatal("migration marker committed before data")
 	}
 }
 

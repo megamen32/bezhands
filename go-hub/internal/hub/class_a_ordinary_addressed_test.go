@@ -23,7 +23,7 @@ func TestOrdinaryAddressedMCPStandaloneAdmissionNoCoordinator(t *testing.T) {
 		OAuthClientSecret: "ordinary-addressed-fixture-secret", MeshMode: "standalone", DefaultTimeout: 6 * time.Second,
 		PollMaxTimeout: time.Second, ActionSyncWait: 6 * time.Second})
 	defer hub.Close()
-	if hub.quorumNode != nil || hub.ordered != nil || hub.memberQuorumHubs.Current() != "" || hub.memberPollOriginFallback() != "" {
+	if hub.ordered != nil || hub.memberPollOriginFallback() != "" {
 		t.Fatal("fixture is not standalone/no coordinator")
 	}
 	const name = "addressed-fixture"

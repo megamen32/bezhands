@@ -93,7 +93,7 @@ In a mesh of several Nodes the coordinator passes the lists to the others within
 seconds, so every Node offers the same tools. Without a majority of the signed
 Nodes the change is refused and nothing changes. Other server settings, such as
 storage limits, still belong to one Node. A Node older than 1278 keeps its own
-lists until it is updated. In `raft` mode apply the change on every Node.
+lists until it is updated.
 
 A client that caches its tool list, such as ChatGPT, shows the new list only
 after it refreshes the app's tools.

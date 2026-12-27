@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
 	_ "modernc.org/sqlite"
 )
 
@@ -30,102 +29,11 @@ var errTaskConflict = errors.New("task changed in another Hub; reload and retry"
 var errTaskSchemaNeedsInit = errors.New("task database needs initialization")
 
 type taskTransaction struct {
-	vaultOutboxMax         int
-	ownerControl           *Server
-	afterOwnerCommit       []ownerRequestUpdate
-	tx                     *sql.Tx
-	revisions              map[string]int64
-	quorumChanges          map[string]quorum.Mutation
-	applyingQuorum         bool // this transaction projects an already committed Raft batch
-	quorumEnabled          bool
-	quorumIndex            uint64
-	quorumBatch            []quorum.Mutation
-	quorumAuthorityChanges int
-}
-
-// Only the submitting Server may retain executable input. Use the same
-// projection for live mutations, initial seeding, reconciliation and snapshots.
-const quorumTaskPayload = `CASE WHEN kind IN ('shell','relay') AND json_type(payload,'$.sealed_pending') IS NOT NULL THEN CAST(json_remove(payload,'$.sealed_pending') AS BLOB) ELSE payload END`
-
-type quorumTaskRecordRow struct {
-	Kind     string  `json:"kind"`
-	Key      string  `json:"key"`
-	Updated  float64 `json:"updated"`
-	Done     float64 `json:"done"`
-	Payload  []byte  `json:"payload"`
-	Revision int64   `json:"revision"`
-}
-
-type quorumTaskControlRow struct {
-	TaskID      string  `json:"task_id"`
-	Server      string  `json:"server"`
-	NextAttempt float64 `json:"next_attempt"`
-}
-
-type quorumTaskRequestRow struct {
-	Key         string  `json:"key"`
-	Fingerprint string  `json:"fingerprint"`
-	Owner       string  `json:"owner"`
-	Created     float64 `json:"created"`
-	JobID       string  `json:"job_id"`
-	Response    []byte  `json:"response,omitempty"`
-	Status      int     `json:"status"`
-}
-
-func (t *taskTransaction) captureQuorumRow(namespace, key string, value any, deleted bool) error {
-	if !t.quorumEnabled || taskRecordNamespace(namespace) || namespace == "task_controls" || namespace == "task_requests" {
-		return nil
-	}
-	if t.quorumChanges == nil {
-		t.quorumChanges = map[string]quorum.Mutation{}
-	}
-	var previous int64
-	err := t.tx.QueryRow(`SELECT revision FROM task_quorum_revisions WHERE namespace=? AND row_key=?`, namespace, key).Scan(&previous)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	encoded := []byte(nil)
-	if !deleted {
-		encoded, err = json.Marshal(value)
-		if err != nil {
-			return err
-		}
-	}
-	next := previous + 1
-	if _, err := t.tx.Exec(`INSERT INTO task_quorum_revisions(namespace,row_key,revision) VALUES(?,?,?) ON CONFLICT(namespace,row_key) DO UPDATE SET revision=excluded.revision`, namespace, key, next); err != nil {
-		return err
-	}
-	mapKey := namespace + "\x00" + key
-	t.quorumChanges[mapKey] = quorum.Mutation{
-		Namespace: namespace, Key: key, External: true,
-		Record: quorum.Record{Revision: uint64(next), Value: encoded, Deleted: deleted},
-	}
-	return nil
-}
-
-func (t *taskTransaction) captureTaskRequest(key string) error {
-	if !t.quorumEnabled {
-		return nil
-	}
-	var row quorumTaskRequestRow
-	err := t.tx.QueryRow(`SELECT key,fingerprint,owner,created,job_id,response,status FROM task_requests WHERE key=?`, key).Scan(
-		&row.Key, &row.Fingerprint, &row.Owner, &row.Created, &row.JobID, &row.Response, &row.Status,
-	)
-	if err != nil {
-		return err
-	}
-	return t.captureQuorumRow("task_requests", key, row, false)
-}
-
-func (t *taskTransaction) captureTaskControl(taskID string) error {
-	var row quorumTaskControlRow
-	err := t.tx.QueryRow(`SELECT task_id,server,next_attempt FROM task_controls WHERE task_id=?`, taskID).Scan(
-		&row.TaskID, &row.Server, &row.NextAttempt,
-	)
-	if err != nil {
-		return err
-	}
-	return t.captureQuorumRow("task_controls", taskID, row, false)
+	vaultOutboxMax   int
+	ownerControl     *Server
+	afterOwnerCommit []ownerRequestUpdate
+	tx               *sql.Tx
+	revisions        map[string]int64
 }
 
 func (s *Server) taskDatabasePath() string {
@@ -226,8 +134,6 @@ func (s *Server) withTaskReadDatabaseContext(ctx context.Context, fn func(*sql.T
 	if path == "" {
 		return nil
 	}
-	s.taskQuorumDBMu.RLock()
-	defer s.taskQuorumDBMu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -293,29 +199,16 @@ func (s *Server) withTaskReadDatabaseContext(ctx context.Context, fn func(*sql.T
 	return tx.Commit()
 }
 
-func (s *Server) withTaskDatabase(fn func(*taskTransaction) error) error {
-	return s.withStoreTransaction(s.taskDatabasePath(), false, fn)
-}
-func (s *Server) withStoreTransaction(path string, control bool, fn func(*taskTransaction) error) (failure error) {
+func (s *Server) withTaskDatabase(fn func(*taskTransaction) error) (failure error) {
+	path := s.taskDatabasePath()
 	if path == "" {
 		return nil
 	}
-	gate := &s.taskQuorumDBMu
-	if control {
-		gate = &s.quorumControlDBMu
-	}
-	gate.RLock()
-	locked := true
-	defer func() {
-		if locked {
-			gate.RUnlock()
-		}
-	}()
 	if err := s.requireSequenceQueue(); err != nil {
 		return err
 	}
 	writer := s.taskWriter.Load()
-	if writer == nil || control {
+	if writer == nil {
 		writer = newTaskWriter()
 		defer writer.close()
 	}
@@ -332,16 +225,11 @@ func (s *Server) withStoreTransaction(path string, control bool, fn func(*taskTr
 		}
 	}
 	defer func() { finish(failure) }()
-	store := &taskTransaction{tx: tx, quorumEnabled: control || (s.cfg.QuorumConfigFile != "" && !s.quorumControlOnly())}
-	if !control && (s.ordered != nil || (s.quorumControlOnly() && s.quorumNode != nil)) {
+	store := &taskTransaction{tx: tx}
+	if s.ordered != nil {
 		store.ownerControl = s
 	}
-	if control {
-		err = initializeControlSchema(tx)
-	} else {
-		err = s.initializeLocalTaskSchema(store)
-	}
-	if err != nil {
+	if err = s.initializeLocalTaskSchema(store); err != nil {
 		return err
 	}
 	if err = fn(store); err != nil {
@@ -350,29 +238,7 @@ func (s *Server) withStoreTransaction(path string, control bool, fn func(*taskTr
 	if err := s.requireSequenceQueue(); err != nil {
 		return err
 	}
-	if err = s.commitTaskQuorumChanges(store); err != nil {
-		if store.quorumIndex != 0 {
-			// Raft already accepted the batch. Release the failed SQLite
-			// transaction before replaying it; never acknowledge the caller
-			// when the original local commit did not complete.
-			finish(err)
-			gate.RUnlock()
-			locked = false
-			if reconcileErr := s.applyTaskQuorumMutations(0, store.quorumIndex, store.quorumBatch); reconcileErr != nil {
-				return fmt.Errorf("task local preparation failed after quorum commit (%v); local quorum reconciliation failed: %w", err, reconcileErr)
-			}
-		}
-		return err
-	}
 	if err := tx.Commit(); err != nil {
-		if store.quorumIndex != 0 {
-			finish(err)
-			gate.RUnlock()
-			locked = false
-			if reconcileErr := s.applyTaskQuorumMutations(0, store.quorumIndex, store.quorumBatch); reconcileErr != nil {
-				return fmt.Errorf("task SQLite commit failed after quorum commit (%v); local quorum reconciliation failed: %w", err, reconcileErr)
-			}
-		}
 		return err
 	}
 	finish(nil) // what follows may change the same database
@@ -408,16 +274,6 @@ func (t *taskTransaction) save(state persistedTaskState) error {
 			_, err = t.tx.Exec(`UPDATE task_records SET updated=?,done=?,payload=?,revision=? WHERE kind=? AND key=?`, updated, done, payload, next, kind, key)
 		}
 		if err != nil {
-			return err
-		}
-		if t.quorumEnabled && bytes.Contains(payload, []byte(`"sealed_pending"`)) {
-			if err := t.tx.QueryRow(`SELECT `+quorumTaskPayload+` FROM task_records WHERE kind=? AND key=?`, kind, key).Scan(&payload); err != nil {
-				return err
-			}
-		}
-		if err := t.captureQuorumRow("task_records/"+kind, key, quorumTaskRecordRow{
-			Kind: kind, Key: key, Updated: updated, Done: done, Payload: payload, Revision: next,
-		}, false); err != nil {
 			return err
 		}
 		changed[kind+":"+key] = true
@@ -468,9 +324,6 @@ func (t *taskTransaction) save(state persistedTaskState) error {
 			if rows, err := result.RowsAffected(); err != nil {
 				return err
 			} else if rows > 0 {
-				if err := t.captureQuorumRow("task_controls", p.ID, quorumTaskControlRow{TaskID: p.ID, Server: p.Server}, false); err != nil {
-					return err
-				}
 			}
 		}
 
@@ -510,21 +363,9 @@ func (t *taskTransaction) prune(taskCutoff, idempotencyCutoff float64) error {
 	}
 	for _, row := range expired {
 		if row.kind == "shell" {
-			var control quorumTaskControlRow
-			err := t.tx.QueryRow(`SELECT task_id,server,next_attempt FROM task_controls WHERE task_id=?`, row.key).Scan(&control.TaskID, &control.Server, &control.NextAttempt)
-			if err == nil {
-				if err := t.captureQuorumRow("task_controls", row.key, nil, true); err != nil {
-					return err
-				}
-				if _, err := t.tx.Exec(`DELETE FROM task_controls WHERE task_id=?`, row.key); err != nil {
-					return err
-				}
-			} else if !errors.Is(err, sql.ErrNoRows) {
+			if _, err := t.tx.Exec(`DELETE FROM task_controls WHERE task_id=?`, row.key); err != nil {
 				return err
 			}
-		}
-		if err := t.captureQuorumRow("task_records/"+row.kind, row.key, nil, true); err != nil {
-			return err
 		}
 		if _, err := t.tx.Exec(`DELETE FROM task_records WHERE kind=? AND key=?`, row.kind, row.key); err != nil {
 			return err
@@ -552,19 +393,12 @@ func (t *taskTransaction) prune(taskCutoff, idempotencyCutoff float64) error {
 		return err
 	}
 	for _, row := range expired {
-		if err := t.captureQuorumRow("task_records/"+row.kind, row.key, nil, true); err != nil {
-			return err
-		}
 		if _, err := t.tx.Exec(`DELETE FROM task_records WHERE kind=? AND key=?`, row.kind, row.key); err != nil {
 			return err
 		}
 	}
 	return nil
 }
-
-// readTaskState is a full export/test read; startup and normal saves never
-// load or serialize unrelated completed results.
-func (s *Server) readTaskState() (persistedTaskState, error) { return s.readTaskRecords() }
 
 func (s *Server) readTaskRecords(ids ...string) (persistedTaskState, error) {
 	return s.readTaskRecordsQuery("", false, ids...)
@@ -659,30 +493,6 @@ func (s *Server) readTaskRecordsSQLIndexed(where string, metadata bool, indexCla
 	return state, err
 }
 
-func ensureTaskQuorumSchema(tx *sql.Tx) error {
-	var err error
-	for _, ddl := range []string{
-		`CREATE TABLE IF NOT EXISTS task_quorum_revisions (namespace TEXT NOT NULL, row_key TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(namespace,row_key)) WITHOUT ROWID`,
-		`CREATE TABLE IF NOT EXISTS task_quorum_chain (id INTEGER PRIMARY KEY CHECK(id=1), sequence INTEGER NOT NULL, digest BLOB NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS task_quorum_meta (id INTEGER PRIMARY KEY CHECK(id=1), cluster_id TEXT NOT NULL DEFAULT '', applied_index INTEGER NOT NULL DEFAULT 0, baseline_ready INTEGER NOT NULL DEFAULT 0, authority_ready INTEGER NOT NULL DEFAULT 0)`,
-		`CREATE TABLE IF NOT EXISTS task_quorum_authority (namespace TEXT NOT NULL, row_key TEXT NOT NULL, payload BLOB NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(namespace,row_key)) WITHOUT ROWID`,
-	} {
-		if _, err = tx.Exec(ddl); err != nil {
-			return err
-		}
-	}
-	var authorityRevisionColumn int
-	if err := tx.QueryRow(`SELECT count(*) FROM pragma_table_info('task_quorum_meta') WHERE name='authority_revision'`).Scan(&authorityRevisionColumn); err != nil {
-		return err
-	}
-	if authorityRevisionColumn == 0 {
-		if _, err := tx.Exec(`ALTER TABLE task_quorum_meta ADD COLUMN authority_revision INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (s *Server) initializeLocalTaskSchema(store *taskTransaction) error {
 	tx := store.tx
 	var err error
@@ -706,11 +516,6 @@ func (s *Server) initializeLocalTaskSchema(store *taskTransaction) error {
 			return err
 		}
 	}
-	if store.quorumEnabled {
-		if err := ensureTaskQuorumSchema(tx); err != nil {
-			return err
-		}
-	}
 	if err = ensureTaskCountSchema(tx); err != nil {
 		return err
 	}
@@ -718,47 +523,30 @@ func (s *Server) initializeLocalTaskSchema(store *taskTransaction) error {
 	err = tx.QueryRow(`SELECT version FROM task_store_meta WHERE id=1`).Scan(&version)
 
 	if errors.Is(err, sql.ErrNoRows) {
-		// The legacy snapshot is a read-only migration source/rollback backup. Import
-		// and the migration marker share one transaction, including after a crash.
-		err = withStateFileLock(s.taskStatePath(), func() error {
-			if s.quorumControlOnly() {
-				if _, e := os.Lstat(s.taskStatePath()); errors.Is(e, os.ErrNotExist) {
-					return nil
-				} else if e != nil {
-					return e
-				}
-				return errors.New("owner_local requires a local SQLite task store; historical JSON import is disabled")
-			}
-			data, readErr := os.ReadFile(s.taskStatePath())
-			if errors.Is(readErr, os.ErrNotExist) {
-				return nil
-			}
-			if readErr != nil {
-				return readErr
-			}
-			var legacy persistedTaskState
-			if err := json.Unmarshal(data, &legacy); err != nil {
-				return fmt.Errorf("task snapshot migration: %w", err)
-			}
-			return store.save(legacy)
-		})
-		if err != nil {
-			return err
-		}
 		if _, err = tx.Exec(`INSERT INTO task_store_meta(id,version) VALUES(1,2)`); err != nil {
 			return err
 		}
 	} else if err != nil {
 		return err
-	} else if version == 1 {
-		if _, err = tx.Exec(`ALTER TABLE task_records ADD COLUMN revision INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(`UPDATE task_store_meta SET version=2 WHERE id=1`); err != nil {
-			return err
-		}
 	} else if version != 2 {
 		return fmt.Errorf("unsupported task database version %d", version)
 	}
 	return nil
+}
+
+func withTaskSnapshotRead(path string, fn func(*sql.Tx) error) error {
+	db, err := openTaskReadDatabase(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

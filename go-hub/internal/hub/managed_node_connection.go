@@ -21,18 +21,6 @@ func managedConnectionPath(path string) bool {
 	return ok && slug != "" && tail == "mcp" && !strings.Contains(slug, "/") && slug != "." && slug != ".."
 }
 
-// Discovery and dispatch must agree on the admitted stateless queue owner.
-func (s *Server) managedVoterLocked(parent string, agent Agent) *executorEnrollment {
-	if !s.quorumControlOnly() || connectionMode(agent) != "stateless" || firstString(agent.Meta, "owner_profile_id") == "" {
-		return nil
-	}
-	owner, err := s.executorEnrollmentLocked(parent)
-	if err != nil || owner == nil || !owner.voter || owner.State != nodeStateReady || !owner.bound() {
-		return nil
-	}
-	return owner
-}
-
 // The destination owns the downstream session and its authenticated upstream
 // partition. The gateway retains no session map, credentials or mutable data.
 // Old peers cannot accept this operation merely by exposing an online card.
@@ -43,13 +31,6 @@ func (s *Server) forwardManagedConnection(w http.ResponseWriter, r *http.Request
 	}
 	s.mu.Lock()
 	local := s.localExecutors[parent] != nil
-	// A quorum voter's HTTP ingress returns managed session requests to the
-	// writer. For an explicitly stateless personal connection keep its front
-	// session on the admitted writer and send scoped callbacks over the
-	// existing enrolled executor queue. The executor owns the upstream bearer.
-	if !local {
-		local = s.managedVoterLocked(parent, agent) != nil
-	}
 	s.mu.Unlock()
 	if local {
 		return false

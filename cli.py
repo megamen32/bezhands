@@ -7922,7 +7922,7 @@ def _run_hub_candidate_pre_restart_gate(pkg_tgz: Path, env: dict) -> dict:
                 # The isolated identity cannot consume the installed node's invitation.
                 'GPTADMIN_ORDERED_INVITATION': '', 'GPTADMIN_ORDERED_PEERS_JSON': '',
                 'GPTADMIN_MESHD_BIN': '', 'GPTADMIN_MESH_NODE_BIN': '', 'GPTADMIN_MESH_ROSTER_BIN': '',
-                'GPTADMIN_QUORUM_CONFIG_FILE': '', 'GPTADMIN_NODE_SEED': '', 'GPTADMIN_NODE_PEERS': '',
+                'GPTADMIN_NODE_SEED': '', 'GPTADMIN_NODE_PEERS': '',
                 'GPTADMIN_AUTH_MODE': '', 'GPTADMIN_AUTH_SOURCE_ID': '', 'GPTADMIN_NODE_PUBLIC_URL': '',
                 'GPTADMIN_AUDIT_LOG': str(root / 'candidate-audit.jsonl'),
                 'SHELLMCP_SELF_REPAIR_DISABLE': '1',
@@ -10853,7 +10853,7 @@ def _activate_user_join(args):
     env = env_read()
     if not UNIT_PATH_HUB.is_file() or not _reader_unit_active(svc_hub_name()):
         die('Activation requires the running installed Full service.')
-    if env.get('GPTADMIN_NODE_SEED') or env.get('GPTADMIN_QUORUM_CONFIG_FILE') or env.get('GPTADMIN_ORDERED_CONFIG_FILE'):
+    if env.get('GPTADMIN_NODE_SEED') or env.get('GPTADMIN_ORDERED_CONFIG_FILE'):
         die('The installed Full service already belongs to a cluster.')
     target = ETC_DIR / 'node-identity.json'
     reader_config = ETC_DIR / 'ordered-reader.json'

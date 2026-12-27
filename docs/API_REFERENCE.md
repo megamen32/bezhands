@@ -61,8 +61,8 @@ recent usage window with opaque caller, destination, tool and operation
 identities; an unavailable task outcome is `unresolved`. Remote shell use is
 delivered from a durable member outbox and deduplicated at the writer. The
 recent window uses `audit_max_events` and `completed_job_retention_hours`;
-last-use is stored separately and applies only since tracking began. Quorum
-failover of the new history tables is not yet supported. `reveal_begin` followed by `reveal` requires a fresh,
+last-use is stored separately and applies only since tracking began. The
+history tables do not move to another writer. `reveal_begin` followed by `reveal` requires a fresh,
 single-use verification bound to the administrator session and secret. The
 password path additionally requires a fresh TOTP when enrolled; WebAuthn uses
 a user-verified assertion. The response is no-store and the UI clears the value

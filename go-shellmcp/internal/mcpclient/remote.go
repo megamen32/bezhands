@@ -762,10 +762,6 @@ func setModernRemoteHeaders(req *http.Request, method string, params any, agent 
 	req.Header.Set("Mcp-Name", name)
 }
 
-func setRemoteHeaders(req *http.Request, agent supervisor.Agent, version string) {
-	setRemoteHeadersResolved(req, agent, version, false)
-}
-
 func setRemoteHeadersResolved(req *http.Request, agent supervisor.Agent, version string, frozen bool) error {
 	headers, err := resolvedRemoteHeaders(agent, frozen)
 	if err != nil {
@@ -801,9 +797,6 @@ func setRemoteHeadersForRequest(ctx context.Context, req *http.Request, agent su
 	return nil
 }
 
-func readMatchingRPCResponse(resp *http.Response, expectedID any) (rpcResponse, error) {
-	return readMatchingRPCResponseWithLimit(resp, expectedID, output.DefaultChildResponseBytes)
-}
 func readMatchingRPCResponseWithLimit(resp *http.Response, expectedID any, limit int64) (rpcResponse, error) {
 	return readRPCResponse(resp, expectedID, limit, nil)
 }

@@ -238,17 +238,6 @@ func (s *Server) forgetOutbox(path string) {
 	s.outboxCheckedMu.Unlock()
 }
 
-// forgetOutboxExcept drops what was learned about entries that are gone.
-func (s *Server) forgetOutboxExcept(present map[string]bool) {
-	s.outboxCheckedMu.Lock()
-	for path := range s.outboxChecked {
-		if !present[path] {
-			delete(s.outboxChecked, path)
-		}
-	}
-	s.outboxCheckedMu.Unlock()
-}
-
 func retryPath(payloadPath string) string {
 	return strings.TrimSuffix(payloadPath, ".json") + ".retry"
 }

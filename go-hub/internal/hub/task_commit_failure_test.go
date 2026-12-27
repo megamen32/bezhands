@@ -280,33 +280,9 @@ func TestArchitectureStoredTimeoutSurvivesOwnerExit(t *testing.T) {
 	}
 }
 
-func TestArchitectureMigratesVersionOneAndUsesFixedSQLite(t *testing.T) {
-	cfg := Config{ConfigDir: t.TempDir()}
-	s := &Server{cfg: cfg}
-	db, err := openTaskDatabase(s.taskDatabasePath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`CREATE TABLE task_records(kind TEXT NOT NULL,key TEXT NOT NULL,updated REAL NOT NULL,done REAL NOT NULL DEFAULT 0,payload BLOB NOT NULL,PRIMARY KEY(kind,key)) WITHOUT ROWID; CREATE TABLE task_store_meta(id INTEGER PRIMARY KEY,version INTEGER NOT NULL); INSERT INTO task_store_meta(id,version) VALUES(1,1);`)
-	if err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal(persistedShellTask{ID: "v1", Status: "completed", CreatedAt: nowFloat() - 1, DoneAt: nowFloat(), Result: "preserved"})
-	if err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`INSERT INTO task_records(kind,key,updated,done,payload) VALUES('shell','v1',?,?,?)`, nowFloat(), nowFloat(), raw)
-	db.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	restored := New(cfg)
+func TestArchitectureUsesFixedSQLite(t *testing.T) {
+	restored := New(Config{ConfigDir: t.TempDir()})
 	defer restored.Close()
-	if j := restored.shellJobs["v1"]; j == nil || j.Result != "preserved" {
-		t.Fatalf("v1 migration lost result: %+v", j)
-	}
 	if err := restored.withTaskDatabase(func(tx *taskTransaction) error {
 		var version int
 		var sqliteVersion string

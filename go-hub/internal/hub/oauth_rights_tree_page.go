@@ -403,12 +403,6 @@ func oauthProfileRows(profile AccessProfile, agents map[string]Agent) string {
 	return rows + oauthInspectionWarnings(profile, agents)
 }
 
-// oauthProfileDescription is pure: the table that describes a ready-made
-// profile on the rights screen.
-func oauthProfileDescription(profile AccessProfile, agents map[string]Agent) string {
-	return `<table class="rights">` + oauthProfileRows(profile, agents) + `</table>`
-}
-
 // oauthCurrentRights is pure: the "now" table of a connection — a connection
 // without a profile has the full access of its registration.
 func oauthCurrentRights(client oauthClientMetadata, profiles map[string]AccessProfile, agents map[string]Agent) string {

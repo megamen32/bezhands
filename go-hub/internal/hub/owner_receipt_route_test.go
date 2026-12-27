@@ -3,7 +3,6 @@ package hub
 import (
 	"bytes"
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -79,18 +78,5 @@ func TestOwnerReceiptPreservesFirstResultAfterRestart(t *testing.T) {
 	foreign.nodeIdentity = &nodeIdentity{NodeID: "node-b"}
 	if status, ack := post(foreign, "phone", id, "private", "test-receipt-credential"); status != 503 || ack["ok"] == true {
 		t.Fatalf("foreign ACK HTTP %d", status)
-	}
-}
-
-func TestResultRoutePrefixPreservesLegacyBody(t *testing.T) {
-	const id = "ot1.bm9kZS1h.job"
-	raw := []byte("{\"id\":\"" + id + "\",\"result\":{\"n\":9007199254740993,\"stdout\":\"" + strings.Repeat("x", 3<<20) + "\"}}")
-	req := httptest.NewRequest(http.MethodPost, "/queue/phone/result", bytes.NewReader(raw))
-	if got := receiptRoutingID(req); got != id {
-		t.Fatal("lost legacy-client handle")
-	}
-	var sink bytes.Buffer
-	if _, err := sink.ReadFrom(req.Body); err != nil || !bytes.Equal(sink.Bytes(), raw) {
-		t.Fatal("peek changed legacy result bytes")
 	}
 }
