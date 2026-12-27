@@ -289,7 +289,7 @@ func (s *SecretStore) consumeRequest(rawToken, value string, expected *string) (
 	if expected != nil {
 		matched := *expected == ""
 		for oldRef, old := range s.requests {
-			if replaces(request, old) {
+			if replaces(request, old) || oldRef == *expected && replacesUnnamed(request, old) {
 				if oldRef != *expected {
 					return SecretReference{}, ErrSecretRequestConsumed
 				}
@@ -309,6 +309,9 @@ func (s *SecretStore) consumeRequest(rawToken, value string, expected *string) (
 	previous, original := s.requests, request
 	if request.Remember {
 		s.requests = retireReplacedSecrets(s.requests, request)
+		if expected != nil {
+			delete(s.requests, *expected) // checked above; an unnamed record is known only by its reference
+		}
 		request.ExpiresAt = rememberedSecretExpiry
 	}
 	request.Status = "ready"

@@ -111,3 +111,41 @@ func TestAConnectionWithTheOwnerSetDoesNotSeeSecretsOfOtherChats(t *testing.T) {
 		t.Fatalf("another chat's secret is listed: %.300s", list)
 	}
 }
+
+// A chat may save a secret with a label only, without a name or a site.
+func TestTheOwnerReplacesALabelOnlyChatSecret(t *testing.T) {
+	s := decoyTestServer(t)
+	owner := secretOwnerFingerprintValue("claim:alice")
+	save := func(label, value string) string {
+		_, token, err := s.secretStore.createNamedRequest(owner, label, "TEST", time.Minute, false, SecretRequestMeta{Remember: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, err := s.secretStore.ConsumeRequest(token, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved.Ref
+	}
+	ref, other := save("Router password", "chat-value-1"), save("Router password", "chat-value-2")
+	result := vaultAdmin(t, s, map[string]any{"action": "replace", "ref": ref, "value": "chat-value-3", "confirm": true}, 200)
+	values := map[string]bool{}
+	for _, item := range sliceValue(result["items"]) {
+		if firstString(mapValue(item), "label") != "Router password" {
+			t.Errorf("the label changed: %v", item)
+		}
+		value, err := s.secretStore.Resolve(firstString(mapValue(item), "secret_ref"), owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		values[value] = true
+	}
+	if len(values) != 2 || !values["chat-value-2"] || !values["chat-value-3"] {
+		t.Errorf("want only the chosen secret replaced, %d left", len(values))
+	}
+	if value, err := s.secretStore.Resolve(other, owner); err != nil || value != "chat-value-2" {
+		t.Errorf("the other secret with the same label changed: %v", err)
+	}
+	// The replaced record is gone, so a second attempt from an old page fails.
+	vaultAdmin(t, s, map[string]any{"action": "replace", "ref": ref, "value": "chat-value-4", "confirm": true}, 409)
+}
