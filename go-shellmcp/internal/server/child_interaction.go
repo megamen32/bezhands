@@ -97,8 +97,8 @@ func (c childCall) stopWork(limit time.Duration, id string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	for delay := 200 * time.Millisecond; ; delay = min(2*delay, 10*time.Second) {
-		_, err := c.resume(ctx, &childContinue{ID: id, Cancel: true})
-		if mcpclient.ChildRefused(err) || c.over(id) {
+		_, refusal := c.resume(ctx, &childContinue{ID: id, Cancel: true})
+		if entry, err := c.latest(id); nothingToStop(refusal, entry, err) {
 			return true
 		}
 		if sleepContext(ctx, delay) != nil {
@@ -107,14 +107,21 @@ func (c childCall) stopWork(limit time.Duration, id string) bool {
 	}
 }
 
-// over tells whether nothing is left to stop. Work moves on to a new id with
-// each question it asks.
-func (c childCall) over(id string) bool {
+// nothingToStop decides after one try whether another one has any sense. The
+// server may have refused, the record may be gone or no longer this caller's,
+// or the work has ended. A record that still waits is not a stopped one.
+func nothingToStop(refusal error, entry *childInteraction, missing error) bool {
+	return mcpclient.ChildRefused(refusal) || missing != nil || entry.State == interactionDone
+}
+
+// latest reads the point where the work stands now: it moves on to a new id
+// with each question it asks.
+func (c childCall) latest(id string) (*childInteraction, error) {
 	entry, err := c.load(id)
 	for err == nil && entry.Next != "" {
 		entry, err = c.load(entry.Next)
 	}
-	return err != nil || entry.State == interactionDone
+	return entry, err
 }
 
 // look asks how the work goes. A request that is broken off closes the

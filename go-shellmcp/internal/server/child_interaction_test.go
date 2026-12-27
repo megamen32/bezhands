@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -425,5 +426,30 @@ func TestCancelledJobStopsTheWorkAfterAnotherCallersTurn(t *testing.T) {
 	<-stopped
 	if stops.Load() != 1 {
 		t.Fatalf("the server was asked to stop %d times", stops.Load())
+	}
+}
+
+func TestNothingToStop(t *testing.T) {
+	for name, c := range map[string]struct {
+		state   string
+		refusal error
+		missing error
+		want    bool
+	}{
+		"the work ended":              {state: interactionDone, want: true},
+		"it ended as failed":          {state: interactionDone, refusal: errors.New("the work ended as cancelled"), want: true},
+		"the record is gone":          {missing: errors.New("no waiting call"), want: true},
+		"another caller has its turn": {state: interactionTask},
+		"the request got lost":        {state: interactionTask, refusal: errors.New("connection reset")},
+		"an answer is on its way":     {state: interactionSending, refusal: errors.New("outcome unknown")},
+		"a question is not cancelled": {state: interactionQuestion},
+	} {
+		entry := &childInteraction{State: c.state}
+		if c.missing != nil {
+			entry = nil
+		}
+		if got := nothingToStop(c.refusal, entry, c.missing); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }
