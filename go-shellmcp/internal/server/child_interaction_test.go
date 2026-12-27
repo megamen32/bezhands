@@ -377,3 +377,53 @@ func TestCancelledJobCannotStopTheWorkOfAnother(t *testing.T) {
 		t.Fatal("the other work must still be stopped by its own job")
 	}
 }
+
+// Another caller may be asking about the same work just then, and a slow server
+// keeps that caller's turn for longer than the cancelled job can wait.
+func TestCancelledJobStopsTheWorkAfterAnotherCallersTurn(t *testing.T) {
+	t.Parallel()
+	var looks, stops atomic.Int32
+	busy, answer := make(chan struct{}), make(chan struct{})
+	s := serverOfChild(t, func(w http.ResponseWriter, _ *http.Request, id any, method string, _ map[string]any) {
+		result := map[string]any{"taskId": "work-1", "status": "working", "pollIntervalMs": 300}
+		switch method {
+		case "tools/call":
+			result["resultType"] = "task"
+		case "tasks/get":
+			if looks.Add(1) == 2 {
+				close(busy)
+				<-answer
+			}
+		case "tasks/cancel":
+			stops.Add(1)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	})
+	s.cfg.ChildTaskWait = 100 * time.Millisecond
+	call := func(ctx context.Context, job string, arguments map[string]any) string {
+		result, err := s.mcpChildCall(context.WithValue(ctx, childTaskJobKey{}, job), map[string]any{"ref": "asks", "name": "order", "arguments": arguments})
+		if err != nil {
+			t.Error(err)
+		}
+		return handedOverWork(hub.TaskResult{Result: result})
+	}
+	id := call(asConnection("mine"), "first", nil)
+	goOn := map[string]any{childContinueArgument: map[string]any{"id": id}}
+	other := make(chan string)
+	go func() { other <- call(asConnection("mine"), "other", goOn) }()
+	<-busy
+	raw, _ := json.Marshal(hub.TaskResult{ID: "first", Result: map[string]any{"structuredContent": map[string]any{"result": waitingChildResult(id, nil, "")}}})
+	stopped := make(chan struct{})
+	go func() { s.stopHandedOverWork("first", raw); close(stopped) }()
+	select {
+	case <-stopped:
+		t.Error("the stop was given up while another caller had its turn")
+	case <-time.After(11 * time.Second):
+	}
+	close(answer)
+	<-other
+	<-stopped
+	if stops.Load() != 1 {
+		t.Fatalf("the server was asked to stop %d times", stops.Load())
+	}
+}

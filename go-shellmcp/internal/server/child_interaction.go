@@ -60,9 +60,9 @@ func (s *Server) callChildInteractively(ctx context.Context, call childCall, nex
 	defer release()
 	result, err := call.advance(ctx, next)
 	if id := continuedAs(result); id != "" && stopped.Load() {
-		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		call.stopWork(stop, id)
+		if !call.stopWork(5*time.Second, id) {
+			go call.stopWork(childStopLimit, id)
+		}
 	}
 	return result, err
 }
@@ -86,15 +86,35 @@ func continuedAs(result map[string]any) string {
 	return id
 }
 
+// childStopLimit is how long the node goes on trying to stop cancelled work:
+// longer than any other caller of it, or a server that is slow, keeps its turn.
+const childStopLimit = 3 * time.Minute
+
 // stopWork cancels unfinished work the way its caller would, so work that was
-// already stopped is not stopped again. A request that got lost is repeated:
-// another call that breaks off closes the connection they share.
-func (c childCall) stopWork(ctx context.Context, id string) {
-	for delay := time.Duration(0); delay < time.Second && sleepContext(ctx, delay) == nil; delay += 200 * time.Millisecond {
-		if _, err := c.resume(ctx, &childContinue{ID: id, Cancel: true}); err == nil || mcpclient.ChildRefused(err) {
-			return
+// already stopped is not stopped again. It tries until the work is over: the
+// request may get lost, and another caller may be asking about the work.
+func (c childCall) stopWork(limit time.Duration, id string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	for delay := 200 * time.Millisecond; ; delay = min(2*delay, 10*time.Second) {
+		_, err := c.resume(ctx, &childContinue{ID: id, Cancel: true})
+		if mcpclient.ChildRefused(err) || c.over(id) {
+			return true
+		}
+		if sleepContext(ctx, delay) != nil {
+			return false
 		}
 	}
+}
+
+// over tells whether nothing is left to stop. Work moves on to a new id with
+// each question it asks.
+func (c childCall) over(id string) bool {
+	entry, err := c.load(id)
+	for err == nil && entry.Next != "" {
+		entry, err = c.load(entry.Next)
+	}
+	return err != nil || entry.State == interactionDone
 }
 
 // look asks how the work goes. A request that is broken off closes the

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"slices"
 	"sync/atomic"
-	"time"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/hub"
 )
@@ -51,10 +50,7 @@ func (s *Server) stopHandedOverWork(job string, done []byte) {
 	if err != nil {
 		return
 	}
-	// Somebody may be waiting for this work right now, and lets it go in time.
-	ctx, cancel := context.WithTimeout(context.Background(), s.childTaskWait()+10*time.Second)
-	defer cancel()
-	childCall{s: s, agent: agent, tool: entry.Tool, scope: entry.Scope, caller: entry.Caller}.stopWork(ctx, id)
+	childCall{s: s, agent: agent, tool: entry.Tool, scope: entry.Scope, caller: entry.Caller}.stopWork(childStopLimit, id)
 }
 
 // handedOverWork reads that id from the result of a job.
