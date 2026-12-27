@@ -61,7 +61,7 @@ A command that runs as another user goes through `sudo`, which writes the
 variables it is asked to keep to the system log with their values. A node
 therefore passes `env` and `secret_env` past `sudo`, on the first line of
 standard input; a small `sh` step reads it and starts the command. Nodes before
-1279 passed them through `sudo`: on hosts with classic `sudo` their old logs can
+1278 passed them through `sudo`: on hosts with classic `sudo` their old logs can
 hold secrets that were used that way.
 
 The secure defaults are:
