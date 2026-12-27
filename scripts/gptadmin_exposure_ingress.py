@@ -12,6 +12,7 @@ import re
 # Keep the domain literal so the public exporter can rewrite it consistently.
 EXPOSURE_DOMAIN = "t.became.bezrabotnyi.com"
 EXPOSURE_NAME_PATTERN = r"^[0-9]+-[a-z0-9-]+-[a-z2-7]{12}"
+# The installed edge file still names its public Hub ACL and backends gptadmin_quorum_*.
 HAOS_ACL = (
     "    acl gptadmin_quorum_public hdr(host),field(1,:),lower -m reg "
     + EXPOSURE_NAME_PATTERN + "[.]" + re.escape(EXPOSURE_DOMAIN).replace(r"\.", "[.]") + "$"

@@ -92,20 +92,12 @@ NODE_MODE="$(jqr '.node_mode')"
 : "${NODE_MODE:=legacy}"
 case "$NODE_MODE" in
   legacy)
-    if [[ "$(jq -r '.quorum_enabled // false' "$OPTS")" == true ]]; then
-      echo 'quorum_enabled requires node_mode member' >&2
-      exit 1
-    fi
     NODE_BINARY=/usr/local/bin/gptadmin_hub
     ;;
   member|writer)
     NODE_BINARY=/usr/local/bin/gptadmin-node
     export SHELL_NAME=haos
     if [[ "$NODE_MODE" == writer ]]; then
-      if [[ "$(jq -r '.quorum_enabled // false' "$OPTS")" == true ]]; then
-        echo 'single writer mode cannot enable quorum' >&2
-        exit 1
-      fi
       python3 /usr/local/bin/gptadmin_single_writer.py /data/config /data/identity/shellmcp_identity.json "$PUBLIC_ORIGIN"
       export GPTADMIN_AUTH_MODE=writer
       export GPTADMIN_NODE_PUBLIC_URL="$PUBLIC_ORIGIN"
@@ -115,11 +107,6 @@ case "$NODE_MODE" in
       export GPTADMIN_NODE_SEED="$(jqr '.failover.primary_public_url')"
       export GPTADMIN_AUTH_MODE=reader
       export GPTADMIN_READER_OFFLINE_SHARED_SIGNER="$(jqr '.offline_shared_signer')"
-    fi
-    if [[ "$NODE_MODE" == member && "$(jq -r '.quorum_enabled // false' "$OPTS")" == true ]]; then
-      export GPTADMIN_QUORUM_CONFIG_FILE=/data/config/quorum/quorum.json
-      GPTADMIN_NODE_PUBLIC_URL="$(python3 /usr/local/bin/gptadmin_quorum_config.py "$GPTADMIN_QUORUM_CONFIG_FILE")"
-      export GPTADMIN_NODE_PUBLIC_URL
     fi
     mkdir -p /data/config/membership /data/identity /data/spool /data/outbox
     if [[ "$NODE_MODE" == member && ( ! -s "$GPTADMIN_NODE_IDENTITY" || -z "$GPTADMIN_NODE_SEED" ) ]]; then

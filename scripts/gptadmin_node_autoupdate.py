@@ -1806,7 +1806,7 @@ def main(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
             # guarded site-upgrade order: readers behind the writer drain fence
             # first, the writer last. The read-only dry-run plan decides.
             if admitted_voter is not None:
-                # A distributed pair is serialized by the live quorum authority, not a local site.
+                # A distributed pair is serialized by the live mesh authority, not a local site.
                 kind,readers='unmanaged',None
             else:
                 try:

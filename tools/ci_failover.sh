@@ -5,8 +5,7 @@ suite="${1:?suite required}"
 source_sha="${GITHUB_SHA:?exact source SHA required}"
 [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid source SHA" >&2; exit 2; }
 case "$suite" in
-  legacy|member-outage|public-app-binding) target=failover-e2e; scope=base ;;
-  quorum-outages|quorum-fencing|quorum-storage|quorum-dispatch-capacity) target=quorum-e2e; scope=quorum ;;
+  legacy|member-outage|public-app-binding) ;;
   *) echo "Unknown suite: $suite" >&2; exit 2 ;;
 esac
 
@@ -19,17 +18,16 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-# The suite jobs import both image caches. Only these two jobs write, avoiding
+# The suite jobs import the image cache. Only this one writes it, avoiding
 # racing exporters for the same scope and overlapping upload with real tests.
-if [[ "$suite" == member-outage || "$suite" == quorum-storage ]]; then
+if [[ "$suite" == member-outage ]]; then
   if [[ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]]; then
     docker buildx bake \
       -f tests/e2e/failover/docker-compose.yml \
-      -f tests/e2e/node/compose.quorum.yml \
       --set '*.context=.' \
-      --set "$target.output=type=cacheonly" \
-      --set "$target.cache-to=type=gha,scope=public-failover-$scope-v1,mode=max,timeout=90s,ignore-error=true" \
-      "$target" >"$cache_log" 2>&1 &
+      --set "failover-e2e.output=type=cacheonly" \
+      --set "failover-e2e.cache-to=type=gha,scope=public-failover-base-v1,mode=max,timeout=90s,ignore-error=true" \
+      failover-e2e >"$cache_log" 2>&1 &
     cache_pid=$!
   else
     echo "::warning::Docker cache refresh unavailable; running the full scenario"
@@ -51,15 +49,6 @@ case "$suite" in
       python3 /src/tests/e2e/node/public_app_binding_run.py /usr/local/bin/gptadmin-node \
       /usr/local/bin/gptadmin-shellmcp /usr/local/bin/gptadmin-node \
       --work-root /tmp/public-app-binding
-    ;;
-  quorum-*)
-    # Real process-crash/snapshot tests keep their files across all Node restarts.
-    docker run --rm --init --network none --cap-add NET_ADMIN \
-      --tmpfs /tmp:rw,nosuid,nodev,exec,size=512m \
-      --add-host node0.test:127.0.0.1 --add-host node1.test:127.0.0.1 --add-host node2.test:127.0.0.1 \
-      "gptadmin-ci-quorum:$source_sha" \
-      python3 -B /src/tests/e2e/node/quorum_failover_run.py /usr/local/bin/gptadmin-node /tmp \
-      --shell-binary /usr/local/bin/gptadmin-shellmcp --case "${suite#quorum-}"
     ;;
 esac
 scenario_status=$?
