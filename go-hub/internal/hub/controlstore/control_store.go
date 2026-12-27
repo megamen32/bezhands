@@ -116,7 +116,7 @@ func OpenOrderedLwwStore(path, nodeID string) (*OrderedLwwStore, error) {
 	}
 	s := &OrderedLwwStore{path: path, nodeID: nodeID, records: map[string]ControlRecord{}, now: time.Now, passed: map[string]Digest{}, revision: 1, changed: make(chan struct{}, 1)}
 	data, err := os.ReadFile(path)
-	s.commit = orderedCommitter(path, data)
+	s.commit = func(data []byte) error { return writeOrderedImage(path, data) }
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
 	}
@@ -350,34 +350,6 @@ func (s *OrderedLwwStore) Merge(_ context.Context, records []ControlRecord) erro
 		return nil
 	}
 	return s.installLocked(winners)
-}
-
-// AntiEntropy exchanges only digests first, then pulls records newer than the
-// local copy in both directions. A peer may be unreachable without blocking
-// local writes or reads.
-func AntiEntropy(ctx context.Context, local, peer *OrderedLwwStore) error {
-	ld, err := local.Digests(ctx)
-	if err != nil {
-		return err
-	}
-	pd, err := peer.Digests(ctx)
-	if err != nil {
-		return err
-	}
-	requestPeer := MissingDigests(ld, pd)
-	requestLocal := MissingDigests(pd, ld)
-	fromPeer, err := peer.Pull(ctx, requestPeer)
-	if err != nil {
-		return err
-	}
-	fromLocal, err := local.Pull(ctx, requestLocal)
-	if err != nil {
-		return err
-	}
-	if err = local.Merge(ctx, fromPeer); err != nil {
-		return err
-	}
-	return peer.Merge(ctx, fromLocal)
 }
 
 func MissingDigests(have, advertised []Digest) []Digest {

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# REMOVE_AFTER(1279): the standby Hub scheme (HAOS add-on, watchdog, promotion
+# controller, admin screen). The ordered mesh moves the role and the entry itself.
 """GPTAdmin self-hosted hub failover watchdog.
 
 Runs on a fallback node. It intentionally does not require an external

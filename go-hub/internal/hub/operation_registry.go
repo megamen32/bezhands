@@ -165,7 +165,7 @@ func (s *Server) executeRegisteredOperation(r *http.Request, operationID, argume
 func (s *Server) visibleOperations(r *http.Request, target string) []OperationDefinition {
 	visible := make([]OperationDefinition, 0, len(operationRegistry))
 	if target != "control:hub" || r == nil || !(s.authenticatedAdminCookie(r) ||
-		(s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken) && s.legacyCtlTokenAllowed()) || s.requestHasAdminRole(r)) {
+		(s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken)) || s.requestHasAdminRole(r)) {
 		return visible
 	}
 	for _, op := range operationRegistry {

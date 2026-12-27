@@ -23,7 +23,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -55,11 +54,6 @@ const mcpProtocolVersion = "2026-07-28"
 const defaultManagedMCPTokenTTLDays = 5 * 365
 
 const configuredMCPBearerTokenKind = "configured_opaque_migration"
-
-// legacyCtlTokenDeadline is the fixed end of the one-week migration window.
-// After this instant only AdminPassword sessions and scoped OAuth JWTs may
-// authenticate human/MCP requests.
-var legacyCtlTokenDeadline = time.Date(2026, 7, 27, 0, 0, 0, 0, time.UTC)
 
 type Config struct {
 	OriginalRoutesFile            string
@@ -155,7 +149,6 @@ type Config struct {
 	AuthLogSecrets             bool
 	AuthRateLimit              int
 	BridgeKey                  string
-	LegacyCtlTokenDeadline     time.Time
 	Now                        func() time.Time
 	RegistryStateFile          string
 	FailoverConfigFile         string
@@ -271,7 +264,6 @@ func FromEnv() Config {
 		AuthLogSecrets:             truthyString(env("AUTH_LOG_SECRETS", "0")),
 		AuthRateLimit:              positiveIntEnv("GPTADMIN_AUTH_RATE_LIMIT", 60),
 		BridgeKey:                  env("MCP_BRIDGE_KEY", env("CTL_TOKEN", "")),
-		LegacyCtlTokenDeadline:     time.Time{},
 		Now:                        time.Now,
 		RegistryStateFile:          env("GPTADMIN_REGISTRY_STATE_FILE", filepath.Join(cfgDir, "registry_state.json")),
 		FailoverConfigFile:         env("GPTADMIN_FAILOVER_CONFIG_FILE", filepath.Join(cfgDir, "failover_config.json")),
@@ -369,15 +361,6 @@ func (s *Server) now() time.Time {
 		return s.cfg.Now().UTC()
 	}
 	return time.Now().UTC()
-}
-
-func (s *Server) legacyCtlTokenAllowed() bool { return true }
-
-func (s *Server) markLegacyCtlToken(w http.ResponseWriter) {
-	w.Header().Set("Deprecation", "true")
-	if !s.cfg.LegacyCtlTokenDeadline.IsZero() {
-		w.Header().Set("Sunset", s.cfg.LegacyCtlTokenDeadline.UTC().Format(http.TimeFormat))
-	}
 }
 
 type Agent struct {
@@ -1117,7 +1100,7 @@ func New(cfg Config) *Server {
 				s.sequenceStartupErr = err
 				return s
 			}
-			log.Printf("task state load failed path=%s err=%v", s.taskStatePath(), err)
+			log.Printf("task state load failed path=%s err=%v", s.taskDatabasePath(), err)
 		}
 	}
 	if err := s.loadManagedMCPState(); err != nil {
@@ -2106,7 +2089,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/artifacts/shellmcp.tar.gz", s.requireArtifact(s.shellmcpArtifactDownload))
 	mux.HandleFunc("/artifacts/shellmcp-android-arm64.json", s.requireArtifact(s.androidShellmcpArtifactManifest))
 	mux.HandleFunc("/artifacts/shellmcp-android-arm64.bin", s.requireArtifact(s.androidShellmcpArtifactDownload))
-	// Legacy rootd artifact aliases: old services still point ROOTD_UPDATE_MANIFEST_URL here.
+	// REMOVE_AFTER(1279): old names of the shellmcp artifacts, for services that
+	// still have ROOTD_UPDATE_MANIFEST_URL.
 	mux.HandleFunc("/artifacts/rootd.json", s.requireArtifact(s.shellmcpArtifactManifest))
 	mux.HandleFunc("/artifacts/rootd.tar.gz", s.requireArtifact(s.shellmcpArtifactDownload))
 	mux.HandleFunc("/heartbeat", s.requireShell(s.heartbeat))
@@ -2120,8 +2104,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/mcp-relay/servers", s.requireCtl(s.mcpRelayServers))
 	mux.HandleFunc("/mcp-relay/grepmesh", s.requireCtl(s.mcpRelayGrepMeshTopology))
 	mux.HandleFunc("/mcp-relay/list_mcp_servers", s.requireCtl(s.mcpRelayServers))
-	// Legacy aliases kept for old clients only. Do not expose in OpenAPI.
+	// Read by the installer in cli.py. Not in OpenAPI.
 	mux.HandleFunc("/mcp-relay/agents", s.requireCtl(s.mcpRelayAgents))
+	// REMOVE_AFTER(1279): the old name of /mcp-relay/servers.
 	mux.HandleFunc("/mcp-relay/list_mcp_agents", s.requireCtl(s.mcpRelayAgents))
 	mux.HandleFunc("/mcp-relay/list_mcp_tools", s.requireCtl(s.mcpRelayTools))
 	mux.HandleFunc("/mcp-relay/tools", s.requireCtl(s.mcpRelayTools))
@@ -2160,7 +2145,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/_services/", s.httpServiceEndpoint)
 	mux.HandleFunc(browserGrepMeshPrefix, s.browserGrepMeshEndpoint)
 	mux.HandleFunc("/server/", s.serverMCPEndpoint)
-	// Legacy alias kept for old pinned MCP URLs.
+	// REMOVE_AFTER(1279): the old form of /server/, for MCP URLs pinned in clients.
 	mux.HandleFunc("/agent/", s.agentMCPEndpoint)
 	mux.HandleFunc("/connection/", s.connectionMCPEndpoint)
 	mux.HandleFunc("/mcp-prompt/prompt", s.mcpPrompt)
@@ -2541,12 +2526,6 @@ func (s *Server) requireCtl(next http.HandlerFunc) http.HandlerFunc {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		if s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken) {
-			s.markLegacyCtlToken(w)
-			if !s.legacyCtlTokenAllowed() {
-				s.authAudit("ctl_auth_denied", r, map[string]any{"reason": "legacy ctl token migration deadline passed"})
-				s.writeCtlUnauthorized(w, r)
-				return
-			}
 			s.authAudit("ctl_auth_ok", r, map[string]any{"auth_kind": "ctl_token"})
 			next(w, r)
 			return
@@ -2636,14 +2615,6 @@ func (s *Server) requireWebAuthnBrowser(next http.HandlerFunc) http.HandlerFunc 
 	}
 }
 
-func (s *Server) requireRelay(w http.ResponseWriter, r *http.Request) bool {
-	if s.cfg.RelayAgentToken != "" && (tokenMatches(r, s.cfg.RelayAgentToken) || hmac.Equal([]byte(r.Header.Get("X-MCP-Relay-Token")), []byte(s.cfg.RelayAgentToken))) {
-		return true
-	}
-	writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "unauthorized"})
-	return false
-}
-
 func relayCredential(r *http.Request) string {
 	if authorization := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(authorization), "bearer ") {
 		return strings.TrimSpace(authorization[len("Bearer "):])
@@ -2712,9 +2683,8 @@ func relayFingerprintMatches(publicKey, fingerprint string) bool {
 
 func (s *Server) requireArtifact(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// ShellMCP updates use the agent-bound credential, so they remain
-		// possible after the human CLI bearer migration deadline.
-		if s.cfg.ShellToken != "" && tokenMatches(r, s.cfg.ShellToken) && (s.cfg.ShellToken != s.cfg.CtlToken || s.legacyCtlTokenAllowed()) {
+		// ShellMCP updates use the agent-bound credential.
+		if s.cfg.ShellToken != "" && tokenMatches(r, s.cfg.ShellToken) {
 			next(w, r)
 			return
 		}
@@ -2966,601 +2936,6 @@ func stripPort(hostport string) string {
 		return host
 	}
 	return hostport
-}
-
-// legacyActionsOpenAPIContract is retained only for source compatibility while
-// callers migrate to the Custom-GPT-safe default contract above. It is not
-// registered as an HTTP handler.
-func (s *Server) legacyActionsOpenAPIContract(w http.ResponseWriter, r *http.Request) {
-	origin := s.origin(r)
-	yaml := fmt.Sprintf(`openapi: 3.1.0
-info:
-  title: Bez Hands MCP Relay
-  version: "1.0.0"
-  description: |
-    Compact control API: discover → schema → execute. Poll job when background=true.
-
-    Shell hosts and MCP services are exposed as Bez Hands servers with ids like shell:<server_name>.
-    The hub itself is exposed as target "hub" for registry and approval tools.
-servers:
-  - url: %s
-security:
-  - bearerAuth: []
-paths:
-  /mcp-relay/servers:
-    get:
-      operationId: discover
-      summary: Discover targets
-      description: List compact MCP targets. Add detail=full only when metadata is needed.
-      parameters:
-        - name: detail
-          in: query
-          required: false
-          description: Opt in to transport, capabilities and metadata.
-          schema:
-            type: string
-            enum: [full]
-      responses:
-        "200":
-          description: Available MCP servers
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DiscoverResponse"
-  /mcp-relay/expand:
-    post:
-      operationId: expand
-      summary: Read saved operation details without reexecuting
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [id]
-              properties:
-                id: {type: string}
-                path: {type: string, description: JSON Pointer}
-                offset: {type: integer, minimum: 0}
-                limit: {type: integer, minimum: 1, maximum: 16000}
-              additionalProperties: false
-      responses:
-        "200": {description: Saved data or UTF-8 page; expires after 30 minutes or eviction/restart}
-  /mcp-relay/tools:
-    post:
-      operationId: schema
-      summary: Get target schema
-      description: List tools for one target from discover. Never use target="default".
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/SchemaRequest"
-      responses:
-        "200":
-          description: Tool list response or background job reference
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Result"
-  /mcp-relay/call:
-    post:
-      operationId: execute
-      summary: Execute one tool
-      description: Execute one tool on one selected target. Use schema first.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ExecuteRequest"
-      responses:
-        "200":
-          description: Tool call response or background job reference
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Result"
-        "428":
-          description: A write-capable call is waiting for one administrator approval.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApprovalRequired"
-        "429":
-          description: The bounded-autonomous profile has exhausted its write budget for the current window.
-  /mcp-relay/job/{job_id}:
-    get:
-      operationId: job
-      summary: Get job
-      description: Read a background job by id.
-      parameters:
-        - name: job_id
-          in: path
-          required: true
-          description: Job id returned by execute.
-          schema:
-            type: string
-        - name: detail
-          in: query
-          required: false
-          description: Response detail level; compact is the default and full adds transport diagnostics.
-          schema:
-            type: string
-            enum: [compact, full]
-        - name: ack
-          in: query
-          required: false
-          description: Remove completed or failed job result after reading.
-          schema:
-            type: boolean
-            default: false
-      responses:
-        "200":
-          description: MCP job status and optional result
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Job"
-  /webhooks/v1/{route}:
-    post:
-      operationId: webhookIngress
-      summary: Accept one authenticated webhook event
-      description: The configured route selects the target action; the event cannot select a target or callback URL.
-      security:
-        - webhookToken: []
-      parameters:
-        - name: route
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json: {}
-      responses:
-        "202":
-          description: Accepted webhook job
-  /webhook-jobs/{job_id}:
-    get:
-      operationId: webhookJob
-      summary: Read an authenticated webhook job
-      security:
-        - webhookToken: []
-      parameters:
-        - name: job_id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Durable webhook job state
-  /admin/api/webhook-jobs/{job_id}:
-    get:
-      operationId: getAdminWebhookJob
-      summary: Read one webhook job with operator authentication
-      parameters:
-        - name: job_id
-          in: path
-          required: true
-          schema: {type: string}
-      responses:
-        "200":
-          description: Durable webhook job state
-  /webhook-routes:
-    get:
-      operationId: listWebhookRoutes
-      summary: List secret-free webhook route metadata
-      responses:
-        "200":
-          description: Route metadata without secrets
-    post:
-      operationId: createWebhookRoute
-      summary: Create an operator-owned fixed-target webhook route
-      parameters:
-        - name: X-GPTAdmin-Approval-ID
-          in: header
-          required: false
-          schema: {type: string}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookRoute"
-      responses:
-        "201":
-          description: Created route metadata without secrets
-  /webhook-routes/{route}:
-    put:
-      operationId: replaceWebhookRoute
-      summary: Replace an operator-owned webhook route
-      parameters:
-        - name: route
-          in: path
-          required: true
-          schema: {type: string}
-        - name: X-GPTAdmin-Approval-ID
-          in: header
-          required: false
-          schema: {type: string}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookRoute"
-      responses:
-        "200":
-          description: Updated route metadata without secrets
-    delete:
-      operationId: deleteWebhookRoute
-      summary: Delete an operator-owned webhook route
-      parameters:
-        - name: route
-          in: path
-          required: true
-          schema: {type: string}
-        - name: X-GPTAdmin-Approval-ID
-          in: header
-          required: false
-          schema: {type: string}
-      responses:
-        "204":
-          description: Route deleted
-  /proxy-control/v1/request:
-    post:
-      operationId: networkProxyRequest
-      summary: Request a bounded Network Tunnel capability
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [profile_id, policy]
-              properties:
-                profile_id: {type: string}
-                policy: {type: object, additionalProperties: true}
-      responses:
-        "201": {description: Pending capability}
-  /proxy-control/v1/approve:
-    post:
-      operationId: networkProxyApprove
-      summary: Approve a pending Network Tunnel capability
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [capability_id]
-              properties:
-                capability_id: {type: string}
-      responses:
-        "200": {description: Active capability}
-  /proxy-control/v1/issue:
-    post:
-      operationId: networkProxyIssue
-      summary: Issue one client and one agent stream grant
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [capability_id, target]
-              properties:
-                capability_id: {type: string}
-                target: {type: string}
-      responses:
-        "200": {description: Short-lived role-bound grants}
-  /proxy-control/v1/open:
-    post:
-      operationId: networkProxyOpen
-      summary: Consume a one-time stream grant
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [token, role]
-              properties:
-                token: {type: string}
-                role: {type: string, enum: [client, agent]}
-      responses:
-        "200": {description: Consumed grant metadata without the bearer token}
-  /proxy-control/v1/status:
-    get:
-      operationId: networkProxyStatus
-      summary: Read Network Tunnel capability state
-      parameters:
-        - name: capability_id
-          in: query
-          required: true
-          schema: {type: string}
-      responses:
-        "200": {description: Capability state}
-  /proxy-control/v1/revoke:
-    post:
-      operationId: networkProxyRevoke
-      summary: Revoke and drain a Network Tunnel capability
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [capability_id]
-              properties:
-                capability_id: {type: string}
-      responses:
-        "200": {description: Draining capability}
-components:
-  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-    webhookToken:
-      type: http
-      scheme: bearer
-  schemas:
-    WebhookRoute:
-      type: object
-      additionalProperties: false
-      required: [id, action]
-      properties:
-        id: {type: string}
-        token: {type: string, writeOnly: true}
-        hmac_secret: {type: string, writeOnly: true}
-        signature_version: {type: string, enum: [v1, v2]}
-        max_skew_seconds: {type: integer, minimum: 1}
-        action:
-          type: object
-          additionalProperties: false
-          required: [kind, target]
-          properties:
-            kind: {type: string, enum: [mcp, prompt, shell]}
-            target: {type: string}
-            approval_mode: {type: string, enum: [ask_before_write, bounded_autonomous]}
-            tool: {type: string}
-            arguments: {type: object, additionalProperties: true}
-            prompt: {type: string}
-            prompt_arg: {type: string}
-            command: {type: string}
-            cwd: {type: string}
-        callback:
-          type: object
-          additionalProperties: false
-          required: [url]
-          properties:
-            url: {type: string}
-            token: {type: string, writeOnly: true}
-            hmac_secret: {type: string, writeOnly: true}
-    ApprovalRequired:
-      type: object
-      additionalProperties: false
-      required: [status, approval_id, expires_at, target, tool]
-      properties:
-        status:
-          type: string
-          enum: [approval_required]
-        approval_id:
-          type: string
-          description: Opaque one-time approval handle; never a copy of the request arguments.
-        expires_at:
-          type: string
-          format: date-time
-        target:
-          type: string
-        tool:
-          type: string
-        message:
-          type: string
-    BoundedAutonomousLimit:
-      type: object
-      additionalProperties: false
-      required: [status, retry_at, limit, window]
-      properties:
-        status:
-          type: string
-          enum: [bounded_autonomous_limit]
-        retry_at:
-          type: string
-          format: date-time
-        limit:
-          type: integer
-          minimum: 1
-        window:
-          type: string
-        message:
-          type: string
-    DiscoverResponse:
-      type: object
-      additionalProperties: false
-      required: [servers]
-      properties:
-        servers:
-          type: array
-          items:
-            $ref: "#/components/schemas/McpServer"
-    McpServer:
-      type: object
-      additionalProperties: true
-      required: [server_id, name, kind, status]
-      properties:
-        server_id:
-          type: string
-          description: Target id to use in schema and execute.
-        name:
-          type: string
-        kind:
-          type: string
-          enum: [real_mcp, virtual_shell, virtual_hub, hub]
-        transport:
-          type: string
-          nullable: true
-        status:
-          type: string
-          enum: [online, offline, stale]
-        last_seen:
-          type: number
-          nullable: true
-        capabilities:
-          type: array
-          items:
-            type: string
-        meta:
-          type: object
-          additionalProperties: true
-    SchemaRequest:
-      type: object
-      additionalProperties: false
-      required: [target]
-      properties:
-        tool: {type: string, description: Exact tool name; omit for summaries}
-        detail: {type: string, enum: [compact, full]}
-        target:
-          type: string
-          description: Target id from discover. Never use "default".
-        timeout:
-          type: integer
-          nullable: true
-          minimum: 1
-          maximum: 35
-          default: 30
-        background:
-          type: boolean
-          default: false
-    ExecuteRequest:
-      type: object
-      additionalProperties: true
-      required: [target, tool]
-      properties:
-        target:
-          type: string
-          description: Target id from discover. Never use "default".
-        tool:
-          type: string
-          description: Tool name from schema.
-        tool_name:
-          type: string
-        arguments:
-          type: object
-          additionalProperties: true
-          default: {}
-        args:
-          type: object
-          additionalProperties: true
-          default: {}
-        args_json:
-          type: string
-          description: JSON object encoded as a string; universal fallback for Actions clients that cannot expose free-form object fields.
-        cmd:
-          type: string
-          nullable: true
-        query:
-          type: string
-          nullable: true
-        cwd:
-          type: string
-          nullable: true
-        timeout:
-          type: integer
-          nullable: true
-          minimum: 1
-          maximum: 86400
-          description: Tool execution timeout in seconds when the selected tool supports it. This does not control the Actions HTTP wait; long calls return a job_id/task_id after the bounded synchronous wait window.
-        background:
-          type: boolean
-          default: false
-        idempotency_key:
-          type: string
-          minLength: 1
-          maxLength: 200
-          description: Reuse only for the same operation.
-        schema_version:
-          type: string
-          deprecated: true
-          description: Optional compatibility/cache hint from a prior schema response. It is not required for execution and stale values do not block a call.
-        schema_digest_sha256:
-          type: string
-          minLength: 64
-          maxLength: 64
-          pattern: '^[a-f0-9]{64}$'
-          deprecated: true
-          description: Optional compatibility/cache hint from a prior schema response. It is not an authorization gate and stale values do not block execution.
-    Result:
-      type: object
-      additionalProperties: true
-      required: [server_id, status]
-      properties:
-        server_id:
-          type: string
-        status:
-          type: string
-          enum: [completed, running, failed, running_or_unknown]
-        response:
-          type: object
-          nullable: true
-          description: Tool/schema responses may include schema_version and schema_digest_sha256 as optional cache/debug metadata.
-          additionalProperties: true
-        background:
-          type: boolean
-        job_id:
-          type: string
-          nullable: true
-        message:
-          type: string
-          nullable: true
-        error:
-          type: object
-          nullable: true
-          additionalProperties: true
-    Job:
-      type: object
-      additionalProperties: true
-      required: [job_id, status]
-      properties:
-        job_id:
-          type: string
-        status:
-          type: string
-          enum: [queued, running, completed, failed, orphaned, running_or_unknown]
-        server_id:
-          type: string
-          nullable: true
-        response:
-          type: object
-          nullable: true
-          additionalProperties: true
-        error:
-          type: object
-          nullable: true
-          additionalProperties: true
-        acked:
-          type: boolean
-          default: false
-    McpError:
-      type: object
-      additionalProperties: true
-      properties:
-        message:
-          type: string
-          nullable: true
-        code:
-          type: string
-          nullable: true
-`, origin)
-	b := []byte(yaml)
-	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(b)
 }
 
 // defaultCustomGPTActionsOpenAPI deliberately stays limited to the relay
@@ -5397,7 +4772,7 @@ func (s *Server) mcpRelayServers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.presentTokenOutput(r, "discover", args, map[string]any{"servers": filtered}))
 }
 
-// mcpRelayAgents is a deprecated compatibility alias for old clients.
+// mcpRelayAgents lists agents by their own ids; the installer approves by them.
 func (s *Server) mcpRelayAgents(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	agents := s.publicAgentsLocked(r)
@@ -7033,18 +6408,6 @@ func (s *Server) mcpRelayJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusNotFound, map[string]any{"detail": "unknown job"})
 }
 
-func (s *Server) enqueueRelay(agentID, method string, params map[string]any) string {
-	return s.enqueueRelayWithTrace(agentID, method, params, "")
-}
-
-func (s *Server) enqueueRelayWithTrace(agentID, method string, params map[string]any, traceID string) string {
-	return s.enqueueRelayWithTraceParent(agentID, method, params, traceID, "")
-}
-
-func (s *Server) enqueueRelayWithTraceParent(agentID, method string, params map[string]any, traceID, traceParent string, requestKeys ...string) string {
-	return s.enqueueRelayWithTraceParentForRequest(nil, agentID, method, params, traceID, traceParent, requestKeys...)
-}
-
 func (s *Server) enqueueRelayWithTraceParentForRequest(r *http.Request, agentID, method string, params map[string]any, traceID, traceParent string, requestKeys ...string) string {
 	id, createdAt := s.newOwnerTaskID(s.localReadbackOwnerID())
 	s.mu.Lock()
@@ -7588,7 +6951,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	id, createdAt := s.newOwnerTaskID(s.localReadbackOwnerID())
 	if binding.admissionSelector == "" {
 		id = id[:len(id)-8] + historySuffix(server)
-	} else if s.taskStatePath() == "" || strings.HasSuffix(id, historySuffix(server)) {
+	} else if s.taskDatabasePath() == "" || strings.HasSuffix(id, historySuffix(server)) {
 		return sequenceExecutorRefusal()
 	}
 	// Only the Hub can authorize poll-only dispatch for an exact, admitted managed child.
@@ -7870,7 +7233,7 @@ func hubTools() []map[string]any {
 
 func shellTools() []map[string]any {
 	return append([]map[string]any{
-		{"name": "shell_exec", "description": "Run exactly one of cmd (shell source) or argv (direct executable and literal arguments, without Bash parsing) on this ShellMCP host. Use run_as_user=root only when intentionally privileged; the paired file:<host> target handles file operations.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"cmd": map[string]any{"type": "string", "description": "Legacy shell source"}, "command": map[string]any{"type": "string", "description": "Legacy Hub queue alias for cmd"}, "argv": map[string]any{"type": "array", "minItems": 1, "maxItems": 256, "items": map[string]any{"type": "string"}, "description": "Direct program and literal arguments, no Bash expansion; only on native local ShellMCP agents"}, "stdin": map[string]any{"type": "string", "description": "Multiline source/data sent as process stdin, not placed in shell command; max 1048576 UTF-8 bytes, requires ShellMCP build 1074+; send larger data with file_share. Prefer argv=[python3,-], stdin=<source>; for Docker use exec -i. No nested quoting, heredoc or base64."}, "cwd": map[string]any{"type": []string{"string", "null"}}, "timeout": map[string]any{"type": []string{"integer", "null"}, "description": "Command timeout in seconds; pass 15 for a 15-second timeout. Omit or use null for the executor default."}, "run_as_user": map[string]any{"type": []string{"string", "null"}, "description": "Use root only when intentional"}, "secret_env": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Map environment names to opaque secret_ref values"}}, "oneOf": []any{map[string]any{"required": []string{"cmd"}}, map[string]any{"required": []string{"argv"}}, map[string]any{"required": []string{"command"}}}}},
+		{"name": "shell_exec", "description": "Run exactly one of cmd (shell source) or argv (direct executable and literal arguments, without Bash parsing) on this ShellMCP host. Use run_as_user=root only when intentionally privileged; the paired file:<host> target handles file operations.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"cmd": map[string]any{"type": "string", "description": "Legacy shell source"}, "command": map[string]any{"type": "string", "description": "Legacy Hub queue alias for cmd"}, "argv": map[string]any{"type": "array", "minItems": 1, "maxItems": 256, "items": map[string]any{"type": "string"}, "description": "Direct program and literal arguments, no Bash expansion; only on native local ShellMCP agents"}, "stdin": map[string]any{"type": "string", "description": "Multiline source/data sent as process stdin, not placed in shell command; max 1048576 UTF-8 bytes, requires ShellMCP build 1074+; send larger data with file_share. Prefer argv=[python3,-], stdin=<source>; for Docker use exec -i. No nested quoting, heredoc or base64."}, "cwd": map[string]any{"type": []string{"string", "null"}}, "timeout": map[string]any{"type": []string{"integer", "null"}, "description": "Command timeout in seconds; pass 15 for a 15-second timeout. Omit or use null for the executor default."}, "run_as_user": map[string]any{"type": []string{"string", "null"}, "description": "Use root only when intentional"}, "secret_env": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Map environment names to opaque secret_ref values. A node before 1278 may write them to its system log when the command runs as another user"}}, "oneOf": []any{map[string]any{"required": []string{"cmd"}}, map[string]any{"required": []string{"argv"}}, map[string]any{"required": []string{"command"}}}}},
 	}, childMCPToolDefinitions()...)
 }
 
@@ -8491,10 +7854,6 @@ func writeManagedMCPTokenIssued(w http.ResponseWriter, token string, record mana
 	})
 }
 
-func (s *Server) issueManagedMCPToken(clientID string, ttlDays int, origin, resource string) (string, managedMCPToken, error) {
-	return s.issueManagedMCPTokenWithMode(clientID, ttlDays, origin, resource, accessModeFull, "")
-}
-
 func newManagedMCPToken(clientID string, ttlDays int, origin, resource, accessMode, profileID, role string, now int64) (string, managedMCPToken, error) {
 	scope := "gptadmin.read gptadmin.exec"
 	if accessMode == accessModeReadonly {
@@ -9046,7 +8405,7 @@ func (s *Server) managedMCPClientsLocked() []managedMCPToken {
 	for clientID, metadata := range s.oauthClients {
 		clients = append(clients, oauthClientInventory(metadata, clientID))
 	}
-	if s.cfg.CtlToken != "" && s.legacyCtlTokenAllowed() {
+	if s.cfg.CtlToken != "" {
 		clients = append(clients, managedMCPToken{
 			ID:         "legacy-ctl",
 			ClientID:   "legacy-ctl",
@@ -10331,9 +9690,6 @@ func (s *Server) oauthRefreshToken(w http.ResponseWriter, r *http.Request) {
 	writeOAuthJSON(w, oauthDiagnosticToken, http.StatusOK, map[string]any{"access_token": accessToken, "token_type": "Bearer", "expires_in": 43200, "refresh_token": newRefreshToken, "refresh_token_expires_in": newRecord.ExpiresAt - s.now().Unix()})
 }
 
-func (s *Server) issueOAuthAccessToken(clientID, resource, scope string) (string, error) {
-	return s.issueOAuthConnectionToken(managedMCPToken{ClientID: clientID, Audience: resource, Scope: scope})
-}
 func (s *Server) issueOAuthConnectionToken(record managedMCPToken) (string, error) {
 	clientID, resource, scope := record.ClientID, record.Audience, record.Scope
 	connectionID := record.OAuthBindingID
@@ -10370,27 +9726,6 @@ func (s *Server) issueOAuthConnectionToken(record managedMCPToken) (string, erro
 	return s.signConnectionJWT(claims)
 }
 
-func (s *Server) issueOAuthRefreshToken(clientID, resource, scope string) (string, managedMCPToken, error) {
-	return s.issueOAuthRefreshGrant(clientID, resource, scope, "", nil)
-}
-
-func (s *Server) issueOAuthRefreshGrant(clientID, resource, scope, redirect string, replacement *oauthRefreshReplacement) (string, managedMCPToken, error) {
-	token, record, err := newOAuthRefreshToken(clientID, resource, scope, s.now())
-	if err != nil {
-		return "", managedMCPToken{}, err
-	}
-	s.mu.Lock()
-	if redirect != "" && slices.Contains(s.oauthClients[clientID].RedirectURIs, redirect) {
-		record.OAuthRedirectDigest = oauthRefreshRedirectDigest(redirect)
-	}
-	err = s.saveOAuthRefreshGrantLocked(record, replacement)
-	s.mu.Unlock()
-	if err != nil {
-		return "", managedMCPToken{}, err
-	}
-	return token, record, nil
-}
-
 func newOAuthRefreshToken(clientID, resource, scope string, now time.Time) (string, managedMCPToken, error) {
 	return oauthRefreshWithID(newID(), clientID, resource, scope, now)
 }
@@ -10405,11 +9740,6 @@ func oauthRefreshWithID(id, clientID, resource, scope string, now time.Time) (st
 	digest := sha256.Sum256([]byte(token))
 	record.TokenDigest = hex.EncodeToString(digest[:])
 	return token, record, nil
-}
-
-func (s *Server) oauthRefreshTokenRecord(token, clientID, resource string) (managedMCPToken, bool) {
-	record, err := s.lookupOAuthRefresh(token, clientID, resource)
-	return record, err == nil
 }
 
 func (s *Server) lookupOAuthRefresh(token, clientID, resource string) (managedMCPToken, error) {
@@ -10444,10 +9774,6 @@ func (s *Server) lookupOAuthRefresh(token, clientID, resource string) (managedMC
 		return managedMCPToken{}, errOAuthConnectionInactive
 	}
 	return record, nil
-}
-
-func (s *Server) rotateOAuthRefreshToken(token string, oldRecord, newRecord managedMCPToken) bool {
-	return s.commitOAuthRefresh(token, oldRecord, &newRecord) == nil
 }
 
 func (s *Server) commitOAuthRefresh(token string, oldRecord managedMCPToken, newRecord *managedMCPToken) error {
@@ -10629,18 +9955,6 @@ func (s *Server) slugLivenessScore(a Agent) int {
 	return 10
 }
 
-func (s *Server) agentCopiesLocked() []Agent {
-	agents := make([]Agent, 0, len(s.agents))
-	for _, a := range s.agents {
-		if a == nil {
-			continue
-		}
-		cp := *a
-		agents = append(agents, cp)
-	}
-	return agents
-}
-
 func parseAgentPath(p string) (slug, tail string, ok bool) {
 	rest := strings.TrimPrefix(strings.TrimPrefix(p, "/server/"), "/agent/")
 	if rest == p || rest == "" {
@@ -10765,7 +10079,7 @@ func (s *Server) serverMCPEndpoint(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, secretMarkHintForRPC(firstString(body, "method"), firstString(mapValue(body["params"]), "name"), s.maskOutput(r, resp, false)))
 }
 
-// agentMCPEndpoint is a deprecated compatibility alias for old pinned MCP URLs.
+// agentMCPEndpoint goes with the /agent/ route.
 func (s *Server) agentMCPEndpoint(w http.ResponseWriter, r *http.Request) {
 	s.serverMCPEndpoint(w, r)
 }
@@ -12809,12 +12123,7 @@ func (s *Server) detailedRelayTask(j *relayJob) map[string]any {
 }
 
 func (s *Server) bridgeKeyMatches(key string) bool {
-	if s.cfg.BridgeKey == "" || key != s.cfg.BridgeKey {
-		return false
-	}
-	// The default bridge key is the legacy CTL bearer. A separately configured
-	// bridge credential remains valid after the migration deadline.
-	return s.cfg.BridgeKey != s.cfg.CtlToken || s.legacyCtlTokenAllowed()
+	return s.cfg.BridgeKey != "" && key == s.cfg.BridgeKey
 }
 
 func (s *Server) mcpPrompt(w http.ResponseWriter, r *http.Request) {
@@ -13944,13 +13253,6 @@ func (s *Server) mcpAuth(w http.ResponseWriter, r *http.Request) bool {
 	if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
 		tok := strings.TrimSpace(auth[7:])
 		if s.cfg.CtlToken != "" && tok == s.cfg.CtlToken {
-			s.markLegacyCtlToken(w)
-			if !s.legacyCtlTokenAllowed() {
-				s.authAudit("mcp_auth_denied", r, map[string]any{"reason": "legacy ctl token migration deadline passed"})
-				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+s.oauthResourceMetadataURL(r)+`", scope="gptadmin.read gptadmin.exec"`)
-				writeJSON(w, http.StatusUnauthorized, s.mcpReauthorization(r, "legacy token expired; use OAuth connection"))
-				return false
-			}
 			s.authAudit("mcp_auth_ok", r, map[string]any{"auth_kind": "ctl_token"})
 			return true
 		}
@@ -14012,7 +13314,7 @@ func (s *Server) writeCtlUnauthorized(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminPasswordOK(v string) bool {
 	secret := s.cfg.AdminPassword
-	if secret == "" && s.legacyCtlTokenAllowed() {
+	if secret == "" {
 		secret = s.cfg.CtlToken
 	}
 	return secret != "" && hmac.Equal([]byte(v), []byte(secret))
@@ -14231,30 +13533,3 @@ func (s *Server) verifyJWT(token string) (map[string]any, error) {
 }
 
 func b64url(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
-
-func postJSON(ctx context.Context, client *http.Client, base, p, token string, payload any) (*http.Response, []byte, error) {
-	b, err := json.Marshal(payload)
-	if err != nil {
-		return nil, nil, err
-	}
-	u, err := url.Parse(strings.TrimRight(base, "/"))
-	if err != nil {
-		return nil, nil, err
-	}
-	u.Path = path.Join(u.Path, p)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(b))
-	if err != nil {
-		return nil, nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, nil, err
-	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-	resp.Body.Close()
-	return resp, body, nil
-}

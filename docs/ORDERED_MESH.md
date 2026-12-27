@@ -176,10 +176,7 @@ Executor enrollments stay shared: the next coordinator knows an executor's own
 credential only from its record. Idempotency reservations do not leave their Hub.
 A follower saves the executors it hears locally and never tries to order an
 enrollment. MeshD's load tables have no reader here, so generated configs publish
-them once an hour, and a config generated earlier is updated at the next start.
-
-A member of an earlier release answers only full record lists. The pair then
-exchanges those every 2 seconds, as before, until both are updated.
+them once an hour.
 
 The Hub keeps the last observer view in memory. `status_file` still carries it to
 other processes, but a blocked disk no longer makes this Hub refuse admission.
@@ -305,10 +302,6 @@ that record from an existing active grant, inheriting its local scope and
 connection. A connection revoked there stays revoked, and a missing registration
 is not bootstrapped. If the coordinator dies before the record reaches a peer,
 usually well under two seconds, that one application signs in again.
-
-A 1278 Hub still answers the agreement rounds of a coordinator of the previous
-version, tells it about a refresh it missed, and turns the steps in its own
-`oauth-rotation` folder into shared records at start. All of it goes in 1279.
 
 The public Node artifact gate runs `ordered_mesh.py --member-recovery --ws-recovery --client-access`.
 The browser enters through TLS and reader-side nginx. The consent request, code exchange,

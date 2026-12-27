@@ -276,23 +276,6 @@ func parseIntEnv(name string, fallback int) int {
 	return n
 }
 
-// firstToken returns the first whitespace-delimited token of s, or s
-// itself when there is no whitespace. Used to redact arbitrary shell
-// command strings to a searchable prefix in audit logs without leaking
-// arguments that may contain secrets.
-func firstToken(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	for i, r := range s {
-		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
-			return s[:i]
-		}
-	}
-	return s
-}
-
 func normalizeTraceID(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" || len(value) > 64 {

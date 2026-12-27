@@ -24,7 +24,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/fastschema/qjs"
@@ -68,9 +67,6 @@ type codeModeLimits struct {
 	maxOut          int
 }
 
-func resolveCodeModeLimits(args map[string]any) (codeModeLimits, error) {
-	return resolveCodeModeLimitsWithOutput(args, codeModeDefaultOutBytes, codeModeMaxOutBytes)
-}
 func resolveCodeModeLimitsWithOutput(args map[string]any, defaultOutput, maximumOutput int) (codeModeLimits, error) {
 	limits := codeModeLimits{
 		query:    firstString(args, "context"),
@@ -161,7 +157,6 @@ func codeModeFailure(code, detail string) *codeModeError {
 
 // codeModeGate bounds how many scripts may run at once across all callers.
 type codeModeGate struct {
-	mu    sync.Mutex
 	slots chan struct{}
 }
 
@@ -438,20 +433,6 @@ func (s *Server) saveCodeModeResult(r *http.Request, bridge *codeModeBridge, dec
 		store.addOverflowPreview(principal, source, limits.query, descriptor, limits.maxOut, logBytes)
 	}
 	return descriptor, nil
-}
-
-func codeModeInlinePreview(encoded []byte, maxOut int) map[string]any {
-	const descriptorBytes = 320
-	previewBytes := maxOut - descriptorBytes
-	if previewBytes < 0 {
-		previewBytes = 0
-	}
-	return map[string]any{
-		"preview":     utf8Prefix(encoded, previewBytes),
-		"truncated":   true,
-		"bytes":       len(encoded),
-		"next_action": "Check settings_get for the output ceiling, or use mcp.files.download for a file.",
-	}
 }
 
 // codeModeResultPayload returns the text that is stored for a returned value.

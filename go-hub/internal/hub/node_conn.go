@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -515,10 +517,7 @@ func (s *Server) nodeConnDialLoop() {
 		if err != nil {
 			cancel()
 			log.Printf("node connection dial failed writer=%s err=%v", writer, err)
-			backoff *= 2
-			if backoff > nodeConnDialBackoffMax {
-				backoff = nodeConnDialBackoffMax
-			}
+			backoff = nodeConnRetryAfter(backoff, err)
 			continue
 		}
 		ws.SetReadLimit(nodeConnBodyLimit + (1 << 20))
@@ -545,9 +544,20 @@ func (s *Server) nodeConnAttach(writer, key string, client *http.Client) func(co
 	}
 }
 
+var errNodeConnNoCoordinator = errors.New("the entry has no coordinator yet")
+
+// nodeConnRetryAfter backs off from an entry that does not answer. One that
+// answers 503 is up and waits for a coordinator, usually for a few seconds.
+func nodeConnRetryAfter(previous time.Duration, err error) time.Duration {
+	if errors.Is(err, errNodeConnNoCoordinator) {
+		return nodeConnDialBackoffMin
+	}
+	return min(2*previous, nodeConnDialBackoffMax)
+}
+
 // dialNodeConn performs one authenticated upgrade attempt; the caller owns backoff.
 func dialNodeConn(ctx context.Context, writer, key string, client *http.Client) (*websocket.Conn, error) {
-	ws, _, err := websocket.Dial(ctx, nodeConnDialURL(writer), &websocket.DialOptions{
+	ws, response, err := websocket.Dial(ctx, nodeConnDialURL(writer), &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + key}, managedNodeProtocolHeader: {managedNodeProtocol}},
 		HTTPClient: client,
 	})
@@ -557,6 +567,9 @@ func dialNodeConn(ctx context.Context, writer, key string, client *http.Client) 
 		// next scheduled attempt resolves the route again; never replay a
 		// command or interrupt a request still using this transport.
 		client.CloseIdleConnections()
+		if response != nil && response.StatusCode == http.StatusServiceUnavailable {
+			err = fmt.Errorf("%w: %w", errNodeConnNoCoordinator, err)
+		}
 	}
 	return ws, err
 }

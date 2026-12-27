@@ -33,7 +33,7 @@ func shareToolListNode(t *testing.T, s *Server, cfg Config, id string) *controls
 
 func (n exchangeNode) pullFrom(t *testing.T, peer exchangeNode) {
 	t.Helper()
-	if err := n.pullOrderedRecords(context.Background(), peer.ordered.id, peer.link(n.ordered.id, &exchangeTraffic{}, false)); err != nil {
+	if err := n.pullOrderedRecords(context.Background(), peer.ordered.id, peer.link(n.ordered.id, &exchangeTraffic{})); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -5,11 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/megamen32/gptadmin/go-shellmcp/effectschema"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/effectschema"
 )
 
 // Child tool schemas are read directly from their owners. Keep them outside
@@ -981,69 +982,4 @@ func childSearchToolDefinitions(s *Server, target string) []map[string]any {
 		}
 	}
 	return out
-}
-
-// searchCatalogCoverage gives the main catalog builder a truthful snapshot.
-// It never triggers a refresh; the request path calls childSearchCatalogForRequest
-// once before indexing, which performs the bounded cold population.
-func searchCatalogCoverage(s *Server, agents []Agent) map[string]any {
-	coverage := map[string]any{"complete": true, "status": "complete", "missing": []string{}, "pending": 0, "failed": 0, "children": 0}
-	cache, ok := childSearchCaches.Load(s)
-	for _, agent := range agents {
-		if !isChildMCPAgent(agent) {
-			continue
-		}
-		coverage["children"] = intFromAny(coverage["children"]) + 1
-		if !ok {
-			coverage["complete"] = false
-			coverage["pending"] = intFromAny(coverage["pending"]) + 1
-			continue
-		}
-		c := cache.(*childSearchSchemaCache)
-		c.mu.Lock()
-		found, fresh, pending, failed := false, false, false, false
-		for _, entry := range c.entries {
-			if entry.childID != agent.AgentID {
-				continue
-			}
-			found = true
-			pending = pending || entry.refreshing
-			failed = failed || entry.err != ""
-			fresh = fresh || !entry.loadedAt.IsZero() && time.Since(entry.loadedAt) < childSearchSchemaTTL
-		}
-		c.mu.Unlock()
-		if !found || !fresh || failed {
-			coverage["complete"] = false
-			coverage["missing"] = append(stringSlice(coverage["missing"]), agent.AgentID)
-		}
-		if pending {
-			coverage["pending"] = intFromAny(coverage["pending"]) + 1
-		}
-		if !found || failed || !fresh && !pending {
-			coverage["failed"] = intFromAny(coverage["failed"]) + 1
-		}
-	}
-	if !truthy(coverage["complete"]) {
-		coverage["status"] = "incomplete"
-	}
-	return coverage
-}
-
-// invalidateChildSearchSchemas removes cached descriptors for a parent. It is
-// called by configuration/catalog lifecycle owners after add, edit, disable,
-// or removal; fingerprint checks independently prevent stale rows meanwhile.
-func (s *Server) invalidateChildSearchSchemas(parentID string) {
-	v, ok := childSearchCaches.Load(s)
-	if !ok {
-		return
-	}
-	cache := v.(*childSearchSchemaCache)
-	cache.mu.Lock()
-	for key, entry := range cache.entries {
-		if entry.parentID == parentID {
-			delete(cache.entries, key)
-		}
-	}
-	cache.mu.Unlock()
-	cache.persist(s)
 }

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# REMOVE_AFTER(1279): the standby Hub scheme (HAOS add-on, watchdog, promotion
+# controller, admin screen). The ordered mesh moves the role and the entry itself.
 # Run the real scenario while one writer per image refreshes the optional cache.
 set -euo pipefail
 suite="${1:?suite required}"

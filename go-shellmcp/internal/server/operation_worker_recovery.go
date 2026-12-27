@@ -30,35 +30,8 @@ const (
 	workerNeverStarted
 )
 
-type workerSnapshot struct {
-	// Terminal must come from the bounded, atomically committed worker result,
-	// not from process exit status alone. The collector must validate its
-	// contents and require the operation directory's ownership and permissions.
-	Terminal workerRunIdentity
-	// Running must come from the live service manager, not persisted PID data.
-	Running workerRunIdentity
-	Active  bool
-}
-
 func (id workerRunIdentity) complete() bool {
 	return id.Operation != "" && id.Job != "" && id.Unit != "" && id.Boot != "" && id.Invocation != ""
-}
-
-// decideWorkerRecovery has no "retry" result. A recovery cannot execute an
-// operation. A proven terminal receipt remains valid after a reboot, whereas
-// an old running observation is only useful for the currently observed boot.
-// An invalid terminal observation must not suppress a proven running worker.
-func decideWorkerRecovery(original workerRunIdentity, observed workerSnapshot, currentBoot string) workerRecovery {
-	if !original.complete() {
-		return workerOutcomeUnknown
-	}
-	if observed.Terminal == original {
-		return workerReplayTerminal
-	}
-	if currentBoot == original.Boot && observed.Active && observed.Running == original {
-		return workerAwaitRunning
-	}
-	return workerOutcomeUnknown
 }
 
 // workerReservation is written under the existing operation journal lock

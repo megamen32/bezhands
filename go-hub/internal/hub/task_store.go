@@ -5,13 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
-
-const taskStateFilename = "tasks_state.json"
 
 type persistedTaskState struct {
 	SavedAt     float64                              `json:"saved_at"`
@@ -81,13 +78,6 @@ type persistedShellTask struct {
 	ParentTaskID           string                      `json:"parent_task_id,omitempty"`
 }
 
-func (s *Server) taskStatePath() string {
-	if s.cfg.ConfigDir == "" {
-		return ""
-	}
-	return filepath.Join(s.cfg.ConfigDir, taskStateFilename)
-}
-
 // saveTaskStateLocked commits only the selected tasks and their idempotency
 // records. No IDs means an explicit full reconciliation (tests/imports only).
 // A group includes its children so parent links/cancellation commit atomically.
@@ -98,8 +88,7 @@ func (s *Server) saveTaskStateLocked(taskIDs ...string) error {
 	if s.taskRuntimeClosed {
 		return errors.New("task runtime is closed")
 	}
-	path := s.taskStatePath()
-	if path == "" {
+	if s.taskDatabasePath() == "" {
 		return nil
 	}
 	state := persistedTaskState{
@@ -321,10 +310,6 @@ func persistableTaskParams(params map[string]any) map[string]any {
 	return nil
 }
 
-func persistableShellResult(j *shellJob) any {
-	return compactPersistedOutput(redactSecretValues(j.Result, j.SecretValues))
-}
-
 // persistedResultLimit bounds the payload written to the task store. Live
 // responses and in-memory receipts keep the full result; only the durable
 // copy of pathological multi-megabyte outputs is replaced by a marker so one
@@ -334,9 +319,6 @@ const persistedResultLimit = 1 << 20
 const persistedStringLimit = 64 << 10
 const persistedSpillPreviewLimit = 8 << 10
 
-func boundPersistedResult(value any) (any, error) {
-	return boundPersistedResultWithLimit(value, persistedResultLimit)
-}
 func boundPersistedResultWithLimit(value any, limit int) (any, error) {
 	if value == nil {
 		return nil, nil
@@ -352,9 +334,6 @@ func boundPersistedResultWithLimit(value any, limit int) (any, error) {
 		"reason": fmt.Sprintf("result exceeds the %d-byte durable copy limit", limit)}, nil
 }
 
-func boundPersistedMapResult(value map[string]any) (map[string]any, error) {
-	return boundPersistedMapResultWithLimit(value, persistedResultLimit)
-}
 func boundPersistedMapResultWithLimit(value map[string]any, limit int) (map[string]any, error) {
 	if value == nil {
 		return nil, nil
