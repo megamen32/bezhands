@@ -598,7 +598,7 @@ def verify_manifest_schema(manifest, expected_arch: str, *, stored: bool = False
 
 # Releases stay compatible with the previous one only, so a later Full may rely
 # on what this one migrated. Raise it with every release; a test compares it with VERSION.
-OLDEST_UPDATABLE_BUILD = 1277
+OLDEST_UPDATABLE_BUILD = 1278
 
 
 def update_path_refusal(installed, candidate: int) -> str | None:
