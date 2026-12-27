@@ -37,7 +37,7 @@ func (s *Server) appendAuditMemoryLocked(event auditEvent) {
 // History is optional UI data, never a startup dependency. Read only the
 // bounded file tail and decode the requested recent window, newest first.
 // A partial initial/final record is not a complete persisted event.
-func readAuditTail(path string, limit int) ([]auditEvent, error) {
+func readAuditTail(path string, limit, maxBytes int) ([]auditEvent, error) {
 	if path == "" || limit <= 0 {
 		return nil, nil
 	}
@@ -53,7 +53,7 @@ func readAuditTail(path string, limit int) ([]auditEvent, error) {
 	if err != nil {
 		return nil, err
 	}
-	size := min(info.Size(), int64(auditHistoryReadBytes))
+	size := min(info.Size(), int64(maxBytes))
 	start := info.Size() - size
 	data := make([]byte, int(size))
 	n, err := f.ReadAt(data, start)
@@ -99,7 +99,7 @@ func (s *Server) auditSnapshot(recentWindow ...int) ([]auditEvent, error) {
 	}
 	path := s.auditStatePath()
 	s.mu.Unlock()
-	history, err := readAuditTail(path, limit)
+	history, err := readAuditTail(path, limit, auditHistoryReadBytes)
 	if err != nil {
 		return nil, err
 	}
