@@ -10707,16 +10707,7 @@ func (s *Server) agentMCPJSONRPC(r *http.Request, agent Agent, body map[string]a
 		if !mcpTasksOptedIn(params) {
 			return nil, mcpTasksCapabilityError(isMCP20260728Request(r, body)), false
 		}
-		task, err := s.mcpTaskGetForRequest(r, firstString(params, "taskId"), agent.AgentID)
-		if err != nil {
-			return nil, err, false
-		}
-		if isChildMCPAgent(agent) {
-			if err, waited := s.childTaskContinue(r, agent, mapValue(task), nil, true); waited {
-				return map[string]any{"resultType": "complete"}, err, false
-			}
-		}
-		result, err := s.mcpTaskCancelForRequest(r, firstString(params, "taskId"), agent.AgentID, nil)
+		result, err := s.agentTaskCancel(r, agent, firstString(params, "taskId"))
 		return result, err, false
 	case "tasks/update":
 		if !mcpTasksOptedIn(params) {

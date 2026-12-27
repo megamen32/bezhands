@@ -35,6 +35,17 @@ for line in sys.stdin:
 """
 
 
+def listens(port):
+    """A busy machine starts the HTTP fixture later than the node, and the first call would be refused."""
+    end = time.monotonic() + 25
+    while True:
+        try:
+            return socket.create_connection(("127.0.0.1", port), 1).close()
+        except OSError:
+            assert time.monotonic() < end, "the HTTP fixture does not listen"
+            time.sleep(.05)
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -47,6 +58,7 @@ class Lab:
         port, child = free_port(), free_port()
         self.origin = f"http://127.0.0.1:{port}"
         self.start([sys.executable, FIXTURE, "--log", root / "http.log", "--port", str(child)])
+        listens(child)
         agents = [{"ref": "stdio", "transport": "stdio", "command": sys.executable, "args": [str(FIXTURE), "--log", str(root / "stdio.log")]},
                   {"ref": "http", "transport": "streamable-http", "url": f"http://127.0.0.1:{child}/mcp"}]
         for name, exits in (("silent", False), ("exits", True)):
@@ -274,6 +286,25 @@ def cancelled_task(lab, ref):
         before = lab.seen(ref, "tasks/cancel")
 
 
+def cancelled_at_handover(lab, ref):
+    """The node lets go of long work just as it is cancelled: whoever hears of it first, the server is told."""
+    def one(pause):
+        task = lab.direct(ref, "tools/call", {"name": "report", "arguments": {"seconds": 60}}, TASKS)["result"]["taskId"]
+        time.sleep(pause)
+        assert "error" not in lab.direct(ref, "tasks/cancel", {"taskId": task}, TASKS)
+
+    def works(method):  # the server's own Tasks that were asked about, or stopped
+        rows = map(json.loads, (lab.root / f"{ref}.log").read_text().splitlines())
+        return {row["name"] for row in rows if row.get("method") == method}
+    before = works("tasks/get")
+    with concurrent.futures.ThreadPoolExecutor(24) as pool:
+        list(pool.map(one, [1.7 + step * .005 for step in range(24)]))
+    end = time.monotonic() + 5
+    while left := works("tasks/get") - before - works("tasks/cancel"):
+        assert time.monotonic() < end, f"{len(left)} of 24 cancelled works go on"
+        time.sleep(.1)
+
+
 def resources_and_prompts(lab, ref):
     templates = lab.direct(ref, "resources/templates/list")["result"]["resourceTemplates"]
     assert templates[0]["uriTemplate"] == "fixture://item/{id}"
@@ -366,7 +397,7 @@ def another_node(lab, ref):
 
 
 CHECKS = [plain_tools, question_in_script, two_questions, refusal, long_task, script_task, task_that_asks, old_client_on_direct_endpoint,
-          native_question, native_task, cancelled_task, resources_and_prompts, foreign_question]
+          native_question, native_task, cancelled_task, cancelled_at_handover, resources_and_prompts, foreign_question]
 
 
 def main(binary):
