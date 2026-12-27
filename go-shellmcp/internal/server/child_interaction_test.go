@@ -3,13 +3,18 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/hub"
 )
 
 var colourForm = map[string]any{"colour": map[string]any{"method": elicitationCreate, "params": map[string]any{
@@ -20,6 +25,21 @@ var colourForm = map[string]any{"colour": map[string]any{"method": elicitationCr
 // onAnswer sees the retry that carries the answer.
 func askingChild(t *testing.T, answers *atomic.Int32, onAnswer func(w http.ResponseWriter, id any)) *Server {
 	t.Helper()
+	return serverOfChild(t, func(w http.ResponseWriter, _ *http.Request, id any, _ string, params map[string]any) {
+		if params["inputResponses"] != nil {
+			answers.Add(1)
+			onAnswer(w, id)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{
+			"resultType": "input_required", "inputRequests": colourForm, "requestState": "opaque"}})
+	})
+}
+
+// serverOfChild is a node with one 2026-07-28 server, "asks"; answer gets every
+// request that belongs to a tool call.
+func serverOfChild(t *testing.T, answer func(w http.ResponseWriter, r *http.Request, id any, method string, params map[string]any)) *Server {
+	t.Helper()
 	child := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     any            `json:"id"`
@@ -28,16 +48,12 @@ func askingChild(t *testing.T, answers *atomic.Int32, onAnswer func(w http.Respo
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		w.Header().Set("Content-Type", "application/json")
-		result := map[string]any{"resultType": "complete", "supportedVersions": []any{"2026-07-28"}, "capabilities": map[string]any{}}
-		if req.Method == "tools/call" {
-			if req.Params["inputResponses"] != nil {
-				answers.Add(1)
-				onAnswer(w, req.ID)
-				return
-			}
-			result = map[string]any{"resultType": "input_required", "inputRequests": colourForm, "requestState": "opaque"}
+		if req.Method == "tools/call" || strings.HasPrefix(req.Method, "tasks/") {
+			answer(w, r, req.ID, req.Method, req.Params)
+			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+			"resultType": "complete", "supportedVersions": []any{"2026-07-28"}, "capabilities": map[string]any{}}})
 	}))
 	t.Cleanup(child.Close)
 	dir := t.TempDir()
@@ -243,5 +259,197 @@ func TestChildResponsesForSeveralQuestions(t *testing.T) {
 	}
 	if unsupportedInput(map[string]any{"x": map[string]any{"method": "sampling/createMessage"}}) == "" {
 		t.Fatal("sampling was never offered")
+	}
+}
+
+// A cancelled job must stop the server's work whichever moment it comes at: the
+// call went out, or a look is on its way or has just been answered. Once the node
+// has let go of the work, the Hub says it only in its reply to the result: that
+// may be long after, to a restarted node, or when the work has gone on to a
+// question meanwhile.
+func TestCancelledJobStopsTheServersWorkAtAnyMoment(t *testing.T) {
+	for _, moment := range []string{"tools/call answered", "tasks/get unanswered", "tasks/get answered", "handed over", "handed over long ago", "handed over, then a question"} {
+		t.Run(moment, func(t *testing.T) {
+			var s *Server
+			ctx, cancel := context.WithCancel(context.WithValue(asConnection("mine"), childTaskJobKey{}, "job-1"))
+			defer cancel()
+			var stops atomic.Int32
+			var asks, away atomic.Bool
+			s = serverOfChild(t, func(w http.ResponseWriter, r *http.Request, id any, method string, _ map[string]any) {
+				result := map[string]any{"taskId": "work-1", "status": "working", "pollIntervalMs": 5000}
+				switch method {
+				case "tools/call":
+					result["resultType"] = "task"
+				case "tasks/get":
+					if asks.Load() {
+						result["status"], result["inputRequests"] = "input_required", colourForm
+					}
+				case "tasks/cancel":
+					stops.Add(1)
+				}
+				if strings.HasPrefix(moment, method+" ") {
+					s.childInteractions.stop("job-1")
+					if strings.HasSuffix(moment, "unanswered") {
+						cancel()
+						<-r.Context().Done()
+						return
+					}
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+			})
+			s.cfg.ChildTaskWait = time.Second // shorter than the server's own rate: one look, then hand over
+			result, err := s.mcpChildCall(ctx, map[string]any{"ref": "asks", "name": "order"})
+			id := handedOverWork(hub.TaskResult{Result: result})
+			if err != nil || id == "" {
+				t.Fatalf("result=%v err=%v", result, err)
+			}
+			if asks.Store(strings.HasSuffix(moment, "question")); asks.Load() {
+				look := map[string]any{childContinueArgument: map[string]any{"id": id}}
+				if asked, err := childCallResult(t, s, asConnection("mine"), look); err != nil || asked["resultType"] != "input_required" {
+					t.Fatalf("asked=%v err=%v", asked, err)
+				}
+			}
+			s.hub = hub.New("http://127.0.0.1:1", nil, "", "", "")
+			s.SetLocalReceiptHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if away.Load() {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				_, _ = w.Write([]byte(`{"ok":true,"cancelled":true}`))
+			}))
+			away.Store(strings.HasSuffix(moment, "long ago"))
+			s.deliverCallbackResult(hub.TaskResult{ID: "job-1", Result: result})
+			if away.Swap(false) {
+				s.childInteractions = childInteractionTable{}
+				_ = os.Remove(retryPath(filepath.Join(s.cfg.OutboxDir, "job-1.json")))
+				s.sendOutbox(context.Background(), "job-1")
+			}
+			for end := time.Now().Add(5 * time.Second); stops.Load() == 0 && time.Now().Before(end); {
+				time.Sleep(time.Millisecond)
+			}
+			time.Sleep(100 * time.Millisecond) // a second request would come now
+			if stops.Load() != 1 {
+				t.Fatalf("the server was asked to stop %d times", stops.Load())
+			}
+		})
+	}
+}
+
+// An id in the result of a job is only a pointer. It leads to work of that very
+// job, or nowhere: a result may repeat an id that belongs to somebody else.
+func TestCancelledJobCannotStopTheWorkOfAnother(t *testing.T) {
+	var stops atomic.Int32
+	s := serverOfChild(t, func(w http.ResponseWriter, _ *http.Request, id any, method string, _ map[string]any) {
+		result := map[string]any{"taskId": "work-1", "status": "working", "pollIntervalMs": 5000}
+		switch method {
+		case "tools/call":
+			result["resultType"] = "task"
+		case "tasks/cancel":
+			stops.Add(1)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	})
+	s.cfg.ChildTaskWait = time.Second
+	call := func(job string, arguments map[string]any) map[string]any {
+		result, err := s.mcpChildCall(context.WithValue(asConnection(job), childTaskJobKey{}, job), map[string]any{"ref": "asks", "name": "order", "arguments": arguments})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	stop := func(job string, result map[string]any) int32 {
+		raw, _ := json.Marshal(hub.TaskResult{ID: job, Result: result})
+		s.stopHandedOverWork(job, raw)
+		return stops.Swap(0)
+	}
+	mine, theirs := call("mine", nil), call("theirs", nil)
+	if stop("mine", theirs) != 0 || stop("", mine) != 0 || stop("unknown", mine) != 0 {
+		t.Fatal("a job stopped the work of another one")
+	}
+	id := handedOverWork(hub.TaskResult{Result: mine})
+	again := context.WithValue(asConnection("mine"), childTaskJobKey{}, "mine-again")
+	if _, err := s.mcpChildCall(again, map[string]any{"ref": "asks", "name": "order", "arguments": map[string]any{childContinueArgument: map[string]any{"id": id}}}); err != nil {
+		t.Fatal(err)
+	}
+	if stop("mine-again", mine) != 1 || stop("mine", mine) != 0 {
+		t.Fatal("a job that went on with the work must stop it once")
+	}
+	if stop("theirs", theirs) != 1 {
+		t.Fatal("the other work must still be stopped by its own job")
+	}
+}
+
+// Another caller may be asking about the same work just then, and a slow server
+// keeps that caller's turn for longer than the cancelled job can wait.
+func TestCancelledJobStopsTheWorkAfterAnotherCallersTurn(t *testing.T) {
+	t.Parallel()
+	var looks, stops atomic.Int32
+	busy, answer := make(chan struct{}), make(chan struct{})
+	s := serverOfChild(t, func(w http.ResponseWriter, _ *http.Request, id any, method string, _ map[string]any) {
+		result := map[string]any{"taskId": "work-1", "status": "working", "pollIntervalMs": 300}
+		switch method {
+		case "tools/call":
+			result["resultType"] = "task"
+		case "tasks/get":
+			if looks.Add(1) == 2 {
+				close(busy)
+				<-answer
+			}
+		case "tasks/cancel":
+			stops.Add(1)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	})
+	s.cfg.ChildTaskWait = 100 * time.Millisecond
+	call := func(ctx context.Context, job string, arguments map[string]any) string {
+		result, err := s.mcpChildCall(context.WithValue(ctx, childTaskJobKey{}, job), map[string]any{"ref": "asks", "name": "order", "arguments": arguments})
+		if err != nil {
+			t.Error(err)
+		}
+		return handedOverWork(hub.TaskResult{Result: result})
+	}
+	id := call(asConnection("mine"), "first", nil)
+	goOn := map[string]any{childContinueArgument: map[string]any{"id": id}}
+	other := make(chan string)
+	go func() { other <- call(asConnection("mine"), "other", goOn) }()
+	<-busy
+	raw, _ := json.Marshal(hub.TaskResult{ID: "first", Result: map[string]any{"structuredContent": map[string]any{"result": waitingChildResult(id, nil, "")}}})
+	stopped := make(chan struct{})
+	go func() { s.stopHandedOverWork("first", raw); close(stopped) }()
+	select {
+	case <-stopped:
+		t.Error("the stop was given up while another caller had its turn")
+	case <-time.After(11 * time.Second):
+	}
+	close(answer)
+	<-other
+	<-stopped
+	if stops.Load() != 1 {
+		t.Fatalf("the server was asked to stop %d times", stops.Load())
+	}
+}
+
+func TestNothingToStop(t *testing.T) {
+	for name, c := range map[string]struct {
+		state   string
+		refusal error
+		missing error
+		want    bool
+	}{
+		"the work ended":              {state: interactionDone, want: true},
+		"it ended as failed":          {state: interactionDone, refusal: errors.New("the work ended as cancelled"), want: true},
+		"the record is gone":          {missing: errors.New("no waiting call"), want: true},
+		"another caller has its turn": {state: interactionTask},
+		"the request got lost":        {state: interactionTask, refusal: errors.New("connection reset")},
+		"an answer is on its way":     {state: interactionSending, refusal: errors.New("outcome unknown")},
+		"a question is not cancelled": {state: interactionQuestion},
+	} {
+		entry := &childInteraction{State: c.state}
+		if c.missing != nil {
+			entry = nil
+		}
+		if got := nothingToStop(c.refusal, entry, c.missing); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }

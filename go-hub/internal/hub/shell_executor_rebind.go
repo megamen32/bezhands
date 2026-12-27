@@ -99,7 +99,10 @@ func (s *Server) standaloneExecutorRebindAllowedLocked(target string, agent *Age
 	return true
 }
 
-func (s *Server) handleShellExecutorRebindLocked(w http.ResponseWriter, r *http.Request, target string) bool {
+// A client asks for the durable capability before every poll. For the staged
+// credential the probe says yes and changes nothing, so that the client goes on
+// to the poll that carries the challenge.
+func (s *Server) handleShellExecutorRebindLocked(w http.ResponseWriter, r *http.Request, target string, probe bool) bool {
 	pending, ok := s.shellExecutorRebinds[target]
 	if !ok {
 		return false
@@ -118,6 +121,10 @@ func (s *Server) handleShellExecutorRebindLocked(w http.ResponseWriter, r *http.
 	if pendingShellPin(agent) != pending.previous || id != pending.previous.id || fingerprint != pending.previous.fingerprint ||
 		q.Get("public_key") != pending.previous.key || !s.standaloneExecutorRebindAllowedLocked(target, agent) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "executor identity did not match the approved enrollment"})
+		return true
+	}
+	if probe {
+		writeJSON(w, http.StatusOK, map[string]any{"durable_accept": 1})
 		return true
 	}
 	if q.Get("identity_refresh") == "1" && !q.Has("identity_reply") {

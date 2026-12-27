@@ -27,7 +27,7 @@ cd "$ROOT"
 
 TAG_NAME=""
 SKIP_TESTS=0
-PUBLIC_REPO="${GITHUB_PUBLIC_REPO:-megamen32/gptadmin_opensource}"
+PUBLIC_REPO="${GITHUB_PUBLIC_REPO:-megamen32/bezhands}"
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--skip-tests) SKIP_TESTS=1 ;;

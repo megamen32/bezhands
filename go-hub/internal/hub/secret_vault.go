@@ -172,6 +172,14 @@ func replaces(next, old persistedSecretRequest) bool {
 	return old.Name == "" && strings.EqualFold(old.Account, next.Account) && strings.Join(old.Scope, "\n") == strings.Join(next.Scope, "\n") && len(next.Scope) > 0
 }
 
+// replacesUnnamed is true when next may take the place of a record that has
+// neither a name nor a site. Many may share a label, so the caller must also
+// have chosen this very record by its reference.
+func replacesUnnamed(next, old persistedSecretRequest) bool {
+	return next.Name == "" && old.Name == "" && len(next.Scope) == 0 && len(old.Scope) == 0 &&
+		old.OwnerFingerprint == next.OwnerFingerprint && old.Remember && old.Status == "ready"
+}
+
 func secretMetaFromPersisted(request persistedSecretRequest) SecretMeta {
 	meta := SecretMeta{Ref: request.Ref, Name: request.Name, Label: request.Label, Scope: append([]string(nil), request.Scope...),
 		Account: request.Account, Status: request.Status, CreatedAt: time.Unix(0, request.CreatedAt).UTC(),

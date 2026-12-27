@@ -5611,8 +5611,9 @@ def full_user_join_build(install: Path, home: Path, env: dict) -> dict:
             or not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit)
             or not re.fullmatch(r'[0-9a-f]{64}', str(marker.get('sha256', '')))
             or pkg.scheme != 'https' or pkg.netloc != 'github.com' or pkg.query or pkg.fragment
+            # REMOVE_AFTER(2027-03-31): the name before the rename, written by an install of 1278 or older.
             or not re.fullmatch(
-                r'/megamen32/gptadmin_opensource/releases/download/v' + version
+                r'/megamen32/(?:bezhands|gptadmin_opensource)/releases/download/v' + version
                 + r'/bezhands-[a-z0-9]+-[a-z0-9]+-full[.]tar[.]gz', pkg.path)
             or not 1 <= port <= 65535):
         raise PreflightError('user join requires an official installed Full release marker')

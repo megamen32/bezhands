@@ -9,7 +9,7 @@ module is imported, so this validates the same boundary used by a new user.
 Examples:
   python3 tools/verify_installer_links.py --target linux/amd64 --target darwin/arm64 --android
   python3 tools/verify_installer_links.py \
-    --installer-url https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh --target linux/amd64
+    --installer-url https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh --target linux/amd64
 """
 
 from __future__ import annotations

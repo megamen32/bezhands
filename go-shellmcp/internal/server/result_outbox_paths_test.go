@@ -660,3 +660,52 @@ func TestRelativeOutboxPathSharesOneLookAtARceipt(t *testing.T) {
 		t.Fatalf("the receipt is not remembered under its name %q: %v", path, s.outboxChecked)
 	}
 }
+
+// The Hub forgot the job of a repeatable command. While its answer is in the
+// history the slot is simply released. Once nobody can ask for the task or
+// repeat it any more, the last copy is kept aside instead of retried forever.
+func TestForgottenOperationLeavesTheOutbox(t *testing.T) {
+	now := time.Now().Unix()
+	for _, tc := range []struct {
+		name            string
+		issued          int64
+		history         bool
+		pending, keptAt int
+	}{
+		{"answer in the history", now, true, 0, 0},
+		{"no history, task still current", now, false, 1, 0},
+		{"no history, task expired", now - int64(2*dispatchWindow/time.Second), false, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			peer, _, answer := outboxTestServer(t)
+			answer.Store(http.StatusNotFound)
+			cfg := outboxTestConfig(t, peer)
+			s := New(cfg)
+			defer s.Close()
+			id := fmt.Sprintf("ot1.YQ.t1_%d_%s", tc.issued, strings.Repeat("a", 32))
+			out := hub.TaskResult{ID: id, OperationID: strings.Repeat("b", 64), Result: "kept"}
+			if err := s.storeOutbox(out); err != nil {
+				t.Fatal(err)
+			}
+			if tc.history {
+				if err := s.saveHistory(hub.HistoryRow{ID: id, Scope: "scope", Created: float64(tc.issued)}, out); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := filepath.Join(cfg.OutboxDir, id+".json")
+			for attempt := 1; attempt <= outboxRefusalLimit; attempt++ {
+				if attempt > 1 {
+					dueAgain(t, path)
+				}
+				s.sendOutbox(context.Background(), id)
+			}
+			pending := 0
+			if _, err := os.Stat(path); err == nil {
+				pending = 1
+			}
+			if got := s.storageStats().OutboxDeadDepth; pending != tc.pending || int(got) != tc.keptAt {
+				t.Fatalf("pending %d, kept aside %d; want %d, %d", pending, got, tc.pending, tc.keptAt)
+			}
+		})
+	}
+}

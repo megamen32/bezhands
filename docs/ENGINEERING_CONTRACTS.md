@@ -258,7 +258,7 @@ destructive, and keep that test explicitly below the acceptance/release layer.
 
 ## Public CI
 
-- `megamen32/gptadmin_opensource` is the only development repository. CI and
+- `megamen32/bezhands` is the only development repository. CI and
   release builds run here. Follow [the release workflow](RELEASE_WORKFLOW.md).
 - Public `main` moves only to a commit made by `tools/release_commit.py`.
 

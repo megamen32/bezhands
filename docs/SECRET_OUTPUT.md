@@ -26,6 +26,7 @@ Marks left as text (in comments, here-documents, on Windows executors, or
 exactly one mark, or one mark after `Bearer `, `Basic ` or `token `, is replaced;
 a mark inside longer text never is. A mark whose secret is scoped to a site is
 refused for a URL on another site unless `secret_env` is used explicitly.
+This also holds on a node without the vault: it asks the writer for the value under the caller's rights, for `shell_exec` and for the tools of its child MCPs. In `bezbrowser` only the password of `browser_login` and the text of `browser_type` are filled in, and only for a secret with a site.
 A secret made by `generate` is used with marks like any other, and `promote` makes `NAME.new` the current `NAME` while keeping the previous value as `NAME.old`, so later marks for `NAME` use the new value.
 Pass `idempotency_key` with `generate` and repeat the call with the same key after a lost answer: it returns the same secret instead of making another one.
 Internal receipts use a digest of a random reference, not a password hash.

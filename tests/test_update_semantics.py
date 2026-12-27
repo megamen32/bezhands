@@ -53,7 +53,7 @@ def test_newer_installed_version_skip_preserves_existing_config_bytes(tmp_path):
     ((False, True), 'bezhands-ubuntu-x64-client.tar.gz'),
 ])
 def test_legacy_update_resolves_numeric_full_release_before_manifest(monkeypatch, tmp_path, flags, artifact):
-    base = 'https://github.com/megamen32/gptadmin_opensource/releases/'
+    base = 'https://github.com/megamen32/bezhands/releases/'
     monkeypatch.setattr(cli, 'need_root', lambda: None)
     monkeypatch.setattr(cli, '_reject_legacy_update_for_unified_node', lambda: None)
     monkeypatch.setattr(cli, '_update_runtime_paths', lambda: [])

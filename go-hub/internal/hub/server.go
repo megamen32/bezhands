@@ -458,6 +458,7 @@ var hubSettingRegistry = []hubSettingDefinition{
 	{Key: "completed_job_retention_hours", Type: "integer", Category: "jobs", Title: "Хранение завершённых jobs", Description: "Сколько часов сохранять завершённые shell/MCP jobs в persisted task state.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 10},
 	{Key: "orphan_shell_job_min_age_seconds", Type: "integer", Category: "jobs", Title: "Минимальный возраст orphan shell job", Description: "Running shell job переводится в failed только после max(этого порога, requested timeout + 300 секунд).", Default: 900, Minimum: intPtr(300), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 20},
 	{Key: "audit_max_events", Type: "integer", Category: "audit", Title: "Audit events в памяти", Description: "Максимальное число последних audit events, удерживаемых Hub в памяти.", Default: 500, Minimum: intPtr(100), Maximum: intPtr(50000), Unit: "events", RestartRequired: false, Advanced: true, Order: 10},
+	{Key: "audit_security_events", Type: "integer", Category: "audit", Title: "События безопасности в журнале", Description: "Сколько последних входов, открытий секретов и изменений защиты просматривает журнал. Сам файл не обрезается.", Default: 5000, Minimum: intPtr(100), Maximum: intPtr(20000), Unit: "events", RestartRequired: false, Advanced: true, Order: 12},
 	{Key: "vault_outbox_max_events", Type: "integer", Category: "audit", Title: "Secret audit backlog", Description: "Максимум ожидающих операций аудита секретов; при заполнении новые операции не выдаются исполнителю до освобождения места.", Default: 10000, Minimum: intPtr(1), Maximum: intPtr(100000), Unit: "events", RestartRequired: false, Advanced: true, Order: 11},
 	{Key: "shell_queue_long_poll_seconds", Type: "integer", Category: "transport", Title: "Shell queue long-poll", Description: "Long-poll timeout для ShellMCP; явный MCP_RELAY_POLL_MAX_TIMEOUT сохраняется как дополнительный потолок и передаётся исполнителю при конфликте.", Default: 55, Minimum: intPtr(5), Maximum: intPtr(120), Unit: "seconds", RestartRequired: false, Order: 10},
 	{Key: "file_transfer_chunk_bytes", Type: "integer", Category: "transport", Title: "File transfer chunk", Description: "Maximum bytes per transfer chunk for compatible executors.", Default: transferlimits.DefaultChunkBytes, Minimum: intPtr(transferlimits.MinChunkBytes), Maximum: intPtr(transferlimits.MaxChunkBytes), Unit: "bytes", RestartRequired: false, Order: 50},
@@ -696,6 +697,7 @@ type idempotencyEntry struct {
 }
 
 type Server struct {
+	vaultListSeen map[string]int64 // sessions whose opening of the secret list is recorded this hour
 	originalSenders           map[string]*originalSender
 	durableProbeDiagnostic    durableProbeDiagnostic
 	sequenceAdmissionBindings *sequenceAdmissionSnapshot
@@ -2704,7 +2706,8 @@ func (s *Server) requireShell(next http.HandlerFunc) http.HandlerFunc {
 			name, _ := url.PathUnescape(parts[0])
 			name = canonicalShellQueueName(name)
 			target := "shell:" + name
-			if r.Method == http.MethodGet && len(parts) == 1 && parts[0] == name && s.handleShellExecutorRebindLocked(w, r, target) {
+			probe := len(parts) == 2 && parts[1] == "durable-capability"
+			if r.Method == http.MethodGet && parts[0] == name && (len(parts) == 1 || probe) && s.handleShellExecutorRebindLocked(w, r, target, probe) {
 				s.mu.Unlock()
 				return
 			}
@@ -3734,7 +3737,7 @@ func (s *Server) shellRuntimeSettingsLocked() map[string]any {
 		"outbox_backoff_cap_seconds":   s.hubSettingIntLocked("shell_outbox_backoff_cap_seconds"),
 		"self_repair_enabled":          s.hubSettingBoolLocked("fleet_auto_update_enabled"),
 		"desired_build_version":        desired,
-		"release_repo":                 "megamen32/gptadmin_opensource",
+		"release_repo":                 "megamen32/bezhands",
 	}
 	return settings
 }
@@ -5615,7 +5618,7 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 		if containsSecretPlaceholder(args) {
 			resolvedArgs, resolvedSecrets, err := s.substituteSecretArgsForRequest(r, args)
 			if errors.Is(err, ErrSecretNotFound) {
-				if filled, values, askErr := s.substituteBrowserSecret(r, target, toolName, args); askErr == nil || browserSecretRefusal(askErr) {
+				if filled, values, askErr := s.substituteNodeSecret(r, target, toolName, args, callArgs); askErr != ErrSecretNotFound {
 					resolvedArgs, resolvedSecrets, err = filled, values, explainBrowserSecret(firstKey, askErr)
 				}
 			}
@@ -8010,7 +8013,10 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var all []auditEvent
-	if r.URL.Query().Get("recent") == "1" {
+	security := query.Get("security") == "1"
+	if security || securityEvent(strings.TrimSpace(query.Get("name"))) {
+		all, err = s.securityAuditSnapshot()
+	} else if query.Get("recent") == "1" {
 		all, err = s.auditSnapshot(5000)
 	} else {
 		all, err = s.auditSnapshot()
@@ -8662,23 +8668,32 @@ func (s *Server) addAuditLocked(name string, fields map[string]any) {
 	event := auditEvent{Time: time.Now().Format(time.RFC3339), Name: name, Fields: fields}
 	s.appendAuditMemoryLocked(event)
 	s.enqueueTelemetryAudit(event)
-	if path := s.auditStatePath(); path != "" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-			log.Printf("audit state directory failed path=%s err=%v", path, err)
-			return
-		}
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
-		if err != nil {
-			log.Printf("audit state append failed path=%s err=%v", path, err)
-			return
-		}
-		_ = file.Chmod(0o600)
-		if err := json.NewEncoder(file).Encode(event); err != nil {
-			log.Printf("audit state encode failed path=%s err=%v", path, err)
-		}
-		if err := file.Close(); err != nil {
-			log.Printf("audit state close failed path=%s err=%v", path, err)
-		}
+	path := s.auditStatePath()
+	appendAuditFile(path, event)
+	if securityEvent(name) {
+		appendAuditFile(securityAuditPath(path), event)
+	}
+}
+
+func appendAuditFile(path string, event auditEvent) {
+	if path == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		log.Printf("audit state directory failed path=%s err=%v", path, err)
+		return
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		log.Printf("audit state append failed path=%s err=%v", path, err)
+		return
+	}
+	_ = file.Chmod(0o600)
+	if err := json.NewEncoder(file).Encode(event); err != nil {
+		log.Printf("audit state encode failed path=%s err=%v", path, err)
+	}
+	if err := file.Close(); err != nil {
+		log.Printf("audit state close failed path=%s err=%v", path, err)
 	}
 }
 
@@ -10707,16 +10722,7 @@ func (s *Server) agentMCPJSONRPC(r *http.Request, agent Agent, body map[string]a
 		if !mcpTasksOptedIn(params) {
 			return nil, mcpTasksCapabilityError(isMCP20260728Request(r, body)), false
 		}
-		task, err := s.mcpTaskGetForRequest(r, firstString(params, "taskId"), agent.AgentID)
-		if err != nil {
-			return nil, err, false
-		}
-		if isChildMCPAgent(agent) {
-			if err, waited := s.childTaskContinue(r, agent, mapValue(task), nil, true); waited {
-				return map[string]any{"resultType": "complete"}, err, false
-			}
-		}
-		result, err := s.mcpTaskCancelForRequest(r, firstString(params, "taskId"), agent.AgentID, nil)
+		result, err := s.agentTaskCancel(r, agent, firstString(params, "taskId"))
 		return result, err, false
 	case "tasks/update":
 		if !mcpTasksOptedIn(params) {

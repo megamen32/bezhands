@@ -130,6 +130,14 @@ func outboxJobForgotten(err error) bool {
 	return errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound
 }
 
+// outboxJobExpired reports that the job is past its dispatch window: nobody can
+// repeat it any more. An ID that carries no time
+// proves nothing.
+func outboxJobExpired(id string, now time.Time) bool {
+	expiry, err := dispatchExpiry(id)
+	return err == nil && expiry > 0 && expiry <= now.Unix()
+}
+
 // outboxRetryAfter is the schedule after one failed delivery. Every failure is
 // an attempt; only a final refusal is a refusal, and any other failure starts
 // that count over.

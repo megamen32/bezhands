@@ -463,6 +463,11 @@ jobs:
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario member
         # Members renew the signed list of members twice a day without closing the entrance.
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario renewal
+        # A command must survive the restart of the member that issued it. systemd is
+        # hidden: it would start the command outside the test network, and a node
+        # refuses a command that does not share its own limits.
+        "${mesh[@]}" unshare -m sh -ec 'mount -t tmpfs none /run/systemd; exec "$@"' sh \
+          python3 -B tests/e2e/node/ordered_member_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin"
     - name: Verify ordered task transport isolation
       if: matrix.suite == 'ordered'
       timeout-minutes: 4
@@ -504,12 +509,12 @@ jobs:
         fixture="$(mktemp -d)"
         old="$(mktemp -d)"
         trap 'rm -rf -- "$fixture" "$old"' EXIT
-        previous="$(gh api --paginate --slurp 'repos/megamen32/gptadmin_opensource/releases?per_page=100' |
+        previous="$(gh api --paginate --slurp 'repos/megamen32/bezhands/releases?per_page=100' |
           python3 tools/select_node_upgrade_base.py "$(cat VERSION)")"
         read -r tag sha archive <<< "$previous"
         echo "Rolling upgrade baseline: $tag (SHA-256 $sha)"
         curl --fail --location --retry 2 --max-time 120 \
-          "https://github.com/megamen32/gptadmin_opensource/releases/download/$tag/$archive" \
+          "https://github.com/megamen32/bezhands/releases/download/$tag/$archive" \
           --output "$old/previous.tar.gz"
         printf '%s  %s\n' "$sha" "$old/previous.tar.gz" | sha256sum --check
         sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 -B tests/e2e/node/autoupdate_verified_retry.py \
@@ -707,7 +712,7 @@ jobs:
     - name: Expose scoped Docker cache runtime
       if: matrix.suite == 'member-outage'
       continue-on-error: true
-      uses: megamen32/gptadmin_opensource/.github/actions/cache-runtime@36322c5f522630d619e4e4d485690e674e989e1c
+      uses: megamen32/bezhands/.github/actions/cache-runtime@36322c5f522630d619e4e4d485690e674e989e1c
     - name: Run real scenario alongside optional cache upload
       env:
         SUITE: ${{ matrix.suite }}
