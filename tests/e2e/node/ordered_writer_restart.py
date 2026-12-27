@@ -165,6 +165,21 @@ def member_stop(processes, in_node, seconds=20, pollers=8):
     assert not faults, faults
 
 
+def roster_renewal(root, nodes, call, seconds):
+    """The entrance and a write must outlast the signed member list's own renewal."""
+    def serials():
+        return [json.loads((root / node['name'] / 'mesh' / 'roster.json').read_text())['roster']['serial'] for node in nodes]
+
+    before, rows, end = serials(), [], time.monotonic() + seconds
+    while time.monotonic() < end and (min(serials()) == before[0] or not rows or rows[-1][0] < rows[0][0] + 5):
+        rows.append((time.monotonic(), answered(INGRESS + '/healthz', 4)[0], call()[0]))
+        time.sleep(.1)
+    failed = [round(at - rows[0][0], 1) for at, *codes in rows if codes != [200, 200]]
+    print(f'renewal: serials {before} to {serials()}, {len(rows)} rounds, refused {len(failed)} at {failed[:1] + failed[-1:]}', flush=True)
+    assert min(serials()) > max(before), 'no renewal reached every member'
+    assert not failed, failed
+
+
 def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
     start_ingress(root, namespaces[1][0], nodes, stack, stop, fleet=args.scenario == 'fleet')
     letter = {node['node_id']: node['name'] for node in nodes}
@@ -200,6 +215,8 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
     wait('production ordered ingress healthy', lambda: answered(INGRESS + '/healthz', 4)[0] == 200)
     if args.scenario == 'member':
         return member_stop(processes, in_node)
+    if args.scenario == 'renewal':
+        return roster_renewal(root, nodes, call, 75)
     timeline = Timeline()
     stack.callback(timeline.done.set)
     timeline.start(dict(resolver=resolver, healthz=lambda: answered(INGRESS + '/healthz', 4),
@@ -312,7 +329,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('mesh', type=Path)
-    parser.add_argument('--scenario', choices=['autoheal', 'held', 'node', 'crash', 'member', 'fleet', 'partition', 'partition-write'], default='held')
+    parser.add_argument('--scenario', choices=['autoheal', 'held', 'node', 'crash', 'member', 'renewal', 'fleet', 'partition', 'partition-write'], default='held')
     parser.add_argument('--outage-seconds', type=float, default=12)
     parser.add_argument('--observe', type=float, default=45)
     parser.add_argument('--bound', type=float, default=30)
@@ -327,4 +344,5 @@ if __name__ == '__main__':
     with TemporaryDirectory(prefix='gptadmin-writer-restart-') as tmp, ExitStack() as resources:
         main(Path(tmp), resources, args.binary, args.mesh, member_recovery=True, update=exercise,
              third_member=True, fleet=args.scenario == 'fleet', roaming=roaming,
+             roster_seconds=100 if args.scenario == 'renewal' else 86400,
              member_mesh=args.member_mesh and args.member_mesh.resolve(strict=True))

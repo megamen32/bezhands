@@ -102,7 +102,16 @@ its own state locks have been unavailable. Past 5 seconds a coordinator answers
 that it is not writable, so the entry serves the `independent` subset and refuses
 the rest at once. MeshD still names it coordinator: the role does not move until
 its Hub or machine is gone. Requests that were already inside it wait for the
-disk, because their effect is unknown.
+disk, because their effect is unknown. The entry logs `writer_stalled`, and the
+coordinator logs once per stall which lock is held and which of its functions
+wait for the disk, then how long it lasted.
+
+Half way through its validity one member renews the signed list of members.
+Until a member has the new revision it agrees with the renewing one on no writer
+(`roster_in_transition`, `invalid_roster`). Every member therefore asks for it
+from the moment the renewal is due, each second, and the entry asks again within
+its budget instead of refusing. `--scenario renewal` of
+`ordered_writer_restart.py` allows no refusal.
 
 The final live coordinator check and nginx route for the agreed writer are both required.
 `tests/e2e/node/ordered_writer_restart.py`
