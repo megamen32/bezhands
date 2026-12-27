@@ -787,6 +787,8 @@ def test_macos_install_schedules_without_starting_update(monkeypatch, tmp_path):
     (("bezhands",), None, "bezhands"),
     (("bezhands", "gptadmin"), None, "bezhands"),
     (("bezhands", "gptadmin", "custom"), "custom", "custom"),
+    (("gptadmin",), "bezhands", None),
+    ((), None, None),
 ])
 def test_macos_autoupdate_wrapper_uses_installed_cli(monkeypatch, tmp_path, installed, override, expected):
     import runpy
@@ -815,6 +817,10 @@ def test_macos_autoupdate_wrapper_uses_installed_cli(monkeypatch, tmp_path, inst
         ["/bin/sh", str(wrapper)], env={"HOME": str(home), "PATH": os.defpath},
         capture_output=True, text=True, timeout=10,
     )
+    if expected is None:
+        assert result.returncode != 0 and not result.stdout
+        assert str(bin_dir / (override or "bezhands")) in result.stderr
+        return
     assert result.returncode == 0, result.stderr
     entry = str(bin_dir / expected)
     assert json.loads(result.stdout) == [entry, ["--user", "update", "--auto"], entry]

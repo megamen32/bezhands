@@ -1170,11 +1170,21 @@ def install_component_from_pkg(pkg_tgz: Path, component: str):
 # ===== Service management =====
 
 if IS_MACOS:
+    def _autoupdate_cli_choice(preferred: Path, legacy: Path, *, explicit: bool,
+                               preferred_exists: bool, legacy_exists: bool) -> Path:
+        if not explicit and not preferred_exists and legacy_exists:
+            return legacy
+        return preferred
+
     def _autoupdate_wrapper_source() -> str:
         # launchd does not inherit the installer's PATH. Retain the exact
         # interpreter and CLI target, including a bundled user-local Python.
         quote = lambda value: shlex.quote(str(value))
         python = Path(sys.executable).resolve()
+        legacy = CLI_PATH.with_name('gptadmin') if CLI_PATH.name == 'bezhands' else CLI_PATH
+        cli = _autoupdate_cli_choice(CLI_PATH, legacy,
+                                    explicit='GPTADMIN_CLI_PATH' in os.environ,
+                                    preferred_exists=CLI_PATH.is_file(), legacy_exists=legacy.is_file())
         return (
             '#!/bin/sh\n'
             f'set -a; [ -f {quote(ENV_FILE)} ] && . {quote(ENV_FILE)}; set +a\n'
@@ -1182,12 +1192,12 @@ if IS_MACOS:
             f'export GPTADMIN_USER_HOME={quote(USER_HOME)}\n'
             f'export GPTADMIN_HOME={quote(INSTALL_DIR)}\n'
             f'export GPTADMIN_CONFIG_DIR={quote(ETC_DIR)}\n'
-            f'export GPTADMIN_CLI_PATH={quote(CLI_PATH)}\n'
+            f'export GPTADMIN_CLI_PATH={quote(cli)}\n'
             f'export PATH={quote(python.parent)}:"$PATH"\n'
             'unset PYTHONHOME PYTHONPATH\n'
             'export PYTHONNOUSERSITE=1\n'
             'if [ -f /etc/ssl/cert.pem ] && [ -z "${SSL_CERT_FILE:-}" ]; then export SSL_CERT_FILE=/etc/ssl/cert.pem; fi\n'
-            f'exec {quote(python)} {quote(CLI_PATH)} --{INSTALL_SCOPE} update --auto\n'
+            f'exec {quote(python)} {quote(cli)} --{INSTALL_SCOPE} update --auto\n'
         )
 
     def _plist_path(label: str) -> Path:
