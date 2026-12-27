@@ -42,7 +42,11 @@ the resolved value, and readonly profiles cannot access these operations.
 
 Open **Секреты** (`/admin/#secrets`) in an authenticated administrator
 session. `POST /admin/api/secrets` accepts same-origin JSON only. `list`
-returns managed metadata and a `sets` map of immutable IDs to names.
+returns the metadata of every saved secret and a `sets` map of immutable IDs to
+names. A secret that a chat saved with `secret_request` has the visibility
+`chat`: it can be revealed, replaced and deleted here like the others, but not
+moved with `update`, since the chats that use it by name would lose it. This
+list does not change what a connection sees.
 `create_set` takes `name`; `delete_set` takes `secret_set` (ID). `add` needs
 `name`, `value` and explicit `visibility`: `sets` with one or more distinct IDs
 in `sets`, `shared`, `decoy`, or the legacy `profile` with an existing `profile_id`.

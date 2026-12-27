@@ -20,7 +20,7 @@ func (s *Server) vaultReveal(w http.ResponseWriter, r *http.Request, in vaultAct
 	}
 	kind := "vault:reveal:" + sha256Hex([]byte(cookie.Value+"\x00"+in.Ref))
 	if in.Action == "reveal_begin" {
-		if in.Password != "" || len(in.Assertion) != 0 || s.secretStore.visibleOwner(in.Ref, []string{"", "owner"}) == "" {
+		if in.Password != "" || len(in.Assertion) != 0 || s.secretStore.adminOwner(in.Ref) == "" {
 			deny()
 			return
 		}
@@ -54,8 +54,8 @@ func (s *Server) vaultReveal(w http.ResponseWriter, r *http.Request, in vaultAct
 		deny()
 		return
 	}
-	owner := s.secretStore.visibleOwner(in.Ref, []string{"", "owner"})
-	if !adminSecretOwner(owner) {
+	owner := s.secretStore.adminOwner(in.Ref)
+	if owner == "" {
 		deny()
 		return
 	}
