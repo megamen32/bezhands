@@ -102,8 +102,10 @@ func TestDefaultUserSelection(t *testing.T) {
 	if got, explicit := targetRunUser(Request{Cmd: "id", DefaultUser: "admin"}); got != "admin" || explicit {
 		t.Fatalf("default user not selected: got=%q explicit=%v", got, explicit)
 	}
-	if got, _ := targetRunUser(Request{Cmd: "sudo id", DefaultUser: "admin"}); got != "" {
-		t.Fatalf("sudo command should not use default user, got %q", got)
+	for _, command := range []string{"sudo id", "id # sudo", "echo sudo", "true; sudo -n id"} {
+		if got, explicit := targetRunUser(Request{Cmd: command, DefaultUser: "admin"}); got != "admin" || explicit {
+			t.Fatalf("the word sudo changed the user of %q: got=%q explicit=%v", command, got, explicit)
+		}
 	}
 	if got, explicit := targetRunUser(Request{Cmd: "id", RunAsUser: "root", DefaultUser: "admin"}); got != "root" || !explicit {
 		t.Fatalf("explicit user not selected: got=%q explicit=%v", got, explicit)
@@ -135,7 +137,7 @@ func TestRootProcessWithoutDefaultUserIsRejected(t *testing.T) {
 		t.Skip("requires a root test process")
 	}
 	res := Run(context.Background(), Request{Cmd: "id -u", SpillDir: t.TempDir()}, 8192)
-	if res.ReturnCode == 0 || !strings.Contains(res.Error, "default user") {
+	if res.ReturnCode == 0 || !strings.Contains(res.Error, "SHELLMCP_DEFAULT_USER") {
 		t.Fatalf("root process must reject an implicit root command: %+v", res)
 	}
 }

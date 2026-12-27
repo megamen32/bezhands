@@ -166,10 +166,10 @@ HTTP	go-hub/internal/hub	DELETE /webhook-routes/	s.requireCtl(s.webhookRoutesEnd
 HTTP	go-hub/internal/hub	GET /_file-share/	s.httpFileShare)	file_share.go:httpFileShare	804d556f762d3c26	related: file transfer
 HTTP	go-hub/internal/hub	GET /admin/api/access-profiles	s.requireCtl(s.adminAccessProfiles))	access_profiles.go:adminAccessProfiles	1f55c48601cdc32d	pair: profile list
 HTTP	go-hub/internal/hub	GET /admin/api/access-profiles/	s.requireCtl(s.trackAccessOperation(s.adminAccessProfile)))	access_profiles.go:adminAccessProfile	d81b068e5d597b2b	pair: profile get
-HTTP	go-hub/internal/hub	GET /admin/api/agents/connect-info	s.requireCtl(s.trackAccessOperation(s.adminAgentConnectInfo)))	agent_connect_info.go:adminAgentConnectInfo	7782dff7cdae8d72	no verified counterpart
+HTTP	go-hub/internal/hub	GET /admin/api/agents/connect-info	s.requireCtl(s.trackAccessOperation(s.adminAgentConnectInfo)))	agent_connect_info.go:adminAgentConnectInfo	cba2a38fd87e8f3a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/approvals	s.requireCtl(s.adminApprovals))	server.go:adminApprovals	a47b457144fbd1eb	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/approvals/	s.requireCtl(s.adminApproval))	server.go:adminApproval	628ce65e8d9b0d8f	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/audit	s.requireCtl(s.adminAudit))	server.go:adminAudit	799a4af2dde1ac8c	no verified counterpart
+HTTP	go-hub/internal/hub	GET /admin/api/audit	s.requireCtl(s.adminAudit))	server.go:adminAudit	6dc7b00177b364b8	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/bootstrap-links	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/bootstrap-links/	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/calls	s.requireCtl(s.adminCalls))	call_history_view.go:adminCalls	869574943657c909	no verified counterpart
@@ -193,7 +193,7 @@ HTTP	go-hub/internal/hub	GET /admin/api/node/handoff	s.requireCtl(s.nodeHandoffH
 HTTP	go-hub/internal/hub	GET /admin/api/nodes/executor/queue/{executor}	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/nodes/executor/queue/{executor}/durable-capability	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/oauth/registration-status	s.requireCtl(s.adminOAuthRegistrationStatus))	oauth_registration_status.go:adminOAuthRegistrationStatus	c72fb820f922d104	pair: owner OAuth registration status
-HTTP	go-hub/internal/hub	GET /admin/api/operations	s.requireCtl(s.adminOperations))	access_operations.go:adminOperations	6031c288131b6acf	pair: operations
+HTTP	go-hub/internal/hub	GET /admin/api/operations	s.requireCtl(s.adminOperations))	access_operations.go:adminOperations	a7437cf753c689d9	pair: operations
 HTTP	go-hub/internal/hub	GET /admin/api/plugins/grepmesh-browser	s.adminBrowserGrepMeshEnrollment)	browser_grepmesh_enrollment.go:adminBrowserGrepMeshEnrollment	8323758a22dfaf50	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/proxy-route	s.requireCtl(s.adminProxyRoute))	admin_proxy_route.go:adminProxyRoute	a77636c5a827f0d9	related: proxy route
 HTTP	go-hub/internal/hub	GET /admin/api/registry-maintenance	s.requireCtl(s.adminRegistryMaintenance))	server.go:adminRegistryMaintenance	c4b2b334137b3ff5	related: cleanup
@@ -283,7 +283,7 @@ HTTP	go-hub/internal/hub	POST /admin/api/proxy-route/enable	s.requireCtl(s.admin
 HTTP	go-hub/internal/hub	POST /admin/api/proxy-route/probe	s.requireCtl(s.adminProxyRoute))	admin_proxy_route.go:adminProxyRoute	a77636c5a827f0d9	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/proxy-route/reconcile	s.requireCtl(s.adminProxyRoute))	admin_proxy_route.go:adminProxyRoute	a77636c5a827f0d9	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/registry-maintenance	s.requireCtl(s.adminRegistryMaintenance))	server.go:adminRegistryMaintenance	c4b2b334137b3ff5	related: cleanup
-HTTP	go-hub/internal/hub	POST /admin/api/secrets	s.adminSecrets)	admin_secrets.go:adminSecrets	b04c94130ae75488	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/secrets	s.adminSecrets)	admin_secrets.go:adminSecrets	9c7436499c48f077	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/security/heartbeat	s.requireCtl(s.adminSecurityHeartbeat))	server.go:adminSecurityHeartbeat	5b7dfe5977873d80	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/security/mfa/totp/enroll	s.requireCtl(s.adminTOTPEnroll))	security_settings.go:adminTOTPEnroll	14946e5b40f4b0a3	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/security/mfa/totp/verify	s.requireCtl(s.adminTOTPVerify))	security_settings.go:adminTOTPVerify	936991660148971c	no verified counterpart

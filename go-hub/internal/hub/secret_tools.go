@@ -414,6 +414,12 @@ func isSecretHubTool(name string) bool {
 // tool arguments for the authenticated owner. The plaintexts are returned for
 // redaction of the call's receipts and results.
 func (s *Server) substituteSecretArgsForRequest(r *http.Request, args map[string]any) (map[string]any, []string, error) {
+	return s.substituteSecretArgs(r, args, nil)
+}
+
+// substituteSecretArgs also asks another store, when there is one, for a secret
+// that this node does not hold.
+func (s *Server) substituteSecretArgs(r *http.Request, args map[string]any, ask func(key string) (string, error)) (map[string]any, []string, error) {
 	owner := secretOwnerFingerprint(r)
 	if owner == "" || s.secretStore == nil || s.secretStoreErr != nil {
 		return nil, nil, ErrSecretNotFound
@@ -421,10 +427,15 @@ func (s *Server) substituteSecretArgsForRequest(r *http.Request, args map[string
 	resolved, values, err := substituteSecretPlaceholders(args, func(ref string) (string, error) {
 		key, isMark := markReferenceKey(ref)
 		if !isMark {
-			value, err := s.resolveCallerSecret(r, ref, owner, requestVaultUses(r))
-			return value, explicitReferenceError(err)
+			key = ref
 		}
 		value, err := s.resolveCallerSecret(r, key, owner, requestVaultUses(r))
+		if ask != nil && errors.Is(err, ErrSecretNotFound) {
+			value, err = ask(strings.TrimSpace(key))
+		}
+		if !isMark {
+			return value, explicitReferenceError(err)
+		}
 		return value, markUnknownFor(key, err)
 	})
 	if err != nil {

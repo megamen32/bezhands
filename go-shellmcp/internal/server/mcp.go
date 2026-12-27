@@ -1200,7 +1200,7 @@ func (s *Server) mcpChildCall(ctx context.Context, args map[string]any) (map[str
 				return s.saveChildTaskCheckpoint(ctx, jobID, agent.Ref, name, scope, agent.OwnerProfileID, continuation)
 			})
 	} else if s.childInteractionsReady() {
-		call := childCall{s: s, agent: agent, tool: name, scope: scope, caller: interactionCaller(ctx), arguments: arguments, meta: meta}
+		call := childCall{s: s, agent: agent, tool: name, scope: scope, caller: interactionCaller(ctx), job: jobID, arguments: arguments, meta: meta}
 		result, err = s.callChildInteractively(callCtx, call, next)
 	} else if next != nil {
 		err = errors.New("this node keeps no unfinished calls")

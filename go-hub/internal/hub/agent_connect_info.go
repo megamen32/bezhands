@@ -35,7 +35,7 @@ func (s *Server) adminAgentConnectInfo(w http.ResponseWriter, r *http.Request) {
 		"mcp_endpoint":    origin + "/mcp",
 		"shell_token":     s.cfg.ShellToken,
 		"transport":       "polling",
-		"install_command": "curl -s https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh | bash",
+		"install_command": "curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | bash",
 		"env_block":       envBlock,
 	})
 }

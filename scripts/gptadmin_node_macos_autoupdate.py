@@ -21,11 +21,13 @@ import xml.etree.ElementTree as ET
 saved_bytecode = sys.dont_write_bytecode
 try:
     sys.dont_write_bytecode = True
-    from gptadmin_node_autoupdate import adjacent_fleet_release, one_published_release, validate_complete_release_rows
+    from gptadmin_node_autoupdate import (
+        MAX_COMPLETE_RELEASE_INDEX_BYTES, MAX_COMPLETE_RELEASE_PAGES, adjacent_fleet_release, full_package_name,
+        full_release_identity, one_published_release, validate_complete_release_rows)
 finally:
     sys.dont_write_bytecode = saved_bytecode
 
-REPO = 'megamen32/gptadmin_opensource'
+REPO = 'megamen32/bezhands'
 ROOT = Path(os.environ.get('GPTADMIN_NODE_MACOS_ROOT', Path.home() / 'Library/Application Support/GPTAdmin/Node'))
 RELEASE_PAGE_SIZE = 20
 MAX_RELEASE_PAGES = 5
@@ -66,7 +68,9 @@ def release_index(*, require_complete=False):
     # asset metadata to fit in one response. Never select from a partial scan.
     releases = []
     total_bytes = 0
-    for page in range(1, MAX_RELEASE_PAGES + 1):
+    page_budget, byte_budget = ((MAX_COMPLETE_RELEASE_PAGES, MAX_COMPLETE_RELEASE_INDEX_BYTES) if require_complete
+                                else (MAX_RELEASE_PAGES, MAX_RELEASE_INDEX_BYTES))
+    for page in range(1, page_budget + 1):
         url = API + f'&page={page}'
         # Retry only this incomplete read once; never retry installation.
         try:
@@ -74,7 +78,7 @@ def release_index(*, require_complete=False):
         except http.client.IncompleteRead:
             raw = fetch(url, MAX_RELEASE_PAGE_BYTES)
         total_bytes += len(raw)
-        if total_bytes > MAX_RELEASE_INDEX_BYTES:
+        if total_bytes > byte_budget:
             raise ValueError('public Node release index exceeds aggregate byte limit')
         rows = json.loads(raw)
         if (not isinstance(rows, list) or len(rows) > RELEASE_PAGE_SIZE
@@ -135,6 +139,18 @@ def select_public_release(installed_version=None):
     _, release, prefix=latest[0]
     return version, release, prefix, fallback
 
+def next_fleet_release(installed_version):
+    """The next step of a Mac that missed a release. A version accepts only the one
+    before it, so the complete history names the step, never the newest release."""
+    rows = one_published_release(json.loads(release_index(require_complete=True)), installed_version, fleet=True)
+    tag = rows[0]['tag_name']
+    version = int(tag[1:])
+    source, sha, size = full_release_identity(tag, version, arch(), time.monotonic()+90, platform='darwin')
+    name = full_package_name('darwin', arch())
+    asset = {'name': name, 'digest': 'sha256:' + sha, 'size': size,
+             'browser_download_url': f'https://github.com/{REPO}/releases/download/{tag}/{name}'}
+    return {'tag_name': tag, 'build_version': version, 'assets': [asset]}, asset, source, False
+
 def release_checksum(url, name):
     raw = fetch(url+'.sha256', 256)
     try: value = raw.decode('ascii').strip()
@@ -183,9 +199,8 @@ def update():
     restored = ensure_service()
     installed_version = state['build_version']
     if config.get('channel') == 'fleet':
-        selected = adjacent_fleet_release(arch(), time.monotonic()+90, installed_version, state['git_commit'], 'darwin')
-        if not selected:
-            raise ValueError('fleet release gap requires complete history')
+        selected = (adjacent_fleet_release(arch(), time.monotonic()+90, installed_version, state['git_commit'], 'darwin')
+                    or next_fleet_release(installed_version))
         release, _, prefix, fallback = selected
         version = release['build_version']
     else:
@@ -208,8 +223,7 @@ def update():
         assets=[a for a in release.get('assets',[]) if a.get('name')==name]
         if len(assets)!=1: raise ValueError('Darwin asset missing or ambiguous')
         asset=assets[0]
-    # The renamed repository answers under both names.
-    url=asset.get('browser_download_url','').replace('/megamen32/bezhands/', f'/{REPO}/', 1)
+    url=asset.get('browser_download_url','')
     if url!=expected or not re.fullmatch(r'sha256:[0-9a-f]{64}',asset.get('digest','')): raise ValueError('release asset provenance invalid')
     with tempfile.TemporaryDirectory(prefix='node-update-',dir=ROOT) as tmp:
         package=Path(tmp)/asset['name']; package.write_bytes(fetch(url,128*1024*1024))

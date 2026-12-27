@@ -89,7 +89,8 @@ func (unknownMark) Is(target error) bool { return target == ErrSecretNotFound }
 // explicitReferenceError explains a missing secret behind secret_env or $secret.
 // It never repeats the reference: it may be a password typed there by mistake.
 func explicitReferenceError(err error) error {
-	if !errors.Is(err, ErrSecretNotFound) {
+	var named unknownMark
+	if !errors.Is(err, ErrSecretNotFound) || errors.As(err, &named) {
 		return err
 	}
 	return fmt.Errorf("%w: pass the name or secret_ref of a saved secret, not its value. List them with secret_status", err)

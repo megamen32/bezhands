@@ -183,3 +183,25 @@ it("expands a record to show its remaining sanitized fields", async () => {
   await user.click(screen.getByText("Подробности события cloudos_auth_denied"));
   expect(trace).toBeVisible();
 });
+
+it("asks only for sign-ins and secrets and shows the address and browser first", async () => {
+  const reveal = { time: "2026-10-20T10:00:00Z", name: "vault_reveal", fields: { host: "mcp.example", path: "/admin/api/secrets", method: "POST", actor: "owner", x_forwarded_for: "203.0.113.7", user_agent: "Test Browser", trace_id: "t" } };
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const security = new URL(String(input), "http://localhost").searchParams.get("security") === "1";
+    return new Response(JSON.stringify(security ? { events: [reveal], total: 1 } : { events, total: events.length }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  const user = userEvent.setup();
+  render(<AuditScreen />);
+
+  await screen.findAllByRole("article");
+  await user.click(screen.getByLabelText("Только входы и секреты"));
+  expect(await screen.findByText("vault_reveal")).toBeInTheDocument();
+  expect(screen.queryByText("cloudos_auth_denied")).not.toBeInTheDocument();
+  expect(screen.getAllByText("203.0.113.7")[0]).toBeVisible();
+  expect(screen.getAllByText("Test Browser")[0]).toBeVisible();
+  expect(fetchMock).toHaveBeenLastCalledWith("/admin/api/audit?limit=500&offset=0&security=1", expect.anything());
+
+  await user.click(screen.getByRole("button", { name: "Сбросить" }));
+  expect(await screen.findAllByRole("article")).toHaveLength(3);
+  expect(screen.getByLabelText("Только входы и секреты")).not.toBeChecked();
+});

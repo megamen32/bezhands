@@ -93,7 +93,7 @@ def test_public_release_reruns_fail_closed_on_identity_mismatch() -> None:
     assert 'remote_tag_commit' in script
     assert 'expected_public_commit' in script
     assert 'if [[ "$remote_tag_commit" != "$expected_public_commit" ]]' in script
-    assert 'gh release view "${TAG}" --repo megamen32/gptadmin_opensource --json assets' in script
+    assert 'gh release view "${TAG}" --repo megamen32/bezhands --json assets' in script
     assert 'if [[ "$actual_assets" != "$expected_assets" ]]' in script
     assert "sha256sum" in script
     assert script.count("exit 1") >= 2
@@ -131,14 +131,14 @@ def test_public_release_publishes_node_channel_from_public_source_commit() -> No
     assert 'git archive HEAD .gitpublic | tar -x -C "$RUNNER_TEMP"' in script
     assert 'cp -a "$RUNNER_TEMP/.gitpublic/." "$publish_config/"' in script
     assert 'source = $SRC' in script
-    assert 'target = https://github.com/megamen32/gptadmin_opensource.git' in script
+    assert 'target = https://github.com/megamen32/bezhands.git' in script
     assert 'snapshot_include_source_sha = true' in script
     assert 'push_force = true' in script
     assert 'export GIT_PRIVATE2PUBLIC_TOKEN="$OPENSOURCE_PAT"' in script
     assert 'git-private2public publish --config "$publish_config" --format json' in script
     assert 'git fetch origin main --tags' in script
     assert 'git checkout --detach FETCH_HEAD' in script
-    assert '--repository megamen32/gptadmin_opensource' in script
+    assert '--repository megamen32/bezhands' in script
     mirror_publish = script.index('git-private2public publish --config "$publish_config" --format json')
     public_fetch = script.index('git fetch origin main --tags')
     expected_commit = script.index('expected_public_commit=')
@@ -160,7 +160,7 @@ def test_public_release_preflights_immutable_identity_before_mutating_remote_mai
 
     assert script.index('if [[ "$remote_tag_commit" != "$expected_public_commit" ]]') < main_push_index
     assert script.index('if [[ "$actual_assets" != "$expected_assets" ]]') < main_push_index
-    assert script.index('gh api --include "repos/megamen32/gptadmin_opensource/releases/tags/${TAG}"') < main_push_index
+    assert script.index('gh api --include "repos/megamen32/bezhands/releases/tags/${TAG}"') < main_push_index
     assert main_push_index < script.index('git push origin "refs/tags/${TAG}:refs/tags/${TAG}"')
     assert main_push_index < script.index('gh release create "${TAG}"')
 

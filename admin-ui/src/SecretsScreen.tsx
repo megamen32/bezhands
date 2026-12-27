@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getAccessProfiles, type AccessProfile } from "./api";
 
-type Item = { secret_ref: string; name?: string; label: string; scope?: string[]; account?: string; created_at: string; visibility: "profile" | "shared" | "sets" | "decoy"; profile_id?: string; sets?: string[] };
+type Item = { secret_ref: string; name?: string; label: string; scope?: string[]; account?: string; created_at: string; visibility: "profile" | "shared" | "sets" | "decoy" | "chat"; profile_id?: string; sets?: string[] };
 type Result = { items?: Item[]; sets?: Record<string, string> };
 type Fields = Record<string, string | boolean | number | string[]>;
 
@@ -14,6 +14,12 @@ export async function vault<T = Result>(action: string, fields: Fields = {}): Pr
   return response.json();
 }
 
+/** Every word of the query must occur in the name, site or account. */
+function matches(item: Item, query: string) {
+  const text = [item.name, item.label, item.account, ...(item.scope ?? [])].join(" ").toLowerCase();
+  return query.toLowerCase().split(/\s+/).every(word => text.includes(word));
+}
+
 export default function SecretsScreen() {
   const [data, setData] = useState<Result>({});
   const [busy, setBusy] = useState(true);
@@ -21,7 +27,9 @@ export default function SecretsScreen() {
   const [editing, setEditing] = useState<Item | "new" | null>(null);
   const [metadata, setMetadata] = useState(false);
   const [profiles, setProfiles] = useState<AccessProfile[]>([]);
-  const audience = (item: Item) => item.visibility === "sets" ? `Наборы: ${item.sets?.map(id => data.sets?.[id] || "удалён").join(", ")}` : item.visibility === "decoy" ? "Приманка: значение ненастоящее, о чтении появится запись в журнале" : item.visibility === "shared" ? "Общий для разрешённых профилей" : `Профиль: ${profiles.find(p => p.id === item.profile_id)?.name || item.profile_id} (${item.profile_id})`;
+  const [query, setQuery] = useState("");
+  const shown = data.items?.filter(item => matches(item, query));
+  const audience = (item: Item) => item.visibility === "sets" ? `Наборы: ${item.sets?.map(id => data.sets?.[id] || "удалён").join(", ")}` : item.visibility === "decoy" ? "Приманка: значение ненастоящее, о чтении появится запись в журнале" : item.visibility === "chat" ? "Сохранён из чата: виден чатам с тем же входом" : item.visibility === "shared" ? "Общий для разрешённых профилей" : `Профиль: ${profiles.find(p => p.id === item.profile_id)?.name || item.profile_id} (${item.profile_id})`;
 
   useEffect(() => {
     let active = true;
@@ -50,7 +58,7 @@ export default function SecretsScreen() {
       <button className="v2-button" disabled={busy} onClick={() => void run("list")}>Обновить</button>
       <button className="v2-button v2-primary" disabled={busy} onClick={() => { setMetadata(false); setEditing("new"); }}>Добавить секрет</button>
     </div>}</header>
-    <p>Значения скрыты и недоступны для просмотра. Имя, сайт и аккаунт видны в списке.</p>
+    <p>Значения скрыты. Чтобы посмотреть одно из них, понадобится подтвердить вход. Имя, сайт и аккаунт видны в списке.</p>
     {error && <p role="alert" className="v2-error">{error}</p>}
     {busy && !data.items && <p role="status">Загрузка…</p>}
     {data.items && <section className="v2-card"><h2>Наборы секретов</h2>
@@ -96,13 +104,15 @@ export default function SecretsScreen() {
       <button className="v2-button" type="button" onClick={() => setEditing(null)}>Отмена</button>
     </form>}
     {data.items?.length === 0 && <p className="v2-empty">Сохранённых секретов пока нет.</p>}
-    {data.items?.map(item => <article className="v2-card" key={item.secret_ref} style={{ overflowWrap: "anywhere" }}>
+    {!!data.items?.length && <label>Поиск<input type="search" value={query} placeholder="Имя, сайт или аккаунт" onChange={event => setQuery(event.target.value)} /></label>}
+    {!!data.items?.length && <p role="status">{query.trim() ? `Найдено: ${shown?.length} из ${data.items.length}` : `Всего: ${data.items.length}`}</p>}
+    {shown?.map(item => <article className="v2-card" key={item.secret_ref} style={{ overflowWrap: "anywhere" }}>
       <h2>{item.name || item.label}</h2>
       <VaultHistory reference={item.secret_ref} />
       <VaultReveal reference={item.secret_ref} />
       <p>{audience(item)}</p>
       <p>{[item.scope?.join(", "), item.account, new Date(item.created_at).toLocaleString("ru-RU")].filter(Boolean).join(" · ")}</p>
-      {item.visibility !== "profile" && item.visibility !== "decoy" && <button className="v2-button" disabled={busy} onClick={() => { setMetadata(true); setEditing(item); }}>Изменить</button>}{" "}
+      {item.visibility !== "profile" && item.visibility !== "decoy" && item.visibility !== "chat" && <button className="v2-button" disabled={busy} onClick={() => { setMetadata(true); setEditing(item); }}>Изменить</button>}{" "}
       {item.visibility === "profile" && !profiles.some(p => p.id === item.profile_id) ? <span className="v2-notice">Профиль недоступен. Доступ закрыт.</span> : <button className="v2-button" disabled={busy} onClick={() => { setMetadata(false); setEditing(item); }}>Заменить</button>}{" "}
       <button className="v2-text-button v2-danger" disabled={busy} onClick={() => {
         if (window.confirm(`Удалить «${item.name || item.label}» без возможности восстановления? ${audience(item)}.`)) void run("delete", { ref: item.secret_ref, confirm: true });
