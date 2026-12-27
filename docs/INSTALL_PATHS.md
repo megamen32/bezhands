@@ -1,6 +1,6 @@
 # Install Paths
 
-Where Bez Hands lives on each OS, in user-mode and system-mode.
+Where BezHands lives on each OS, in user-mode and system-mode.
 
 ## Modes
 

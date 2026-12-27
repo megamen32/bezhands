@@ -1,6 +1,6 @@
 # Server (`go-hub/`)
 
-The hub is the central process of Bez Hands. It proxies commands from AIs to
+The hub is the central process of BezHands. It proxies commands from AIs to
 Client agents, handles auth, and serves the web panel.
 
 ## What it does

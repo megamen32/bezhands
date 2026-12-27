@@ -1,6 +1,6 @@
 # Getting Started
 
-Install Bez Hands, connect your AI, run your first command — in a few minutes.
+Install BezHands, connect your AI, run your first command — in a few minutes.
 
 ## 1. Install the hub
 
@@ -18,7 +18,7 @@ iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 
 The installer creates the Server, starts a tunnel when needed, and prints one
 **Server URL**. Keep that URL: it is the place you will connect from. The managed
-Bez Hands plugin uses the canonical identity `https://mcp.bezrabotnyi.com` and
+BezHands plugin uses the canonical identity `https://mcp.bezrabotnyi.com` and
 endpoint `https://mcp.bezrabotnyi.com/mcp`; a separate installation uses its
 own stable public Server URL.
 

@@ -147,7 +147,7 @@ tar -xOf "$ASSET" ./README.txt
 ```
 
 Proceed only if every download and verification command succeeded. Confirm the
-README says the selected build and architecture, then let Bez Hands
+README says the selected build and architecture, then let BezHands
 perform its transactional Client-only update. It validates the published
 release matrix digest and size, keeps the existing installation identity and
 credentials, and restarts the existing service:
