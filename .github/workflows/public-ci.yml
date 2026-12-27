@@ -461,6 +461,8 @@ jobs:
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario member
         # Members renew the signed list of members twice a day without closing the entrance.
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario renewal
+        # A command must survive the restart of the member that issued it.
+        "${mesh[@]}" python3 -B tests/e2e/node/ordered_member_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin"
     - name: Verify ordered task transport isolation
       if: matrix.suite == 'ordered'
       timeout-minutes: 4
