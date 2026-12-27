@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 
-MARK = re.compile(r"REMOVE_AFTER\(([^)]*)\)")
+MARK = re.compile(r"REMOVE_AFTER\(([^)]*)")
 WARN_DAYS = 14
 VERSION = re.compile(r"[1-9][0-9]{3}")
 # Text about the mark is not a mark: documentation, this script and its test.
