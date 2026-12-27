@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -139,6 +140,39 @@ func TestStableTargetNodeRenameAndForeignKey(t *testing.T) {
 			}
 		}()
 	}
+	// 1278 could store another server_id for the same key. The node keeps the one
+	// that its registry knows and starts.
+	path := filepath.Join(executor.IdentityDir, "shellmcp_identity.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored map[string]any
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	known := stored["server_id"]
+	stored["server_id"] = "go-shellmcp-0000000000000000"
+	raw, _ = json.Marshal(stored)
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repairCtx, stopRepaired := context.WithTimeout(context.Background(), time.Second)
+	defer stopRepaired()
+	if err := Run(repairCtx, repaired, cfg, executor); err != nil {
+		t.Fatalf("the node refused its own key: %v", err)
+	}
+	if raw, err = os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &stored); err != nil || stored["server_id"] != known {
+		t.Fatalf("server_id is %v, want %v: %v", stored["server_id"], known, err)
+	}
+
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

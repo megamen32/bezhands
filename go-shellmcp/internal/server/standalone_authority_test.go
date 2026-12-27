@@ -29,7 +29,7 @@ func TestStandaloneSignedAuthorityGatesRealExecBeforeDispatch(t *testing.T) {
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	identity, err := security.LoadIdentity(dir, "fixture-executor")
+	identity, err := security.LoadIdentity(dir, "fixture-executor", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

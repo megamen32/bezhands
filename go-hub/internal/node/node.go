@@ -84,6 +84,7 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 	}
 	executorConfig.ConnectionRightsKey = ""
 	executorConfig.ConnectionRightsSource = router.ConnectionRightsKey
+	executorConfig.KnownIdentity = router.KnownExecutor
 	executorConfig.OutputSecrets = router.LocalOutputSecrets
 	executor := shell.New(executorConfig)
 	if executable, err := os.Executable(); err == nil {

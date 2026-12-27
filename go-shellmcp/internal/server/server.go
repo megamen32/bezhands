@@ -55,6 +55,12 @@ type Config struct {
 	// ConnectionRightsSource replaces the pinned key inside a node: it returns
 	// the key that the node's own Hub holds now, or nothing before the first one.
 	ConnectionRightsSource func() string
+	// KnownIdentity returns the name and server_id under which the node's own Hub
+	// knows the key with this fingerprint, or nothing.
+	KnownIdentity func(fingerprint string) (name, serverID string)
+	// identityReadOnly is for a command worker: it uses the node's identity file
+	// and never writes it.
+	identityReadOnly bool
 	// OutputFilter masks what the containing Hub knows as secret, and what it knew
 	// when the command started: OutputSecrets recorded that, in the Hub's own form.
 	OutputFilter       func(jobID string, start ...[]byte) (func(string, bool) (string, int), func(any) (any, error), error) `json:"-"`
@@ -404,9 +410,14 @@ func New(cfg Config) *Server {
 		// a new identity or load private key bytes merely to admit local commands.
 		ident, _ = loadExistingStandaloneIdentity(cfg.IdentityDir)
 	} else if cfg.IdentityDir != "" {
-		if id, err := security.LoadIdentity(cfg.IdentityDir, cfg.Name); err == nil {
-			ident = id
+		var err error
+		if cfg.identityReadOnly {
+			ident, err = security.ReadIdentity(cfg.IdentityDir)
 		} else {
+			ident, err = security.LoadIdentity(cfg.IdentityDir, cfg.Name, cfg.KnownIdentity)
+		}
+		if err != nil {
+			ident = nil
 			log.Printf("identity disabled: %v", err)
 		}
 	}
