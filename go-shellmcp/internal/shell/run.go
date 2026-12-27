@@ -520,6 +520,8 @@ func (c *capture) Close() error {
 	return file.Close()
 }
 
+// The word sudo asks for privileges only on Android, where there is no sudo and
+// Shizuku stands in for it.
 var sudoTokenRE = regexp.MustCompile(`(^|[^A-Za-z0-9_./-])sudo([^A-Za-z0-9_-]|$)`)
 
 func commandMentionsSudo(cmd string) bool {
@@ -568,13 +570,9 @@ func ValidateCommandSpec(req Request) error {
 	return nil
 }
 
-func requestMentionsSudo(req Request) bool {
-	if req.Argv != nil {
-		return len(req.Argv) > 0 && filepath.Base(req.Argv[0]) == "sudo"
-	}
-	return commandMentionsSudo(req.Cmd)
-}
-
+// targetRunUser names the user a request runs as. Only run_as_user (or user)
+// asks for root: the word sudo in a command is part of the command, so the
+// default user runs it and sudo itself decides what that user may do.
 func targetRunUser(req Request) (string, bool) {
 	if req.RunAsUser != "" {
 		return req.RunAsUser, true
@@ -582,7 +580,7 @@ func targetRunUser(req Request) (string, bool) {
 	if req.User != "" {
 		return req.User, true
 	}
-	if req.DefaultUser != "" && !requestMentionsSudo(req) {
+	if req.DefaultUser != "" {
 		return req.DefaultUser, false
 	}
 	return "", false
@@ -592,8 +590,8 @@ func ImplicitRootExecutionError(req Request) error {
 	// A system service is often launched as root so it can serve privileged
 	// maintenance requests. Ordinary commands must not silently inherit that
 	// identity and leave root-owned files in a user's workspace.
-	if runtime.GOOS != "windows" && os.Geteuid() == 0 && req.DefaultUser == "" && req.RunAsUser == "" && req.User == "" && !requestMentionsSudo(req) {
-		return errors.New("root shellmcp requires SHELLMCP_DEFAULT_USER for ordinary commands; use run_as_user=root or sudo explicitly for privileged commands")
+	if runtime.GOOS != "windows" && os.Geteuid() == 0 && req.DefaultUser == "" && req.RunAsUser == "" && req.User == "" {
+		return errors.New("root shellmcp requires SHELLMCP_DEFAULT_USER for ordinary commands; use run_as_user=root for privileged commands")
 	}
 	return nil
 }

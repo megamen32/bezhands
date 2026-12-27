@@ -5,6 +5,12 @@ All notable changes to Bez Hands are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.7.9] — не выпущен
+
+### Изменено
+
+- Команда получает root, только если агент просит об этом прямо: `run_as_user: "root"`. Раньше слово `sudo` в тексте команды запускало от root всю команду. Теперь её запускает обычный пользователь, а `sudo` внутри работает так, как разрешают правила sudo на этом сервере. На Android всё по-прежнему.
+
 ## [1.2.7.8] — 2026-12-27
 
 ### Добавлено
