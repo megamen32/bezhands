@@ -299,7 +299,7 @@ func (s *SecretStore) changeRemembered(in vaultAction, profiles map[string]Acces
 			}
 		}
 		meta.Name, meta.Scope, meta.Account, label = old.Name, old.Scope, old.Account, old.Label
-		meta.External, meta.ExternalHash = old.External, old.ExternalHash
+		meta.External, meta.ExternalHash, meta.OwnerLogin = old.External, old.ExternalHash, old.OwnerLogin
 	}
 	if in.Value == "" {
 		return 400

@@ -52,7 +52,9 @@ type Vault struct {
 	Logins     []Login
 	Skipped    map[string]int
 	Unreadable []string
+	Folders    []Folder // shared folders the account may write to
 	itemKeys   map[string]Key
+	orgKeys    map[string]Key
 }
 
 // ItemKey returns the key of a login: its own key, or else its organisation's.
@@ -68,6 +70,7 @@ func (v Vault) ItemKey(id string) (Key, error) {
 type syncDoc struct {
 	Profile    profileDoc        `json:"profile"`
 	Ciphers    []json.RawMessage `json:"ciphers"`
+	Folders    []collectionDoc   `json:"collections"`
 	Decryption *decryptionDoc    `json:"userDecryption"`
 }
 
@@ -320,7 +323,7 @@ func OpenVault(syncJSON []byte, email, password string) (Vault, error) {
 		return Vault{}, err
 	}
 
-	vault := Vault{Skipped: map[string]int{}, itemKeys: map[string]Key{}}
+	vault := Vault{Skipped: map[string]int{}, Folders: openFolders(doc.Folders, orgKeys), itemKeys: map[string]Key{}, orgKeys: orgKeys}
 	for _, raw := range doc.Ciphers {
 		var c cipherDoc
 		if err := json.Unmarshal(raw, &c); err != nil || c.ID == "" {
