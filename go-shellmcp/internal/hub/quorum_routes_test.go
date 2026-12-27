@@ -102,7 +102,7 @@ func TestScopedReceiptRequiresOwnerAndCompleteJobID(t *testing.T) {
 		{map[string]any{"ok": true, "id": id, "owner_id": "node-1"}, true},
 	} {
 		ack = tc.ack
-		if err := client.PostResultJSON(context.Background(), "phone", id, []byte(data)); (err == nil) != tc.valid {
+		if _, err := client.PostResultJSON(context.Background(), "phone", id, []byte(data)); (err == nil) != tc.valid {
 			t.Fatalf("unexpected acknowledgement %v", err)
 		}
 	}

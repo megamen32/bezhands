@@ -440,7 +440,7 @@ func (s *Server) sendOutboxAt(ctx context.Context, dir, id string) bool {
 				return false
 			}
 			postCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			err = s.hub.PostResultJSON(postCtx, s.cfg.Name, replay.ID, body)
+			_, err = s.hub.PostResultJSON(postCtx, s.cfg.Name, replay.ID, body)
 			cancel()
 			if err != nil || s.ackDispatch(replay.ID) != nil {
 				return false
@@ -454,8 +454,12 @@ func (s *Server) sendOutboxAt(ctx context.Context, dir, id string) bool {
 	}
 	// Bound only network time, not the scheduler's ability to poll new work.
 	postCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	err = s.hub.PostResultJSON(postCtx, s.cfg.Name, id, entry.Payload)
+	cancelled, err := s.hub.PostResultJSON(postCtx, s.cfg.Name, id, entry.Payload)
 	cancel()
+	if cancelled {
+		// The Hub drops its own cancellation once it has the result.
+		s.childInteractions.stop(id)
+	}
 	if err == nil {
 		// Keep the outbox as replay evidence until the terminal marker is
 		// durable. Losing an ACK can cause another POST, never another start.

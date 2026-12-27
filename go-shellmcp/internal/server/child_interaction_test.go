@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/hub"
 )
 
 var colourForm = map[string]any{"colour": map[string]any{"method": elicitationCreate, "params": map[string]any{
@@ -20,6 +24,21 @@ var colourForm = map[string]any{"colour": map[string]any{"method": elicitationCr
 // onAnswer sees the retry that carries the answer.
 func askingChild(t *testing.T, answers *atomic.Int32, onAnswer func(w http.ResponseWriter, id any)) *Server {
 	t.Helper()
+	return serverOfChild(t, func(w http.ResponseWriter, _ *http.Request, id any, _ string, params map[string]any) {
+		if params["inputResponses"] != nil {
+			answers.Add(1)
+			onAnswer(w, id)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{
+			"resultType": "input_required", "inputRequests": colourForm, "requestState": "opaque"}})
+	})
+}
+
+// serverOfChild is a node with one 2026-07-28 server, "asks"; answer gets every
+// request that belongs to a tool call.
+func serverOfChild(t *testing.T, answer func(w http.ResponseWriter, r *http.Request, id any, method string, params map[string]any)) *Server {
+	t.Helper()
 	child := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID     any            `json:"id"`
@@ -28,16 +47,12 @@ func askingChild(t *testing.T, answers *atomic.Int32, onAnswer func(w http.Respo
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		w.Header().Set("Content-Type", "application/json")
-		result := map[string]any{"resultType": "complete", "supportedVersions": []any{"2026-07-28"}, "capabilities": map[string]any{}}
-		if req.Method == "tools/call" {
-			if req.Params["inputResponses"] != nil {
-				answers.Add(1)
-				onAnswer(w, req.ID)
-				return
-			}
-			result = map[string]any{"resultType": "input_required", "inputRequests": colourForm, "requestState": "opaque"}
+		if req.Method == "tools/call" || strings.HasPrefix(req.Method, "tasks/") {
+			answer(w, r, req.ID, req.Method, req.Params)
+			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+			"resultType": "complete", "supportedVersions": []any{"2026-07-28"}, "capabilities": map[string]any{}}})
 	}))
 	t.Cleanup(child.Close)
 	dir := t.TempDir()
@@ -243,5 +258,59 @@ func TestChildResponsesForSeveralQuestions(t *testing.T) {
 	}
 	if unsupportedInput(map[string]any{"x": map[string]any{"method": "sampling/createMessage"}}) == "" {
 		t.Fatal("sampling was never offered")
+	}
+}
+
+// A cancelled job must stop the server's work whichever moment it comes at:
+// the call went out, a look is on its way or has just been answered, or the node
+// has let go of the work and the Hub does not know it yet. In that last case the
+// Hub drops its own message and says so only in its reply to the result.
+func TestCancelledJobStopsTheServersWorkAtAnyMoment(t *testing.T) {
+	for _, moment := range []string{"tools/call answered", "tasks/get unanswered", "tasks/get answered", "after the call", "with the result"} {
+		t.Run(moment, func(t *testing.T) {
+			var s *Server
+			ctx, cancel := context.WithCancel(context.WithValue(asConnection("mine"), childTaskJobKey{}, "job-1"))
+			defer cancel()
+			var stops atomic.Int32
+			work := map[string]any{"taskId": "work-1", "status": "working", "pollIntervalMs": 5000}
+			s = serverOfChild(t, func(w http.ResponseWriter, r *http.Request, id any, method string, _ map[string]any) {
+				result := maps.Clone(work)
+				switch method {
+				case "tools/call":
+					result["resultType"] = "task"
+				case "tasks/cancel":
+					stops.Add(1)
+				}
+				if strings.HasPrefix(moment, method+" ") {
+					s.childInteractions.stop("job-1")
+					if strings.HasSuffix(moment, "unanswered") {
+						cancel()
+						<-r.Context().Done()
+						return
+					}
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+			})
+			s.cfg.ChildTaskWait = time.Second // shorter than the server's own rate: one look, then hand over
+			result, err := childCallResult(t, s, ctx, nil)
+			if err != nil || !strings.Contains(fmt.Sprint(result), childContinueArgument) {
+				t.Fatalf("result=%v err=%v", result, err)
+			}
+			if moment == "with the result" {
+				s.hub = hub.New("http://127.0.0.1:1", nil, "", "", "")
+				s.SetLocalReceiptHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = w.Write([]byte(`{"ok":true,"cancelled":true}`))
+				}))
+				s.deliverCallbackResult(hub.TaskResult{ID: "job-1", Result: result})
+			} else {
+				s.cancelCallbackJob("job-1") // the Hub may say it late, or again
+			}
+			for end := time.Now().Add(5 * time.Second); stops.Load() == 0 && time.Now().Before(end); {
+				time.Sleep(time.Millisecond)
+			}
+			if stops.Load() != 1 {
+				t.Fatalf("the server was asked to stop %d times", stops.Load())
+			}
+		})
 	}
 }

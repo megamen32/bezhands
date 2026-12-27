@@ -534,14 +534,17 @@ func (c *Client) PostResult(ctx context.Context, name string, res TaskResult) er
 	if err != nil {
 		return err
 	}
-	return c.PostResultJSON(ctx, name, res.ID, body)
+	_, err = c.PostResultJSON(ctx, name, res.ID, body)
+	return err
 }
 
 // PostResultJSON preserves exact JSON numbers and opaque result bytes from a
 // previous process. The full job ID lets ingress select the owner before reading
 // the body; the owner independently checks the body against that route.
-func (c *Client) PostResultJSON(ctx context.Context, name, id string, body []byte) error {
-	return c.postQueueEvent(ctx, name, id, "/result", body)
+// cancelled is the Hub's word that the job was cancelled before this result.
+func (c *Client) PostResultJSON(ctx context.Context, name, id string, body []byte) (cancelled bool, err error) {
+	ack, err := c.postQueueEventAck(ctx, name, id, "/result", body)
+	return ack.Cancelled, err
 }
 
 func (c *Client) PostStarted(ctx context.Context, name, id string, process LaunchProcess) error {
@@ -567,7 +570,8 @@ func (c *Client) AcceptQueueJob(ctx context.Context, name, id string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	return c.postQueueEventAck(ctx, name, id, "/accept", body)
+	ack, err := c.postQueueEventAck(ctx, name, id, "/accept", body)
+	return ack.Terminal, err
 }
 
 // VerifyChildTaskResume is read-only. An executor may attach only to its
@@ -577,7 +581,8 @@ func (c *Client) VerifyChildTaskResume(ctx context.Context, name, id, childRef, 
 	if err != nil {
 		return false, err
 	}
-	return c.postQueueEventAck(ctx, name, id, "/child-task-resume", body)
+	ack, err := c.postQueueEventAck(ctx, name, id, "/child-task-resume", body)
+	return ack.Terminal, err
 }
 
 func (c *Client) RefuseOversizedQueueJob(ctx context.Context, name, id string) error {
@@ -603,7 +608,15 @@ func (c *Client) postQueueEvent(ctx context.Context, name, id, suffix string, bo
 	return err
 }
 
-func (c *Client) postQueueEventAck(ctx context.Context, name, id, suffix string, body []byte) (bool, error) {
+type queueEventAck struct {
+	OK        bool   `json:"ok"`
+	ID        string `json:"id"`
+	OwnerID   string `json:"owner_id"`
+	Terminal  bool   `json:"terminal"`
+	Cancelled bool   `json:"cancelled"`
+}
+
+func (c *Client) postQueueEventAck(ctx context.Context, name, id, suffix string, body []byte) (queueEventAck, error) {
 	p := "/queue/" + url.PathEscape(name) + suffix
 	scoped := strings.HasPrefix(id, "ot1.")
 	if scoped {
@@ -618,7 +631,7 @@ func (c *Client) postQueueEventAck(ctx context.Context, name, id, suffix string,
 	if c.LocalReceipt != nil {
 		req, requestErr := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+p, bytes.NewReader(body))
 		if requestErr != nil {
-			return false, requestErr
+			return queueEventAck{}, requestErr
 		}
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 		req.Header.Set("Content-Type", "application/json")
@@ -635,28 +648,23 @@ func (c *Client) postQueueEventAck(ctx context.Context, name, id, suffix string,
 		resp, ackBody, err = c.do(ctx, http.MethodPost, p, body)
 	}
 	if err != nil {
-		return false, err
+		return queueEventAck{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return false, &HTTPError{StatusCode: resp.StatusCode, Body: string(ackBody)}
+		return queueEventAck{}, &HTTPError{StatusCode: resp.StatusCode, Body: string(ackBody)}
 	}
-	var ack struct {
-		OK       bool   `json:"ok"`
-		ID       string `json:"id"`
-		OwnerID  string `json:"owner_id"`
-		Terminal bool   `json:"terminal"`
-	}
+	var ack queueEventAck
 	if json.Unmarshal(ackBody, &ack) != nil || !ack.OK {
-		return false, fmt.Errorf("Hub did not acknowledge result %s", id)
+		return queueEventAck{}, fmt.Errorf("Hub did not acknowledge result %s", id)
 	}
 	if scoped {
 		owner, _, _ := strings.Cut(strings.TrimPrefix(id, "ot1."), ".")
 		if ack.ID != id || ack.OwnerID == "" || base64.RawURLEncoding.EncodeToString([]byte(ack.OwnerID)) != owner {
-			return false, fmt.Errorf("owner did not acknowledge result %s", id)
+			return queueEventAck{}, fmt.Errorf("owner did not acknowledge result %s", id)
 		}
 	}
-	return ack.Terminal, nil
+	return ack, nil
 }
 
 func NewBeat(id *security.Identity, baseURL, mode string, build int) Beat {

@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/mcpclient"
@@ -55,14 +54,61 @@ type childCall struct {
 
 // callChildInteractively makes a call, or goes on with a waiting one.
 func (s *Server) callChildInteractively(ctx context.Context, call childCall, next *childContinue) (map[string]any, error) {
+	watch := s.childInteractions.watch(ctx)
+	result, err := call.advance(ctx, next)
+	watch.end(call.unfinishedWork(ctx, result))
+	return result, err
+}
+
+func (c childCall) advance(ctx context.Context, next *childContinue) (map[string]any, error) {
 	if next != nil {
-		return call.resume(ctx, next)
+		return c.resume(ctx, next)
 	}
-	result, err := s.childMCP.CallToolScopedWithMeta(mcpclient.WithInteraction(ctx), call.agent, call.tool, call.arguments, call.meta, call.scope)
+	result, err := c.s.childMCP.CallToolScopedWithMeta(mcpclient.WithInteraction(ctx), c.agent, c.tool, c.arguments, c.meta, c.scope)
 	if err != nil {
 		return nil, err
 	}
-	return call.settle(ctx, result, nil)
+	return c.settle(ctx, result, nil)
+}
+
+// unfinishedWork is what stops the server's work that this call leaves behind,
+// or nil when nothing goes on.
+func (c childCall) unfinishedWork(ctx context.Context, result map[string]any) func() {
+	meta, _ := result["_meta"].(map[string]any)
+	waiting, _ := meta[childContinueMeta].(map[string]any)
+	id, _ := waiting["id"].(string)
+	if id == "" {
+		return nil
+	}
+	c.arguments, c.meta = nil, nil // may be large, and stopping needs neither
+	return func() {
+		if entry, err := c.load(id); err == nil && entry.State == interactionTask {
+			c.stopTask(ctx, entry)
+		}
+	}
+}
+
+// stopTask asks the server to stop even when the job itself is already
+// cancelled. Asking twice changes nothing there, so a lost request is repeated:
+// another call that breaks off closes the connection they share.
+func (c childCall) stopTask(ctx context.Context, entry *childInteraction) {
+	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	for delay := time.Duration(0); sleepContext(stop, delay) == nil; delay += 100 * time.Millisecond {
+		if _, err := c.task(stop, "tasks/cancel", entry, nil); err == nil || mcpclient.ChildRefused(err) {
+			return
+		}
+	}
+}
+
+// look asks how the work goes. A request that is broken off closes the
+// connection, and with it a stdio server or a personal session, so a cancelled
+// job still lets its last look finish.
+func (c childCall) look(ctx context.Context, entry *childInteraction) (map[string]any, error) {
+	asking, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	defer context.AfterFunc(ctx, func() { time.AfterFunc(2*time.Second, cancel) })()
+	return c.task(asking, "tasks/get", entry, nil)
 }
 
 // settle reads one answer of the server to tools/call.
@@ -275,8 +321,6 @@ func (c childCall) task(ctx context.Context, method string, entry *childInteract
 // follow waits for a Task for a short while and then hands the waiting over,
 // so that long work holds neither a connection nor a job of this node.
 func (c childCall) follow(ctx context.Context, entry *childInteraction, peek bool) (map[string]any, error) {
-	stopped, release := c.s.childInteractions.watch(ctx)
-	defer release()
 	deadline := time.Now().Add(c.s.childTaskWait())
 	if peek {
 		deadline = time.Time{}
@@ -284,14 +328,9 @@ func (c childCall) follow(ctx context.Context, entry *childInteraction, peek boo
 	told := ""
 	for delay := time.Duration(0); ; {
 		if err := sleepContext(ctx, delay); err != nil {
-			if stopped.Load() {
-				stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				defer cancel()
-				_, _ = c.task(stop, "tasks/cancel", entry, nil)
-			}
 			return waitingChildResult(entry.ID, nil, ""), nil
 		}
-		status, err := c.task(ctx, "tasks/get", entry, nil)
+		status, err := c.look(ctx, entry)
 		if err != nil {
 			if ctx.Err() != nil {
 				return waitingChildResult(entry.ID, nil, ""), nil
@@ -333,7 +372,7 @@ func (c childCall) follow(ctx context.Context, entry *childInteraction, peek boo
 				break
 			}
 			if method := unsupportedInput(open); method != "" {
-				_, _ = c.task(ctx, "tasks/cancel", entry, nil)
+				c.stopTask(ctx, entry)
 				failure := fmt.Sprintf("the server asked for %q, which this connection does not offer; the work was cancelled", method)
 				c.finish(entry, nil, failure)
 				return nil, errors.New("mcp child: " + failure)
@@ -388,23 +427,5 @@ func sleepContext(ctx context.Context, delay time.Duration) error {
 		return ctx.Err()
 	case <-timer.C:
 		return nil
-	}
-}
-
-// watch ties a followed Task to its Hub Job: cancelling that job also stops
-// the server's work, while a node that shuts down only lets go of it.
-func (t *childInteractionTable) watch(ctx context.Context) (*atomic.Bool, func()) {
-	stopped := &atomic.Bool{}
-	job, _ := ctx.Value(childTaskJobKey{}).(string)
-	if job == "" {
-		return stopped, func() {}
-	}
-	t.watched.Store(job, stopped)
-	return stopped, func() { t.watched.Delete(job) }
-}
-
-func (t *childInteractionTable) stop(job string) {
-	if stopped, ok := t.watched.Load(job); ok {
-		stopped.(*atomic.Bool).Store(true)
 	}
 }
