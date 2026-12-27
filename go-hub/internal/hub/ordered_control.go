@@ -358,15 +358,11 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	}
 	s.peerTLS = transport
 	if cfg.ObserverConfig != "" {
-		if err := retireObserverLoad(cfg.ObserverConfig); err != nil {
-			log.Printf("ordered observer config keeps publishing load: %v", err)
-		}
 		s.superviseOrdered(ctx, cfg)
 	}
 	if err := s.seedOrderedFromLocal(); err != nil {
 		return err
 	}
-	s.importPreviousRefreshFolder()
 	if err := s.loadAccessProfilesState(); err != nil {
 		return err
 	}
@@ -610,9 +606,8 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 	}
 	if len(request.Body) > 0 && request.Body[0] == '{' {
 		var vote struct {
-			Refresh *refreshRequest   `json:"oauth-rotation-v1"`
-			Write   *orderedWriteVote `json:"ordered-write-v1"`
-			Renew   *renewalProposal  `json:"ordered-renew-v2"`
+			Write *orderedWriteVote `json:"ordered-write-v1"`
+			Renew *renewalProposal  `json:"ordered-renew-v2"`
 		}
 		if json.Unmarshal(request.Body, &vote) != nil {
 			return
@@ -628,12 +623,6 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 				_, _ = conn.Write(orderedJSON(orderedWriteAck{Node: s.ordered.id, Vote: *vote.Write}))
 			} else {
 				_, _ = conn.Write([]byte("false"))
-			}
-			return
-		}
-		if vote.Refresh != nil {
-			if request.Peer != s.ordered.id {
-				_ = json.NewEncoder(conn).Encode(s.answerPreviousRefresh(request.Peer, *vote.Refresh))
 			}
 			return
 		}

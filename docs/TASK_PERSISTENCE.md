@@ -79,13 +79,7 @@ children when a later child or group commit fails; its response must retain the
 available child results rather than pretending the whole external operation was
 rolled back.
 
-## Migration, dependency and rollout
-
-The first transaction imports `tasks_state.json` and marks migration complete
-atomically. The original file is retained, not rewritten. A version-1 SQLite
-database gains its revision column transactionally and is marked version 2;
-existing results are preserved. Invalid migration input leaves the transaction
-uncommitted and can be repaired and retried.
+## Dependency and rollout
 
 The driver is pinned to `modernc.org/sqlite v1.58.0`; the tested embedded engine
 is SQLite 3.53.4. Building the Hub now requires Go 1.25 or newer. This includes

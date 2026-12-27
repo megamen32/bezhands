@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -32,9 +31,6 @@ func TestTaskStateSurvivesRestart(t *testing.T) {
 	}
 	if got := s2.shellJobs["input-1"]; got == nil || got.Status != "failed" || firstString(mapValue(got.Error), "code") != "hub_restarted_during_input_required" {
 		t.Fatalf("input_required task must fail closed after restart: %#v", got)
-	}
-	if _, err := filepath.Abs(s2.taskStatePath()); err != nil {
-		t.Fatal(err)
 	}
 }
 
