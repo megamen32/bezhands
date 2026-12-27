@@ -321,10 +321,6 @@ func persistableTaskParams(params map[string]any) map[string]any {
 	return nil
 }
 
-func persistableShellResult(j *shellJob) any {
-	return compactPersistedOutput(redactSecretValues(j.Result, j.SecretValues))
-}
-
 // persistedResultLimit bounds the payload written to the task store. Live
 // responses and in-memory receipts keep the full result; only the durable
 // copy of pathological multi-megabyte outputs is replaced by a marker so one
@@ -334,9 +330,6 @@ const persistedResultLimit = 1 << 20
 const persistedStringLimit = 64 << 10
 const persistedSpillPreviewLimit = 8 << 10
 
-func boundPersistedResult(value any) (any, error) {
-	return boundPersistedResultWithLimit(value, persistedResultLimit)
-}
 func boundPersistedResultWithLimit(value any, limit int) (any, error) {
 	if value == nil {
 		return nil, nil
@@ -352,9 +345,6 @@ func boundPersistedResultWithLimit(value any, limit int) (any, error) {
 		"reason": fmt.Sprintf("result exceeds the %d-byte durable copy limit", limit)}, nil
 }
 
-func boundPersistedMapResult(value map[string]any) (map[string]any, error) {
-	return boundPersistedMapResultWithLimit(value, persistedResultLimit)
-}
 func boundPersistedMapResultWithLimit(value map[string]any, limit int) (map[string]any, error) {
 	if value == nil {
 		return nil, nil

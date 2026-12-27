@@ -244,10 +244,6 @@ func (s *Server) hasActivePollOnlyChildLocked(taskID string) bool {
 	return false
 }
 
-func (s *Server) mcpTaskCancel(taskID, owner string) (any, any) {
-	return s.mcpTaskCancelAtRevision(taskID, owner, nil)
-}
-
 // mcpTaskCancelForRequest also cancels a command that outlived the Node that
 // admitted it: only its executor knows it then.
 func (s *Server) mcpTaskCancelForRequest(r *http.Request, taskID, owner string, expectedRevision *int64) (any, any) {

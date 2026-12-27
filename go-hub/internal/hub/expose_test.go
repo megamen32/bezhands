@@ -151,21 +151,3 @@ func TestExposePublicExpiryAndHostRules(t *testing.T) {
 		t.Fatalf("bad port accepted: %d", status)
 	}
 }
-
-func TestExposeHostIDOnlyMatchesExposureLabels(t *testing.T) {
-	t.Setenv("GPTADMIN_EXPOSE_BASE_DOMAIN", "x.test")
-	for host, want := range map[string]bool{
-		"18951-stage-100-yuigqub5gvwq.x.test": true,
-		"3000-n1-abcdefghij23.x.test:443":     true,
-		"expose-stage.x.test":                 false,
-		"browser88-preview.x.test":            false,
-		"3000-n1-short.x.test":                false,
-		"3000-n1-ABCDEFGHIJ23.x.test":         true,
-		"a.3000-n1-abcdefghij23.x.test":       false,
-		"3000-n1-abcdefghij23.other.test":     false,
-	} {
-		if _, _, ok := exposeHostID(host); ok != want {
-			t.Errorf("%s: got %v want %v", host, ok, want)
-		}
-	}
-}

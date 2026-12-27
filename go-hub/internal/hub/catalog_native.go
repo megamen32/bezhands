@@ -149,17 +149,3 @@ func withReadOnlyExecTool(r *http.Request, tools []map[string]any) []map[string]
 	out = append(out, tools...)
 	return append(out, codeModeCatalogTool("ro"))
 }
-
-// withSearchFacadeTool publishes the FTS search facade to a caller whose
-// catalog does not carry it yet. A read-only identity needs the search facade
-// to find the tools it is allowed to read.
-func withSearchFacadeTool(r *http.Request, tools []map[string]any) []map[string]any {
-	for _, tool := range tools {
-		if firstString(tool, "name") == "search" {
-			return tools
-		}
-	}
-	out := make([]map[string]any, 0, len(tools)+1)
-	out = append(out, tools...)
-	return append(out, searchCatalogTool())
-}

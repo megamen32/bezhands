@@ -47,7 +47,7 @@ func TestOrderedLWWConcurrentWritesHaveDeterministicWinner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := AntiEntropy(ctx, a, b); err != nil {
+	if err := antiEntropy(ctx, a, b); err != nil {
 		t.Fatal(err)
 	}
 	left, _, _ := a.Get(ctx, "routes", "svc")
@@ -95,7 +95,7 @@ func TestOrderedLWWMergeObservesClockSkewAndConverges(t *testing.T) {
 	if rb.HLC.Compare(ra.HLC) <= 0 {
 		t.Fatalf("HLC regressed after observing future clock: %#v <= %#v", rb.HLC, ra.HLC)
 	}
-	if err := AntiEntropy(ctx, a, b); err != nil {
+	if err := antiEntropy(ctx, a, b); err != nil {
 		t.Fatal(err)
 	}
 	ad, _ := a.Digests(ctx)

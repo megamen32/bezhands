@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -131,20 +130,6 @@ func (s *Server) mcpHTTPPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
-}
-
-func parseSmallTimeout(raw string, def, max int) int {
-	if strings.TrimSpace(raw) == "" {
-		return def
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || n < 0 {
-		return def
-	}
-	if n > max {
-		return max
-	}
-	return n
 }
 
 func (s *Server) handleMCPJSON(ctx context.Context, raw json.RawMessage) (any, bool) {
@@ -537,10 +522,6 @@ func (s *Server) callMCPTool(ctx context.Context, name string, args map[string]a
 	default:
 		return nil, fmt.Errorf("unknown tool %s", name)
 	}
-}
-
-func (s *Server) mcpSystemInspect(args map[string]any) (map[string]any, error) {
-	return s.mcpSystemInspectWithACL(args, nil)
 }
 
 func (s *Server) mcpSystemInspectWithACL(args map[string]any, acl *fsacl.Policy) (map[string]any, error) {

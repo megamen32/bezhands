@@ -308,11 +308,6 @@ const (
 	orderedWitnessTimeout = 2 * time.Second
 )
 
-func (s *Server) ingressWriter(r *http.Request) string {
-	writer, _ := s.rosterIngressDecision(r)
-	return writer
-}
-
 // rosterIngressDecision is the roster resolver's answer: the agreed writer,
 // or the reason it refused. One deadline covers admission, the roster read,
 // the witness requests and the live-writer re-check, so the answer stays
