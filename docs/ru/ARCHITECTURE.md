@@ -8,7 +8,7 @@ BezHands — это **один MCP-хаб** с **тремя адаптерами
   ┌─────────────────┐          ┌──────────────────────┐
   │ Client          │          │ Claude · Codex       │ (MCP client)
   │ chrome-devtools │  ──►  ┌──┴──────────────┐       │
-  │ openmemory      │       │   Bez Hands     │  ──►  │ DeepSeek · Qwen  │ (browser ext)
+  │ openmemory      │       │   BezHands      │  ──►  │ DeepSeek · Qwen  │ (browser ext)
   │ any MCP         │  ◄──  │   MCP hub       │       │ Alice · GigaChat │
   └─────────────────┘       └──┬──────────────┘  ──►  │ ChatGPT · OpenUI │ (OpenAI Action)
                               │                │       └──────────────────────┘
