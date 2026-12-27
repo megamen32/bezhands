@@ -776,7 +776,7 @@ func writeAccessProfileError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) ownerMayGrantFullInspection(r *http.Request) bool {
-	return s.authenticatedAdminCookie(r) || (s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken) && s.legacyCtlTokenAllowed())
+	return s.authenticatedAdminCookie(r) || (s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken))
 }
 
 func (s *Server) adminAccessProfiles(w http.ResponseWriter, r *http.Request) {

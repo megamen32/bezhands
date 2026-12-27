@@ -55,11 +55,6 @@ const defaultManagedMCPTokenTTLDays = 5 * 365
 
 const configuredMCPBearerTokenKind = "configured_opaque_migration"
 
-// legacyCtlTokenDeadline is the fixed end of the one-week migration window.
-// After this instant only AdminPassword sessions and scoped OAuth JWTs may
-// authenticate human/MCP requests.
-var legacyCtlTokenDeadline = time.Date(2026, 7, 27, 0, 0, 0, 0, time.UTC)
-
 type Config struct {
 	OriginalRoutesFile            string
 	OperationSequenceExecutorPins map[string]string
@@ -154,7 +149,6 @@ type Config struct {
 	AuthLogSecrets             bool
 	AuthRateLimit              int
 	BridgeKey                  string
-	LegacyCtlTokenDeadline     time.Time
 	Now                        func() time.Time
 	RegistryStateFile          string
 	FailoverConfigFile         string
@@ -270,7 +264,6 @@ func FromEnv() Config {
 		AuthLogSecrets:             truthyString(env("AUTH_LOG_SECRETS", "0")),
 		AuthRateLimit:              positiveIntEnv("GPTADMIN_AUTH_RATE_LIMIT", 60),
 		BridgeKey:                  env("MCP_BRIDGE_KEY", env("CTL_TOKEN", "")),
-		LegacyCtlTokenDeadline:     time.Time{},
 		Now:                        time.Now,
 		RegistryStateFile:          env("GPTADMIN_REGISTRY_STATE_FILE", filepath.Join(cfgDir, "registry_state.json")),
 		FailoverConfigFile:         env("GPTADMIN_FAILOVER_CONFIG_FILE", filepath.Join(cfgDir, "failover_config.json")),
@@ -368,15 +361,6 @@ func (s *Server) now() time.Time {
 		return s.cfg.Now().UTC()
 	}
 	return time.Now().UTC()
-}
-
-func (s *Server) legacyCtlTokenAllowed() bool { return true }
-
-func (s *Server) markLegacyCtlToken(w http.ResponseWriter) {
-	w.Header().Set("Deprecation", "true")
-	if !s.cfg.LegacyCtlTokenDeadline.IsZero() {
-		w.Header().Set("Sunset", s.cfg.LegacyCtlTokenDeadline.UTC().Format(http.TimeFormat))
-	}
 }
 
 type Agent struct {
@@ -1112,7 +1096,7 @@ func New(cfg Config) *Server {
 				s.sequenceStartupErr = err
 				return s
 			}
-			log.Printf("task state load failed path=%s err=%v", s.taskStatePath(), err)
+			log.Printf("task state load failed path=%s err=%v", s.taskDatabasePath(), err)
 		}
 	}
 	if err := s.loadManagedMCPState(); err != nil {
@@ -2101,7 +2085,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/artifacts/shellmcp.tar.gz", s.requireArtifact(s.shellmcpArtifactDownload))
 	mux.HandleFunc("/artifacts/shellmcp-android-arm64.json", s.requireArtifact(s.androidShellmcpArtifactManifest))
 	mux.HandleFunc("/artifacts/shellmcp-android-arm64.bin", s.requireArtifact(s.androidShellmcpArtifactDownload))
-	// Legacy rootd artifact aliases: old services still point ROOTD_UPDATE_MANIFEST_URL here.
+	// REMOVE_AFTER(1279): old names of the shellmcp artifacts, for services that
+	// still have ROOTD_UPDATE_MANIFEST_URL.
 	mux.HandleFunc("/artifacts/rootd.json", s.requireArtifact(s.shellmcpArtifactManifest))
 	mux.HandleFunc("/artifacts/rootd.tar.gz", s.requireArtifact(s.shellmcpArtifactDownload))
 	mux.HandleFunc("/heartbeat", s.requireShell(s.heartbeat))
@@ -2115,8 +2100,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/mcp-relay/servers", s.requireCtl(s.mcpRelayServers))
 	mux.HandleFunc("/mcp-relay/grepmesh", s.requireCtl(s.mcpRelayGrepMeshTopology))
 	mux.HandleFunc("/mcp-relay/list_mcp_servers", s.requireCtl(s.mcpRelayServers))
-	// Legacy aliases kept for old clients only. Do not expose in OpenAPI.
+	// Read by the installer in cli.py. Not in OpenAPI.
 	mux.HandleFunc("/mcp-relay/agents", s.requireCtl(s.mcpRelayAgents))
+	// REMOVE_AFTER(1279): the old name of /mcp-relay/servers.
 	mux.HandleFunc("/mcp-relay/list_mcp_agents", s.requireCtl(s.mcpRelayAgents))
 	mux.HandleFunc("/mcp-relay/list_mcp_tools", s.requireCtl(s.mcpRelayTools))
 	mux.HandleFunc("/mcp-relay/tools", s.requireCtl(s.mcpRelayTools))
@@ -2155,7 +2141,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/_services/", s.httpServiceEndpoint)
 	mux.HandleFunc(browserGrepMeshPrefix, s.browserGrepMeshEndpoint)
 	mux.HandleFunc("/server/", s.serverMCPEndpoint)
-	// Legacy alias kept for old pinned MCP URLs.
+	// REMOVE_AFTER(1279): the old form of /server/, for MCP URLs pinned in clients.
 	mux.HandleFunc("/agent/", s.agentMCPEndpoint)
 	mux.HandleFunc("/connection/", s.connectionMCPEndpoint)
 	mux.HandleFunc("/mcp-prompt/prompt", s.mcpPrompt)
@@ -2536,12 +2522,6 @@ func (s *Server) requireCtl(next http.HandlerFunc) http.HandlerFunc {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		if s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken) {
-			s.markLegacyCtlToken(w)
-			if !s.legacyCtlTokenAllowed() {
-				s.authAudit("ctl_auth_denied", r, map[string]any{"reason": "legacy ctl token migration deadline passed"})
-				s.writeCtlUnauthorized(w, r)
-				return
-			}
 			s.authAudit("ctl_auth_ok", r, map[string]any{"auth_kind": "ctl_token"})
 			next(w, r)
 			return
@@ -2699,9 +2679,8 @@ func relayFingerprintMatches(publicKey, fingerprint string) bool {
 
 func (s *Server) requireArtifact(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// ShellMCP updates use the agent-bound credential, so they remain
-		// possible after the human CLI bearer migration deadline.
-		if s.cfg.ShellToken != "" && tokenMatches(r, s.cfg.ShellToken) && (s.cfg.ShellToken != s.cfg.CtlToken || s.legacyCtlTokenAllowed()) {
+		// ShellMCP updates use the agent-bound credential.
+		if s.cfg.ShellToken != "" && tokenMatches(r, s.cfg.ShellToken) {
 			next(w, r)
 			return
 		}
@@ -4789,7 +4768,7 @@ func (s *Server) mcpRelayServers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.presentTokenOutput(r, "discover", args, map[string]any{"servers": filtered}))
 }
 
-// mcpRelayAgents is a deprecated compatibility alias for old clients.
+// mcpRelayAgents lists agents by their own ids; the installer approves by them.
 func (s *Server) mcpRelayAgents(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	agents := s.publicAgentsLocked(r)
@@ -6964,7 +6943,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	id, createdAt := s.newOwnerTaskID(s.localReadbackOwnerID())
 	if binding.admissionSelector == "" {
 		id = id[:len(id)-8] + historySuffix(server)
-	} else if s.taskStatePath() == "" || strings.HasSuffix(id, historySuffix(server)) {
+	} else if s.taskDatabasePath() == "" || strings.HasSuffix(id, historySuffix(server)) {
 		return sequenceExecutorRefusal()
 	}
 	// Only the Hub can authorize poll-only dispatch for an exact, admitted managed child.
@@ -8418,7 +8397,7 @@ func (s *Server) managedMCPClientsLocked() []managedMCPToken {
 	for clientID, metadata := range s.oauthClients {
 		clients = append(clients, oauthClientInventory(metadata, clientID))
 	}
-	if s.cfg.CtlToken != "" && s.legacyCtlTokenAllowed() {
+	if s.cfg.CtlToken != "" {
 		clients = append(clients, managedMCPToken{
 			ID:         "legacy-ctl",
 			ClientID:   "legacy-ctl",
@@ -10092,7 +10071,7 @@ func (s *Server) serverMCPEndpoint(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, secretMarkHintForRPC(firstString(body, "method"), firstString(mapValue(body["params"]), "name"), s.maskOutput(r, resp, false)))
 }
 
-// agentMCPEndpoint is a deprecated compatibility alias for old pinned MCP URLs.
+// agentMCPEndpoint goes with the /agent/ route.
 func (s *Server) agentMCPEndpoint(w http.ResponseWriter, r *http.Request) {
 	s.serverMCPEndpoint(w, r)
 }
@@ -12136,12 +12115,7 @@ func (s *Server) detailedRelayTask(j *relayJob) map[string]any {
 }
 
 func (s *Server) bridgeKeyMatches(key string) bool {
-	if s.cfg.BridgeKey == "" || key != s.cfg.BridgeKey {
-		return false
-	}
-	// The default bridge key is the legacy CTL bearer. A separately configured
-	// bridge credential remains valid after the migration deadline.
-	return s.cfg.BridgeKey != s.cfg.CtlToken || s.legacyCtlTokenAllowed()
+	return s.cfg.BridgeKey != "" && key == s.cfg.BridgeKey
 }
 
 func (s *Server) mcpPrompt(w http.ResponseWriter, r *http.Request) {
@@ -13271,13 +13245,6 @@ func (s *Server) mcpAuth(w http.ResponseWriter, r *http.Request) bool {
 	if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
 		tok := strings.TrimSpace(auth[7:])
 		if s.cfg.CtlToken != "" && tok == s.cfg.CtlToken {
-			s.markLegacyCtlToken(w)
-			if !s.legacyCtlTokenAllowed() {
-				s.authAudit("mcp_auth_denied", r, map[string]any{"reason": "legacy ctl token migration deadline passed"})
-				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+s.oauthResourceMetadataURL(r)+`", scope="gptadmin.read gptadmin.exec"`)
-				writeJSON(w, http.StatusUnauthorized, s.mcpReauthorization(r, "legacy token expired; use OAuth connection"))
-				return false
-			}
 			s.authAudit("mcp_auth_ok", r, map[string]any{"auth_kind": "ctl_token"})
 			return true
 		}
@@ -13339,7 +13306,7 @@ func (s *Server) writeCtlUnauthorized(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminPasswordOK(v string) bool {
 	secret := s.cfg.AdminPassword
-	if secret == "" && s.legacyCtlTokenAllowed() {
+	if secret == "" {
 		secret = s.cfg.CtlToken
 	}
 	return secret != "" && hmac.Equal([]byte(v), []byte(secret))

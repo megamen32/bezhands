@@ -95,7 +95,7 @@ func (s *Server) authorizeMCPConnectionOwner(r *http.Request, target, tool strin
 	// Definition maintenance is an explicit administrative operation, never
 	// authority to execute a personal user's tools with a different profile.
 	if tool == "mcp_manage" && r != nil {
-		legacyOwner := s.cfg.CtlToken != "" && s.legacyCtlTokenAllowed() &&
+		legacyOwner := s.cfg.CtlToken != "" &&
 			strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ") == s.cfg.CtlToken
 		if legacyOwner || s.requestHasAdminRole(r) {
 			return nil

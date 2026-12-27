@@ -3,7 +3,6 @@ package hub
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -60,19 +59,14 @@ func (c *exchangeTraffic) counts() (notes, lists int) {
 	return c.notes, c.lists
 }
 
-// link delivers a request to a node the way its control service would. A
-// listOnly node behaves like a release without the fingerprint exchange: it
-// shares every record and gives no answer to a note.
-func (n exchangeNode) link(from string, traffic *exchangeTraffic, listOnly bool) orderedSend {
+// link delivers a request to a node the way its control service would.
+func (n exchangeNode) link(from string, traffic *exchangeTraffic) orderedSend {
 	return func(ctx context.Context, _ string, body any) ([]byte, error) {
 		raw := orderedJSON(body)
 		if note, ok := decodeOrderedNote(raw); ok {
 			traffic.mu.Lock()
 			traffic.notes++
 			traffic.mu.Unlock()
-			if listOnly {
-				return nil, errors.New("empty service reply")
-			}
 			return orderedJSON(n.answerOrderedNote(from, note)), nil
 		}
 		var have []controlstore.Digest
@@ -82,17 +76,6 @@ func (n exchangeNode) link(from string, traffic *exchangeTraffic, listOnly bool)
 		reply, err := n.newerOrderedRecords(ctx, have)
 		if err != nil {
 			return nil, err
-		}
-		if listOnly {
-			known := map[string]bool{}
-			for _, d := range have {
-				known[d.Namespace+"/"+d.Key] = true
-			}
-			for _, r := range n.store.Records("idempotency") {
-				if !known["idempotency/"+r.Key] {
-					reply.Records = append(reply.Records, r)
-				}
-			}
 		}
 		traffic.mu.Lock()
 		defer traffic.mu.Unlock()
@@ -112,9 +95,9 @@ func (n exchangeNode) follow(t *testing.T, peers map[string]orderedSend) {
 func TestOrderedExchangeSpeaksOnlyWhenRecordsChange(t *testing.T) {
 	a, b, c := newExchangeNode(t, "a"), newExchangeNode(t, "b"), newExchangeNode(t, "c")
 	var traffic exchangeTraffic
-	a.follow(t, map[string]orderedSend{"b": b.link("a", &traffic, false), "c": c.link("a", &traffic, false)})
-	b.follow(t, map[string]orderedSend{"a": a.link("b", &traffic, false), "c": c.link("b", &traffic, false)})
-	c.follow(t, map[string]orderedSend{"a": a.link("c", &traffic, false), "b": b.link("c", &traffic, false)})
+	a.follow(t, map[string]orderedSend{"b": b.link("a", &traffic), "c": c.link("a", &traffic)})
+	b.follow(t, map[string]orderedSend{"a": a.link("b", &traffic), "c": c.link("b", &traffic)})
+	c.follow(t, map[string]orderedSend{"a": a.link("c", &traffic), "b": b.link("c", &traffic)})
 	a.put(t, "policy", "first", "one")
 	waitForOrdered(t, func() bool { return b.has("policy", "first") && c.has("policy", "first") })
 	settled := func() bool {
@@ -139,41 +122,14 @@ func TestOrderedExchangeSpeaksOnlyWhenRecordsChange(t *testing.T) {
 	}
 }
 
-func TestOrderedExchangeConvergesWithOlderRelease(t *testing.T) {
-	updated, older := newExchangeNode(t, "updated"), newExchangeNode(t, "older")
-	older.put(t, "policy", "kept", "one")
-	older.put(t, "idempotency", "retry-key", "owned by the older hub")
-	var traffic exchangeTraffic
-	send := older.link("updated", &traffic, true)
-	for range 3 {
-		if err := updated.exchangeOrdered(context.Background(), "older", send); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !updated.has("policy", "kept") {
-		t.Fatal("the older peer's record did not arrive")
-	}
-	if updated.has("idempotency", "retry-key") {
-		t.Fatal("a retry key was copied from another Hub")
-	}
-	if notes, _ := traffic.counts(); notes != 1 {
-		t.Fatalf("asked an older peer for its fingerprint %d times in a row", notes)
-	}
-	for i, reply := range traffic.replies[1:] {
-		if len(reply.Records) != 0 {
-			t.Fatalf("list %d received records again: %+v", i+2, reply.Records)
-		}
-	}
-	// The older peer reads this Hub's list and must not see its retry keys.
-	updated.put(t, "idempotency", "local-key", "owned here")
-	reply, err := updated.newerOrderedRecords(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, r := range reply.Records {
-		if r.Namespace == "idempotency" {
-			t.Fatalf("offered a retry key: %s", r.Key)
-		}
+// Retry keys belong to the Hub that took the request.
+func TestOrderedExchangeOffersNoRetryKeys(t *testing.T) {
+	node := newExchangeNode(t, "a")
+	node.put(t, "policy", "shared", "one")
+	node.put(t, "idempotency", "local-key", "owned here")
+	reply, err := node.newerOrderedRecords(context.Background(), nil)
+	if err != nil || len(reply.Records) != 1 || reply.Records[0].Namespace != "policy" {
+		t.Fatalf("%v %+v", err, reply.Records)
 	}
 }
 
@@ -185,7 +141,7 @@ func TestOrderedExchangeReadsLargeStoreInParts(t *testing.T) {
 		full.put(t, "policy", fmt.Sprintf("profile-%02d", i), strings.Repeat("x", 8<<10))
 	}
 	var traffic exchangeTraffic
-	if err := fresh.exchangeOrdered(context.Background(), "full", full.link("fresh", &traffic, false)); err != nil {
+	if err := fresh.exchangeOrdered(context.Background(), "full", full.link("fresh", &traffic)); err != nil {
 		t.Fatal(err)
 	}
 	if fresh.store.Fingerprint() != full.store.Fingerprint() {
@@ -212,7 +168,7 @@ func TestOrderedExchangePassesRefusedRecords(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var traffic exchangeTraffic
-	send := full.link("fresh", &traffic, false)
+	send := full.link("fresh", &traffic)
 	bounded := func(ctx context.Context, peer string, body any) ([]byte, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

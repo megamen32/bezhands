@@ -1,6 +1,8 @@
 """Exercise the built admin against an isolated real Go Hub, never production."""
+import contextlib
 import json
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -31,10 +33,15 @@ def main() -> None:
         credentials[credential_id] = {'id': credential_id, 'client_id': client_id, 'token_kind': 'oauth_refresh', 'issued_at': now - index, 'revoked_at': now - index + 1, 'role': 'admin', 'scope': 'gptadmin.read gptadmin.exec'}
     (config / 'oauth_clients_state.json').write_text(json.dumps({'clients': registrations}))
     (config / 'mcp_tokens_state.json').write_text(json.dumps({'tokens': credentials}))
-    (config / 'tasks_state.json').write_text(json.dumps({'relay_jobs': {
+    jobs = {
         'fixture-result': {'id': 'fixture-result', 'agent_id': 'fixture', 'method': 'tools/call', 'params': {'name': 'inspect', 'arguments': {'path': '/work'}}, 'created_at': now - 3, 'completed_at': now - 2, 'status': 'completed', 'result': {'stdout': 'SCREENSHOT_RESULT_VISIBLE'}},
         'fixture-error': {'id': 'fixture-error', 'agent_id': 'fixture', 'method': 'tools/call', 'params': {'name': 'inspect', 'arguments': {'path': '/missing'}}, 'created_at': now - 2, 'completed_at': now - 1, 'status': 'failed', 'error': {'message': 'SCREENSHOT_ERROR_VISIBLE'}},
-    }}))
+    }
+    with contextlib.closing(sqlite3.connect(config / 'tasks_state.sqlite')) as db, db:
+        db.execute('CREATE TABLE task_records (kind TEXT NOT NULL, key TEXT NOT NULL, updated REAL NOT NULL, done REAL NOT NULL DEFAULT 0, '
+                   'payload BLOB NOT NULL, revision INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(kind,key)) WITHOUT ROWID')
+        db.executemany("INSERT INTO task_records(kind,key,updated,done,payload) VALUES('relay',?,?,?,?)",
+                       [(key, now, job['completed_at'], json.dumps(job).encode()) for key, job in jobs.items()])
 
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))

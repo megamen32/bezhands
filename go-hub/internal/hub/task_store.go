@@ -5,13 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
-
-const taskStateFilename = "tasks_state.json"
 
 type persistedTaskState struct {
 	SavedAt     float64                              `json:"saved_at"`
@@ -81,13 +78,6 @@ type persistedShellTask struct {
 	ParentTaskID           string                      `json:"parent_task_id,omitempty"`
 }
 
-func (s *Server) taskStatePath() string {
-	if s.cfg.ConfigDir == "" {
-		return ""
-	}
-	return filepath.Join(s.cfg.ConfigDir, taskStateFilename)
-}
-
 // saveTaskStateLocked commits only the selected tasks and their idempotency
 // records. No IDs means an explicit full reconciliation (tests/imports only).
 // A group includes its children so parent links/cancellation commit atomically.
@@ -98,8 +88,7 @@ func (s *Server) saveTaskStateLocked(taskIDs ...string) error {
 	if s.taskRuntimeClosed {
 		return errors.New("task runtime is closed")
 	}
-	path := s.taskStatePath()
-	if path == "" {
+	if s.taskDatabasePath() == "" {
 		return nil
 	}
 	state := persistedTaskState{
