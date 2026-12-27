@@ -37,5 +37,5 @@ func retireObserverLoad(path string) error {
 	if next == string(raw) {
 		return nil
 	}
-	return handoffAtomicFile(path, []byte(next), 0o600)
+	return writeFileAtomic(path, []byte(next), 0o600)
 }

@@ -22,7 +22,7 @@ func sequenceHostProof(g sequenceGrant, p sequencePaths, cfg Config) (func() boo
 	if err != nil {
 		return nil, err
 	}
-	digest, err := handoffFileDigest(g.request.Executable)
+	digest, err := fileSHA256(g.request.Executable)
 	if err != nil || digest != g.artifact {
 		return nil, errors.New("installed queue reader differs from approved artifact")
 	}
@@ -30,7 +30,7 @@ func sequenceHostProof(g sequenceGrant, p sequencePaths, cfg Config) (func() boo
 	if _, err := sequenceReadDocument(statePath, 4096, &state); err != nil || state.Pending || state.LegacyUsed || state.Generation != r.Generation || state.WriterID != r.AuthorityWriter || state.Digest != r.AuthorityDigest {
 		return nil, errors.New("authority state differs from approved generation")
 	}
-	identity, _, err := handoffLocalExecutor(cfg, r.LocalTarget, r.LocalServerID, r.PhysicalIdentity)
+	identity, _, err := pinnedLocalExecutor(cfg, r.LocalTarget, r.LocalServerID, r.PhysicalIdentity)
 	if err != nil || targetIdentityFromPhysical("h", identity["server_id"], identity["fingerprint"], "") != r.LocalMachine {
 		return nil, errors.New("local executor differs from approved machine")
 	}
@@ -46,7 +46,7 @@ func sequenceAbsent(path string) bool {
 
 func sequenceEnsureDocument(path string, raw []byte, create bool) error {
 	if create && sequenceAbsent(path) {
-		return handoffAtomicFile(path, raw, 0644)
+		return writeFileAtomic(path, raw, 0644)
 	}
 	if !trustedSequencePath(path) {
 		return errSequenceProvision
@@ -130,7 +130,7 @@ func PublishSequenceBundle(bundle string) (string, error) {
 		return "", err
 	}
 	var e sequenceEnvelope
-	if _, err := sequenceReadDocument(bundle, 2*authorityHandoffBudget, &e); err != nil {
+	if _, err := sequenceReadDocument(bundle, 2*stateFileBudget, &e); err != nil {
 		return "", err
 	}
 	g, err := loadReviewedSequence(e)
