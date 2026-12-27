@@ -2861,7 +2861,8 @@ func (s *Server) requireShell(next http.HandlerFunc) http.HandlerFunc {
 			name, _ := url.PathUnescape(parts[0])
 			name = canonicalShellQueueName(name)
 			target := "shell:" + name
-			if r.Method == http.MethodGet && len(parts) == 1 && parts[0] == name && s.handleShellExecutorRebindLocked(w, r, target) {
+			probe := len(parts) == 2 && parts[1] == "durable-capability"
+			if r.Method == http.MethodGet && parts[0] == name && (len(parts) == 1 || probe) && s.handleShellExecutorRebindLocked(w, r, target, probe) {
 				s.mu.Unlock()
 				return
 			}

@@ -5,6 +5,12 @@ All notable changes to Bez Hands are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.7.9] — не выпущен
+
+### Исправлено
+
+- Машине, которая потеряла свой пароль, снова можно выдать новый, не удаляя её запись (`stage_executor_rebind`). Раньше сервер ждал от клиента запрос, до которого тот не доходил: перед ним клиент спрашивал про надёжную очередь и получал отказ 401.
+
 ## [1.2.7.8] — 2026-12-27
 
 ### Добавлено
