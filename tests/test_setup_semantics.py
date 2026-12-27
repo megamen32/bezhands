@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 import inspect
 
 import pytest
@@ -37,8 +38,6 @@ def test_setup_requires_real_local_execution_before_reporting_success() -> None:
 
 
 def test_grepmesh_is_default_on_with_explicit_opt_out() -> None:
-    from types import SimpleNamespace
-
     default_args = SimpleNamespace(grepmesh=False, no_grepmesh=False)
     disabled_args = SimpleNamespace(grepmesh=False, no_grepmesh=True)
     assert cli._grepmesh_enabled_from_args(default_args, {}, True) is True
@@ -55,8 +54,6 @@ def test_setup_wires_grepmesh_before_shellmcp_start() -> None:
 
 
 def test_builtin_grepmesh_system_permissions_allow_operator_traverse_without_env_read(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-
     config = tmp_path / "etc" / "gptadmin" / "grepmesh.json"
     mcp_config = {"mcpServers": {}}
     chmod_calls = []
@@ -98,6 +95,39 @@ def test_builtin_grepmesh_preserves_lowercase_operator_definition(monkeypatch, t
     assert cli._configure_builtin_grepmesh({"SHELLMCP_DEFAULT_USER": "operator"}, True) is False
     assert cfg["mcpServers"] == {"grepmesh": operator}
     assert saved == []
+
+
+@pytest.mark.parametrize(("user_install", "system_on", "starts"), [
+    (True, True, False),
+    (True, False, True),
+    (False, True, True),
+])
+def test_user_install_uses_the_grepmesh_of_the_machine(monkeypatch, tmp_path, user_install, system_on, starts):
+    cfg = {"mcpServers": {}}
+    config = tmp_path / "grepmesh.json"
+    monkeypatch.setattr(cli, "IS_USER_INSTALL", user_install)
+    monkeypatch.setattr(cli, "system_grepmesh_on", lambda: system_on)
+    monkeypatch.setattr(cli, "GREPMESH_CONFIG_FILE", config)
+    monkeypatch.setattr(cli, "BIN_DIR", tmp_path)
+    monkeypatch.setattr(cli, "_mcp_config", lambda: cfg)
+    monkeypatch.setattr(cli, "_mcp_save", lambda _cfg: None)
+    monkeypatch.setattr(cli, "_mcp_refresh_generated_configs", lambda _cfg: None)
+    monkeypatch.setattr(cli.os, "chmod", lambda *_args: None)
+    (tmp_path / "grepmesh-mcp").write_text("binary")
+
+    for _update in range(2):
+        assert cli._configure_builtin_grepmesh({}, True) is starts
+        assert cfg["mcpServers"]["GrepMesh"]["url"] == "http://127.0.0.1:9419/mcp"
+        assert config.exists() is starts
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_system_grepmesh_is_asked_for_outside_the_user_scope(monkeypatch, code):
+    asked = []
+    monkeypatch.setattr(cli.shutil, "which", lambda _name: "/bin/true")
+    monkeypatch.setattr(cli.subprocess, "run", lambda argv, **_kw: asked.append(argv) or SimpleNamespace(returncode=code))
+    assert cli.system_grepmesh_on() is (code == 0)
+    assert "--user" not in asked[0] and any("grepmesh" in part for part in asked[0])
 
 
 def test_setup_stops_bundled_grepmesh_when_operator_provider_is_selected() -> None:

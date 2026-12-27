@@ -1461,6 +1461,9 @@ if IS_MACOS:
 
     def svc_grepmesh_name(): return SVC_GREPMESH_LABEL
 
+    def system_grepmesh_on() -> bool:
+        return _launchctl_capture(['launchctl', 'print', f'system/{SVC_GREPMESH_LABEL}']).returncode == 0
+
     def write_frpc_unit(frpc_bin: str):
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         SERVICES_DIR.mkdir(parents=True, exist_ok=True)
@@ -1918,6 +1921,11 @@ esac
         ))
 
     def svc_grepmesh_name(): return SYSTEMD_GREPMESH
+
+    def system_grepmesh_on() -> bool:
+        if not shutil.which('systemctl'):
+            return False
+        return subprocess.run(['systemctl', 'is-enabled', '--quiet', SYSTEMD_GREPMESH], stderr=subprocess.DEVNULL).returncode == 0
 
     def write_frpc_unit(frpc_bin: str):
         template = FRPC_UNIT_TPL
@@ -4160,6 +4168,18 @@ def _grepmesh_matching_servers(servers: dict) -> list[tuple[str, dict]]:
     return matches
 
 
+def _add_builtin_grepmesh(cfg: dict) -> None:
+    cfg['mcpServers']['GrepMesh'] = {
+        'name': 'grepmesh',
+        'transport': 'streamable-http',
+        'url': 'http://127.0.0.1:9419/mcp',
+        'enabled': True,
+        'gptadmin_builtin': True,
+    }
+    _mcp_save(cfg)
+    _mcp_refresh_generated_configs(cfg)
+
+
 def _configure_builtin_grepmesh(env: dict, enabled: bool) -> bool:
     """Provision the bundled GrepMesh service and native ShellMCP child entry.
 
@@ -4187,6 +4207,12 @@ def _configure_builtin_grepmesh(env: dict, enabled: bool) -> bool:
         # and never create a second child/listener for the same endpoint.
         return False
     existing = builtin[1] if builtin is not None else None
+    if IS_USER_INSTALL and system_grepmesh_on():
+        # The machine-wide installation already listens on the same address.
+        # A second listener would take it away on every update.
+        if existing is None:
+            _add_builtin_grepmesh(cfg)
+        return False
     binary = BIN_DIR / 'grepmesh-mcp'
     if not binary.exists():
         print_warn('Bundled GrepMesh binary is unavailable for this package/platform; continuing without GrepMesh. Use --no-grepmesh to silence this capability on future installs.')
@@ -4220,15 +4246,7 @@ def _configure_builtin_grepmesh(env: dict, enabled: bool) -> bool:
         else:
             os.chmod(GREPMESH_CONFIG_FILE, 0o600)
     if existing is None:
-        servers['GrepMesh'] = {
-            'name': 'grepmesh',
-            'transport': 'streamable-http',
-            'url': 'http://127.0.0.1:9419/mcp',
-            'enabled': True,
-            'gptadmin_builtin': True,
-        }
-        _mcp_save(cfg)
-        _mcp_refresh_generated_configs(cfg)
+        _add_builtin_grepmesh(cfg)
     return True
 
 
