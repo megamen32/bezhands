@@ -101,6 +101,9 @@ type orderedObservation struct {
 	Digest, Receipts string
 	Generation       uint64
 	Writable         bool
+	// Stalled is the coordinator's own word that it cannot use its state.
+	// Members of the previous version neither send nor read it.
+	Stalled bool `json:",omitempty"`
 }
 
 // agreementRefusal is why an ingress lookup must not name a writer from two
@@ -247,7 +250,9 @@ func (s *Server) describeAdmission(ctx context.Context, group orderedElectorate,
 	}
 	// A coordinator on a stopped disk says so at once: silence would cost every
 	// caller the whole resolver budget.
-	view.Writable = view.Writable && writer == view.Node && !s.stateLocks.stalled(time.Now())
+	view.Writable = view.Writable && writer == view.Node
+	view.Stalled = view.Writable && s.stateLocks.stalled(time.Now())
+	view.Writable = view.Writable && !view.Stalled
 	return view, ""
 }
 
@@ -320,7 +325,7 @@ func (s *Server) rosterIngressDecision(r *http.Request) (string, string) {
 	defer cancel()
 	for {
 		writer, reason := s.rosterIngressAttempt(ctx)
-		if reason != "coordinator_changed" && reason != "writer_unanswered" {
+		if !passingRefusal(reason) {
 			return writer, reason
 		}
 		select {
@@ -356,12 +361,7 @@ func (s *Server) rosterIngressAttempt(ctx context.Context) (string, string) {
 	remotes := s.rosterObservations(witnesses, local, group)
 	writer := agreeRosterWriter(local, remotes, roster)
 	if writer == "" {
-		// Ask a coordinator that said nothing once more while there is time.
-		// An answer that disagrees stands.
-		if writerObservation(local, remotes, owner).Node == "" {
-			return "", "writer_unanswered"
-		}
-		return "", "peer_unanswered"
+		return "", noWriterReason(local, writerObservation(local, remotes, owner))
 	}
 	// The writer must not lag the local authority or carry a different one at
 	// the local generation, whichever pair agreed on it.

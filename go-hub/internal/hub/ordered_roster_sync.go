@@ -14,14 +14,17 @@ import (
 
 const rosterPullKey = "ordered-roster-v2"
 
-// Poll at the ordinary status refresh cadence until the renewal window.
-// Short-lived rosters and readers that missed a revision need faster retries.
+// Poll at the ordinary status refresh cadence until the renewal window, then
+// every second: the renewing member accepts the next roster at once, and until
+// a reader has it the two agree on no writer. So no wait may outlast the moment
+// the renewal is due.
 func rosterPollInterval(r verifiedRoster, self string, now int64) time.Duration {
 	if r.state(self, now).Limited || r.renewalDue(self, now) {
 		return time.Second
 	}
 	window := min(uint64(r.Expires-r.Issued), r.MaxStaleness)
-	seconds := min(uint64(orderedStatusRefresh/time.Second), max(1, window/4))
+	due := max(1, max(1, window/2)-uint64(now-r.Issued))
+	seconds := min(uint64(orderedStatusRefresh/time.Second), max(1, window/4), due)
 	return time.Duration(seconds) * time.Second
 }
 
