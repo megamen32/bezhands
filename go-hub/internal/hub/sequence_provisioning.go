@@ -225,7 +225,7 @@ func ProvisionSequenceAdmission(path string, signed SignedSequenceManifest, fenc
 	if err != nil || int64(len(raw)) > fence.MaxManifestBytes {
 		return errSequenceProvision
 	}
-	return handoffAtomicFile(path, raw, 0600)
+	return writeFileAtomic(path, raw, 0600)
 }
 
 // LoadSequenceAdmission must succeed before opening queue state, including
@@ -259,7 +259,7 @@ func sequenceDeployment(signed SignedSequenceManifest, f SequenceQueueFence) (*s
 	if runtime.GOOS != "linux" {
 		return nil, errSequenceProvision
 	}
-	installed, err := handoffFileDigest("/proc/self/exe")
+	installed, err := fileSHA256("/proc/self/exe")
 	if err != nil {
 		return nil, errSequenceProvision
 	}

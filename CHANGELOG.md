@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Режим Raft (`GPTADMIN_MESH_MODE=raft`) убран вместе с кодом, настройками, стендами и документами. Узлы, которые работают в обычном режиме `ordered`, обновляются как раньше. Узел, где в настройках остался `raft`, не запустится и скажет почему: верните 1.2.7.8, запустите её один раз с `GPTADMIN_MESH_MODE=ordered` и обновитесь снова.
 - Вместе с ним ушло то, что работало только в нём: копия ответов на соседнем узле (`GPTADMIN_RECEIPT_COPY_GENERATION`), `task-result-reconcile` и настройки дополнения HAOS `quorum_enabled` и `quorum_ingress_checks`.
+- Разовые программы ручного переноса убраны: `authority-handoff` и его сценарии, `auth-snapshot-export`, `gptadmin-update-peer`, слияние баз задач двух узлов и опыт с отдельным процессом записи (`stagedcommit`). Роль координатора теперь переходит между узлами сама, а отдельный узел обновляется обычным обновлением.
 
 ## [1.2.7.8] — 2026-12-27
 

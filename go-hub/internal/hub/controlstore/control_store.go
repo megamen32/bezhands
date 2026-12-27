@@ -116,7 +116,7 @@ func OpenOrderedLwwStore(path, nodeID string) (*OrderedLwwStore, error) {
 	}
 	s := &OrderedLwwStore{path: path, nodeID: nodeID, records: map[string]ControlRecord{}, now: time.Now, passed: map[string]Digest{}, revision: 1, changed: make(chan struct{}, 1)}
 	data, err := os.ReadFile(path)
-	s.commit = orderedCommitter(path, data)
+	s.commit = func(data []byte) error { return writeOrderedImage(path, data) }
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
 	}
