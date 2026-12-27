@@ -146,7 +146,7 @@ func (s *Server) secretRequestForOwner(r *http.Request, owner string, args map[s
 		return map[string]any{"status": "failed", "error": "remember must be a boolean"}
 	}
 	if args["remember"] != nil {
-		meta.Remember = remember
+		meta.Remember = remember || meta.OwnerLogin // only a remembered secret reaches Bitwarden
 	}
 	lookup := meta
 	if meta.OwnerLogin {

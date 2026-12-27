@@ -121,6 +121,20 @@ func TestOwnerLoginSendsASecretSavedEarlier(t *testing.T) {
 	}
 }
 
+// A login for the owner lives in their Bitwarden, so "remember":false and
+// "single_use":true must not quietly keep it from getting there.
+func TestOwnerLoginIsAlwaysRemembered(t *testing.T) {
+	acc := bw.Accounts(t)[0]
+	f := bw.New(t, acc)
+	s := bitwardenServerForTest(t, f, acc)
+	answer := agentCall(t, s, "secret_request", `{"name":"panel","account":"root","scope":"panel.example.test","owner_login":true,"remember":false,"single_use":true}`)
+	postSecretInput(t, s, answer, "panel-pass-1")
+	syncRound(t, s)
+	if got := folderLogin(t, f, acc, "panel"); len(got) != 1 || got[0].Password != "panel-pass-1" {
+		t.Fatalf("the owner sees %d logins", len(got))
+	}
+}
+
 func TestALostCreateAnswerMakesNoSecondLogin(t *testing.T) {
 	acc := bw.Accounts(t)[0]
 	f := bw.New(t, acc)
