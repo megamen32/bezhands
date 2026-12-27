@@ -5,6 +5,23 @@ import (
 	"strings"
 )
 
+// KnownExecutor returns the name and server_id under which the registry holds the
+// approved executor with the given key, or nothing.
+func (s *Server) KnownExecutor(fingerprint string) (name, serverID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, agent := range s.agents {
+		if fingerprint == "" || agent.Kind != "virtual_shell" || !truthy(agent.Meta["approved"]) || firstString(agent.Meta, "fingerprint") != fingerprint {
+			continue
+		}
+		if serverID != "" {
+			return "", "" // two records of one key: nothing to restore from
+		}
+		name, serverID = strings.TrimPrefix(id, "shell:"), firstString(agent.Meta, "server_id")
+	}
+	return name, serverID
+}
+
 // RegisterLocalExecutor trusts only the identity supplied by the node's own
 // in-process executor. It is deliberately not an HTTP enrollment endpoint.
 func (s *Server) RegisterLocalExecutor(name string, identity map[string]string, token string) error {

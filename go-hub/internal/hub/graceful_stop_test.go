@@ -241,3 +241,22 @@ func TestExecutorGrace(t *testing.T) {
 		}
 	}
 }
+
+// A poll that was accepted before the stop but began to wait just after its
+// signal held the stop until the client gave up.
+func TestPollThatMissedTheStopSignalDoesNotHoldIt(t *testing.T) {
+	s := New(Config{ConfigDir: t.TempDir(), OutputDir: t.TempDir(), CtlToken: "fixture-owner", ShellToken: "fixture-shell", RelayAgentToken: "fixture-relay"})
+	defer s.Close()
+	s.mu.Lock()
+	s.pollGeneration++
+	s.mu.Unlock()
+	for path, token := range map[string]string{"/queue/idle": "fixture-shell", "/mcp-relay/poll/idle": "fixture-relay"} {
+		r := httptest.NewRequest(http.MethodGet, path+"?timeout=30", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w, began := httptest.NewRecorder(), time.Now()
+		s.Handler().ServeHTTP(w, r)
+		if took := time.Since(began); w.Code != http.StatusOK || took > 5*time.Second {
+			t.Errorf("%s: %d after %s", path, w.Code, took.Round(time.Second))
+		}
+	}
+}
