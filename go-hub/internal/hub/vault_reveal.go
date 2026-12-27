@@ -20,7 +20,7 @@ func (s *Server) vaultReveal(w http.ResponseWriter, r *http.Request, in vaultAct
 	}
 	kind := "vault:reveal:" + sha256Hex([]byte(cookie.Value+"\x00"+in.Ref))
 	if in.Action == "reveal_begin" {
-		if in.Password != "" || len(in.Assertion) != 0 || s.secretStore.visibleOwner(in.Ref, []string{"", "owner"}) == "" {
+		if in.Password != "" || len(in.Assertion) != 0 || s.secretStore.adminOwner(in.Ref) == "" {
 			deny()
 			return
 		}
@@ -50,12 +50,12 @@ func (s *Server) vaultReveal(w http.ResponseWriter, r *http.Request, in vaultAct
 	}
 	session, ok := s.takeWebAuthnSession(r, kind)
 	if !ok || !s.now().Before(session.Expires) || !s.verifyVaultOwner(r, in, session) {
-		s.addSecurityAudit("vault_reveal_denied", map[string]any{"vault_id": sha256Hex([]byte(in.Ref))})
+		s.authAudit("vault_reveal_denied", r, revealEvent(in.Ref, s.secretStore.adminOwner(in.Ref)))
 		deny()
 		return
 	}
-	owner := s.secretStore.visibleOwner(in.Ref, []string{"", "owner"})
-	if !adminSecretOwner(owner) {
+	owner := s.secretStore.adminOwner(in.Ref)
+	if owner == "" {
 		deny()
 		return
 	}
@@ -64,7 +64,9 @@ func (s *Server) vaultReveal(w http.ResponseWriter, r *http.Request, in vaultAct
 		deny()
 		return
 	}
-	s.addSecurityAudit("vault_reveal", map[string]any{"vault_id": sha256Hex([]byte(in.Ref)), "actor": "owner"})
+	event := revealEvent(in.Ref, owner)
+	event["actor"] = "owner"
+	s.authAudit("vault_reveal", r, event)
 	writeJSON(w, 200, map[string]any{"value": value})
 }
 

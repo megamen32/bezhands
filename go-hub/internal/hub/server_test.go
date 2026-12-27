@@ -3850,7 +3850,7 @@ func TestShellRuntimeSettingsAdvertiseGitHubSelfRepair(t *testing.T) {
 	if settings["self_repair_enabled"] != true {
 		t.Fatalf("self_repair_enabled=%v", settings["self_repair_enabled"])
 	}
-	if got := firstString(settings, "release_repo"); got != "megamen32/gptadmin_opensource" {
+	if got := firstString(settings, "release_repo"); got != "megamen32/bezhands" {
 		t.Fatalf("release_repo=%q", got)
 	}
 	if _, ok := settings["desired_build_version"]; !ok {

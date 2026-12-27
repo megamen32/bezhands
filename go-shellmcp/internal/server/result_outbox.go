@@ -429,7 +429,7 @@ func (s *Server) sendOutboxAt(ctx context.Context, dir, id string) bool {
 				return false
 			}
 			postCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			err = s.hub.PostResultJSON(postCtx, s.cfg.Name, replay.ID, body)
+			_, err = s.hub.PostResultJSON(postCtx, s.cfg.Name, replay.ID, body)
 			cancel()
 			if err != nil || s.ackDispatch(replay.ID) != nil {
 				return false
@@ -443,8 +443,11 @@ func (s *Server) sendOutboxAt(ctx context.Context, dir, id string) bool {
 	}
 	// Bound only network time, not the scheduler's ability to poll new work.
 	postCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	err = s.hub.PostResultJSON(postCtx, s.cfg.Name, id, entry.Payload)
+	cancelled, err := s.hub.PostResultJSON(postCtx, s.cfg.Name, id, entry.Payload)
 	cancel()
+	if cancelled {
+		go s.stopHandedOverWork(id, entry.Payload)
+	}
 	if err == nil {
 		// Keep the outbox as replay evidence until the terminal marker is
 		// durable. Losing an ACK can cause another POST, never another start.
@@ -492,7 +495,8 @@ func (s *Server) sendOutboxAt(ctx context.Context, dir, id string) bool {
 		log.Printf("cannot persist receipt retry job=%s: %v", id, writeErr)
 		return false
 	}
-	if dir == s.cfg.OutboxDir && operation.OperationID == "" && outboxKeptAside(schedule) {
+	if dir == s.cfg.OutboxDir && outboxKeptAside(schedule) &&
+		(operation.OperationID == "" || outboxJobForgotten(err) && outboxJobExpired(id, now)) {
 		s.deadLetterOutbox(path, id, schedule, err, now)
 	}
 	return false

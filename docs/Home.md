@@ -10,7 +10,7 @@ Start with the [Product philosophy](./PHILOSOPHY.md) for the decisions that
 govern setup, resilience, MCP context cost and progressive configuration.
 
 **Website:** https://became.bezrabotnyi.com
-**Install:** `curl -s https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh | bash`
+**Install:** `curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | bash`
 
 ## Table of contents
 

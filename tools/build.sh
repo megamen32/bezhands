@@ -692,13 +692,13 @@ It is intended to run in Termux in long-poll mode; the GPTAdmin hub stays on you
 
 Install:
 
-    curl -fsSL https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install_android.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install_android.sh | bash
 
 Optional Shizuku/rish privilege mode:
 
     # Default is auto. Export rish/rish_shizuku.dex from Shizuku into Termux
     # and restart ShellMCP; explicit root/sudo shell_exec requests will use rish.
-    curl -fsSL https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install_android.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install_android.sh | bash
 
 Modes:
 

@@ -27,7 +27,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
-REPOSITORY = 'megamen32/gptadmin_opensource'
+REPOSITORY = 'megamen32/bezhands'
 RELEASE_PAGE_SIZE = 20
 MAX_RELEASE_PAGES = 5
 MAX_RELEASE_PAGE_BYTES = 2 * 1024**2
@@ -313,20 +313,14 @@ def get(url, maximum, deadline, destination=None):
     return (b''.join(parts) if destination is None else h.hexdigest())
 
 
-# The repository was renamed on 2026-12-24. GitHub redirects the old name, but its
-# release index names every asset with the new one.
-REPOSITORY_NAMES = (REPOSITORY, 'megamen32/bezhands')
-
-
 def published_asset(asset, tag, name):
     """This repository's own release asset under one stable URL."""
     path = '/releases/download/' + tag + '/' + name
-    if (asset.get('browser_download_url') not in ['https://github.com/' + repository + path
-                                                  for repository in REPOSITORY_NAMES]
+    if (asset.get('browser_download_url') != 'https://github.com/' + REPOSITORY + path
             or type(asset.get('size')) is not int or not 0 < asset['size'] <= 128 * 1024**2
             or not re.fullmatch(r'sha256:[0-9a-f]{64}', asset.get('digest', ''))):
         raise ValueError('Node asset URL/digest/size is not authoritative')
-    return {**asset, 'browser_download_url': 'https://github.com/' + REPOSITORY + path}
+    return asset
 
 
 def select_release(releases, arch):

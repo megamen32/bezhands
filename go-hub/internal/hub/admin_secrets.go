@@ -111,12 +111,34 @@ func adminSecretOwner(owner string) bool {
 	return owner == sharedVault || owner == decoyVault || strings.HasPrefix(owner, profileVault) && len(owner) > len(profileVault) || strings.HasPrefix(owner, setVault)
 }
 
+// chatSecretOwner tells a record that a chat saved for itself with
+// secret_request: its owner is the fingerprint of that chat's sign-in.
+func chatSecretOwner(owner string) bool {
+	return owner != "" && !strings.HasPrefix(owner, "vault:")
+}
+
+// adminListed is the rule of the page «Секреты»: every saved record. Access of
+// connections has its own rule, visibleRecord.
+func adminListed(record persistedSecretRequest) bool {
+	return record.Remember && record.Status == "ready" && (adminSecretOwner(record.OwnerFingerprint) || chatSecretOwner(record.OwnerFingerprint))
+}
+
+// adminOwner returns the owner of a record that the page lists, or "".
+func (s *SecretStore) adminOwner(ref string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if record, ok := s.requests[ref]; ok && adminListed(record) {
+		return record.OwnerFingerprint
+	}
+	return ""
+}
+
 func (s *SecretStore) adminSecretList() []adminSecretMeta {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	items := []adminSecretMeta{}
 	for _, record := range s.requests {
-		if !record.Remember || record.Status != "ready" || !adminSecretOwner(record.OwnerFingerprint) {
+		if !adminListed(record) {
 			continue
 		}
 		item := adminSecretMeta{SecretMeta: secretMetaFromPersisted(record), Visibility: "shared"}
@@ -125,6 +147,8 @@ func (s *SecretStore) adminSecretList() []adminSecretMeta {
 			item.Sets = strings.Split(strings.TrimPrefix(record.OwnerFingerprint, setVault), ",")
 		} else if record.OwnerFingerprint == decoyVault {
 			item.Visibility = "decoy"
+		} else if chatSecretOwner(record.OwnerFingerprint) {
+			item.Visibility = "chat"
 		} else if record.OwnerFingerprint != sharedVault {
 			item.Visibility = "profile"
 			item.ProfileID = strings.TrimPrefix(record.OwnerFingerprint, profileVault)
@@ -186,6 +210,7 @@ func (s *Server) adminSecrets(w http.ResponseWriter, r *http.Request) {
 		result["set_id"] = id
 		s.addSecurityAudit("vault_"+in.Action, map[string]any{"set_id": id})
 	case "list":
+		s.auditVaultList(r)
 	case "add", "replace", "delete", "update":
 		if !in.Confirm {
 			deny(400)
@@ -254,7 +279,7 @@ func (s *SecretStore) changeRemembered(in vaultAction, profiles map[string]Acces
 		old, ok := s.requests[in.Ref]
 		s.mu.Unlock()
 		owner = old.OwnerFingerprint
-		if !ok || !adminSecretOwner(owner) || !old.Remember || old.Status != "ready" {
+		if !ok || !adminListed(old) {
 			return 409
 		}
 		if in.Action == "delete" {

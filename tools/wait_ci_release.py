@@ -38,7 +38,7 @@ class Identity:
     attempt: int
 
     def __post_init__(self):
-        if self.repository not in (PUBLIC_REPOSITORY, "megamen32/gptadmin_opensource"):
+        if self.repository not in (PUBLIC_REPOSITORY, "megamen32/bezhands"):
             raise ValueError("only the public product repository is authorized")
         if not re.fullmatch(r"[0-9a-f]{40}", self.source):
             raise ValueError("source must be an exact commit SHA")
