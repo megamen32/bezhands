@@ -42,7 +42,11 @@ the resolved value, and readonly profiles cannot access these operations.
 
 Open **Секреты** (`/admin/#secrets`) in an authenticated administrator
 session. `POST /admin/api/secrets` accepts same-origin JSON only. `list`
-returns managed metadata and a `sets` map of immutable IDs to names.
+returns the metadata of every saved secret and a `sets` map of immutable IDs to
+names. A secret that a chat saved with `secret_request` has the visibility
+`chat`: it can be revealed, replaced and deleted here like the others, but not
+moved with `update`, since the chats that use it by name would lose it. This
+list does not change what a connection sees.
 `create_set` takes `name`; `delete_set` takes `secret_set` (ID). `add` needs
 `name`, `value` and explicit `visibility`: `sets` with one or more distinct IDs
 in `sets`, `shared`, `decoy`, or the legacy `profile` with an existing `profile_id`.
@@ -64,6 +68,15 @@ password path additionally requires a fresh TOTP when enrolled; WebAuthn uses
 a user-verified assertion. The response is no-store and the UI clears the value
 after a short interval.
 
+Opening a value writes `vault_reveal` (a refused attempt writes
+`vault_reveal_denied`) with the address and browser of the request, and
+`decoy: true` when the record is a decoy; opening the list writes `vault_list`
+once per administrator session and hour. None of them holds a name, reference
+or value. Sign-ins, reveals, decoys and changes of security settings are also
+kept in `audit-security.jsonl` beside `audit.jsonl`, so ordinary requests do not
+push them out: `GET /admin/api/audit?security=1`, or `name=` with one of these
+events, reads up to 5000 of them; in **Журнал** tick «Только входы и секреты».
+
 A `decoy` is a trap: give it an invented value and a name no real task needs.
 Every connection that sees shared secrets, and a chat signed in with the owner
 role, sees it in `secret_status` as an ordinary secret, and only the administrator list says `decoy`. Listing or
@@ -71,7 +84,8 @@ searching it changes nothing. When a call reads its value, the call gets the
 invented value as usual, and the audit log receives `decoy_secret_used` with
 the connection and client IDs; the service log gets the same as a line starting
 with `SECURITY decoy secret used`. The connection keeps working: disabling it is
-the administrator's decision. A real secret of the same name always wins. A
+the administrator's decision. Opening it on the administrator's page raises no
+such alarm. A real secret of the same name always wins. A
 decoy can be replaced or deleted, but not turned into a working secret. A
 release without decoys shows them to nobody.
 
