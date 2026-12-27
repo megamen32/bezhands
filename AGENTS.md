@@ -2,7 +2,7 @@
 
 ## Один публичный репозиторий
 
-Код живёт только в `megamen32/gptadmin_opensource`. Всё, что ты сюда отправил, сразу видно всем, и вернуть это нельзя: коммит, ветка, PR, issue и лог CI. Ключи, адреса, имена машин и заметки о чужих установках держи вне репозитория. Перед первой отправкой поставь [защиту](docs/RELEASE_WORKFLOW.md#защита-перед-отправкой). Приватный `megamen32/gptadmin` только заканчивает выпуск 1276, новую работу там не начинай.
+Код живёт только в `megamen32/bezhands`. Всё, что ты сюда отправил, сразу видно всем, и вернуть это нельзя: коммит, ветка, PR, issue и лог CI. Ключи, адреса, имена машин и заметки о чужих установках держи вне репозитория. Перед первой отправкой поставь [защиту](docs/RELEASE_WORKFLOW.md#защита-перед-отправкой). Приватный `megamen32/gptadmin` только заканчивает выпуск 1276, новую работу там не начинай.
 
 ## OAuth first connection, reconnect and delegation
 The first OAuth connection on a fresh installation must allow a password-verified administrator to explicitly choose full owner access and use owner-authorized MCP operations without any preexisting MCP connection, linked owner or stored owner profile. Never grant this automatically.

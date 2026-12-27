@@ -4501,7 +4501,7 @@ func (s *Server) shellRuntimeSettingsLocked() map[string]any {
 		"outbox_backoff_cap_seconds":   s.hubSettingIntLocked("shell_outbox_backoff_cap_seconds"),
 		"self_repair_enabled":          s.hubSettingBoolLocked("fleet_auto_update_enabled"),
 		"desired_build_version":        desired,
-		"release_repo":                 "megamen32/gptadmin_opensource",
+		"release_repo":                 "megamen32/bezhands",
 	}
 	return settings
 }

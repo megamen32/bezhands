@@ -7,10 +7,10 @@ case "${GPTADMIN_INSTALL_ACTION:-}" in
 esac
 
 # GitHub is the canonical bootstrap and binary source.
-_default_releases_url=https://github.com/megamen32/gptadmin_opensource/releases/latest/download
+_default_releases_url=https://github.com/megamen32/bezhands/releases/latest/download
 RELEASES_URL=${RELEASES_URL:-$_default_releases_url}
 _custom_cli=${CLI_URL:-}
-CLI_URL=${CLI_URL:-https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/cli.py}
+CLI_URL=${CLI_URL:-https://raw.githubusercontent.com/megamen32/bezhands/main/cli.py}
 
 case "${GPTADMIN_INSTALL_ROLE:-}" in
   full) export GPTADMIN_INSTALL_ROLE=node ;;
@@ -97,7 +97,7 @@ have python3 || err "python3 required"
 # release, not to the newest one: a release accepts only its predecessor.
 resolve_default_full_release() {
   local _repo _version _newest
-  _repo=https://github.com/megamen32/gptadmin_opensource
+  _repo=https://github.com/megamen32/bezhands
   _version=$(python3 - "$_repo" "$TMP_DIR" "${1:-0}" <<'PY'
 import itertools, json, pathlib, re, subprocess, sys, xml.etree.ElementTree as ET
 repo, tmp, installed = sys.argv[1], sys.argv[2], int(sys.argv[3])
@@ -126,7 +126,7 @@ def next_version(versions):
 
 def api_versions():
     for page in itertools.count(1):
-        releases = json.loads(read(f'https://api.github.com/repos/megamen32/gptadmin_opensource/releases?per_page=100&page={page}'))
+        releases = json.loads(read(f'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page={page}'))
         if not isinstance(releases, list) or len(releases) > 100: sys.exit('Invalid release list')
         for release in releases:
             tag = release.get('tag_name', '')

@@ -5,6 +5,13 @@ All notable changes to Bez Hands are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.7.9] — не выпущен
+
+### Исправлено
+
+- Мак, который пропустил несколько выпусков, снова обновляется сам: он ставит следующую версию по порядку, шаг за шагом. Раньше он останавливался с ошибкой `fleet release gap requires complete history`.
+- Обновление, установка и сборка берут выпуски из `megamen32/bezhands`. Раньше в них оставалось прежнее имя репозитория, GitHub отвечал перенаправлением, и машина только с `shellmcp` отказывалась обновляться. Прежний адрес команда установки понимает до 31 марта 2027 года.
+
 ## [1.2.7.8] — 2026-12-27
 
 ### Добавлено

@@ -502,12 +502,12 @@ jobs:
         fixture="$(mktemp -d)"
         old="$(mktemp -d)"
         trap 'rm -rf -- "$fixture" "$old"' EXIT
-        previous="$(gh api --paginate --slurp 'repos/megamen32/gptadmin_opensource/releases?per_page=100' |
+        previous="$(gh api --paginate --slurp 'repos/megamen32/bezhands/releases?per_page=100' |
           python3 tools/select_node_upgrade_base.py "$(cat VERSION)")"
         read -r tag sha archive <<< "$previous"
         echo "Rolling upgrade baseline: $tag (SHA-256 $sha)"
         curl --fail --location --retry 2 --max-time 120 \
-          "https://github.com/megamen32/gptadmin_opensource/releases/download/$tag/$archive" \
+          "https://github.com/megamen32/bezhands/releases/download/$tag/$archive" \
           --output "$old/previous.tar.gz"
         printf '%s  %s\n' "$sha" "$old/previous.tar.gz" | sha256sum --check
         sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 -B tests/e2e/node/autoupdate_verified_retry.py \
@@ -715,7 +715,7 @@ jobs:
     - name: Expose scoped Docker cache runtime
       if: matrix.suite == 'member-outage' || matrix.suite == 'quorum-storage'
       continue-on-error: true
-      uses: megamen32/gptadmin_opensource/.github/actions/cache-runtime@36322c5f522630d619e4e4d485690e674e989e1c
+      uses: megamen32/bezhands/.github/actions/cache-runtime@36322c5f522630d619e4e4d485690e674e989e1c
     - name: Run real scenario alongside optional cache upload
       env:
         SUITE: ${{ matrix.suite }}
