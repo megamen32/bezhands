@@ -100,26 +100,20 @@ snapshot contract, revocations made after the last successful sync cannot be
 seen while the writer is unavailable. This option does not make the reader an
 OAuth writer and does not provide refresh-token rotation or new client grants.
 
-## Quorum authority writes
+## Several possible writers
 
-Every voter that can become the OAuth writer must have the same protected
-`OAUTH_CLIENT_SECRET` as the current writer before quorum is enabled. The
-replicated authority bundle does not provision this signing secret: without
-it a successor cannot validate existing signed access tokens or mint new
-ones. Provision it through the protected node environment, verify equality
-without printing the key, and rotate all voters together. A shared signer
-allows each voter to mint tokens, so enroll only fully trusted nodes.
-A voter that will accept the same interactive OAuth login also needs the
-same protected `ADMIN_PASSWORD` as the current writer. The auth bundle does
-not provision this password; verify the intended login without revealing it.
+Every node that can become the OAuth writer must have the same protected
+`OAUTH_CLIENT_SECRET` as the current writer. The replicated authority bundle
+does not provision this signing secret: without it a successor cannot validate
+existing signed access tokens or mint new ones. Provision it through the
+protected node environment, verify equality without printing the key, and rotate
+all of them together. A shared signer allows each of these nodes to mint tokens,
+so enroll only fully trusted ones. A node that will accept the same interactive
+OAuth login also needs the same protected `ADMIN_PASSWORD`; verify the intended
+login without revealing it.
 
-In configured quorum mode, changes to managed credentials, OAuth clients and
-access profiles are majority-committed before the writer acknowledges the
-local store update. A successor materializes the committed authority before
-serving client requests. If local persistence fails after quorum commit, the
-writer attempts to restore the previous image and fences itself for recovery.
-Outside quorum, writer control snapshots advance their generation when the
-underlying authority contents change, so members can apply the new state.
+Writer control snapshots advance their generation when the underlying authority
+contents change, so members can apply the new state.
 
 ## Configuration
 

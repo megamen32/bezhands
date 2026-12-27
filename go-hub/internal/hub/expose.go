@@ -1,13 +1,11 @@
 package hub
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"maps"
 	"net"
 	"net/http"
@@ -20,7 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/megamen32/gptadmin/bezhook/publisher"
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 // expose_service gives an owner an HTTPS URL for a TCP/HTTP service running on
@@ -41,55 +39,16 @@ type exposeGrant = publisher.Grant
 type exposeState = publisher.State
 
 type exposeStore struct {
-	mu   sync.Mutex
-	path string
-	srv  *Server // optional: replicates state through the quorum authority store
-
-	cacheAt        time.Time
-	cacheState     exposeState
-	cacheOK        bool
-	lastLocal      []byte
+	mu             sync.Mutex
+	path           string
 	baseRetryAfter time.Time
+	srv            *Server // optional: shares state through the ordered control store
 }
-
-const exposeAuthorityDomain, exposeAuthorityKey = "expose_service", "current"
 
 var exposeBaseFromState atomic.Value // string; replicated base domain
 
-// replicatedRead returns the quorum-committed exposure state when this node has
-// a readable replica. Any failure means "no replica": callers fall back to the
-// local file so ingress keeps serving (availability over consistency).
-func (st *exposeStore) replicatedRead() (exposeState, bool) {
-	var state exposeState
-	if st.srv == nil || st.srv.quorumNode == nil {
-		return state, false
-	}
-	if st.cacheOK && time.Since(st.cacheAt) < time.Second {
-		return st.cacheState, true
-	}
-	img, err := st.srv.readQuorumAuthorityImageFor(map[string]string{exposeAuthorityDomain: exposeAuthorityKey})
-	if err != nil {
-		return state, false
-	}
-	raw := img.Values[exposeAuthorityDomain+"/"+exposeAuthorityKey]
-	if len(raw) == 0 || json.Unmarshal(raw, &state) != nil || len(state.Key) != 32 {
-		return exposeState{}, false
-	}
-	if state.Grants == nil {
-		state.Grants = map[string]exposeGrant{}
-	}
-	st.cacheState, st.cacheAt, st.cacheOK = state, time.Now(), true
-	// Keep the local file in step so a later quorum outage still serves it.
-	if data, err := json.Marshal(state); err == nil && !bytes.Equal(data, st.lastLocal) {
-		if writeAccessProfilesStateAtomic(st.path, data) == nil {
-			st.lastLocal = data
-		}
-	}
-	return state, true
-}
-
 func (st *exposeStore) read() (exposeState, error) {
-	state, err := st.readLocalOrReplica()
+	state, err := st.readLocal()
 	if err == nil && st.srv != nil && st.srv.ordered != nil {
 		o := st.srv.ordered
 		if err = overlayOrdered(o, "expose_route", state.Grants); err != nil {
@@ -114,10 +73,7 @@ func (st *exposeStore) read() (exposeState, error) {
 	return state, err
 }
 
-func (st *exposeStore) readLocalOrReplica() (exposeState, error) {
-	if rs, ok := st.replicatedRead(); ok {
-		return rs, nil
-	}
+func (st *exposeStore) readLocal() (exposeState, error) {
 	var state exposeState
 	data, err := os.ReadFile(st.path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -144,18 +100,9 @@ func (st *exposeStore) write(state exposeState) error {
 	if err != nil {
 		return err
 	}
-	if st.srv != nil {
-		if err := st.srv.commitQuorumAuthorityState(exposeAuthorityDomain, exposeAuthorityKey, state); err != nil {
-			// Fail open: the local copy still serves exposures on this node.
-			log.Printf("expose state replication failed: %v", err)
-		} else {
-			st.cacheState, st.cacheAt, st.cacheOK = state, time.Now(), true
-		}
-	}
 	if err := writeAccessProfilesStateAtomic(st.path, data); err != nil {
 		return err
 	}
-	st.lastLocal = data
 	if state.BaseDomain != "" {
 		exposeBaseFromState.Store(state.BaseDomain)
 	}
@@ -193,7 +140,7 @@ func (st *exposeStore) update(fn func(*exposeState) error) error {
 			if err != nil {
 				return err
 			}
-			changes = append(changes, quorum.Mutation{Namespace: "expose_meta", Key: "settings", Record: quorum.Record{Value: meta}})
+			changes = append(changes, controlstore.Mutation{Namespace: "expose_meta", Key: "settings", Record: controlstore.Record{Value: meta}})
 		}
 		if err := commitOrderedChanges(o, changes); err != nil {
 			return err
@@ -351,12 +298,6 @@ func (st *exposeStore) restoreBaseDomain() {
 		}
 		if ok {
 			publish(rec.Value)
-			return
-		}
-	}
-	if st.srv != nil && st.srv.quorumNode != nil {
-		img, err := st.srv.readQuorumAuthorityImageFor(map[string]string{exposeAuthorityDomain: exposeAuthorityKey})
-		if err == nil && publish(img.Values[exposeAuthorityDomain+"/"+exposeAuthorityKey]) {
 			return
 		}
 	}

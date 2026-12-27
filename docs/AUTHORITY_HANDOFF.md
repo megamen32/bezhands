@@ -1,6 +1,6 @@
 # Stopped ordinary authority handoff
 
-`go-hub/cmd/authority-handoff` performs an offline role transfer using the Hub's actual file formats and validators. It is separate from quorum bootstrap. Each physical node retains its execution database, task owner state, pending ciphertext, output storage and executor identity.
+`go-hub/cmd/authority-handoff` performs an offline role transfer using the Hub's actual file formats and validators. Each physical node retains its execution database, task owner state, pending ciphertext, output storage and executor identity.
 
 The Python launcher `scripts/gptadmin_authority_handoff.py` pins the exact executable SHA256 and executes this implementation. It no longer accepts the previous descriptor-only phase commands. Creating a marker file does not stop admission or a service manager.
 
@@ -36,7 +36,7 @@ Drain admitted work through its ordinary execution path. The exporter rejects ev
 
 Record effective configuration paths, service environment precedence, installed package hashes, node IDs, membership, live authority generation, shared-signer mode and direct management routes. Stage the exact helper build for each platform. Keep the original service/package settings and a concrete restore path.
 
-This implementation does not promise compatibility with an active quorum store. Keep ordinary mode explicit. Old Raft directories and task-quorum tables are retained. No task database snapshot is restored over later admissions.
+No task database snapshot is restored over later admissions.
 
 ## Source export and target preparation
 
@@ -93,7 +93,7 @@ Both dotenv files and native JSON string-map environment files are supported. Un
 
 An explicitly reviewed `--listen-host` can change the listener IP without changing its port. For the current88 deployment, `0.0.0.0:9088` preserves both existing127.0.0.1 consumers and the HAOS LAN ingress. Binding only the LAN address would break those loopback consumers. Verify anonymous `/mcp` is still401 through both paths; keep existing Xray and NGINX configurations unchanged.
 
-HAOS member startup can derive `AUTH_SOURCE_ID` directly from `node-identity.json`. In that reviewed case use `--identity-derived-entrypoint /run.sh --entrypoint-sha256 EXACT_IMAGE_ENTRYPOINT_SHA256`. Preparation accepts this only when the role is already reader, the canonical seed URL is already correct and there are no remaining writer pins, static peers or quorum configuration to change. The exact entrypoint digest becomes an apply/restore guard. A derived source is not a substitute for an absent configuration adapter.
+HAOS member startup can derive `AUTH_SOURCE_ID` directly from `node-identity.json`. In that reviewed case use `--identity-derived-entrypoint /run.sh --entrypoint-sha256 EXACT_IMAGE_ENTRYPOINT_SHA256`. Preparation accepts this only when the role is already reader, the canonical seed URL is already correct and there are no remaining writer pins or static peers to change. The exact entrypoint digest becomes an apply/restore guard. A derived source is not a substitute for an absent configuration adapter.
 
 Shared signer equality is required for writer promotion and for readers explicitly configured to verify tokens offline with the shared signer. Ordinary proof-based readers retain their local signing/control inputs and obtain authorization from the new enrolled writer through the existing node protocol.
 

@@ -5,29 +5,25 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
 )
 
 func TestOfflineShellMCPScopesExecutorAndReceipt(t *testing.T) {
 	const target = "shell:review"
 	const fingerprint = "review-fp"
 	s := &Server{
-		quorumNode: new(quorum.Node),
 		localExecutors: map[string]map[string]string{
 			target: {"server_id": "review-id", "fingerprint": fingerprint, "public_key": "review-pub"},
 		},
 		localExecutorTokens: map[string]string{target: "fixture-local-token"},
+		agents: map[string]*Agent{target: {Status: "online", Meta: map[string]any{
+			"approved": true, "server_id": "review-id", "fingerprint": fingerprint,
+		}}},
 	}
 	authority := offlineShellAuthority{
-		index: 1,
 		member: nodeMember{
 			Name: target, State: nodeStateReady, LocalID: "review-id",
 			LocalFingerprint: fingerprint, Capabilities: []string{"executor"},
 		},
-		registry: map[string]Agent{target: {Status: "online", Meta: map[string]any{
-			"approved": true, "server_id": "review-id", "fingerprint": fingerprint,
-		}}},
 	}
 	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
 	r = r.WithContext(context.WithValue(r.Context(), offlineShellAuthorityKey{}, authority))
@@ -59,11 +55,11 @@ func TestOfflineShellMCPScopesExecutorAndReceipt(t *testing.T) {
 			t.Errorf("wrong offline permission for %s %s", tc.method, tc.tool)
 		}
 	}
-	authority.member.State = nodeStateDisabled
-	disabled := r.WithContext(context.WithValue(r.Context(), offlineShellAuthorityKey{}, authority))
-	if s.offlineShellTargetAllowed(disabled, target) {
-		t.Fatal("disabled membership authorized offline dispatch")
+	s.agents[target].Status = "disabled"
+	if s.offlineShellTargetAllowed(r, target) {
+		t.Fatal("disabled executor authorized offline dispatch")
 	}
+	s.agents[target].Status = "online"
 	profile.AllowedTargets = []string{"*"}
 	if s.offlineShellTargetAllowed(requestWithAccessProfile(r, profile), target) {
 		t.Fatal("wildcard alone authorized offline dispatch")

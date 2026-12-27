@@ -227,24 +227,27 @@ func (s *Server) accessProfilesStatePath() string {
 }
 
 func readAccessProfilesState(statePath string) (map[string]AccessProfile, error) {
-	profiles := map[string]AccessProfile{}
+	return loadAccessProfilesFile(&accessFileCache{}, statePath, time.Time{})
+}
+
+// loadAccessProfilesFile returns profiles that belong to the caller.
+func loadAccessProfilesFile(files *accessFileCache, statePath string, now time.Time) (map[string]AccessProfile, error) {
 	if statePath == "" {
-		return profiles, nil
+		return map[string]AccessProfile{}, nil
 	}
-	b, err := os.ReadFile(statePath)
-	if errors.Is(err, os.ErrNotExist) {
-		return profiles, nil
-	}
+	file, err := loadAccessFile(files, statePath, accessProfileStateMaxBytes, now, parseAccessProfilesState)
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > accessProfileStateMaxBytes {
-		return nil, fmt.Errorf("access profile state exceeds %d bytes", accessProfileStateMaxBytes)
-	}
+	return cloneAccessProfiles(file.value), nil
+}
+
+func parseAccessProfilesState(data []byte) (map[string]AccessProfile, error) {
 	var state accessProfilesState
-	if err := json.Unmarshal(b, &state); err != nil {
+	if err := json.Unmarshal(data, &state); err != nil {
 		return nil, err
 	}
+	profiles := make(map[string]AccessProfile, len(state.Profiles))
 	for id, profile := range state.Profiles {
 		if id == "" || profile.ID != id || profile.Version < 1 {
 			return nil, fmt.Errorf("invalid access profile %q in state", id)
@@ -253,7 +256,7 @@ func readAccessProfilesState(statePath string) (map[string]AccessProfile, error)
 		if err != nil {
 			return nil, fmt.Errorf("invalid access profile %q in state: %w", id, err)
 		}
-		profiles[id] = cloneAccessProfile(normalized)
+		profiles[id] = normalized
 	}
 	return profiles, nil
 }
@@ -428,23 +431,14 @@ func (s *Server) updateAccessProfiles(mutator func(map[string]AccessProfile) err
 			return nil, err
 		}
 	}
-	// Serialize the complete authority image with token/client writes. Quorum
-	// must commit this profile change before the local file is acknowledged.
+	// Serialize the profile file with token and client writes.
 	s.mu.Lock()
 	if err := s.authWriteErrorLocked(); err != nil {
 		s.mu.Unlock()
 		_ = ReleaseUpdateLock(lock)
 		return nil, err
 	}
-	candidate := accessProfilesState{Profiles: cloneAccessProfiles(profiles)}
-	rollback, err := s.quorumPrepareAuthMutationLocked(nil, nil, &candidate)
-	if err != nil {
-		s.mu.Unlock()
-		_ = ReleaseUpdateLock(lock)
-		return nil, err
-	}
 	if err = saveAccessProfilesState(path, profiles); err != nil {
-		s.quorumRollbackAuthMutationLocked(rollback)
 		s.mu.Unlock()
 		_ = ReleaseUpdateLock(lock)
 		return nil, err
@@ -454,7 +448,6 @@ func (s *Server) updateAccessProfiles(mutator func(map[string]AccessProfile) err
 		s.authState.ProfilesPresent = true
 		if err := writeAccessStateJSON(s.authStatePath(), s.authState, 4096); err != nil {
 			s.markAuthPendingLocked()
-			s.quorumAuthorityActiveWriter.Store(false)
 			s.mu.Unlock()
 			_ = ReleaseUpdateLock(lock)
 			return nil, err
@@ -1385,7 +1378,7 @@ func (s *Server) accessProfileBinding(claims map[string]any) (AccessProfile, str
 }
 
 func (s *Server) readControlProfiles(path string) (map[string]AccessProfile, error) {
-	profiles, err := readAccessProfilesState(path)
+	profiles, err := loadAccessProfilesFile(&s.accessFiles, path, s.now())
 	if err == nil && s.ordered != nil {
 		err = overlayOrdered(s.ordered, "policy", profiles)
 	}

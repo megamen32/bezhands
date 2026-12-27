@@ -42,4 +42,4 @@ iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 2. 将 MCP 客户端连接到以 `/mcp` 结尾的地址，登录并检查可用工具。Custom GPT Action 导入 `/actions/openapi.yaml`。
 3. 核对设备指纹并批准，然后请求运行 Unix 命令 `pwd`。结果应显示当前工作目录。
 
-默认使用 [Ordered Mesh](docs/ORDERED_MESH.md)；网络分区时不保证只有一个写入者。[Raft 法定人数](docs/QUORUM_FAILOVER.md)是独立选项。另请参阅[适配器](docs/cn/ADAPTERS.md)和[安全](docs/cn/SECURITY_DOCS.md)。
+默认使用 [Ordered Mesh](docs/ORDERED_MESH.md)；网络分区时不保证只有一个写入者。另请参阅[适配器](docs/cn/ADAPTERS.md)和[安全](docs/cn/SECURITY_DOCS.md)。

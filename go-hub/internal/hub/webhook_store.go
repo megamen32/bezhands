@@ -101,9 +101,6 @@ func (s *Server) saveWebhookStateLocked() error {
 			CreatedAt:   delivery.CreatedAt.Unix(),
 		})
 	}
-	if err := s.commitQuorumAuthorityState("webhooks", "current", state); err != nil {
-		return fmt.Errorf("commit quorum webhook state: %w", err)
-	}
 	b, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err

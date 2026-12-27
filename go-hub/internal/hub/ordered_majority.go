@@ -11,7 +11,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	meshcore "github.com/megamen32/mesh-core/bindings/go"
 )
 
@@ -42,7 +42,7 @@ func (o *orderedControl) currentPeer(ctx context.Context, peer string) bool {
 }
 
 // A lagging daemon must not shrink the signed electorate, even temporarily.
-func (o *orderedControl) matchesRoster(group orderedElectorate, r quorum.RosterState) bool {
+func (o *orderedControl) matchesRoster(group orderedElectorate, r controlstore.RosterState) bool {
 	if r.Serial == 0 {
 		return !r.Limited && !o.configured
 	}
@@ -138,7 +138,7 @@ func (o *orderedControl) confirmWriteAs(parent context.Context, change string, a
 	}
 	roster := o.RosterState()
 	if roster.Limited {
-		return quorum.ErrRosterLimited
+		return controlstore.ErrRosterLimited
 	}
 	if o.sequencePromotion != nil {
 		if err := o.sequencePromotion(); err != nil {
@@ -237,27 +237,45 @@ func (s *Server) witnessOrderedWrite(peer string, vote orderedWriteVote) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), orderedWitnessTimeout)
 	defer cancel()
+	// With one member down this may be the only witness left, so a lock held for
+	// an instant must not read as "no". Every look repeats the whole check.
+	for {
+		yes, busy := s.lookAtOrderedWrite(ctx, peer, vote)
+		if !busy {
+			return yes
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// lookAtOrderedWrite judges a vote once. busy means that this Hub is changing
+// its own state right now and has no opinion yet.
+func (s *Server) lookAtOrderedWrite(ctx context.Context, peer string, vote orderedWriteVote) (yes, busy bool) {
 	group, writer, reason := s.ordered.liveElection(ctx)
 	if reason != "" || writer != peer || len(group.ids) < 3 || group.fingerprint != vote.Roster {
-		return false
+		return false, false
 	}
 	if !s.authContinuityEnabled() {
-		return vote.Authority == (orderedObservation{})
+		return vote.Authority == (orderedObservation{}), false
 	}
 	state := s.admissionState.Load()
 	if vote.Authority.Node != peer || !vote.Authority.Writable || vote.Authority.Generation == 0 {
-		return false
+		return false, false
 	}
 	if state == nil {
 		// A newly joined reader has no generation to compare until the first
 		// snapshot. Never mistake a failed apply or an in-flight commit for it.
 		if !s.mu.TryLock() {
-			return false
+			return false, true
 		}
 		defer s.mu.Unlock()
-		return s.authInitialized && !s.taskRuntimeClosed && !s.authState.Pending && s.authState.Generation == 0 && s.cfg.AuthMode == "reader" && vote.Authority.Writer == peer
+		return s.authInitialized && !s.taskRuntimeClosed && !s.authState.Pending && s.authState.Generation == 0 && s.cfg.AuthMode == "reader" && vote.Authority.Writer == peer, false
 	}
 	reader := *state
 	reader.Node, reader.Writer, reader.Writable = s.ordered.id, writer, false
-	return agreementRefusal(vote.Authority, reader) == ""
+	return agreementRefusal(vote.Authority, reader) == "", false
 }

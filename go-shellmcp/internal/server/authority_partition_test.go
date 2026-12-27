@@ -20,7 +20,7 @@ import (
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/hub"
 )
 
-// This is a deterministic application partition, not a quorum election. Seven
+// This is a deterministic application partition. Seven
 // synthetic callers traverse two real loopback relays; only an owner can fence
 // the executor. The unstable-key control proves the effect counter can detect a
 // double execution even if both native admissions pass.

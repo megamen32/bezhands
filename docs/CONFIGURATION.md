@@ -16,7 +16,7 @@ Full environment-variable reference, auth model, and OAuth setup.
 | `GPTADMIN_RELAX_AUTH_CHECKS` | emergency only | `0` | Set to `1` only during a bounded ingress/auth-state recovery. Keeps signature/key matching but temporarily skips token claim/expiry and OAuth PKCE checks; return to `0` after recovery. |
 | `DEBUG_VERIFY_WORK_LOW_SECURITY_MODE` | bounded developer recovery | `0` | Set to `1` only for a temporary, explicitly authorized developer canary. Enables the tested relaxed OAuth path and automatically completes a correctly signed Client enrollment after the `ADMIN_PASSWORD` step. It keeps bearer signature/key matching and enrollment signatures, never exposes credentials in the browser, and must be returned to `0` immediately after the canary. |
 | `GPTADMIN_AUTH_RATE_LIMIT` | optional | `60` per client per minute | Maximum failed admin/control/MCP authentication attempts from one client before a temporary `429` response. Successful authentication does not consume the budget. |
-| `SHELLMCP_CONNECTION_RIGHTS_KEY` | optional | — | Public key that makes an executor check [signed connection decisions](./CONNECTION_RIGHTS.md) itself. Empty keeps the previous admission. |
+| `SHELLMCP_CONNECTION_RIGHTS_KEY` | optional | — | Public key that makes a separate executor check [signed connection decisions](./CONNECTION_RIGHTS.md) itself. A node checks without it and ignores it. Empty keeps the previous admission. |
 
 ### Network
 
@@ -33,6 +33,12 @@ Full environment-variable reference, auth model, and OAuth setup.
 | `EXEC_TIMEOUT` | 120 | Max command execution time (seconds) |
 | `LOG_LIMIT_B` | 65536 | Per-Client inline stdout/stderr tail budget. Larger command output is spooled to disk; Server and Client response budgets are configured separately. |
 | `MCP_CHILD_RESPONSE_LIMIT_B` | 67108864 | Maximum response bytes per child MCP frame or event (stdio, SSE, streamable HTTP). Oversized responses fail rather than returning partial JSON. Restart the executor to apply. |
+| `SHELLMCP_CHILD_TASK_WAIT_S` | 25 | How long one call waits for a child MCP Task before it answers "still working". |
+| `SHELLMCP_CHILD_INTERACTION_TTL_S` | 86400 | How long an unfinished child MCP call (a question or a Task) can be continued. |
+| `SHELLMCP_CHILD_INTERACTIONS_MAX` | 512 | Unfinished child MCP calls kept by one node. Finished ones are dropped first. |
+| `SHELLMCP_PARTIAL_INTERVAL_MS` | 500 | Shortest pause between two reports of partial answers of a running child MCP call. |
+| `SHELLMCP_PARTIAL_BYTES` | 65536 | Partial answers one call collects between two reports. The newest ones stay. |
+| `GPTADMIN_PARTIAL_BYTES` | 65536 | Partial answers of one running call that the Hub keeps in memory (at most 8 MiB for all calls). |
 | `HEARTBEAT_TIMEOUT` | 60 | Seconds before an agent is marked offline |
 | `BACKGROUND_TASK_TTL` | 3600 | How long completed background jobs are kept (seconds) |
 | `GPTADMIN_STARTUP_INSTRUCTIONS_FILE` | `$GPTADMIN_CONFIG_DIR/startup_instructions.md` | Optional local Markdown startup instructions for MCP clients. |
@@ -83,9 +89,14 @@ stale `expected_revision` is refused. Each list must keep `exec` or `ro`. The
 change applies to the next `tools/list` without a restart, and other connections
 keep the full list. Send `{}`, or use `settings_rollback`, to undo it.
 
-Server settings belong to one Node. Apply the same change on every Node that
-answers the public address. A client that caches its tool list, such as ChatGPT,
-shows the new list only after it refreshes the app's tools.
+In a mesh of several Nodes the coordinator passes the lists to the others within
+seconds, so every Node offers the same tools. Without a majority of the signed
+Nodes the change is refused and nothing changes. Other server settings, such as
+storage limits, still belong to one Node. A Node older than 1278 keeps its own
+lists until it is updated.
+
+A client that caches its tool list, such as ChatGPT, shows the new list only
+after it refreshes the app's tools.
 
 A build older than 1277 does not know this setting and drops it, so set it again
 after you roll back to such a build and return.

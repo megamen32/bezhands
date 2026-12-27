@@ -31,7 +31,7 @@ type SequenceQueueFence struct {
 
 type SequenceOwnerPath struct {
 	Path, Machine, ArtifactSHA256 string
-	NodeKeySHA256                 string `json:",omitempty"` // required for Raft candidates
+	NodeKeySHA256                 string `json:",omitempty"` // required for coordinator candidates
 	Isolated                      bool
 }
 

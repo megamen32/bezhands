@@ -1801,12 +1801,12 @@ def main(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
             # Use one verified controller for the whole transaction, including the
             # first instance. Refreshing /usr/local during an update only affects
             # the next exec and otherwise mixes two lifecycle implementations.
-            controller = root/'verify/scripts/gptadmin_node_manage.py' if version >= 1271 else MANAGER
+            controller = root/'verify/scripts/gptadmin_node_manage.py'
             # From 1248 a site with a local writer and readers changes in the
             # guarded site-upgrade order: readers behind the writer drain fence
             # first, the writer last. The read-only dry-run plan decides.
             if admitted_voter is not None:
-                # A distributed pair is serialized by the live quorum authority, not a local site.
+                # A distributed pair is serialized by the live mesh authority, not a local site.
                 kind,readers='unmanaged',None
             else:
                 try:

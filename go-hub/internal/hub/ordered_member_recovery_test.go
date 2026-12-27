@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 // These are component regressions with real handlers, HTTP and private stores.
@@ -17,7 +17,7 @@ import (
 func orderedMemberFixtureView(t *testing.T, member *Server, owner string) func(string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "status.json")
-	store, err := quorum.OpenOrderedLwwStore(filepath.Join(t.TempDir(), "ordered.json"), "member-mesh")
+	store, err := controlstore.OpenOrderedLwwStore(filepath.Join(t.TempDir(), "ordered.json"), "member-mesh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,64 +140,5 @@ func TestOrderedCoordinatorDoesNotHeartbeatEnrolledWriter(t *testing.T) {
 	origin, _ := member.memberWriterRoute(&http.Client{})
 	if origin != "" {
 		t.Fatal("coordinator still routes its membership sync to the former writer")
-	}
-}
-
-func TestMemberWithdrawsExplicitlyEmptyQuorumOrigins(t *testing.T) {
-	writer, member, _, _ := bearerAdmissionNodes(t)
-	member.nodeIdentity.QuorumHubs = []string{writer.cfg.NodePublicURL}
-	member.memberQuorumHubs.Set(member.nodeIdentity.QuorumHubs)
-	if member.memberQuorumHubs.Current() == "" {
-		t.Fatal("legacy routing fixture is empty")
-	}
-	member.membershipMemberTick(&http.Client{Timeout: 5 * time.Second}, true)
-	if member.memberQuorumHubs.Current() != "" || len(member.nodeIdentity.QuorumHubs) != 0 {
-		t.Fatal("authenticated writer withdrew quorum origins but legacy queue routing remains active")
-	}
-	persisted := loadNodeIdentityFile(member.nodeIdentityPath())
-	if persisted == nil || len(persisted.QuorumHubs) != 0 {
-		t.Fatal("withdrawal was not persisted for restart")
-	}
-}
-
-func TestMemberPreservesAbsentOrMalformedQuorumOrigins(t *testing.T) {
-	for _, scenario := range []string{"omitted", "malformed"} {
-		t.Run(scenario, func(t *testing.T) {
-			writer, member, _, _ := bearerAdmissionNodes(t)
-			handler := writer.Handler()
-			legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/admin/api/nodes/heartbeat" {
-					handler.ServeHTTP(w, r)
-					return
-				}
-				record := httptest.NewRecorder()
-				handler.ServeHTTP(record, r)
-				if record.Code != http.StatusOK {
-					t.Errorf("real heartbeat failed: %d", record.Code)
-					w.WriteHeader(http.StatusInternalServerError)
-					return
-				}
-				var body map[string]any
-				if err := json.Unmarshal(record.Body.Bytes(), &body); err != nil {
-					t.Error(err)
-					w.WriteHeader(http.StatusInternalServerError)
-					return
-				}
-				if scenario == "omitted" {
-					delete(body, "quorum_hubs")
-				} else {
-					body["quorum_hubs"] = []string{"http://untrusted.invalid"}
-				}
-				w.Header().Set("Content-Type", "application/json")
-				json.NewEncoder(w).Encode(body)
-			}))
-			defer legacy.Close()
-			member.nodeIdentity.QuorumHubs = []string{legacy.URL}
-			member.memberQuorumHubs.Set(member.nodeIdentity.QuorumHubs)
-			member.membershipMemberTick(&http.Client{Timeout: 5 * time.Second}, true)
-			if member.memberQuorumHubs.Current() != legacy.URL || len(member.nodeIdentity.QuorumHubs) != 1 || member.nodeIdentity.QuorumHubs[0] != legacy.URL {
-				t.Fatal("omitted or invalid metadata erased previously accepted routing")
-			}
-		})
 	}
 }

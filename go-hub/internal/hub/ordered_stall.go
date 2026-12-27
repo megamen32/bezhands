@@ -2,6 +2,10 @@ package hub
 
 import (
 	"context"
+	"log"
+	"runtime"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -19,7 +23,11 @@ const (
 // lockWatch knows since when the state locks could not be taken.
 type lockWatch struct {
 	since atomic.Pointer[time.Time]
+	name  atomic.Pointer[string]
 }
+
+// wanted names the lock that is being taken now.
+func (w *lockWatch) wanted(name string) { w.name.Store(&name) }
 
 func (w *lockWatch) waited(now time.Time) time.Duration {
 	if since := w.since.Load(); since != nil {
@@ -38,8 +46,12 @@ func (w *lockWatch) watch(ctx context.Context, interval time.Duration, take func
 	for {
 		started := time.Now()
 		w.since.Store(&started)
+		alarm := time.AfterFunc(orderedStatePatience, w.reportStall)
 		take()
 		w.since.Store(nil)
+		if !alarm.Stop() {
+			log.Printf("ordered state is usable again after %s", time.Since(started).Round(time.Second))
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -48,14 +60,57 @@ func (w *lockWatch) watch(ctx context.Context, interval time.Duration, take func
 	}
 }
 
+// reportStall says once per stall which lock is held and what waits for the
+// disk, while it still does: afterwards nothing shows who held it.
+func (w *lockWatch) reportStall() {
+	name := "unknown"
+	if wanted := w.name.Load(); wanted != nil {
+		name = *wanted
+	}
+	stacks := make([]byte, 4<<20)
+	stacks = stacks[:runtime.Stack(stacks, true)]
+	log.Printf("ordered state is held: lock=%s for over %s, waiting for the disk: %s",
+		name, orderedStatePatience, strings.Join(diskWaiters(string(stacks)), "; "))
+}
+
+const hubFrame = "github.com/megamen32/gptadmin/go-hub/internal/hub"
+
+// diskWaiters lists the callers inside an fsync, innermost Hub functions first,
+// from the text of runtime.Stack. It keeps function names only, no arguments.
+func diskWaiters(stacks string) []string {
+	var callers []string
+	for _, goroutine := range strings.Split(stacks, "\n\n") {
+		header, frames, _ := strings.Cut(goroutine, "\n")
+		if !strings.Contains(header, "[syscall") || !strings.Contains(strings.ToLower(frames), "sync(") {
+			continue
+		}
+		var chain []string
+		for _, line := range strings.Split(frames, "\n") {
+			if call, ok := strings.CutPrefix(line, hubFrame); ok && len(chain) < 4 {
+				if end := strings.LastIndexByte(call, '('); end > 0 {
+					call = call[:end]
+				}
+				chain = append(chain, strings.TrimLeft(call, "./"))
+			}
+		}
+		if caller := strings.Join(chain, " < "); caller != "" && !slices.Contains(callers, caller) {
+			callers = append(callers, caller)
+		}
+	}
+	return callers
+}
+
 // takeStateLocks visits the locks that are held across a disk write and that
 // an ordinary request needs.
 func (s *Server) takeStateLocks() {
 	if s.ordered != nil {
+		s.stateLocks.wanted("records")
 		s.ordered.Settle()
 	}
+	s.stateLocks.wanted("rights")
 	s.authMu.RLock()
 	s.authMu.RUnlock() //nolint:staticcheck // only whether it can be taken matters
+	s.stateLocks.wanted("tasks")
 	s.mu.Lock()
 	s.mu.Unlock() //nolint:staticcheck
 }

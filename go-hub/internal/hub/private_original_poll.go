@@ -21,7 +21,7 @@ type privateOriginalOffer struct {
 
 // privateOriginalPoll is an in-process capability for one locally settled
 // receipt. Not an HTTP handler: there is by construction no transport
-// choice, generic dispatch, writer, or quorum API in its invocation.
+// choice, generic dispatch, or writer API in its invocation.
 type privateOriginalPoll func(context.Context) (privateOriginalOffer, error)
 
 // The constructor is deliberately private and has no production caller. Its
@@ -56,11 +56,11 @@ func (s *Server) newPrivateOriginalPoll(name, token, id string, originalDigest [
 			len(row.ReceiptRedactionSealed) != 0 || len(row.SealedPending) == 0 {
 			return privateOriginalOffer{}, errPrivateOriginalPoll
 		}
-		plain, err := s.openLocalPendingValue(quorumPendingShellNamespace, id, row.SealedPending)
+		plain, err := s.openPendingValue(pendingShellNamespace, id, row.SealedPending)
 		if err != nil {
 			return privateOriginalOffer{}, errPrivateOriginalPoll
 		}
-		var input quorumPendingShellInput
+		var input pendingShellInput
 		if json.Unmarshal(plain, &input) != nil || len(input.OriginalCommand) == 0 || !operationwire.OriginalCommandSizeAllowed(input.OriginalCommand) ||
 			sha256.Sum256(input.OriginalCommand) != originalDigest || ctx.Err() != nil || input.Cmd != "" || input.Cwd != "" ||
 			len(input.Arguments) != 0 || len(input.Env) != 0 || len(input.SecretValues) != 0 || input.FilesystemACL != nil {
@@ -78,9 +78,7 @@ func validPrivateOriginalScope(name, token, id string, digest [32]byte) bool {
 // Network-configured modes are out of scope; no bypass of a real authority.
 func (s *Server) privateOriginalLocalOnlyLocked() bool {
 	return !s.taskRuntimeClosed && s.taskOwner != nil && !s.stoppingPolls && s.cfg.ConfigDir != "" &&
-		(s.cfg.MeshMode == "" || s.cfg.MeshMode == "standalone") && s.cfg.NodeIdentityFile == "" && s.cfg.NodeSeedURL == "" && s.cfg.NodePeersJSON == "" &&
-		s.cfg.QuorumConfigFile == "" && s.cfg.LegacyQuorumConfigFile == "" && s.cfg.OrderedConfigFile == "" &&
-		s.quorumNode == nil && s.ordered == nil && s.memberQuorumHubs.Current() == ""
+		(s.cfg.MeshMode == "" || s.cfg.MeshMode == "standalone") && s.cfg.NodeIdentityFile == "" && s.cfg.NodeSeedURL == "" && s.cfg.NodePeersJSON == "" && s.cfg.OrderedConfigFile == "" && s.ordered == nil
 }
 
 func (s *Server) privateOriginalCredentialLocked(target string, digest [32]byte) bool {

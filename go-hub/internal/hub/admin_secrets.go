@@ -18,9 +18,12 @@ const setVault = "vault:sets:"
 
 func secretOwners(r *http.Request, legacy string) []string {
 	owners := []string{legacy}
-	id := AccessProfileIDFromRequest(r)
-	if legacy == "" || id == "" || requestAccessMode(r) != accessModeFull || authorizeToolAction(r, "hub", "secret_status", nil) != nil {
+	if legacy == "" || requestAccessMode(r) != accessModeFull || authorizeToolAction(r, "hub", "secret_status", nil) != nil {
 		return owners
+	}
+	id := AccessProfileIDFromRequest(r)
+	if id == "" {
+		return ownerChatVaults(legacy, ownerChatOf(r))
 	}
 	p, _ := AccessProfileFromRequest(r)
 	switch p.secretSet {
@@ -38,6 +41,9 @@ func secretOwners(r *http.Request, legacy string) []string {
 // Set IDs are generated, immutable and never recycled. A deleted set loses
 // even shared access. Owner matches managed namespaces only, never legacy IDs.
 func visibleNamespace(owners []string, sets map[string]string, ns string) bool {
+	if ns == decoyVault {
+		return decoyVisible(owners, sets)
+	}
 	if len(owners) != 2 || owners[1] == sharedVault {
 		return containsString(owners, ns)
 	}
@@ -60,7 +66,7 @@ func (s *SecretStore) findVisible(owners []string, q SecretQuery) []SecretMeta {
 func (s *SecretStore) visibleOwner(ref string, owners []string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if record, ok := s.requests[ref]; ok && visibleNamespace(owners, s.sets, record.OwnerFingerprint) {
+	if record, ok := s.requests[ref]; ok && visibleRecord(owners, s.sets, record) {
 		return record.OwnerFingerprint
 	}
 	return ""
@@ -83,13 +89,13 @@ func (s *SecretStore) resolveVisible(key string, owners []string, uses *vaultUse
 }
 
 type vaultAction struct {
-	Password, Code string
-	Assertion json.RawMessage `json:"assertion"`
-	Sets                                                 []string `json:"sets"`
-	ConnectionID                                         string   `json:"connection_id"`
-	SecretSet                                            string   `json:"secret_set"`
-	InstructionSet                                       string   `json:"instruction_set"`
-	Revision                                             *uint64  `json:"binding_revision"`
+	Password, Code                                       string
+	Assertion                                            json.RawMessage `json:"assertion"`
+	Sets                                                 []string        `json:"sets"`
+	ConnectionID                                         string          `json:"connection_id"`
+	SecretSet                                            string          `json:"secret_set"`
+	InstructionSet                                       string          `json:"instruction_set"`
+	Revision                                             *uint64         `json:"binding_revision"`
 	Action, Name, Scope, Account, Ref, Value, Visibility string
 	ProfileID                                            string `json:"profile_id"`
 	Confirm                                              bool
@@ -102,7 +108,7 @@ type adminSecretMeta struct {
 }
 
 func adminSecretOwner(owner string) bool {
-	return owner == sharedVault || strings.HasPrefix(owner, profileVault) && len(owner) > len(profileVault) || strings.HasPrefix(owner, setVault)
+	return owner == sharedVault || owner == decoyVault || strings.HasPrefix(owner, profileVault) && len(owner) > len(profileVault) || strings.HasPrefix(owner, setVault)
 }
 
 func (s *SecretStore) adminSecretList() []adminSecretMeta {
@@ -117,6 +123,8 @@ func (s *SecretStore) adminSecretList() []adminSecretMeta {
 		if strings.HasPrefix(record.OwnerFingerprint, setVault) {
 			item.Visibility = "sets"
 			item.Sets = strings.Split(strings.TrimPrefix(record.OwnerFingerprint, setVault), ",")
+		} else if record.OwnerFingerprint == decoyVault {
+			item.Visibility = "decoy"
 		} else if record.OwnerFingerprint != sharedVault {
 			item.Visibility = "profile"
 			item.ProfileID = strings.TrimPrefix(record.OwnerFingerprint, profileVault)
@@ -152,7 +160,7 @@ func (s *Server) adminSecrets(w http.ResponseWriter, r *http.Request) {
 	result := map[string]any{}
 	switch in.Action {
 	case "reveal_begin", "reveal":
-		s.vaultReveal(w,r,in)
+		s.vaultReveal(w, r, in)
 		return
 	case "history":
 		s.vaultHistory(w, in.Ref)
@@ -228,6 +236,8 @@ func (s *SecretStore) changeRemembered(in vaultAction, profiles map[string]Acces
 			return 400
 		case in.Visibility == "shared" && in.ProfileID == "":
 			owner = sharedVault
+		case in.Visibility == "decoy" && in.ProfileID == "":
+			owner = decoyVault
 		case in.Visibility == "profile" && in.ProfileID != "" && profiles[in.ProfileID].ID == in.ProfileID:
 			owner = profileVault + in.ProfileID
 		default:
@@ -248,6 +258,9 @@ func (s *SecretStore) changeRemembered(in vaultAction, profiles map[string]Acces
 			return 409
 		}
 		if in.Action == "delete" {
+			if old.External != "" {
+				return 409
+			}
 			_, err := s.forget(in.Ref, owner, true)
 			if err != nil {
 				return 503
@@ -261,6 +274,7 @@ func (s *SecretStore) changeRemembered(in vaultAction, profiles map[string]Acces
 			}
 		}
 		meta.Name, meta.Scope, meta.Account, label = old.Name, old.Scope, old.Account, old.Label
+		meta.External, meta.ExternalHash = old.External, old.ExternalHash
 	}
 	if in.Value == "" {
 		return 400
@@ -288,7 +302,7 @@ func (s *SecretStore) updateRemembered(in vaultAction, meta SecretRequestMeta) i
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old, ok := s.requests[in.Ref]
-	if !ok || !old.Remember || old.Status != "ready" || !(old.OwnerFingerprint == sharedVault || strings.HasPrefix(old.OwnerFingerprint, setVault)) {
+	if !ok || !old.Remember || old.Status != "ready" || !(old.OwnerFingerprint == sharedVault || strings.HasPrefix(old.OwnerFingerprint, setVault)) || old.External != "" {
 		return 409
 	}
 	owner := sharedVault

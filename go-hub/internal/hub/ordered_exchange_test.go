@@ -12,19 +12,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 // exchangeNode is a Hub whose peers are reached through direct calls, so a test
 // sees every message the record exchange sends.
 type exchangeNode struct {
 	*Server
-	store *quorum.OrderedLwwStore
+	store *controlstore.OrderedLwwStore
 }
 
 func newExchangeNode(t *testing.T, id string) exchangeNode {
 	t.Helper()
-	store, err := quorum.OpenOrderedLwwStore(filepath.Join(t.TempDir(), "ordered-control.json"), id)
+	store, err := controlstore.OpenOrderedLwwStore(filepath.Join(t.TempDir(), "ordered-control.json"), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func newExchangeNode(t *testing.T, id string) exchangeNode {
 
 func (n exchangeNode) put(t *testing.T, namespace, key, value string) {
 	t.Helper()
-	if err := n.store.ApplyBatch(context.Background(), []quorum.Mutation{{Namespace: namespace, Key: key, Record: quorum.Record{Value: orderedJSON(value)}}}); err != nil {
+	if err := n.store.ApplyBatch(context.Background(), []controlstore.Mutation{{Namespace: namespace, Key: key, Record: controlstore.Record{Value: orderedJSON(value)}}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -75,7 +75,7 @@ func (n exchangeNode) link(from string, traffic *exchangeTraffic, listOnly bool)
 			}
 			return orderedJSON(n.answerOrderedNote(from, note)), nil
 		}
-		var have []quorum.Digest
+		var have []controlstore.Digest
 		if err := json.Unmarshal(raw, &have); err != nil {
 			return nil, err
 		}
@@ -207,8 +207,8 @@ func TestOrderedExchangePassesRefusedRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	full.put(t, "policy", "current", "one")
-	members := quorum.RosterState{Members: map[string]bool{"full": true, "fresh": true}}
-	fresh.store.BindRoster(func() quorum.RosterState { return members })
+	members := controlstore.RosterState{Members: map[string]bool{"full": true, "fresh": true}}
+	fresh.store.BindRoster(func() controlstore.RosterState { return members })
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var traffic exchangeTraffic

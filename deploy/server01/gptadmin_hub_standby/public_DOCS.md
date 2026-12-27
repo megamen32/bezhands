@@ -64,7 +64,7 @@ watchdog does not run. HAOS becomes a single availability dependency: if HAOS
 is unavailable, another writer must not be started without a separate safe
 handoff. Existing member and legacy modes retain their current behavior.
 
-## Optional quorum membership
+## Work while the writer is unavailable
 
 `offline_durable_bearer` is an explicit per-node opt-in and defaults to false,
 including for existing installations that omit it. When enabled, a member can
@@ -72,27 +72,6 @@ verify existing managed durable bearer credentials against its last applied
 authority state while the writer is unavailable. Expiry, revocation, bound
 profile, tool policy and approval requirements still apply. This does not enable
 or require `offline_shared_signer`; it is a separate OAuth setting.
-
-`quorum_enabled` defaults to false. A provisioned voter may enable it only after
-its authenticated cluster and private peer routes are ready. Stage the complete
-node-specific quorum configuration at `/data/config/quorum/quorum.json` as a
-regular file readable only by its owner, with its TLS keys, CA and encrypted
-state key at the configured private paths. The app validates its unique HTTPS
-peer origin and passes the configuration to the Node; quorum itself validates
-the voters, certificates and storage. This does not create a cluster or allow
-an independent writer: a majority and the authoritative baseline remain
-required. Do not enable it against an unfenced legacy writer.
-
-For a quorum that must remain usable when its public edge is down, configure
-`internal_hub_url` on every voter as a unique private-IP HTTPS origin. The Node
-opens that voter’s private listener itself, checks a client certificate against
-the configured cluster CA and the enrolled peer names, and verifies the leader
-certificate against its enrolled `server_name`. Certificates must chain to the
-configured CA, match their local enrolled name, and permit both TLS server and
-client authentication. Do not mix HTTP and HTTPS private voter routes. Allow the
-selected private ports between voters, and test election, authentication and
-client operations during an actual controlled primary outage before relying on
-the cluster.
 
 For credentials issued before a public-origin migration, set `legacy_public_origins` to the explicit previous HTTPS origins. Leave it empty for a new installation. The list is used for issuer and resource validation; it does not disable authentication or permit arbitrary origins.
 

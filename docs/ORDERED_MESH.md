@@ -1,6 +1,6 @@
 # Ordered mesh (T11)
 
-`GPTADMIN_MESH_MODE=ordered` is now the default for new installs and upgrades. Set `GPTADMIN_MESH_MODE=raft` to keep the existing Raft path. Ordered startup skips the Raft listener, log, bootstrap and majority admission. Each Hub persists its replica in `GPTADMIN_CONFIG_DIR/ordered-control.json`.
+`GPTADMIN_MESH_MODE=ordered` is the default for new installs and upgrades. The Raft mode is gone: a node whose environment still says `GPTADMIN_MESH_MODE=raft` refuses to start and names the way out. Go back to 1.2.7.8, start it once with `GPTADMIN_MESH_MODE=ordered` so that it moves its state, then update. Each Hub persists its replica in `GPTADMIN_CONFIG_DIR/ordered-control.json`.
 
 Run mesh-core's `mesh-node` with a domain public key and signed roster listing the nodes as candidates. Use the ordered coordinator role and the mesh defaults (2-second probes, 3 consecutive misses, 10-second return delay). Supply its local atomic status file to GPTAdmin. The observer's coordinator serves control writes. If the file is unavailable or has no coordinator, the local write check allows the write. An observed failure can leave each partition with its own writer.
 
@@ -8,18 +8,17 @@ Set `GPTADMIN_ORDERED_CONFIG_FILE` or supply `ordered.json` under the config dir
 
 ## First-start migration
 
-On the first ordered start, GPTAdmin imports missing keys from the node's local projections of the old control state. The sequence is enrollment registry, access profiles, membership nodes and grants, `exposures.json` grants plus HMAC/base-domain metadata, and the persisted idempotency reservations with their remaining TTL. Each import receives a fresh HLC record only when that namespace/key is absent, so restarting the process or rerunning the upgrade is safe. A node without a readable local projection starts with an empty replica and learns records through the existing ordered peer digest exchange. The old Raft files are retained for rollback and are not opened by an ordered node.
+On the first ordered start, GPTAdmin imports missing keys from the node's own state files. The sequence is access profiles, tool lists per connection, enrollment registry, membership nodes and grants, `exposures.json` grants plus HMAC/base-domain metadata, and the persisted idempotency reservations with their remaining TTL. Each import receives a fresh HLC record only when that namespace/key is absent, so restarting the process or rerunning the upgrade is safe. A node without a readable local projection starts with an empty replica and learns records through the existing ordered peer digest exchange.
 
-| Record | Current Raft behavior | Ordered mode |
-| --- | --- | --- |
-| Executor enrollment | The owner-local baseline includes registry enrollment identity, approval and credential digests. | LWW enrollment per executor. |
-| Access policy | The auth bundle carries profiles along with managed token and OAuth client state. | Access profiles replicate per profile ID. |
-| Service routes | Exposure grants, base domain and signing material use the exposure authority image with local-file fallback. The owner-local authority allowlist omits this domain. | One record per exposure plus shared exposure settings. |
-| Authority | Raft persists election term and voter configuration. The Hub also projects the writer and membership epoch. | mesh-node publishes the local coordinator view. |
-| Request keys | Owner-local Raft tracks scoped key, fingerprint, witness, owner, job handle and terminal expiry. | Local reservations use the existing operation transitions with TTL and stay on their Hub. The executor's journal decides a retry. |
-| Membership | The Hub separately persists the membership writer image with join grants and node enrollments. | GPTAdmin member and join-grant records replicate by key. The signed roster determines the coordinator candidates. |
-
-Owner-local Raft also carries instruction sets, security settings, WebAuthn credentials, virtual MCP configuration and its baseline checkpoint. The older replicated storage mode additionally replicates task rows, controls, requests, webhook routes and receipts, and secret ingress state. These existing Raft storage modes remain available.
+| Record | Where it lives |
+| --- | --- |
+| Executor enrollment | LWW enrollment per executor. |
+| Access policy | Access profiles replicate per profile ID. |
+| Tool list per connection | LWW record per connection. Every Hub that can answer `tools/list` offers the same tools. |
+| Service routes | One record per exposure plus shared exposure settings. |
+| Authority | mesh-node publishes the local coordinator view. |
+| Request keys | Local reservations use the existing operation transitions with TTL and stay on their Hub. The executor's journal decides a retry. |
+| Membership | GPTAdmin member and join-grant records replicate by key. The signed roster determines the coordinator candidates. |
 
 ## Public ingress (opt-in)
 
@@ -76,7 +75,8 @@ A refusal names its cause. The resolver answers 403 with
 `X-GPTAdmin-Writer-Reason` and logs `ordered ingress refused reason=… peer=…`;
 the destination fence keeps `detail` and adds `reason`. `peer_unanswered` is a
 failure to establish an agreed writer, `coordinator_disagreement` and
-`coordinator_in_transition` are views that have not converged, `writer_behind`
+`coordinator_in_transition` are views that have not converged, such as a member
+that still waits before it gives a returning owner its role back, `writer_behind`
 and `divergent_authority` are a returning owner behind this reader,
 `writer_not_writable` is the routed writer before its own authority is ready.
 Log `$gptadmin_writer_reason` beside the request to attribute a 503 window
@@ -99,7 +99,9 @@ every request that needs its state hangs. Each member therefore measures how lon
 its own state locks have been unavailable. Past 5 seconds a coordinator answers
 that it is not writable, so the entry serves the `independent` subset and refuses
 the rest at once. Requests that were already inside it wait for the disk, because
-their effect is unknown.
+their effect is unknown. The entry logs `writer_stalled`, and the coordinator logs
+once per stall which lock is held and which of its functions wait for the disk,
+then how long it lasted.
 
 Past 10 seconds the Hub asks its MeshD to withdraw the node from the succession
 (`POST /v1/withdraw`). Every member learns it from the next probe and the role
@@ -113,11 +115,39 @@ it counts. When the role moved meanwhile, the former coordinator puts its previo
 authority back and answers with an error. Its late write therefore never competes
 with a generation of its successor, and it catches up as an ordinary member.
 
+Half way through its validity one member renews the signed list of members.
+Until a member has the new revision it agrees with the renewing one on no writer
+(`roster_in_transition`, `invalid_roster`). Every member therefore asks for it
+from the moment the renewal is due, each second, and the entry asks again within
+its budget instead of refusing. `--scenario renewal` of
+`ordered_writer_restart.py` allows no refusal.
+
 The final live coordinator check and nginx route for the agreed writer are both required.
 `tests/e2e/node/ordered_writer_restart.py`
 measures three members through the production resolver: a Hub restarted within
 a second, a stop held past the mirror's freshness, and an isolated mesh where
 every member self-elects. Each must recover within 30 seconds and stay recovered.
+
+A planned stop keeps the entrance open. systemd holds the listening socket, so a
+connection that the Node no longer accepts waits instead of being refused, and on
+the member behind the public address everybody waits with it. The Node therefore
+finishes in this order, within `GPTADMIN_SHUTDOWN_GRACE_SECS`: idle polls end at
+once; requests in progress get a third of the grace; commands without a worker of
+their own get the rest; the listener closes last, for at most five seconds. After a
+handoff new connections wait for the successor for one second, then this Node
+accepts them again. In the last step a caller that waits for a command gets
+`running` with its task ID, and a call from the writer over the node connection
+gets a retryable `503` with `executed: false`.
+
+A Node restarts together with its MeshD, which comes back on another UDP port.
+The stopping MeshD closes its connections, so the other members ask it anew
+instead of waiting for the old connection to expire, and the role does not move.
+`--scenario node` measures this and allows 4 seconds. After a crash nobody
+says goodbye: `--scenario crash` allows 15 seconds, because the old connection
+ends after 10 seconds of silence. `--scenario member` stops another member and
+checks that the writer answers at once all the time. All three need a relay binary in
+`GPTADMIN_QA_MESH_COMMANDS`. `--member-mesh` gives the two other members the
+MeshD of another version.
 
 Run `--scenario fleet` in a fresh network namespace with `socat` installed to
 enroll both readers and route the loopback-only successor through a private
@@ -172,13 +202,37 @@ counts the traffic of three idle members and times one change. Add
 rights change and fails on any refusal at the public entry. With `--freeze 40` the
 coordinator's disk stops instead, and it fails on any request that hangs.
 
+## Commands while the writer is unavailable
+
+A reader can verify a managed durable bearer against the last token record it
+applied when the operator sets `GPTADMIN_OFFLINE_DURABLE_BEARER=1` on that node.
+It is off by default. The check uses the stored credential digest and the
+existing expiry, revocation, audience, profile and tool policy, and needs no
+signing key of the issuer.
+
+With a bound full-access profile whose approval mode is unrestricted, a caller
+can start an addressed `shell_exec` through `mcp.tasks.start` on a reachable
+node. That node forwards it over its configured HTTPS peer route, and the
+receiving node checks the caller's grant and its local executor identity again.
+A profile that needs approval cannot start a task this way. When the reply to a
+write is lost, the answer says that the outcome is unknown and nothing is sent a
+second time. The returned task ID names the executor's owner; the same caller
+reads the result there or through the ingress. Rights changed elsewhere during
+the outage apply after the next synchronization.
+
+Admission failures keep their error text and add a stable `code`, `reason_code`,
+`stage`, `retryable` and `executed:false`: 503 for unavailable readiness, 429 for
+capacity, 504 for a timeout, 502 for upstream transport or an invalid proof, and
+409 for a control-source or snapshot-generation conflict. A rejected credential
+still gets the ordinary authorization challenge.
+
 ## Development acceptance
 
 Run `sudo unshare -n python3 tests/e2e/node/ordered_mesh.py /absolute/path/to/gptadmin-node /absolute/path/to/mesh-bin` on Linux with nginx, iproute2, util-linux, OpenSSL, mesh-node and mesh-roster available. The scenario uses private test credentials, a signed roster, a temporary bridge and a separate network namespace for each of two nodes. A TLS ingress must continue serving the same route through primary failure and return.
 
 Add `--member-recovery` to exercise the packaged meshd and an owner-enrolled reader. Its native heartbeat must bootstrap the snapshot without an external synchronization script. The same caller executes a real command before the outage, on the alternate coordinator, and after the primary returns. The test requires reader authority to recover without a reader restart or a newer auth generation, then initializes MCP directly on that reader. Explicit pre-execution retryable rejections may be retried; accepted or unknown deliveries are never replayed. Public Product CI runs this gate against the exact Linux amd64 release package.
 
-T13 covers migration of existing authority data, the full authorization and enrollment lifecycle under partitions, operational rollback, long-running retention and load, and the decision about retiring Raft.
+T13 covers migration of existing authority data, the full authorization and enrollment lifecycle under partitions, operational rollback, and long-running retention and load.
 
 
 ## First-run observer provisioning
@@ -226,21 +280,22 @@ missing set on that node to clear the entry.
 ## OAuth consent through the reader
 
 `oauth_writer_return.py NODE MESH_BIN_DIR --third-writer` uses one browser consent,
-then rotates on A, C, B and A again through the same TLS address. With A offline,
-the fixture signs a new priority order to keep C available as B's witness. The
-first handoff waits for the actual grant on both readers, not just a generation
-counter. On C the test drops B's first positive acknowledgement after persistence.
-The writer retries the same receipt and transport ID once on a transport error,
-within the original deadline. A negative vote is final. The return does not wait
-for a test-side snapshot copy.
+then refreshes on A, C, B and A again through the same TLS address. With A offline,
+the fixture signs a new priority order to keep C available as B's witness.
 
-For a multi-member MeshD roster the coordinator asks peers to persist an
-authenticated successor digest before returning a refresh response. The proof
-binds the public origin and resource. The receipt contains neither bearer nor
-profile. A returning writer can follow the chain only from an existing active
-grant, inheriting its local scope and connection. This does not bootstrap a
-missing registration. During mixed-version updates a lack of compatible
-witnesses returns `temporarily_unavailable`.
+A refresh token is an ordinary control record. The coordinator saves it under the
+same majority check as any access change and asks its peers nothing about the token.
+The access snapshot goes only from the enrolled writer to its readers, so the last
+refresh of each connection is also a shared record (`oauth_refresh`): token ID,
+digest, issue and expiry time, never the bearer. A Hub that takes the role follows
+that record from an existing active grant, inheriting its local scope and
+connection. A connection revoked there stays revoked, and a missing registration
+is not bootstrapped. If the coordinator dies before the record reaches a peer,
+usually well under two seconds, that one application signs in again.
+
+A 1278 Hub still answers the agreement rounds of a coordinator of the previous
+version, tells it about a refresh it missed, and turns the steps in its own
+`oauth-rotation` folder into shared records at start. All of it goes in 1279.
 
 The public Node artifact gate runs `ordered_mesh.py --member-recovery --ws-recovery --client-access`.
 The browser enters through TLS and reader-side nginx. The consent request, code exchange,

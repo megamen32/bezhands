@@ -35,7 +35,7 @@ func (s *Server) resumeOriginalSendersLocked() {
 		return
 	}
 	for _, j := range s.shellJobs {
-		if j != nil && j.Status == "queued" && j.StartedAt == 0 && (j.originalPush || j.quorumPendingUnmaterialized && j.sequenceAdmissionSelector != "") {
+		if j != nil && j.Status == "queued" && j.StartedAt == 0 && (j.originalPush || j.pendingUnmaterialized && j.sequenceAdmissionSelector != "") {
 			s.startOriginalSenderLocked(j.Server)
 		}
 	}
@@ -55,7 +55,7 @@ func (s *Server) originalRouteAllowedLocked(job *shellJob, route transport.Route
 	target := "shell:" + job.Server
 	if !job.originalPush || job.Status != "queued" || job.StartedAt != 0 || job.DoneAt != 0 || job.Revision <= 0 ||
 		job.ApprovalID != "" || job.CancelPending || job.ReceiptTarget != target || job.sequenceAdmissionSelector == "" ||
-		s.taskOwner == nil || job.OwnerID != s.taskOwner.id || job.quorumPendingUnmaterialized || s.taskStatePath() == "" {
+		s.taskOwner == nil || job.OwnerID != s.taskOwner.id || job.pendingUnmaterialized || s.taskStatePath() == "" {
 		return false
 	}
 	agent := s.agents[target]
@@ -94,11 +94,7 @@ func (s *Server) leaseOriginalLocked(ctx context.Context, name string, sender *o
 		} else if expired {
 			continue
 		}
-		if !s.localShellDeliveryFencedLocked(job) {
-			if err := s.verifyOwnerDispatch(ctx); err != nil {
-				return "", nil, err
-			}
-		} else if !s.localShellEligibleLocked("shell:" + name) {
+		if !s.localShellEligibleLocked("shell:" + name) {
 			continue
 		}
 		r := originalOfferRequest(ctx)
@@ -120,7 +116,6 @@ func (s *Server) leaseOriginalLocked(ctx context.Context, name string, sender *o
 		}
 		s.shellQueues[name] = slices.DeleteFunc(s.shellQueues[name], func(v string) bool { return v == id })
 		s.forwardVaultUseLocked(r, job)
-		s.protectIssuedShellLocked(r, job)
 		if job.Status != "running" || s.taskRuntimeClosed || s.stoppingPolls || !s.servesExecutorQueues() || s.requireSequenceQueue() != nil {
 			return "", nil, nil
 		}
@@ -136,11 +131,11 @@ func (s *Server) sendOriginals(name string, sender *originalSender) {
 		return
 	}
 	for _, j := range s.shellJobs {
-		if j == nil || j.Server != name || !j.quorumPendingUnmaterialized || j.sequenceAdmissionSelector == "" || j.Status != "queued" {
+		if j == nil || j.Server != name || !j.pendingUnmaterialized || j.sequenceAdmissionSelector == "" || j.Status != "queued" {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), sender.timeout)
-		err := s.recoverQuorumPendingShellLocked(ctx, name)
+		err := s.recoverPendingShellLocked(ctx, name)
 		cancel()
 		if err != nil {
 			log.Printf("original queue recovery failed: %v", err)

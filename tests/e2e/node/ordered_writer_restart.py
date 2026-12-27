@@ -116,6 +116,70 @@ def outcome(samples, stopped, changed, bound):
     return outage, recovery, late, end * STEP - changed
 
 
+def member_faults(rows, pollers, end):
+    """Why the rows (start, poller, seconds, role) do not prove a steady writer until `end`; empty when they do."""
+    last = {poller: max((at for at, name, _, _ in rows if name == poller), default=None) for poller in range(pollers)}
+    silent = [poller for poller, at in last.items() if at is None or at < end - 1]
+    unfit = [row for row in rows if row[3] != 'writer']
+    slow = [row for row in rows if row[2] >= .75]
+    return dict((name, found[:5]) for name, found in dict(silent=silent, unfit=unfit, slow=slow).items() if found)
+
+
+def member_stop(processes, in_node, seconds=20, pollers=8):
+    """The writer must stay fit to serve while another member is gone.
+
+    Until that member counts as lost, every confirmation asks it in vain.
+    """
+    rows, done = [], threading.Event()
+
+    def role():
+        try:
+            with in_node(0):
+                status, body, _ = request('http://127.0.0.1:4300/healthz', 5)
+            return json.loads(body).get('role') if status == 200 else f'status {status}'
+        except Exception as error:  # A broken answer is an observation too.
+            return 'error ' + type(error).__name__
+
+    def poll(poller):
+        while not done.is_set():
+            at = time.monotonic()
+            answer = role()
+            rows.append((at, poller, time.monotonic() - at, answer))
+            done.wait(.05)
+
+    threads = [threading.Thread(target=poll, args=(poller,), daemon=True) for poller in range(pollers)]
+    for thread in threads:
+        thread.start()
+    time.sleep(2)
+    for process in reversed(processes[2]):
+        stop(process)
+    time.sleep(seconds)
+    end = time.monotonic()
+    done.set()
+    for thread in threads:
+        thread.join(timeout=6)
+    unfit = sum(row[3] != 'writer' for row in rows)
+    print(f'member: {len(rows)} answers from the writer, not writer {unfit}, '
+          f'slowest {max(row[2] for row in rows):.2f} s', flush=True)
+    faults = member_faults(rows, pollers, end)
+    assert not faults, faults
+
+
+def roster_renewal(root, nodes, call, seconds):
+    """The entrance and a write must outlast the signed member list's own renewal."""
+    def serials():
+        return [json.loads((root / node['name'] / 'mesh' / 'roster.json').read_text())['roster']['serial'] for node in nodes]
+
+    before, rows, end = serials(), [], time.monotonic() + seconds
+    while time.monotonic() < end and (min(serials()) == before[0] or not rows or rows[-1][0] < rows[0][0] + 5):
+        rows.append((time.monotonic(), answered(INGRESS + '/healthz', 4)[0], call()[0]))
+        time.sleep(.1)
+    failed = [round(at - rows[0][0], 1) for at, *codes in rows if codes != [200, 200]]
+    print(f'renewal: serials {before} to {serials()}, {len(rows)} rounds, refused {len(failed)} at {failed[:1] + failed[-1:]}', flush=True)
+    assert min(serials()) > max(before), 'no renewal reached every member'
+    assert not failed, failed
+
+
 def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
     start_ingress(root, namespaces[1][0], nodes, stack, stop, fleet=args.scenario == 'fleet')
     letter = {node['node_id']: node['name'] for node in nodes}
@@ -149,6 +213,10 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
         return ' | '.join(row)
 
     wait('production ordered ingress healthy', lambda: answered(INGRESS + '/healthz', 4)[0] == 200)
+    if args.scenario == 'member':
+        return member_stop(processes, in_node)
+    if args.scenario == 'renewal':
+        return roster_renewal(root, nodes, call, 75)
     timeline = Timeline()
     stack.callback(timeline.done.set)
     timeline.start(dict(resolver=resolver, healthz=lambda: answered(INGRESS + '/healthz', 4),
@@ -163,9 +231,12 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
         return process
 
     stopped = timeline.at()
-    if args.scenario in ('autoheal', 'held', 'fleet'):
+    if args.scenario in ('autoheal', 'held', 'fleet', 'node', 'crash'):
+        if args.scenario == 'crash':
+            for process in processes[0]:
+                process.kill()
         stop(processes[0][1])
-        if args.scenario in ('held', 'fleet'):
+        if args.scenario in ('held', 'fleet', 'node', 'crash'):
             stop(processes[0][0])
             if args.scenario == 'fleet':
                 def successor():
@@ -182,8 +253,9 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
                     return reply.get('status') == 'completed' and reply.get('response', {}).get('exposures') == []
                 wait('third member did not serve the public read with the original writer down', successor)
                 print(f'confirmed public read on c after {timeline.at() - stopped:.2f}s', flush=True)
-            else:
+            elif args.scenario == 'held':
                 timeline.done.wait(args.outage_seconds)
+            (root / 'a' / 'core.sock').unlink(missing_ok=True)  # as the Node does before it starts its observer
             processes[0] = (relaunch(args.mesh / 'meshd', '--config', root / 'a' / 'meshd.toml'), processes[0][1])
             wait('restarted observer', (root / 'a' / 'core.sock').exists)
         else:
@@ -257,13 +329,20 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('mesh', type=Path)
-    parser.add_argument('--scenario', choices=['autoheal', 'held', 'fleet', 'partition', 'partition-write'], default='held')
+    parser.add_argument('--scenario', choices=['autoheal', 'held', 'node', 'crash', 'member', 'renewal', 'fleet', 'partition', 'partition-write'], default='held')
     parser.add_argument('--outage-seconds', type=float, default=12)
     parser.add_argument('--observe', type=float, default=45)
     parser.add_argument('--bound', type=float, default=30)
+    parser.add_argument('--member-mesh', type=Path, help='mesh binaries of the two other members, for a mixed-version mesh')
     args = parser.parse_args()
     checked_outcome()
     args.binary, args.mesh = args.binary.resolve(strict=True), args.mesh.resolve(strict=True)
+    # A Node restarts with its observer, which comes back on another port.
+    roaming = args.scenario in ('node', 'crash', 'member')
+    if roaming and not os.environ.get('GPTADMIN_QA_MESH_COMMANDS'):
+        parser.error('GPTADMIN_QA_MESH_COMMANDS must name a relay binary')
     with TemporaryDirectory(prefix='gptadmin-writer-restart-') as tmp, ExitStack() as resources:
         main(Path(tmp), resources, args.binary, args.mesh, member_recovery=True, update=exercise,
-             third_member=True, fleet=args.scenario == 'fleet')
+             third_member=True, fleet=args.scenario == 'fleet', roaming=roaming,
+             roster_seconds=100 if args.scenario == 'renewal' else 86400,
+             member_mesh=args.member_mesh and args.member_mesh.resolve(strict=True))

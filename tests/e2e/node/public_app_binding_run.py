@@ -295,11 +295,11 @@ def run(front_binary, shell_binary, backend_binary, work_root=None):
             backend_a = Hub(stack, root, "backend-a", backend_binary)
             backend_b = Hub(stack, root, "backend-b", backend_binary)
             for node in (backend_a, backend_b):
-                node.env.update(GPTADMIN_AUTH_MODE="legacy", GPTADMIN_MESH_MODE="raft")
+                node.env.update(GPTADMIN_AUTH_MODE="legacy", GPTADMIN_MESH_MODE="off")
             backend_a.start()
             backend_b.start()
             front = Hub(stack, root, "binding-front", front_binary)
-            front.env.update(GPTADMIN_AUTH_MODE="legacy", GPTADMIN_MESH_MODE="raft")
+            front.env.update(GPTADMIN_AUTH_MODE="legacy", GPTADMIN_MESH_MODE="off")
             front.start()
             ack = admin_call(front, "hub", "settings_set", {"settings": {"mcp_offline_after_seconds": 15}})
             assert ack.get("ok") is True
@@ -390,7 +390,7 @@ def run(front_binary, shell_binary, backend_binary, work_root=None):
             mirror_root = root / "mirror"
             mirror_root.mkdir(mode=0o700)
             mirror = Hub(stack, mirror_root, "binding-mirror", front_binary)
-            mirror.env.update(GPTADMIN_AUTH_MODE="legacy", GPTADMIN_MESH_MODE="raft")
+            mirror.env.update(GPTADMIN_AUTH_MODE="legacy", GPTADMIN_MESH_MODE="off")
             mirror.start()
             mirror_a = polling_worker(mirror, mirror_root, "node-100", shell_binary, backend_a)
             wait_for_children(mirror, 1)

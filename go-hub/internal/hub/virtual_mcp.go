@@ -71,8 +71,8 @@ func (s *Server) saveVirtualMCPStateLocked() error {
 	for id := range virtualMCPDefinitions {
 		state.Enabled[id] = s.virtualMCP[id]
 	}
-	if err := s.commitQuorumAuthorityState("virtual_mcp", "current", state); err != nil {
-		return fmt.Errorf("commit quorum virtual MCP state: %w", err)
+	if err := s.confirmAuthorityImage("virtual_mcp", state); err != nil {
+		return fmt.Errorf("confirm virtual MCP state: %w", err)
 	}
 	return writeVirtualMCPState(path, state)
 }

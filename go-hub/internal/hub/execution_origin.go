@@ -79,6 +79,7 @@ func (s *Server) withLaunchConnection(r *http.Request, claims map[string]any) *h
 		personal = s.accessProfiles["owner-superuser"]
 	}
 	s.mu.Unlock()
+	r = withOwnerChat(r, ownerChat{Is: !managed && registered && oauthHasOwnerRole(client), SecretSet: client.SecretSet})
 	r = r.WithContext(context.WithValue(r.Context(), personalRootKey{}, personal))
 	return r.WithContext(context.WithValue(r.Context(), launchConnectionKey{}, launchConnection(id, tokenID, client, registered, record, managed)))
 }

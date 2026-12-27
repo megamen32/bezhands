@@ -1,6 +1,6 @@
 """Exercise the installed Linux socket handoff with real clients and kernel budgets."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from http.client import HTTPConnection
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -212,7 +212,12 @@ def instruction_context(hub):
     return context
 
 
-def verify(hub, unit, legacy=False):
+# Commands run beside the Node's unit, so its restart does not stop them. They
+# keep the Node's limits there.
+COMMANDS = Path('/system.slice/system-gptadmin\\x2dcommands.slice')
+
+
+def verify(hub, unit, legacy=False, separate=True):
     assert subprocess.check_output(['systemctl', 'show', unit, '-p', 'NRestarts', '--value'], text=True).strip() == '0'
     pid = subprocess.check_output(['systemctl', 'show', unit, '-p', 'MainPID', '--value'], text=True).strip()
     group = Path(f'/proc/{pid}/cgroup').read_text().strip().removeprefix('0::')
@@ -229,9 +234,49 @@ def verify(hub, unit, legacy=False):
             assert (leaf / 'cpu.max').read_text().strip() == '100000 100000'
     cmd = json.dumps({'cmd': 'cat /proc/self/cgroup', 'run_as_user': 'root'})
     worker = exact_stdout(rpc(hub, 1, 'exec', f'return await mcp.call("shell:{hub.name}","shell_exec",{cmd})'))
-    assert worker.strip() == '0::' + str(Path(group).with_name('work')), worker
+    if separate:
+        own = Path(worker.strip().removeprefix('0::'))
+        assert own.parent == COMMANDS and own.name.startswith('gptadmin-detached-'), worker
+        limits = Path('/sys/fs/cgroup') / str(COMMANDS).lstrip('/')
+        assert (limits / 'cpu.max').read_text().strip() == '100000 100000'
+        assert (limits / 'memory.max').read_text() == (root.parent / 'memory.max').read_text()
+    else:
+        assert worker.strip() == '0::' + str(Path(group).with_name('work')), worker
     print('verified:', pid, group, limit, 'bytes; parent CPU', quota, 'command in sibling cgroup', flush=True)
     return pid
+
+
+def leave_background(hub, path):
+    """A program a command leaves behind must outlive both it and the Node."""
+    script = f'while sleep .2; do echo x >> {shlex.quote(str(path))}; done'
+    command = json.dumps({'cmd': f'nohup sh -c {shlex.quote(script)} >/dev/null 2>&1 & echo $!', 'timeout': 20, 'run_as_user': 'root'})
+    return int(exact_stdout(rpc(hub, 2, 'exec', f'return await mcp.call("shell:{hub.name}","shell_exec",{command})')))
+
+
+def check_background(pid, path):
+    size = path.stat().st_size if path.exists() else 0
+    deadline = time.monotonic() + 10
+    while not path.exists() or path.stat().st_size <= size:
+        assert time.monotonic() < deadline, 'background program stopped'
+        time.sleep(.2)
+    group = Path(f'/proc/{pid}/cgroup').read_text().strip().removeprefix('0::')
+    assert Path(group).parent == COMMANDS, group
+
+
+def leave_command(hub, folder):
+    """A command that ends only on request must neither hold the update nor notice it."""
+    path = shlex.quote(str(folder))
+    script = f'echo start | tee -a {path}/runs; while [ ! -e {path}/finish ]; do sleep .2; done; echo end | tee -a {path}/runs; exit 7'
+    args = json.dumps({'cmd': script, 'timeout': 900, 'run_as_user': 'root'})
+    return rpc(hub, 3, 'exec', f'return await mcp.tasks.start("shell:{hub.name}","shell_exec",{args})')['taskId']
+
+
+def finish_command(hub, folder, task):
+    (folder / 'finish').touch()
+    answer = rpc(hub, 4, 'exec', f'return await mcp.tasks.wait({json.dumps(task)},{{timeout_ms:20000}})')
+    result = answer['result']
+    assert answer['status'] == 'completed' and result['stdout'].split() == ['start', 'end'] and result['returncode'] == 7, answer
+    assert (folder / 'runs').read_text().split() == ['start', 'end'], 'command ran again'
 
 
 def socket_preflight(root, service_root):
@@ -257,11 +302,15 @@ def wait_observer(status, timeout=30):
 
 def saturation(hub, pid, call, writes):
     base = Path('/sys/fs/cgroup') / Path(f'/proc/{pid}/cgroup').read_text().strip()[4:]
-    work = base.with_name('work')
+    work = Path('/sys/fs/cgroup') / str(COMMANDS).lstrip('/')
     def stats(path):
         return dict((k, int(v)) for k, v in map(str.split, (path / 'cpu.stat').read_text().splitlines()))
     def names(path):
-        return [Path(f'/proc/{p}/comm').read_text().strip() for p in (path / 'cgroup.procs').read_text().split()]
+        found = []
+        for group in (path, *path.glob('*.service')):
+            with suppress(FileNotFoundError):  # a command ended meanwhile
+                found += [Path(f'/proc/{p}/comm').read_text().strip() for p in (group / 'cgroup.procs').read_text().split()]
+        return found
     before = stats(base.parent)
     stamp = hub.path / 'ordered-mesh/owner-status.json'
     wait_observer(stamp)
@@ -332,6 +381,7 @@ def run(package, previous=None):
         runner = node.Runner()
         sock = node.socket_unit_path(name)
         drop = sock.parent / (unit + '.d')
+        background = command = None
         assert not any(p.exists() for p in (sock, service, drop))
         try:
             node.write_unit_template(layout)
@@ -340,12 +390,16 @@ def run(package, previous=None):
             node.install_node_socket_activation(runner, name, hub.env)
             node.systemctl(runner, 'start', unit)
             node.wait_healthy(hub.origin, sha)
-            pid = verify(hub, unit, legacy_cpu)
+            pid = verify(hub, unit, legacy_cpu, separate=not previous)
             call = strict_rpc(hub, instruction_context(hub))
             writes = root / 'writes'
             writes.mkdir()
             if not previous:
                 saturation(hub, pid, call, writes)
+                background = leave_background(hub, root / 'background')
+                check_background(background, root / 'background')
+                (root / 'command').mkdir()
+                command = leave_command(hub, root / 'command')
             all_writes = []
             for direction in ('upgrade', 'rollback'):
                 stage = root / direction
@@ -373,9 +427,11 @@ def run(package, previous=None):
                             assert receipt['phase'] == 'committed' and receipt['target_dir'] == 'blue', receipt['target_dir']
                         switch_end = time.monotonic()
                         after_switch[0] = switch_end
-                        successor = verify(hub, unit, legacy_cpu and direction == 'rollback')
+                        successor = verify(hub, unit, legacy_cpu and direction == 'rollback', separate=not previous or direction == 'upgrade')
                         assert successor != pid
                         pid = successor
+                        if background:
+                            check_background(background, root / 'background')
                         for poll in polls:
                             assert not poll.result(timeout=2).get('job_id')
                         for complete, client in zip(after_complete, clients):
@@ -395,9 +451,14 @@ def run(package, previous=None):
                     assert record['path'].read_text() == record['content'], record['path']
                 if previous and direction == 'upgrade':
                     saturation(hub, pid, call, writes)
+            if command:
+                finish_command(hub, root / 'command', command)
             node.remove_node_socket_activation(runner, name, hub.env)
             assert not any(path.exists() for path in node.node_socket_files(name, hub.env))
         finally:
+            if background:
+                with suppress(ProcessLookupError):
+                    os.kill(background, 9)
             node.systemctl(runner, 'stop', sock.name, unit, check=False)
             service.unlink(missing_ok=True)
             cpu = service.parent / (unit + '.d') / 'zzzzzz-node-cpu.conf'

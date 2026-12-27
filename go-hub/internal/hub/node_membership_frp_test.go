@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,15 +9,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestFRPRelayJoinRecoversPowerDNSFailure(t *testing.T) {
 	t.Setenv("GPTADMIN_FRP_DNS_PROVIDER", "")
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	voters := authorityTestVoters(t, ctx)
-	leader := voters[0]
+	leader := orderedCoordinatorHub(t)
 
 	var patches atomic.Int32
 	var rrsets []frpDNSRRset
@@ -83,14 +78,6 @@ func TestFRPRelayJoinRecoversPowerDNSFailure(t *testing.T) {
 	if json.Unmarshal(grantResponse.Body.Bytes(), &grant) != nil || grant.Grant == "" {
 		t.Fatal("missing grant")
 	}
-	// The approval belongs to the cluster. A different voter must be able to
-	// complete the first join without reissuing it or publishing on election.
-	previousLeader := leader
-	leader = voters[1]
-	authorityTestTransfer(t, ctx, previousLeader, leader)
-	if got := patches.Load(); got != 0 {
-		t.Fatalf("leadership change published DNS %d times before enrollment", got)
-	}
 	nodeID, nodeKey := strings.Repeat("ab", 16), strings.Repeat("cd", 32)
 	join := func(hub *Server, id, key string) *httptest.ResponseRecorder {
 		body, err := json.Marshal(map[string]any{
@@ -126,7 +113,7 @@ func TestFRPRelayJoinRecoversPowerDNSFailure(t *testing.T) {
 
 }
 
-func TestFRPRelayJoinRequiresQuorum(t *testing.T) {
+func TestFRPRelayJoinRequiresCoordinator(t *testing.T) {
 	writer := membershipWriterNode(t, "frp-writer")
 	response := membershipHTTP(writer, http.MethodPost, "/admin/api/nodes/grant", "fixture-owner",
 		[]byte(`{"name":"shell:frp-member","frp_relay_ipv4":"127.0.0.22"}`))
@@ -140,7 +127,7 @@ func TestFRPRelayJoinRequiresQuorum(t *testing.T) {
 	payload := membershipJoin(t, writer, grant.Grant, strings.Repeat("ab", 16), strings.Repeat("cd", 32),
 		"shell:frp-member", "http://127.0.0.22")
 	if payload["__status"] != http.StatusServiceUnavailable || payload["detail"] != errFRPJoinLeader.Error() {
-		t.Fatalf("unexpected non-quorum response: %v", payload)
+		t.Fatalf("unexpected response outside the coordinator: %v", payload)
 	}
 }
 

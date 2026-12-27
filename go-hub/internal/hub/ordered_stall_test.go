@@ -3,6 +3,8 @@ package hub
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -30,7 +32,7 @@ func TestCoordinatorOnStoppedDiskIsNotOffered(t *testing.T) {
 		t.Fatalf("a slow commit already lost the coordinator: %+v", answer)
 	}
 	waitingSince(s, orderedStatePatience+time.Second)
-	if answer := s.orderedAdmission(); answer.Writable || answer.Node != "b" {
+	if answer := s.orderedAdmission(); answer.Writable || !answer.Stalled || answer.Node != "b" {
 		t.Fatalf("a stopped coordinator must say that it cannot serve: %+v", answer)
 	}
 	if got := admit(s, "/oauth/authorize").Header().Get("X-GPTAdmin-Writer"); got != "" {
@@ -56,7 +58,7 @@ func TestReaderOnStoppedDiskKeepsRouting(t *testing.T) {
 // Its answer ends the question: nobody waits out the resolver budget.
 func TestEntryPassesStoppedCoordinatorQuickly(t *testing.T) {
 	stopped := ingressWriter
-	stopped.Writable = false
+	stopped.Writable, stopped.Stalled = false, true
 	mesh := &ingressMesh{coordinator: "b", roster: ingressRoster, observations: map[string]orderedObservation{"a": ingressReader, "b": stopped}}
 	s := ingressServer(t, mesh, "c", 7)
 	started := time.Now()
@@ -64,6 +66,9 @@ func TestEntryPassesStoppedCoordinatorQuickly(t *testing.T) {
 		if got := admit(s, path).Header().Get("X-GPTAdmin-Writer"); got != want {
 			t.Errorf("%s: writer %q, want %q", path, got, want)
 		}
+	}
+	if got := admit(s, "/oauth/token").Header().Get("X-GPTAdmin-Writer-Reason"); got != "writer_stalled" {
+		t.Errorf("the journal blames %q", got)
 	}
 	if took := time.Since(started); took > time.Second {
 		t.Fatalf("the entry waited %s for a coordinator that had answered", took)
@@ -153,5 +158,19 @@ func TestLoginDescriptionIgnoresStoppedDisk(t *testing.T) {
 				t.Fatalf("%s %s waits for the state", method, path)
 			}
 		}
+	}
+}
+
+func TestDiskWaitersNamesWhoHoldsTheDisk(t *testing.T) {
+	const hub = "github.com/megamen32/gptadmin/go-hub/internal/hub"
+	stacks := strings.Join([]string{
+		"goroutine 7 [syscall, 6 minutes]:\nsyscall.Fsync(0x9)\n\t/go/syscall.go:1 +0x1\nos.(*File).Sync(0xc0)\n\t/go/file.go:2 +0x1\n" +
+			hub + "/controlstore.(*OrderedLwwStore).save(0xc000, {0x1, 0x2})\n\t/hub/control_store.go:177 +0x1\n" + hub + ".(*Server).commit(...)\n\t/hub/a.go:1",
+		"goroutine 8 [sync.Mutex.Lock, 6 minutes]:\nsync.(*Mutex).Lock(0x1)\n\t/go/mutex.go:1\n" + hub + ".(*Server).heartbeat(0x1)\n\t/hub/b.go:1",
+		"goroutine 9 [syscall]:\nsyscall.Read(0x1)\n\t/go/syscall.go:1\n" + hub + ".read(0x1)\n\t/hub/c.go:1",
+	}, "\n\n")
+	want := []string{"controlstore.(*OrderedLwwStore).save < (*Server).commit"}
+	if got := diskWaiters(stacks); !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }

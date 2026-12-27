@@ -13,7 +13,7 @@ import (
 // The owner re-authorizes the caller; this hub grants nothing by forwarding.
 func (s *Server) taskControlAtOwner(r *http.Request, taskID string, hint ownerHint) (any, any) {
 	if _, rpcErr := s.mcpTaskGetForRequest(r, taskID, ""); rpcErr == nil {
-		return s.mcpTaskCancel(taskID, "")
+		return s.mcpTaskCancelForRequest(r, taskID, "", nil)
 	}
 	q := ownerRead{Action: "task", ID: taskID, Hint: hint}
 	if q.validate() != nil {
@@ -38,8 +38,13 @@ func (s *Server) taskControlAtOwner(r *http.Request, taskID string, hint ownerHi
 	if err != nil {
 		return nil, readOffline.rpc()
 	}
+	// The caller's headers name the call that brought us here, often a script's
+	// tools/call. The owner refuses headers that do not match the body.
+	forward := r.Clone(r.Context())
+	forward.Header.Set("Mcp-Method", "tasks/cancel")
+	forward.Header.Set("Mcp-Name", taskID)
 	w := httptest.NewRecorder()
-	if !s.forwardNodePeerRequest(w, r, peer.target, body, "/mcp") || w.Code != http.StatusOK {
+	if !s.forwardNodePeerRequest(w, forward, peer.target, body, "/mcp") || w.Code != http.StatusOK {
 		return nil, readOffline.rpc()
 	}
 	var forwarded struct {
