@@ -1181,6 +1181,7 @@ if IS_MACOS:
         # interpreter and CLI target, including a bundled user-local Python.
         quote = lambda value: shlex.quote(str(value))
         python = Path(sys.executable).resolve()
+        # REMOVE_AFTER(2027-03-31): old CLI name; new installations use bezhands.
         legacy = CLI_PATH.with_name('gptadmin') if CLI_PATH.name == 'bezhands' else CLI_PATH
         cli = _autoupdate_cli_choice(CLI_PATH, legacy,
                                     explicit='GPTADMIN_CLI_PATH' in os.environ,
