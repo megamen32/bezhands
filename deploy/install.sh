@@ -40,10 +40,10 @@ tty_usable(){ [ -t 0 ] || { : </dev/tty; } 2>/dev/null; }
 download_file(){
   local url="$1" dest="$2"
   if [ "${GPTADMIN_DOWNLOAD_QUIET:-}" = "1" ]; then
-    curl -fsSL "$url" -o "$dest"
+    curl -fsSL --retry 5 "$url" -o "$dest"
   else
     echo "  URL: $url"
-    curl -fL "$url" -o "$dest" || return $?
+    curl -fL --retry 5 "$url" -o "$dest" || return $?
     if [ -f "$dest" ]; then
       python3 - "$dest" <<'PY_SIZE'
 import pathlib, sys
@@ -112,7 +112,7 @@ required = bundles | nodes | {n + '.sha256' for n in nodes} | {
 
 def read(url, limit=8*1024*1024):
     path = pathlib.Path(tmp, 'metadata')
-    subprocess.run(['curl', '-fsSL', '--max-time', '45', url, '-o', str(path)], check=True)
+    subprocess.run(['curl', '-fsSL', '--retry', '5', '--max-time', '45', url, '-o', str(path)], check=True)
     if path.stat().st_size > limit: sys.exit('Release metadata exceeds installer limit')
     return path.read_bytes()
 
