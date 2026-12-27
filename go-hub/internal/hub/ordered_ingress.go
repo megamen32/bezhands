@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	meshcore "github.com/megamen32/mesh-core/bindings/go"
 )
 
 // No file-only fallback for public routing: a stopped observer can leave a
@@ -104,6 +102,9 @@ type orderedObservation struct {
 	// Stalled is the coordinator's own word that it cannot use its state.
 	// Members of the previous version neither send nor read it.
 	Stalled bool `json:",omitempty"`
+	// ControlSource is the network's source id, stated in answers and never in
+	// a vote: a witness echoes the vote, and the previous version drops it.
+	ControlSource string `json:",omitempty"`
 }
 
 // agreementRefusal is why an ingress lookup must not name a writer from two
@@ -250,7 +251,8 @@ func (s *Server) describeAdmission(ctx context.Context, group orderedElectorate,
 	}
 	// A coordinator on a stopped disk says so at once: silence would cost every
 	// caller the whole resolver budget.
-	view.Writable = view.Writable && writer == view.Node
+	view.Writable = view.Writable && writer == view.Node && !s.rightsUnconfirmed.Load()
+	view.ControlSource = s.networkSource()
 	view.Stalled = view.Writable && s.stateLocks.stalled(time.Now())
 	view.Writable = view.Writable && !view.Stalled
 	return view, ""
@@ -491,23 +493,10 @@ func (s *Server) rosterObservations(ctx context.Context, local orderedObservatio
 			// Share only an in-flight observation. A down member must not occupy
 			// every MeshD connection, including the live coordinator recheck.
 			flight := s.ordered.witnesses.DoChan(peer, func() (any, error) {
-				if !s.ordered.rosterPeer(peer) {
-					return orderedObservation{}, nil
-				}
 				probe, cancel := context.WithTimeout(context.Background(), orderedWitnessTimeout)
 				defer cancel()
-				request := meshcore.SendRequest{Peer: peer, Service: "gptadmin-control", TaskID: newRequestTraceID(), Body: "ordered-admission-v1"}
-				raw, err := s.ordered.mesh.Send(probe, request)
 				// Retry only a lost read of the named writer, never a dissenting observation.
-				if err != nil && peer == local.Writer && probe.Err() == nil && s.ordered.rosterPeer(peer) {
-					request.TaskID = newRequestTraceID()
-					raw, err = s.ordered.mesh.Send(probe, request)
-				}
-				var remote orderedObservation
-				if err != nil || json.Unmarshal(raw, &remote) != nil || remote.Node != peer {
-					return orderedObservation{}, nil
-				}
-				return remote, nil
+				return s.askPeerObservation(probe, peer, peer == local.Writer), nil
 			})
 			select {
 			case result := <-flight:

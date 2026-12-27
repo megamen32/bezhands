@@ -432,7 +432,7 @@ func (s *Server) initialNodeConnOrigin() string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return pinnedNodeConnOrigin(s.nodeIdentity, s.cfg.AuthSourceID, s.cfg.NodeWriterConnectTo)
+	return pinnedNodeConnOrigin(s.nodeIdentity, s.authSource(), s.cfg.NodeWriterConnectTo)
 }
 
 func pinnedNodeConnOrigin(identity *nodeIdentity, source, pin string) string {

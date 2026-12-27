@@ -356,6 +356,10 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	control.mesh, control.observer = meshClient, observer
 	control.configured = control.rosterDomain != ""
 	s.ordered = control
+	if meshClient != nil {
+		s.rightsUnconfirmed.Store(true)
+		s.adoptRecordedSource()
+	}
 	if snapshot := s.sequenceAdmissionBindings; snapshot != nil && snapshot.provisioned != nil {
 		s.ordered.sequenceVoters = snapshot.provisioned.voters
 	}
@@ -396,20 +400,7 @@ func (s *Server) startOrdered(ctx context.Context) error {
 			s.republishOrderedView(ctx, time.Second)
 			go s.mirrorOrderedStatus(ctx, time.Second, orderedStatusRefresh)
 		}
-		go func() {
-			ticker := time.NewTicker(2 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-s.taskRuntimeStop:
-					return
-				case <-ticker.C:
-					_ = s.reconcileOrderedAuthority()
-				}
-			}
-		}()
+		go s.followOrderedAuthority(ctx)
 	}
 	private := map[string]orderedSend{}
 	for id, peer := range transportPeers(transport) {
@@ -619,8 +610,14 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 			Refresh *refreshRequest   `json:"oauth-rotation-v1"`
 			Write   *orderedWriteVote `json:"ordered-write-v1"`
 			Renew   *renewalProposal  `json:"ordered-renew-v2"`
+
+			Rights *orderedRightsRequest `json:"ordered-rights-v1"`
 		}
 		if json.Unmarshal(request.Body, &vote) != nil {
+			return
+		}
+		if vote.Rights != nil {
+			s.answerOrderedRights(conn, request.Peer, *vote.Rights)
 			return
 		}
 		if vote.Renew != nil {
