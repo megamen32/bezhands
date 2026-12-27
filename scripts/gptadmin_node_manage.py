@@ -3153,6 +3153,17 @@ def wait_healthy(origin: str, expected_commit: str, timeout: float = HEALTH_TIME
         except (OSError, urllib.error.URLError) as error:
             detail = type(error).__name__
         time.sleep(min(0.5, max(0.05, deadline - time.monotonic())))
+    subprocess.run(['bash', '-c', """
+echo '##### stuck node'
+systemctl list-units --all --no-pager 'gptadmin*' | cut -c1-200
+ps -eo pid,ppid,etimes,stat,wchan:30,args | grep -E 'gptadmin|meshd|shellmcp' | grep -v grep | cut -c1-220
+ss -ltnpx 2>/dev/null | grep -E 'gptadmin|meshd|127.0.0.1' | cut -c1-200 | head -40
+for u in $(systemctl list-units --no-legend --plain 'gptadmin-node@*.service' | awk '{print $1}'); do
+  p=$(systemctl show -p MainPID --value $u); [ "$p" != 0 ] && kill -QUIT $p
+done
+sleep 2
+journalctl --no-pager -o short-monotonic -b --since '-3min' | grep -E 'gptadmin|systemd' | grep -vE ' yes\\b' | tail -900 | cut -c1-300
+"""])
     raise RuntimeFailure(f'node at {origin} did not become healthy within {timeout:.0f}s ({detail})')
 
 
