@@ -252,14 +252,6 @@ func (s *Server) secretStatusForOwner(r *http.Request, owner string, args map[st
 	}
 }
 
-func (s *Server) resolveSecretEnvForRequest(r *http.Request, target string, args map[string]any) (map[string]any, []string, error) {
-	marked, err := s.markShellArgs(r, target, args)
-	if err != nil {
-		return nil, nil, err
-	}
-	return s.resolveSecretEnvForMarked(r, target, marked)
-}
-
 // resolveSecretEnvForMarked resolves the secret_env of arguments whose marks
 // were already rewritten by markShellArgs.
 func (s *Server) resolveSecretEnvForMarked(r *http.Request, target string, marked shellMarkArgs) (map[string]any, []string, error) {

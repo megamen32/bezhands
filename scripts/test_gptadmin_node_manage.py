@@ -492,97 +492,6 @@ class TestDrainAndHealthHttp(BaseTempCase):
         self.assertFalse(mgr.drain_begin(origin, 't'))
         self.assertTrue(mgr.drain_cancel(origin, 't'))  # 404 on cancel is tolerated
 
-    def legacy_follower_fixture(self):
-        manifest = {'schema': mgr.PACKAGE_SCHEMA, 'platform': 'linux', 'build_version': 1145,
-                    'git_commit': mgr.LEGACY_FOLLOWER_DRAIN_REVISION}
-        status = {'draining': True, 'ready_to_stop': False, 'since': '2026-11-24T00:00:00Z',
-                  'reason': 'quorum follower in-flight task verification unavailable',
-                  'counters': {'active_submissions': 0, 'active_callbacks': 0,
-                               'unfinished_executions': 1, 'outbox_pending': 0}}
-        return manifest, status
-
-    def test_legacy_follower_normalization_requires_exact_phantom_snapshot(self):
-        manifest, status = self.legacy_follower_fixture()
-        before = json.loads(json.dumps(status))
-        receipt = mgr.normalize_legacy_follower_drain(status, manifest)
-        self.assertTrue(receipt['normalized_ready_to_stop'])
-        self.assertEqual(receipt['raw_status'], before)
-        self.assertIs(receipt['raw_status']['ready_to_stop'], False)
-        self.assertEqual(status, before)
-        for field, value in [('git_commit', 'f' * 40), ('build_version', 1149),
-                             ('build_version', '1145'), ('schema', 'other'), ('platform', 'darwin')]:
-            with self.subTest(manifest_field=field, value=value):
-                self.assertIsNone(mgr.normalize_legacy_follower_drain(status, {**manifest, field: value}))
-        self.assertIsNone(mgr.normalize_legacy_follower_drain(status, None))
-        for field, value in [('reason', 'maintenance'), ('draining', False), ('ready_to_stop', True)]:
-            with self.subTest(status_field=field):
-                self.assertIsNone(mgr.normalize_legacy_follower_drain({**status, field: value}, manifest))
-        for field, value in [('active_submissions', 1), ('active_callbacks', 1),
-                             ('outbox_pending', 1), ('unfinished_executions', 2),
-                             ('unfinished_executions', 0), ('active_callbacks', False)]:
-            with self.subTest(counter=field, value=value):
-                busy = {**status, 'counters': {**status['counters'], field: value}}
-                self.assertIsNone(mgr.normalize_legacy_follower_drain(busy, manifest))
-        for counters in [{}, {**status['counters'], 'unknown_work': 1}]:
-            with self.subTest(counters=counters):
-                self.assertIsNone(mgr.normalize_legacy_follower_drain({**status, 'counters': counters}, manifest))
-
-    def test_legacy_follower_update_drain_keeps_fence_auth_and_raw_receipt(self):
-        manifest, raw_status = self.legacy_follower_fixture()
-        state = {'actions': [], 'draining': False, 'busy': False}
-
-        class Handler(QuietHandler):
-            def do_POST(self):
-                if self.headers.get('Authorization') != 'Bearer legacy-token':
-                    respond_json(self, 401, {'error': 'unauthorized'})
-                    return
-                request = read_body(self)
-                action = request.get('action')
-                state['actions'].append(action)
-                if action == 'begin':
-                    state['begin'] = request
-                    state['draining'] = True
-                elif action == 'cancel':
-                    state['draining'] = False
-                payload = {**raw_status, 'draining': state['draining'],
-                           'counters': {**raw_status['counters'],
-                                        'active_callbacks': int(state['busy'])}}
-                respond_json(self, 200, payload)
-
-        class Budget:
-            cleaned = False
-            def cleanup(self):
-                self.cleaned = True
-
-        server = self.start(Handler)
-        origin = f'http://127.0.0.1:{server.server_address[1]}'
-        receipt = {}
-        output = io.StringIO()
-        budget = Budget()
-        with patch.object(sys, 'stderr', output):
-            self.assertTrue(mgr.prepare_update_drain(
-                origin, 'legacy-token', 1, True, budget,
-                current_manifest=manifest, receipt=receipt))
-        self.assertEqual(state['actions'], ['begin', 'status'])
-        self.assertEqual(state['begin'], {'action': 'begin'})
-        self.assertTrue(state['draining'])
-        self.assertFalse(budget.cleaned)
-        self.assertEqual(receipt['raw_status'], raw_status)
-        emitted = json.loads(output.getvalue())
-        self.assertEqual(emitted['raw_status'], raw_status)
-        self.assertTrue(mgr.drain_cancel(origin, 'legacy-token'))
-
-        # The same binary and follower reason cannot hide a real callback.
-        state['busy'] = True
-        receipt = {}
-        with self.assertRaisesRegex(mgr.RuntimeFailure, 'did not reach ready_to_stop'):
-            mgr.prepare_update_drain(origin, 'legacy-token', 0.1, True, budget,
-                                     current_manifest=manifest, receipt=receipt)
-        self.assertFalse(state['draining'])
-        self.assertTrue(budget.cleaned)
-        self.assertEqual(state['actions'][-1], 'cancel')
-        self.assertEqual(receipt, {})
-
     def test_drain_timeout_raises(self):
         server, state = self.make_drain_server(ready_after=10 ** 9)
         origin = f'http://127.0.0.1:{server.server_address[1]}'
@@ -663,37 +572,9 @@ class TestDrainAndHealthHttp(BaseTempCase):
             with self.subTest(env=env):
                 self.assertEqual(mgr.origin_from_env(env), expected)
 
-    def test_managed_follower_requires_local_identity_readiness_and_exact_version(self):
-        origin, commit = 'http://127.0.0.1:9001', 'a' * 40
-        health = dict(role='follower', leader_id='other', node_id='local', cluster_id='cluster',
-                      quorum_mode='owner_local', baseline_ready=True, replica_ready=True)
-        version = dict(git_commit=commit, quorum_mode='owner_local')
-        for changes, version_changes, verified, accepted in (
-            ({}, {}, True, True),
-            ({'replica_ready': False}, {}, True, False),
-            ({'baseline_ready': False}, {}, True, False),
-            ({'role': 'leader'}, {}, True, False),
-            ({'leader_id': ''}, {}, True, False),
-            ({'leader_id': 'local'}, {}, True, False),
-            ({}, {'git_commit': 'b' * 40}, True, False),
-            ({}, {'quorum_mode': None}, True, False),
-            ({}, {}, False, False),
-        ):
-            with self.subTest(changes=changes, version=version_changes, verified=verified):
-                def response(_method, url, **_):
-                    return (503, health | changes) if url.endswith('/healthz') else (200, version | version_changes)
-
-                with patch.object(mgr, 'http_json', side_effect=response):
-                    if accepted:
-                        self.assertEqual(mgr.wait_healthy(origin, commit, timeout=.02,
-                                                          verify_voter=lambda _: verified), version)
-                    else:
-                        with self.assertRaises(mgr.RuntimeFailure):
-                            mgr.wait_healthy(origin, commit, timeout=.02, verify_voter=lambda _: verified)
-
     def test_ordered_health_body_is_exact(self):
         self.assertTrue(mgr.is_ordered_health({'ok': True}))
-        for body in ({'ok': True, 'quorum_mode': 'owner_local'}, {'ok': True, 'node_id': 'x'}, {'ok': False},
+        for body in ({'ok': True, 'node_id': 'x'}, {'ok': False},
                      {'ok': 'yes'}, {}, None):
             with self.subTest(body=body):
                 self.assertFalse(mgr.is_ordered_health(body))
@@ -702,22 +583,16 @@ class TestDrainAndHealthHttp(BaseTempCase):
         """An ordered-mesh node publishes no identity, so the executable proves it."""
         origin, commit = 'http://127.0.0.1:9001', 'a' * 40
         health, version = {'ok': True}, {'git_commit': commit}
-        seen = []
         for verified, accepted in ((True, True), (False, False)):
             def response(_method, url, **_):
                 return (200, health) if url.endswith('/healthz') else (200, version)
 
-            def voter(body):
-                seen.append(body)
-                return verified
-
             with patch.object(mgr, 'http_json', side_effect=response):
                 if accepted:
-                    self.assertEqual(mgr.wait_healthy(origin, commit, timeout=.02, verify_voter=voter), version)
+                    self.assertEqual(mgr.wait_healthy(origin, commit, timeout=.02, verify_service=lambda: verified), version)
                 else:
                     with self.assertRaises(mgr.RuntimeFailure):
-                        mgr.wait_healthy(origin, commit, timeout=.02, verify_voter=voter)
-        self.assertEqual(seen, [health, health])
+                        mgr.wait_healthy(origin, commit, timeout=.02, verify_service=lambda: verified)
 
     def test_wait_healthy_requires_commit_match(self):
         commit = 'cafe1234abcd'

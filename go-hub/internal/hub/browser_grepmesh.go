@@ -437,14 +437,10 @@ func (s *Server) browserGrepMeshEndpoint(w http.ResponseWriter, r *http.Request)
 				remote := routed || s.nodeConns.get(parent) != nil
 				s.mu.Unlock()
 				if !local && remote {
-					// Native Tasks retain browser ownership in this Hub's ledger.
-					// A standalone peer polls its own queue, not this one. Plain
-					// HTTP forwarding cannot carry the verified browser guard.
-					sharedQueue, queueErr := s.quorumExecutorUsesLeaderQueue(r.Context(), parent)
-					if queueErr != nil || !sharedQueue {
-						browserGrepMeshWriteError(w, &browserGrepMeshError{http.StatusServiceUnavailable, "browser_task_owner_unavailable", "remote browser Tasks require an owner-local browser endpoint or a verified quorum leader queue"})
-						return
-					}
+					// Native Tasks retain browser ownership in the ledger of the Hub that
+					// owns the executor. Plain HTTP forwarding cannot carry the guard.
+					browserGrepMeshWriteError(w, &browserGrepMeshError{http.StatusServiceUnavailable, "browser_task_owner_unavailable", "remote browser Tasks require an owner-local browser endpoint"})
+					return
 				}
 			}
 		}

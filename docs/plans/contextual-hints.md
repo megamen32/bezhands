@@ -15,7 +15,7 @@ in the core: plugins declare when they apply; the core only normalizes events.
 - Agent OS is already known: ShellMCP heartbeat sends `os` (GOOS); the hub keeps the
   last known value in agent meta even when the agent is offline/stale.
 - Agent liveness: `agentLifecycleStatusLocked` -> online/offline/stale.
-- Codes that exist: `executor_queue_unavailable` (quorum route), `task_outcome_unknown`,
+- Codes that exist: `executor_queue_unavailable`, `task_outcome_unknown`,
   `forbidden`, `timeout`, `nonterminal`; shell results carry `timed_out:true`.
 - Resources: `gptadmin://startup-instructions` is served by resources/read (server.go ~11767).
 - Instruction receipts are ONE digest per caller (profile set) -> not reused as storage;

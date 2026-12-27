@@ -10,7 +10,7 @@ Run a command on an approved machine from your AI client. BezHands Server checks
 
 BezHands is designed for self-hosting. The Server is operated by the installation owner, and the project's hosted FRP tunnel is an optional convenience for users who do not already have suitable connectivity. A separately managed domain is a documented alternative. Providing transport must not confer administrative or executor permissions.
 
-Review the [public release artifacts](https://github.com/megamen32/gptadmin_opensource/releases) and [security model](docs/SECURITY_DOCS.md) independently. Self-hosting does not imply that every optional integration or download channel is independent of third-party services. The complete runtime dependency and trust claims require release-specific verification.
+Review the [public release artifacts](https://github.com/megamen32/bezhands/releases) and [security model](docs/SECURITY_DOCS.md) independently. Self-hosting does not imply that every optional integration or download channel is independent of third-party services. The complete runtime dependency and trust claims require release-specific verification.
 
 ## Install Bez Hands Full
 
@@ -30,7 +30,7 @@ iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 
 On Unix, a fresh install opens interactive setup for Full; rerunning the script updates an existing installation. For an executor-only machine,
 use the explicit [Client install](docs/SHELLMCP.md#install-a-managed-executor).
-If the landing host is unavailable, use the GitHub scripts for [Linux/macOS](https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh) or [Windows](https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install_win.ps1). Both select the highest complete stable release and check the package SHA-256 before installation.
+If the landing host is unavailable, use the GitHub scripts for [Linux/macOS](https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh) or [Windows](https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install_win.ps1). Both select the highest complete stable release and check the package SHA-256 before installation.
 
 ## Try a read-only command
 
@@ -44,7 +44,7 @@ If the landing host is unavailable, use the GitHub scripts for [Linux/macOS](htt
 
 New installations default to [Ordered Mesh](docs/ORDERED_MESH.md). Each node observes a signed candidate list and selects a coordinator by priority and node ID. This is not majority consensus: a network partition can leave each side with a writer. The optional guarded ingress has its own admission checks.
 
-Alternatively, an installation can explicitly use [Raft quorum](docs/QUORUM_FAILOVER.md): in a three-voter configuration any two voters can elect a leader. [Standby recovery](docs/FAILOVER.md) is a separate mode. Task output normally remains on its accepting Server and can be unavailable while that owner is offline.
+[Standby recovery](docs/FAILOVER.md) is a separate mode. Task output normally remains on its accepting Server and can be unavailable while that owner is offline.
 
 An existing legacy compatibility token remains valid until its owner explicitly rotates or removes it.
 

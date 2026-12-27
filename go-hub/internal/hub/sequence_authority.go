@@ -145,8 +145,8 @@ func sequenceAuthority(cfg Config, p sequencePaths) (SequenceQueueFence, error) 
 	if err != nil {
 		return denied, err
 	}
-	digest, err := sequenceReadDocument(p.registration, authorityHandoffBudget, &r)
-	if err != nil || r.ConfigDir != p.root || r.MaxManifestBytes <= 0 || r.MaxManifestBytes > authorityHandoffBudget ||
+	digest, err := sequenceReadDocument(p.registration, stateFileBudget, &r)
+	if err != nil || r.ConfigDir != p.root || r.MaxManifestBytes <= 0 || r.MaxManifestBytes > stateFileBudget ||
 		len(r.LeaseKey) != ed25519.PublicKeySize || r.PhysicalIdentity == "" || !strings.HasPrefix(r.LocalTarget, "shell:") {
 		return denied, errSequenceProvision
 	}
@@ -175,7 +175,7 @@ func sequenceAuthority(cfg Config, p sequencePaths) (SequenceQueueFence, error) 
 	if err != nil {
 		return denied, err
 	}
-	identity, _, err := handoffLocalExecutor(cfg, r.LocalTarget, r.LocalServerID, r.PhysicalIdentity)
+	identity, _, err := pinnedLocalExecutor(cfg, r.LocalTarget, r.LocalServerID, r.PhysicalIdentity)
 	if err != nil || targetIdentityFromPhysical("h", identity["server_id"], identity["fingerprint"], "") != r.LocalMachine {
 		return denied, errSequenceProvision
 	}
@@ -312,13 +312,4 @@ func (s *Server) sequenceVoterEligible(id, key string) bool {
 	}
 	snapshot := s.sequenceAdmissionBindings
 	return snapshot == nil || snapshot.provisioned == nil || (key != "" && snapshot.provisioned.voters[id] == key)
-}
-
-// Offline handoff operates on a different binary and can replace the authority
-// generation. It cannot inherit the running Hub's proof.
-func refuseSequenceHandoff(cfg Config) error {
-	if _, required, err := sequenceDomainPaths(cfg); required || err != nil {
-		return errSequenceProvision
-	}
-	return nil
 }

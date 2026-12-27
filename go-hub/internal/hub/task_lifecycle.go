@@ -244,10 +244,6 @@ func (s *Server) hasActivePollOnlyChildLocked(taskID string) bool {
 	return false
 }
 
-func (s *Server) mcpTaskCancel(taskID, owner string) (any, any) {
-	return s.mcpTaskCancelAtRevision(taskID, owner, nil)
-}
-
 // mcpTaskCancelForRequest also cancels a command that outlived the Node that
 // admitted it: only its executor knows it then.
 func (s *Server) mcpTaskCancelForRequest(r *http.Request, taskID, owner string, expectedRevision *int64) (any, any) {
@@ -307,9 +303,6 @@ func (s *Server) mcpTaskCancelAtRevision(taskID, owner string, expectedRevision 
 	if s.hasActivePollOnlyChildLocked(taskID) {
 		return nil, childTaskControlUnsupported()
 	}
-	if err := s.fenceCancelCopiesLocked(taskID); err != nil {
-		return nil, taskCancelPersistenceRPCError(err, expectedRevision != nil)
-	}
 	// Fencing can refresh the row or release the lock for a peer callback.
 	if s.hasActivePollOnlyChildLocked(taskID) {
 		return nil, childTaskControlUnsupported()
@@ -346,7 +339,7 @@ func (s *Server) mcpTaskUpdate(r *http.Request, taskID string, inputResponses ma
 
 func (s *Server) mcpTaskUpdateWithPermit(r *http.Request, taskID string, inputResponses map[string]any, owner string, permit *nodeSubmissionPermit) (any, any) {
 	decision := firstString(mapValue(inputResponses["approval"]), "action")
-	if decision == "accept" || firstString(inputResponses, "approvalId", "approval_id") != "" {
+	if decision == "accept" {
 		if failure := s.requireInstructionContext(r, "hub", "tasks/update"); failure != nil {
 			return nil, map[string]any{"code": -32006, "message": "current instructions are required to resume this task", "data": failure}
 		}
@@ -392,10 +385,6 @@ func (s *Server) mcpTaskUpdateWithPermit(r *http.Request, taskID string, inputRe
 			if s.hasActivePollOnlyChildLocked(taskID) {
 				s.mu.Unlock()
 				return nil, childTaskControlUnsupported()
-			}
-			if err := s.fenceCancelCopiesLocked(group.ID); err != nil {
-				s.mu.Unlock()
-				return nil, taskCommitRPCError(err)
 			}
 			group = s.relayJobs[taskID]
 			if group == nil || group.Status != "input_required" {
@@ -476,41 +465,31 @@ func (s *Server) mcpTaskUpdateWithPermit(r *http.Request, taskID string, inputRe
 		s.mu.Unlock()
 		return map[string]any{"resultType": "complete"}, nil
 	}
-	approvalID := job.ApprovalID
 	approvalResponse := mapValue(inputResponses["approval"])
 	if len(approvalResponse) == 0 {
-		// Temporary compatibility with the first GPTAdmin v2 task draft.
-		legacyID := firstString(inputResponses, "approvalId", "approval_id")
-		if legacyID == "" {
+		s.mu.Unlock()
+		return map[string]any{"resultType": "complete"}, nil
+	}
+	action := firstString(approvalResponse, "action")
+	if action != "accept" {
+		if action == "decline" || action == "cancel" {
+			change := s.beginTaskMutationLocked(job.ID)
+			job.Status = "cancelled"
+			job.DoneAt = nowFloat()
+			if err := change.commit(); err != nil {
+				s.mu.Unlock()
+				return nil, taskCommitRPCError(err)
+			}
 			s.mu.Unlock()
 			return map[string]any{"resultType": "complete"}, nil
 		}
-		if legacyID != approvalID {
-			s.mu.Unlock()
-			return nil, map[string]any{"code": -32602, "message": "approval response does not match this task"}
-		}
-	} else {
-		action := firstString(approvalResponse, "action")
-		if action != "accept" {
-			if action == "decline" || action == "cancel" {
-				change := s.beginTaskMutationLocked(job.ID)
-				job.Status = "cancelled"
-				job.DoneAt = nowFloat()
-				if err := change.commit(); err != nil {
-					s.mu.Unlock()
-					return nil, taskCommitRPCError(err)
-				}
-				s.mu.Unlock()
-				return map[string]any{"resultType": "complete"}, nil
-			}
-			s.mu.Unlock()
-			return nil, map[string]any{"code": -32602, "message": "approval input response action must be accept or decline"}
-		}
-		content := mapValue(approvalResponse["content"])
-		if !truthy(content["approved"]) {
-			s.mu.Unlock()
-			return nil, map[string]any{"code": -32602, "message": "approval response must contain content.approved=true"}
-		}
+		s.mu.Unlock()
+		return nil, map[string]any{"code": -32602, "message": "approval input response action must be accept or decline"}
+	}
+	content := mapValue(approvalResponse["content"])
+	if !truthy(content["approved"]) {
+		s.mu.Unlock()
+		return nil, map[string]any{"code": -32602, "message": "approval response must contain content.approved=true"}
 	}
 	originalArgs := cloneMap(job.Arguments)
 	server := job.Server
@@ -552,7 +531,7 @@ func (s *Server) mcpTaskUpdateWithPermit(r *http.Request, taskID string, inputRe
 	if job == nil || job.Status != "input_required" || job.ApprovalID != expectedApprovalID {
 		return nil, map[string]any{"code": -32004, "message": "task is no longer awaiting this approval"}
 	}
-	approval := s.approvals[approvalID]
+	approval := s.approvals[expectedApprovalID]
 	now := s.now()
 	if approval == nil || approval.Status != "approved" || !now.Before(approval.ExpiresAt) || approval.Target != "shell:"+server || approval.Tool != toolName || approval.ArgumentsDigest != digest || approval.ProfileID != expectedProfileID || approval.Actor != expectedActor {
 		return nil, map[string]any{"code": -32004, "message": "approval is not approved, expired, or does not match this task"}

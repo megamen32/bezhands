@@ -100,10 +100,6 @@ type accessProfileRequest struct {
 	WorkspaceRefs    []WorkspaceRef   `json:"workspace_refs"`
 }
 
-type clientBindingRequest struct {
-	ProfileID string `json:"profile_id"`
-}
-
 type accessProfileContextKey struct{}
 
 // AccessProfileFromRequest returns the profile snapshot attached during JWT
@@ -224,10 +220,6 @@ func (s *Server) accessProfilesStatePath() string {
 		return ""
 	}
 	return filepath.Join(s.authStoreDir(), accessProfilesStateFilename)
-}
-
-func readAccessProfilesState(statePath string) (map[string]AccessProfile, error) {
-	return loadAccessProfilesFile(&accessFileCache{}, statePath, time.Time{})
 }
 
 // loadAccessProfilesFile returns profiles that belong to the caller.
@@ -431,23 +423,14 @@ func (s *Server) updateAccessProfiles(mutator func(map[string]AccessProfile) err
 			return nil, err
 		}
 	}
-	// Serialize the complete authority image with token/client writes. Quorum
-	// must commit this profile change before the local file is acknowledged.
+	// Serialize the profile file with token and client writes.
 	s.mu.Lock()
 	if err := s.authWriteErrorLocked(); err != nil {
 		s.mu.Unlock()
 		_ = ReleaseUpdateLock(lock)
 		return nil, err
 	}
-	candidate := accessProfilesState{Profiles: cloneAccessProfiles(profiles)}
-	rollback, err := s.quorumPrepareAuthMutationLocked(nil, nil, &candidate)
-	if err != nil {
-		s.mu.Unlock()
-		_ = ReleaseUpdateLock(lock)
-		return nil, err
-	}
 	if err = saveAccessProfilesState(path, profiles); err != nil {
-		s.quorumRollbackAuthMutationLocked(rollback)
 		s.mu.Unlock()
 		_ = ReleaseUpdateLock(lock)
 		return nil, err
@@ -457,7 +440,6 @@ func (s *Server) updateAccessProfiles(mutator func(map[string]AccessProfile) err
 		s.authState.ProfilesPresent = true
 		if err := writeAccessStateJSON(s.authStatePath(), s.authState, 4096); err != nil {
 			s.markAuthPendingLocked()
-			s.quorumAuthorityActiveWriter.Store(false)
 			s.mu.Unlock()
 			_ = ReleaseUpdateLock(lock)
 			return nil, err
@@ -794,7 +776,7 @@ func writeAccessProfileError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) ownerMayGrantFullInspection(r *http.Request) bool {
-	return s.authenticatedAdminCookie(r) || (s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken) && s.legacyCtlTokenAllowed())
+	return s.authenticatedAdminCookie(r) || (s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken))
 }
 
 func (s *Server) adminAccessProfiles(w http.ResponseWriter, r *http.Request) {

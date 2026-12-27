@@ -16,7 +16,7 @@ func TestLocalReceiptReachesHandlerWithoutListener(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
-	if err := s.hub.PostResultJSON(context.Background(), "fixture", "job", []byte(`{"id":"job"}`)); err != nil {
+	if _, err := s.hub.PostResultJSON(context.Background(), "fixture", "job", []byte(`{"id":"job"}`)); err != nil {
 		t.Fatal(err)
 	}
 }

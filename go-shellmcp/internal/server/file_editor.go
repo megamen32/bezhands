@@ -109,14 +109,6 @@ func (s *Server) mcpFileEditorWithACL(args map[string]any, acl *fsacl.Policy) (m
 	}
 }
 
-func (s *Server) fileEditorView(path string, startLine, endLine, maxBytes int) (map[string]any, error) {
-	return s.fileEditorViewMode(path, startLine, endLine, maxBytes, false)
-}
-
-func (s *Server) fileEditorViewMode(path string, startLine, endLine, maxBytes int, rawView bool) (map[string]any, error) {
-	return s.fileEditorViewModeAt(path, startLine, endLine, maxBytes, rawView, nil)
-}
-
 func (s *Server) fileEditorViewModeAt(path string, startLine, endLine, maxBytes int, rawView bool, root *os.Root) (map[string]any, error) {
 	info, err := lstatAt(root, path)
 	if err != nil {
@@ -274,10 +266,6 @@ func editorLineFits(used, idBytes, textBytes, budget int, overflow bool) bool {
 	return !overflow && used+separator+idBytes+1+textBytes <= budget
 }
 
-func (s *Server) fileEditorCreate(path, content string) (map[string]any, error) {
-	return s.fileEditorCreateAt(path, content, nil)
-}
-
 func (s *Server) fileEditorCreateAt(path, content string, root *os.Root) (map[string]any, error) {
 	if _, err := lstatAt(root, path); err == nil {
 		return nil, fmt.Errorf("file already exists: %s; use str_replace or batch_edit", path)
@@ -296,10 +284,6 @@ func (s *Server) fileEditorCreateAt(path, content string, root *os.Root) (map[st
 	}), nil
 }
 
-func (s *Server) fileEditorDelete(path string) (map[string]any, error) {
-	return s.fileEditorDeleteAt(path, nil)
-}
-
 func (s *Server) fileEditorDeleteAt(path string, root *os.Root) (map[string]any, error) {
 	info, err := lstatAt(root, path)
 	if err != nil {
@@ -312,10 +296,6 @@ func (s *Server) fileEditorDeleteAt(path string, root *os.Root) (map[string]any,
 		return nil, err
 	}
 	return mcpText("file deleted: "+path, map[string]any{"ok": true, "action": "delete", "path": path}), nil
-}
-
-func (s *Server) fileEditorReplace(path, oldText, newText string, replaceAll bool) (map[string]any, error) {
-	return s.fileEditorReplaceAt(path, oldText, newText, replaceAll, nil)
 }
 
 func (s *Server) fileEditorReplaceAt(path, oldText, newText string, replaceAll bool, root *os.Root) (map[string]any, error) {
@@ -371,10 +351,6 @@ func (s *Server) fileEditorReplaceAt(path, oldText, newText string, replaceAll b
 	return mcpText(diff, map[string]any{
 		"ok": true, "action": "str_replace", "path": path, "matches": len(starts), "diff": diff,
 	}), nil
-}
-
-func (s *Server) fileEditorBatch(path string, ops []fileEditOperation) (map[string]any, error) {
-	return s.fileEditorBatchAt(path, ops, nil)
 }
 
 func (s *Server) fileEditorBatchAt(path string, ops []fileEditOperation, root *os.Root) (map[string]any, error) {
@@ -444,10 +420,6 @@ func (s *Server) fileEditorBatchAt(path string, ops []fileEditOperation, root *o
 	return mcpText(diff, map[string]any{
 		"ok": true, "action": "batch_edit", "path": path, "operations": len(ops), "diff": diff,
 	}), nil
-}
-
-func readEditableFile(path string) ([]byte, os.FileMode, error) {
-	return readEditableFileAt(path, nil)
 }
 
 func readEditableFileAt(path string, root *os.Root) ([]byte, os.FileMode, error) {

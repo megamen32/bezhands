@@ -1,13 +1,11 @@
 package hub
 
 import (
-	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -56,21 +54,19 @@ func (l ContentLimits) normalized() ContentLimits {
 type ContentStore struct {
 	db      *sql.DB
 	limits  ContentLimits
-	standby *contentCopyHooks
 	ownerID func() string
 }
 
 type ContentSource struct {
-	Durability string    `json:"durability,omitempty"`
-	Indexed    bool      `json:"indexed"`
-	ID         string    `json:"source"`
-	Name       string    `json:"name,omitempty"`
-	Origin     string    `json:"origin,omitempty"`
-	Format     string    `json:"format"`
-	Bytes      int64     `json:"bytes"`
-	Chunks     int       `json:"chunks"`
-	CreatedAt  time.Time `json:"created_at"`
-	ExpiresAt  time.Time `json:"expires_at"`
+	Indexed   bool      `json:"indexed"`
+	ID        string    `json:"source"`
+	Name      string    `json:"name,omitempty"`
+	Origin    string    `json:"origin,omitempty"`
+	Format    string    `json:"format"`
+	Bytes     int64     `json:"bytes"`
+	Chunks    int       `json:"chunks"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
 	// Complete reports whether the stored bytes are the complete result. It is
 	// false only for a source that was stored with the explicit consent of the
 	// caller and that is known to be a part. The marker is permanent: it is
@@ -255,15 +251,7 @@ func (s *ContentStore) storeFormatted(principal, name, origin, format, text stri
 	} else if found {
 		return existing, nil
 	}
-	var planned []string
 	automatic := !eager && name == codeModeResultSourceName
-	if automatic {
-		var err error
-		planned, err = s.prepareRetirements(principal, "", int64(len(b)))
-		if err != nil {
-			return out, err
-		}
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return out, err
@@ -273,19 +261,9 @@ func (s *ContentStore) storeFormatted(principal, name, origin, format, text stri
 	if err != nil {
 		return out, err
 	}
-	// Another admission can free space while the peer confirms retirement.
-	// Finish every already-reserved eviction in the same transaction.
-	for _, id := range planned {
-		if !slices.Contains(reclaim, id) {
-			reclaim = append(reclaim, id)
-		}
-	}
 	// Reclamation and insertion commit together. An admission or write failure
 	// cannot lose a previous result, and no other principal can be reclaimed.
 	for _, sourceID := range reclaim {
-		if err = s.requireRetirement(tx, principal, sourceID); err != nil {
-			return out, err
-		}
 		for _, table := range []string{"content_fts", "content_chunks"} {
 			if _, err = tx.Exec("DELETE FROM "+table+" WHERE source_id=? AND principal=?", sourceID, principal); err != nil {
 				return out, err
@@ -312,17 +290,7 @@ func (s *ContentStore) storeFormatted(principal, name, origin, format, text stri
 	if err = tx.Commit(); err != nil {
 		return out, err
 	}
-	// The owner has durably committed this result. If its designated standby
-	// is down, return the original handle and mark the outstanding copy.
-	// Backfill retries the stored bytes; callers never repeat the tool.
-	durability := ""
-	if s.standby != nil {
-		durability = "confirmed"
-		if err = s.publishContent(context.Background(), principal, id); err != nil {
-			durability = "owner_only"
-		}
-	}
-	return ContentSource{Durability: durability, Indexed: eager, ID: id, Name: name, Origin: origin, Format: format, Bytes: int64(len(b)), Chunks: len(chunks), CreatedAt: now, ExpiresAt: expires, Complete: complete}, nil
+	return ContentSource{Indexed: eager, ID: id, Name: name, Origin: origin, Format: format, Bytes: int64(len(b)), Chunks: len(chunks), CreatedAt: now, ExpiresAt: expires, Complete: complete}, nil
 }
 
 // contentQuerier is the read side shared by the store and its transactions.
@@ -620,17 +588,11 @@ func (s *ContentStore) Delete(principal, sourceID string) error {
 	if err := s.expire(time.Now()); err != nil {
 		return err
 	}
-	if _, e := s.prepareRetirements(principal, sourceID, 0); e != nil {
-		return e
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err = s.requireRetirement(tx, principal, sourceID); err != nil {
-		return err
-	}
 	for _, table := range []string{"content_fts", "content_chunks"} {
 		if _, err = tx.Exec("DELETE FROM "+table+" WHERE source_id IN (SELECT id FROM content_sources WHERE id=? AND principal=?)", sourceID, principal); err != nil {
 			return err

@@ -3,7 +3,7 @@ from datetime import datetime
 import re
 
 
-REPOSITORY = 'megamen32/gptadmin_opensource'
+REPOSITORY = 'megamen32/bezhands'
 
 
 def _identity_valid(repository, channel, version, tag, source):

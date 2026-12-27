@@ -1,5 +1,5 @@
 #!/bin/sh
-# Swap one reviewed HAProxy file and gracefully reload its existing master. The caller owns the quorum and client preflights.
+# Swap one reviewed HAProxy file and gracefully reload its existing master. The caller owns the client preflights.
 # Usage: sh -s -- [--server01-became] CANDIDATE_PATH EXPECTED_LIVE_SHA256 CANDIDATE_SHA256
 set -eu
 umask 077

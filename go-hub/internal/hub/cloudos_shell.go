@@ -76,7 +76,6 @@ func (s *Server) cloudOSShellComputers(w http.ResponseWriter, r *http.Request) {
                 lastSeen   float64
                 meta       map[string]any
                 targets    []string
-                fileTarget string
         }
         hosts := map[string]*hostEntry{}
         // publicAgentsLocked applies the same presentation overlay the catalog
@@ -667,18 +666,3 @@ func (s *Server) cloudOSBrowserClick(w http.ResponseWriter, r *http.Request) {
         writeJSON(w, http.StatusOK, map[string]any{"ok": true, "clicked": selector})
 }
 
-// cloudOSBrowserTabsListLegacy keeps the old tabs endpoint working for
-// existing clients.
-func (s *Server) cloudOSBrowserTabsListLegacy(w http.ResponseWriter, r *http.Request) {
-        req, ok := cloudOSReadReq(w, r)
-        if !ok {
-                return
-        }
-        target := firstString(req, "connector")
-        if !strings.HasPrefix(target, "mcp:") {
-                writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "connector is required"})
-                return
-        }
-        resp, status := s.executeMCPTool(r, target, "tabs", map[string]any{"action": "list"}, false, cloudOSWaitTimeout(req, s.cfg.DefaultTimeout, 15*time.Second), "")
-        writeJSON(w, status, resp)
-}

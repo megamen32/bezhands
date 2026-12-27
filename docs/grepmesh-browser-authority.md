@@ -130,14 +130,13 @@ suite and HTTP acceptance were not replayed for the documentation/version change
 ## Task owner topology boundary (2026-11-08 integration)
 
 Supported dispatch designs are the browser endpoint on the executor-owning local
-Node, and a verified quorum leader queue polled by the enrolled executor.
+Node, and the coordinator queue polled by the enrolled executor.
 BrowserSubject and BrowserBinding are persisted in the ingress task ledger before
 queue publication; receipt reads/cancellation/subscriptions authorize that ledger.
-Quorum eligibility is checked by quorumExecutorUsesLeaderQueue. This source-level
-support statement is not a new installed local/quorum acceptance result.
+This source-level support statement is not a new installed acceptance result.
 
 Standalone remote browser Tasks via an HTTP/Node peer are currently unsupported.
-A known remote route/connection without a pinned local owner or verified quorum
+A known remote route/connection without a pinned local owner or coordinator
 queue returns HTTP 503 browser_task_owner_unavailable before creating a task.
 The browser guard is not delegated through peer HTTP. This guard prevents false
 acceptance into an ingress queue; it does not implement remote task execution,

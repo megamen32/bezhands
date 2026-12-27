@@ -18,12 +18,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/megamen32/gptadmin/go-shellmcp/hubroute"
 )
 
 // Node mesh membership. One writer owns the authoritative membership state;
@@ -58,13 +55,12 @@ var nodeCapabilities = []string{"ingress", "executor", "replica"}
 // nodeIdentity is created once by the lifecycle manager and never regenerated.
 // node_key authenticates this node against the writer's membership endpoints.
 type nodeIdentity struct {
-	Schema     string    `json:"schema"`
-	NodeID     string    `json:"node_id"`
-	NodeKey    string    `json:"node_key"`
-	Created    time.Time `json:"created"`
-	WriterURL  string    `json:"writer_url,omitempty"`
-	WriterID   string    `json:"writer_id,omitempty"`
-	QuorumHubs []string  `json:"quorum_hubs,omitempty"`
+	Schema    string    `json:"schema"`
+	NodeID    string    `json:"node_id"`
+	NodeKey   string    `json:"node_key"`
+	Created   time.Time `json:"created"`
+	WriterURL string    `json:"writer_url,omitempty"`
+	WriterID  string    `json:"writer_id,omitempty"`
 }
 
 const (
@@ -106,7 +102,6 @@ type nodeMember struct {
 	ExecutorCatalogSet bool                     `json:"executor_catalog_set,omitempty"`
 	CatalogFresh       bool                     `json:"-"`
 	OutboundWS         bool                     `json:"outbound_ws,omitempty"`
-	QuorumQueue        bool                     `json:"quorum_queue,omitempty"`
 	FRPRelayIPv4       string                   `json:"frp_relay_ipv4,omitempty"`
 }
 
@@ -273,9 +268,6 @@ func (s *Server) persistMembershipStateLocked(state *nodeMembershipState) error 
 			return err
 		}
 	}
-	if err := s.commitQuorumAuthorityState("membership", "writer", membershipQuorumAuthorityState(state)); err != nil {
-		return fmt.Errorf("commit quorum membership state: %w", err)
-	}
 	return s.writeMembershipStateLocked(state)
 }
 
@@ -292,7 +284,7 @@ func (s *Server) writeMembershipStateLocked(state *nodeMembershipState) error {
 	return nil
 }
 
-func membershipQuorumAuthorityState(state *nodeMembershipState) *nodeMembershipState {
+func membershipAuthorityState(state *nodeMembershipState) *nodeMembershipState {
 	if state == nil {
 		return nil
 	}
@@ -353,9 +345,6 @@ func membershipSnapshotJSON(state *nodeMembershipState) ([]byte, string) {
 
 func (s *Server) initNodeMembership() {
 	s.nodeIdentity = loadNodeIdentityFile(s.nodeIdentityPath())
-	if s.nodeIdentity != nil && s.cfg.AuthMode == "reader" && s.cfg.QuorumConfigFile == "" {
-		s.memberQuorumHubs.Set(hubroute.Parse(strings.Join(s.nodeIdentity.QuorumHubs, ",")))
-	}
 	if s.cfg.AuthMode == "writer" {
 		state, err := loadNodeMembershipState(s.membershipStatePath())
 		if err != nil {
@@ -692,12 +681,12 @@ type nodeMemberListEntry struct {
 }
 
 // The writer can distinguish an enrolled WS member's lease from an active
-// transport. In quorum its executor polls the leader independently of WS.
+// transport. Its executor polls the coordinator independently of WS.
 func (s *Server) memberRoutingReady(member *nodeMember, now time.Time) bool {
 	if member.State != nodeStateReady || !member.LeaseExpires.After(now) {
 		return false
 	}
-	if s.membership != nil && s.quorumNode == nil && member.OutboundWS && member.NodeID != s.membership.WriterID {
+	if s.membership != nil && member.OutboundWS && member.NodeID != s.membership.WriterID {
 		return s.nodeConns.get(member.Name) != nil
 	}
 	return len(member.Endpoints) > 0
@@ -1129,7 +1118,6 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		ExecutorCatalogStatus string          `json:"executor_catalog_status"`
 		ExecutorToolCounts    map[string]int  `json:"executor_tool_counts"`
 		OutboundWS            bool            `json:"outbound_ws"`
-		QuorumQueue           bool            `json:"quorum_queue"`
 		Endpoint              string          `json:"endpoint,omitempty"`
 		LocalID               string          `json:"local_id,omitempty"`
 		LocalName             string          `json:"local_name,omitempty"`
@@ -1229,10 +1217,6 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		next = nodeStateReady
 	}
 	changed := false
-	if current.QuorumQueue != request.QuorumQueue {
-		current.QuorumQueue = request.QuorumQueue
-		changed = true
-	}
 	if current.OutboundWS != request.OutboundWS {
 		current.OutboundWS = request.OutboundWS
 		changed = true
@@ -1358,8 +1342,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		s.refreshSearchCatalogHeartbeat(member.Name)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"revision": revision, "changed": revision != request.Revision,
-		"writer_id": s.memberControlSourceID(writerID), "writer_url": writerURL, "audit_recipient": s.authLocalID, "auth_generation": s.writerAuthGeneration(), "executor_catalog_status": request.ExecutorCatalogStatus,
-		"quorum_hubs": s.quorumExecutorOrigins()})
+		"writer_id": s.memberControlSourceID(writerID), "writer_url": writerURL, "audit_recipient": s.authLocalID, "auth_generation": s.writerAuthGeneration(), "executor_catalog_status": request.ExecutorCatalogStatus})
 }
 
 // Members pin the writer_id from enrollment in their reader auth store.
@@ -1368,32 +1351,13 @@ func (s *Server) orderedControlSourceID(writerID string) string {
 	// Only an explicit installation pin can name the original source. A
 	// reader's upstream alone may be a different, former coordinator.
 	pin := s.cfg.LegacyMemberControlSource
-	if s.ordered != nil && s.quorumNode == nil && pin != "" && (pin == s.authLocalID || pin == s.cfg.AuthSourceID) {
+	if s.ordered != nil && pin != "" && (pin == s.authLocalID || pin == s.cfg.AuthSourceID) {
 		return pin
 	}
 	return writerID
 }
 
 func (s *Server) memberControlSourceID(writerID string) string {
-	if s.quorumControlOnly() && s.quorumNode != nil {
-		s.membershipMu.Lock()
-		defer s.membershipMu.Unlock()
-		if s.membership != nil && s.membership.ControlSourceID != "" {
-			return s.membership.ControlSourceID
-		}
-		// A pre-upgrade owner_local cluster without a migration pin keeps its
-		// previous wire contract during the rolling binary installation.
-		return writerID
-	}
-	if s.quorumNode != nil {
-		record, ok := s.quorumNode.LocalRecord("cluster_meta", "task_baseline")
-		var baseline struct {
-			Source string `json:"control_source_id"`
-		}
-		if ok && !record.Deleted && json.Unmarshal(record.Value, &baseline) == nil && baseline.Source != "" {
-			return baseline.Source
-		}
-	}
 	return s.orderedControlSourceID(writerID)
 }
 
@@ -1505,14 +1469,14 @@ func (s *Server) startMembershipLoops() {
 	s.startNodeConnLoop()
 	s.membershipDone.Add(1)
 	go s.connectionRightsLoop()
-	if s.quorumNode != nil || s.membership != nil {
+	if s.membership != nil {
 		s.membershipDone.Add(1)
 		go s.membershipWriterLoop()
 	}
 	s.startBitwardenSync()
 	// Ordered readers also hold a replicated membership store. Its presence
 	// must not suppress their own authenticated lease and snapshot maintenance.
-	if s.nodeIdentity != nil && (s.quorumNode != nil || s.ordered != nil || s.membership == nil) {
+	if s.nodeIdentity != nil && (s.ordered != nil || s.membership == nil) {
 		s.membershipDone.Add(1)
 		go s.membershipMemberLoop()
 	}
@@ -1530,7 +1494,7 @@ func (s *Server) stopMembershipLoops() {
 
 func (s *Server) membershipWriterLoop() {
 	defer s.membershipDone.Done()
-	if s.quorumNode == nil && (s.ordered == nil || s.effectiveAuthMode() == "writer") {
+	if s.ordered == nil || s.effectiveAuthMode() == "writer" {
 		s.membershipMu.Lock()
 		if s.membership != nil && s.membership.WriterID == "" {
 			s.membership.WriterID = s.authLocalID
@@ -1548,16 +1512,7 @@ func (s *Server) membershipWriterLoop() {
 		case <-s.membershipStop:
 			return
 		case <-ticker.C:
-			if s.quorumNode != nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				if err := s.ensureQuorumAuthorityMaterialized(ctx); err != nil {
-					cancel()
-					continue
-				}
-				cancel()
-			}
 			s.membershipWriterTick()
-			s.maybeTransferLegacyControlSource()
 		}
 	}
 }
@@ -1645,13 +1600,12 @@ func (s *Server) membershipWriterTick() {
 }
 
 type nodeHeartbeatResponse struct {
-	AuditRecipient string   `json:"audit_recipient"`
-	QuorumHubs     []string `json:"quorum_hubs"`
-	Revision       uint64   `json:"revision"`
-	Changed        bool     `json:"changed"`
-	WriterID       string   `json:"writer_id"`
-	WriterURL      string   `json:"writer_url"`
-	AuthGeneration uint64   `json:"auth_generation"`
+	AuditRecipient string `json:"audit_recipient"`
+	Revision       uint64 `json:"revision"`
+	Changed        bool   `json:"changed"`
+	WriterID       string `json:"writer_id"`
+	WriterURL      string `json:"writer_url"`
+	AuthGeneration uint64 `json:"auth_generation"`
 }
 
 // effectiveMemberWriterOriginLocked selects an explicitly configured physical
@@ -1664,37 +1618,14 @@ func (s *Server) effectiveMemberWriterOriginLocked() string {
 		return ""
 	}
 	mode := s.cfg.AuthMode
-	if s.quorumNode != nil || s.cfg.QuorumConfigFile != "" {
-		mode = "" // Quorum voter route selection is not an installer seed override.
-	}
 	return effectiveMemberWriterOrigin(mode, s.cfg.AuthSourceID,
 		s.cfg.NodeSeedURL, s.cfg.NodeWriterConnectTo, s.nodeIdentity.WriterID, s.nodeIdentity.WriterURL)
 }
 
-func (s *Server) memberPinnedWriterOrigin() string {
-	if s.quorumNode != nil || s.cfg.QuorumConfigFile != "" {
-		return ""
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.nodeIdentity == nil {
-		return ""
-	}
-	return pinnedMemberWriterOrigin(s.cfg.AuthMode, s.cfg.AuthSourceID,
-		s.cfg.NodeSeedURL, s.cfg.NodeWriterConnectTo, s.nodeIdentity.WriterID)
-}
-
 func (s *Server) memberWriterURL() string {
-	advertised := s.memberQuorumHubs.Current()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	origin := s.effectiveMemberWriterOriginLocked()
-	if s.nodeIdentity != nil && advertised != "" && !memberPinnedRouteApplies(origin, advertised) {
-		// Preserve the existing canonical fallback when a distinct authenticated
-		// quorum route is active. Its transport remains the roster's authority.
-		return firstNonEmpty(s.nodeIdentity.WriterURL, s.cfg.NodeSeedURL)
-	}
-	return origin
+	return s.effectiveMemberWriterOriginLocked()
 }
 
 // nodeMemberHeartbeatIntervalFromEnv bounds seconds before converting to a
@@ -1912,7 +1843,7 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 	if writer == "" {
 		return
 	}
-	if s.quorumPrivateTLS != nil {
+	if s.peerTLS != nil {
 		defer client.CloseIdleConnections()
 	}
 	s.membershipMu.Lock()
@@ -1928,21 +1859,10 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 	localName, localID, localFingerprint := s.memberLocalExecutorIdentity()
 	executorMeta := s.memberLocalExecutorMeta()
 	generation := s.writerAuthGeneration()
-	if s.quorumNode != nil {
-		// A voter receives the authoritative policy in its Raft FSM. Its
-		// reader-side files can still belong to an earlier leadership term.
-		var applied struct {
-			Generation uint64 `json:"generation"`
-		}
-		if s.taskQuorumReplicaReady() != nil || s.readQuorumAuthorityState("auth", "bundle", &applied) != nil {
-			return
-		}
-		generation = applied.Generation
-	}
 	payload := map[string]any{
 		"revision": viewRevision, "state": s.membershipReportedState(), "build": GitCommit,
 		"hub_build_version": machineBuild(BuildVersion),
-		"outbound_ws":       true, "quorum_queue": true, "storage_ok": true, "snapshot_revision": generation,
+		"outbound_ws":       true, "storage_ok": true, "snapshot_revision": generation,
 		"endpoint": s.cfg.NodePublicURL, "local_name": localName, "local_id": localID, "local_fingerprint": localFingerprint,
 	}
 	if executorMeta != nil {
@@ -1968,9 +1888,6 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		"Bearer "+s.memberNodeKey(), body, nodeMembershipStateLimit)
 	if err != nil {
 		var remote *nodeHTTPError
-		if !errors.As(err, &remote) || remote.status >= 500 {
-			s.memberQuorumHubs.Failed(writer)
-		}
 		if errors.As(err, &remote) && remote.status == http.StatusConflict {
 			// A TCP ingress can keep this HTTP connection on a demoted writer.
 			// Reconnect on the next maintenance attempt; do not replay this POST
@@ -1983,9 +1900,7 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 				// The writer requires a newer snapshot before accepting this
 				// heartbeat. Fetch it over the authenticated member channel;
 				// the next heartbeat can then complete the transition.
-				if s.quorumNode == nil {
-					s.membershipApplyControlSnapshot(client, writer)
-				}
+				s.membershipApplyControlSnapshot(client, writer)
 			}
 		}
 		log.Printf("membership heartbeat failed writer=%s err=%v", writer, err)
@@ -1996,39 +1911,16 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		log.Printf("membership heartbeat response malformed writer=%s", writer)
 		return
 	}
-	if s.quorumNode == nil && s.cfg.AuthSourceID != "" && heartbeatResponse.WriterID != s.cfg.AuthSourceID {
+	if s.cfg.AuthSourceID != "" && heartbeatResponse.WriterID != s.cfg.AuthSourceID {
 		log.Print("membership heartbeat rejected: control source differs from enrolled writer")
 		return
 	}
 	s.flushVaultOutbox(client, writer, firstNonEmpty(heartbeatResponse.AuditRecipient, heartbeatResponse.WriterID))
-	// An explicit null/empty quorum_hubs withdraws old central-queue routing.
-	// An older writer which omits the field retains the previous contract.
-	var advertised map[string]json.RawMessage
-	_ = json.Unmarshal(response, &advertised)
-	_, quorumHubsAdvertised := advertised["quorum_hubs"]
-	if heartbeatResponse.WriterURL != "" || quorumHubsAdvertised {
+	if heartbeatResponse.WriterURL != "" {
 		s.mu.Lock()
-		changed := heartbeatResponse.WriterURL != "" && (heartbeatResponse.WriterURL != s.nodeIdentity.WriterURL || heartbeatResponse.WriterID != s.nodeIdentity.WriterID)
-		if s.quorumNode == nil && quorumHubsAdvertised {
-			urls := hubroute.Parse(strings.Join(heartbeatResponse.QuorumHubs, ","))
-			if len(urls) > 0 && len(hubroute.Parse(heartbeatResponse.WriterURL)) == 1 {
-				urls = hubroute.Parse(heartbeatResponse.WriterURL + "," + strings.Join(urls, ","))
-			}
-			// Invalid nonempty advertisements must not erase a valid route.
-			if (len(heartbeatResponse.QuorumHubs) == 0 || len(urls) > 0) && !slices.Equal(s.nodeIdentity.QuorumHubs, urls) {
-				s.nodeIdentity.QuorumHubs = urls
-				if len(urls) == 0 {
-					s.memberQuorumHubs.Clear()
-				} else {
-					s.memberQuorumHubs.Set(urls)
-				}
-				changed = true
-			}
-		}
-		if heartbeatResponse.WriterURL != "" {
-			s.nodeIdentity.WriterURL = heartbeatResponse.WriterURL
-			s.nodeIdentity.WriterID = heartbeatResponse.WriterID
-		}
+		changed := heartbeatResponse.WriterURL != s.nodeIdentity.WriterURL || heartbeatResponse.WriterID != s.nodeIdentity.WriterID
+		s.nodeIdentity.WriterURL = heartbeatResponse.WriterURL
+		s.nodeIdentity.WriterID = heartbeatResponse.WriterID
 		identity := *s.nodeIdentity
 		s.mu.Unlock()
 		if changed {
@@ -2042,7 +1934,7 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 	}
 	// Named instructions may change independently of the auth generation.
 	// Reconcile the authenticated control snapshot even when the generation is equal.
-	if heartbeatResponse.AuthGeneration > 0 && s.quorumNode == nil {
+	if heartbeatResponse.AuthGeneration > 0 {
 		s.membershipApplyControlSnapshot(client, writer)
 	}
 	s.pullConnectionRights(client, writer, true)
@@ -2300,42 +2192,4 @@ func doNodeJSONContext(ctx context.Context, client *http.Client, method, url, be
 		return nil, &nodeHTTPError{status: response.StatusCode, detail: strings.TrimSpace(string(detail))}
 	}
 	return io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
-}
-
-// maybeTransferLegacyControlSource repairs an explicitly authorized legacy
-// migration without restarting voters or creating another election mechanism.
-// A settled source, missing quorum, active drain or unverified target does
-// not authorize a transfer. The historical leader retains the existing pin
-// checks and commits the source through ordinary Raft authority materialization.
-func (s *Server) maybeTransferLegacyControlSource() {
-	pin := s.cfg.LegacyMemberControlSource
-	node := s.quorumNode
-	if pin == "" || node == nil || !s.quorumControlOnly() || !node.Status().Leader || s.authLocalID == pin || s.NodeDrainStatus().Draining {
-		return
-	}
-	s.membershipMu.Lock()
-	if s.membership == nil || s.membership.ControlSourceID != "" {
-		s.membershipMu.Unlock()
-		return
-	}
-	peer, err := s.legacyControlSourcePeer(s.membership, pin)
-	ready := false
-	if err == nil {
-		member := s.membership.Nodes[peer.ID]
-		ready = member != nil && quorumMemberPromotionReady(*member, peer, s.now())
-	}
-	s.membershipMu.Unlock()
-	if err != nil {
-		log.Printf("control_source_migration code=historical_voter_unverified")
-		return
-	}
-	if !ready || !node.IsVoter(peer.ID) || s.taskQuorumReady() != nil || !s.quorumPeerReadiness(peer, true) {
-		log.Printf("control_source_migration code=historical_voter_not_ready")
-		return
-	}
-	if err := node.TransferLeadershipTo(peer.ID); err != nil {
-		log.Printf("control_source_migration code=leadership_transfer_failed")
-		return
-	}
-	log.Printf("control_source_migration code=leadership_transfer_accepted")
 }

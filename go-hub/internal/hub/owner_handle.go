@@ -86,9 +86,6 @@ func (s *Server) localReadbackOwnerID() string {
 }
 
 func (s *Server) localReadbackOwnerIDLocked() string {
-	if s.quorumNode != nil {
-		return s.quorumNode.Status().NodeID
-	}
 	if id := s.selfNodeIDLocked(); id != "" {
 		return id
 	}

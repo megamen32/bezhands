@@ -3,31 +3,22 @@ package hub
 import "testing"
 
 func TestServesExecutorQueues(t *testing.T) {
-	if !servesExecutorQueues(executorAuthority{StandaloneWriter: true}) {
-		t.Fatal("standalone writer must serve authenticated member queues")
-	}
-	if servesExecutorQueues(executorAuthority{Ordered: true, StandaloneWriter: true}) {
-		t.Fatal("ordered follower must not serve member queues even with a static writer configuration")
-	}
+	coordinator := orderedCoordinatorHub(t)
+	unnamed := newOrderedStandaloneHub(t, t.TempDir(), "unnamed")
+	defer unnamed.Close()
 	for _, tc := range []struct {
-		name        string
-		raft        bool
-		ordered     bool
-		coordinator bool
-		want        bool
+		name string
+		hub  *Server
+		want bool
 	}{
-		{"standalone hub", false, false, false, false},
-		{"raft leader", true, false, false, true},
-		{"ordered reader", false, true, false, false},
-		{"ordered coordinator", false, true, true, true},
-		{"ordered node with no coordinator named", false, true, false, false},
+		{"hub outside a mesh", &Server{}, true},
+		{"reader outside a mesh", &Server{cfg: Config{AuthMode: "reader"}}, false},
+		{"ordered coordinator", coordinator, true},
+		{"ordered node with no coordinator named", unnamed, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := servesExecutorQueues(executorAuthority{Raft: tc.raft, Ordered: tc.ordered, Coordinator: tc.coordinator})
-			if got != tc.want {
-				t.Fatalf("servesExecutorQueues() = %v, want %v", got, tc.want)
-			}
-		})
+		if got := tc.hub.servesExecutorQueues(); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

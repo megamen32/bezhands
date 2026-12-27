@@ -31,25 +31,10 @@ func (s *Server) sealPendingRelayInput(j *relayJob) (json.RawMessage, error) {
 }
 
 // Poll, not receipt lookup, claims executable input. Shared DB revisions and
-// the original owner's OS lock fence concurrent local owners; quorum uses the
-// same leader/replica checks as the existing pending-shell path.
+// the original owner's OS lock fence concurrent local owners.
 func (s *Server) recoverPendingRelayLocked(ctx context.Context, agentID string) error {
 	if s.cfg.ConfigDir == "" {
 		return nil
-	}
-	if s.cfg.QuorumConfigFile != "" {
-		if s.quorumNode == nil || s.quorumNode.Status().VoterCount < quorumMinimumVoters {
-			return errors.New("pending quorum unavailable")
-		}
-		if err := s.quorumNode.VerifyLeader(ctx); err != nil {
-			return err
-		}
-		if err := s.taskQuorumReplicaReady(); err != nil {
-			return err
-		}
-		if !s.quorumControlOnly() {
-			return nil
-		}
 	}
 	owner, err := s.ensureTaskOwnerLocked()
 	if err != nil {
@@ -73,18 +58,12 @@ func (s *Server) recoverPendingRelayLocked(ctx context.Context, agentID string) 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if s.cfg.QuorumConfigFile != "" {
-			if err := s.quorumNode.VerifyLeader(ctx); err != nil {
-				return err
-			}
-		} else {
-			alive, err := s.taskOwnerAlive(p.OwnerID)
-			if err != nil {
-				return err
-			}
-			if alive {
-				continue
-			}
+		alive, err := s.taskOwnerAlive(p.OwnerID)
+		if err != nil {
+			return err
+		}
+		if alive {
+			continue
 		}
 		if err := s.refreshTaskRecordsLocked(p.ID); err != nil {
 			return err

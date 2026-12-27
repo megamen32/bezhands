@@ -24,7 +24,7 @@ func sequenceReviewKey() (ed25519.PublicKey, error) {
 }
 
 func readSequenceProposal(path string, dst any) error {
-	raw, err := sequenceInput(path, authorityHandoffBudget, false)
+	raw, err := sequenceInput(path, stateFileBudget, false)
 	if err != nil {
 		return err
 	}
@@ -86,7 +86,7 @@ func checkSequenceProposal(q sequenceRequest, reviewer ed25519.PublicKey, now ti
 		return errors.New("active lease within manifest window required")
 	}
 	sized, _ := json.Marshal(SignedSequenceManifest{Manifest: m, Signature: make([]byte, ed25519.SignatureSize)})
-	if r.MaxManifestBytes < int64(len(sized)) || r.MaxManifestBytes > authorityHandoffBudget {
+	if r.MaxManifestBytes < int64(len(sized)) || r.MaxManifestBytes > stateFileBudget {
 		return errors.New("invalid signed manifest budget")
 	}
 	if old := q.Previous; old != nil {
@@ -133,7 +133,7 @@ func checkSequenceProposal(q sequenceRequest, reviewer ed25519.PublicKey, now ti
 // ApproveSequenceRequest requires the reviewer's independent proposal and an
 // explicit commitment to the exact bytes examined under the restore fence.
 func ApproveSequenceRequest(request, proposal, seed, digest string) ([]byte, error) {
-	raw, err := sequenceInput(request, authorityHandoffBudget, false)
+	raw, err := sequenceInput(request, stateFileBudget, false)
 	if err != nil {
 		return nil, err
 	}

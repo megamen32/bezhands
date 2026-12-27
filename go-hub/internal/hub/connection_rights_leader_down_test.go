@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	"github.com/megamen32/gptadmin/go-shellmcp/connectionrights"
 )
 
@@ -209,7 +209,7 @@ func TestPlannedStopKeepsDecisionWithCommand(t *testing.T) {
 // a decision made a moment ago must still arrive with the very next poll.
 func TestUnchangedRightsNeedNoMajority(t *testing.T) {
 	writer, member, token, nodeKey := signedConnectionNodes(t)
-	store, err := quorum.OpenOrderedLwwStore(filepath.Join(t.TempDir(), "ordered.json"), writer.authLocalID)
+	store, err := controlstore.OpenOrderedLwwStore(filepath.Join(t.TempDir(), "ordered.json"), writer.authLocalID)
 	if err != nil {
 		t.Fatal(err)
 	}

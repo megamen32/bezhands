@@ -229,7 +229,7 @@ else:
     FRPC_CONF = ETC_DIR / 'frpc.toml'
 
 # Package URLs can be overridden by env or args
-PKG_BASE_URL_DEFAULT = os.environ.get('PKG_BASE_URL', 'https://github.com/megamen32/gptadmin_opensource/releases/latest/download').rstrip('/')
+PKG_BASE_URL_DEFAULT = os.environ.get('PKG_BASE_URL', 'https://github.com/megamen32/bezhands/releases/latest/download').rstrip('/')
 PKG_ALL_URL_DEFAULT   = os.environ.get('PKG_ALL_URL',   f'{PKG_BASE_URL_DEFAULT}/gptadmin.tar.gz')
 PKG_HUB_URL_DEFAULT   = os.environ.get('PKG_HUB_URL',   f'{PKG_BASE_URL_DEFAULT}/gptadmin-hub.tar.gz')
 PKG_SHELLMCP_URL_DEFAULT = os.environ.get('PKG_SHELLMCP_URL', f'{PKG_BASE_URL_DEFAULT}/gptadmin-shellmcp.tar.gz')
@@ -797,7 +797,7 @@ def _read_release_metadata(url, limit):
 def _published_full_release():
     # GitHub's historical "latest" pointer is independent of the immutable full
     # releases. The public feed also works on networks sharing a GitHub API limit.
-    repo = 'https://github.com/megamen32/gptadmin_opensource'
+    repo = 'https://github.com/megamen32/bezhands'
     feed = _read_release_metadata(repo + '/releases.atom', 1024 * 1024)
     if b'<!doctype' in feed.lower() or b'<!entity' in feed.lower():
         raise ValueError('Unexpected release feed markup')
@@ -821,8 +821,14 @@ def _published_full_release():
     return version, {asset['file'] for asset in matrix['artifacts']}
 
 
+# REMOVE_AFTER(2027-03-31): the name before the rename; an older site script still passes it.
+OLD_RELEASES = 'https://github.com/megamen32/gptadmin_opensource/releases/'
+
+
 def _role_package_url(url):
-    base = 'https://github.com/megamen32/gptadmin_opensource/releases/'
+    base = 'https://github.com/megamen32/bezhands/releases/'
+    if url.startswith(OLD_RELEASES):
+        url = base + url[len(OLD_RELEASES):]
     prefix = base + 'latest/download/'
     if not url.startswith(prefix):
         return url
@@ -834,7 +840,7 @@ def _role_package_url(url):
 
 
 def _verify_role_install_download(url, archive):
-    if re.fullmatch(r'https://github[.]com/megamen32/gptadmin_opensource/releases/download/v[1-9][0-9]*/[^/]+', url):
+    if re.fullmatch(r'https://github[.]com/megamen32/bezhands/releases/download/v[1-9][0-9]*/[^/]+', url):
         if _release_manifest_bypass_enabled():
             raise ValueError('Role installation requires release verification')
         _verify_downloaded_artifact(archive, _remote_artifact_build_info(url), require_metadata=True)
@@ -1455,6 +1461,9 @@ if IS_MACOS:
 
     def svc_grepmesh_name(): return SVC_GREPMESH_LABEL
 
+    def system_grepmesh_on() -> bool:
+        return _launchctl_capture(['launchctl', 'print', f'system/{SVC_GREPMESH_LABEL}']).returncode == 0
+
     def write_frpc_unit(frpc_bin: str):
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         SERVICES_DIR.mkdir(parents=True, exist_ok=True)
@@ -1912,6 +1921,11 @@ esac
         ))
 
     def svc_grepmesh_name(): return SYSTEMD_GREPMESH
+
+    def system_grepmesh_on() -> bool:
+        if not shutil.which('systemctl'):
+            return False
+        return subprocess.run(['systemctl', 'is-enabled', '--quiet', SYSTEMD_GREPMESH], stderr=subprocess.DEVNULL).returncode == 0
 
     def write_frpc_unit(frpc_bin: str):
         template = FRPC_UNIT_TPL
@@ -4154,6 +4168,18 @@ def _grepmesh_matching_servers(servers: dict) -> list[tuple[str, dict]]:
     return matches
 
 
+def _add_builtin_grepmesh(cfg: dict) -> None:
+    cfg['mcpServers']['GrepMesh'] = {
+        'name': 'grepmesh',
+        'transport': 'streamable-http',
+        'url': 'http://127.0.0.1:9419/mcp',
+        'enabled': True,
+        'gptadmin_builtin': True,
+    }
+    _mcp_save(cfg)
+    _mcp_refresh_generated_configs(cfg)
+
+
 def _configure_builtin_grepmesh(env: dict, enabled: bool) -> bool:
     """Provision the bundled GrepMesh service and native ShellMCP child entry.
 
@@ -4181,6 +4207,12 @@ def _configure_builtin_grepmesh(env: dict, enabled: bool) -> bool:
         # and never create a second child/listener for the same endpoint.
         return False
     existing = builtin[1] if builtin is not None else None
+    if IS_USER_INSTALL and system_grepmesh_on():
+        # The machine-wide installation already listens on the same address.
+        # A second listener would take it away on every update.
+        if existing is None:
+            _add_builtin_grepmesh(cfg)
+        return False
     binary = BIN_DIR / 'grepmesh-mcp'
     if not binary.exists():
         print_warn('Bundled GrepMesh binary is unavailable for this package/platform; continuing without GrepMesh. Use --no-grepmesh to silence this capability on future installs.')
@@ -4214,15 +4246,7 @@ def _configure_builtin_grepmesh(env: dict, enabled: bool) -> bool:
         else:
             os.chmod(GREPMESH_CONFIG_FILE, 0o600)
     if existing is None:
-        servers['GrepMesh'] = {
-            'name': 'grepmesh',
-            'transport': 'streamable-http',
-            'url': 'http://127.0.0.1:9419/mcp',
-            'enabled': True,
-            'gptadmin_builtin': True,
-        }
-        _mcp_save(cfg)
-        _mcp_refresh_generated_configs(cfg)
+        _add_builtin_grepmesh(cfg)
     return True
 
 
@@ -7898,7 +7922,7 @@ def _run_hub_candidate_pre_restart_gate(pkg_tgz: Path, env: dict) -> dict:
                 # The isolated identity cannot consume the installed node's invitation.
                 'GPTADMIN_ORDERED_INVITATION': '', 'GPTADMIN_ORDERED_PEERS_JSON': '',
                 'GPTADMIN_MESHD_BIN': '', 'GPTADMIN_MESH_NODE_BIN': '', 'GPTADMIN_MESH_ROSTER_BIN': '',
-                'GPTADMIN_QUORUM_CONFIG_FILE': '', 'GPTADMIN_NODE_SEED': '', 'GPTADMIN_NODE_PEERS': '',
+                'GPTADMIN_NODE_SEED': '', 'GPTADMIN_NODE_PEERS': '',
                 'GPTADMIN_AUTH_MODE': '', 'GPTADMIN_AUTH_SOURCE_ID': '', 'GPTADMIN_NODE_PUBLIC_URL': '',
                 'GPTADMIN_AUDIT_LOG': str(root / 'candidate-audit.jsonl'),
                 'SHELLMCP_SELF_REPAIR_DISABLE': '1',
@@ -10829,7 +10853,7 @@ def _activate_user_join(args):
     env = env_read()
     if not UNIT_PATH_HUB.is_file() or not _reader_unit_active(svc_hub_name()):
         die('Activation requires the running installed Full service.')
-    if env.get('GPTADMIN_NODE_SEED') or env.get('GPTADMIN_QUORUM_CONFIG_FILE') or env.get('GPTADMIN_ORDERED_CONFIG_FILE'):
+    if env.get('GPTADMIN_NODE_SEED') or env.get('GPTADMIN_ORDERED_CONFIG_FILE'):
         die('The installed Full service already belongs to a cluster.')
     target = ETC_DIR / 'node-identity.json'
     reader_config = ETC_DIR / 'ordered-reader.json'

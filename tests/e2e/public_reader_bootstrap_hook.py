@@ -22,7 +22,7 @@ def run_case(wrapper, candidate, release_installer, package, hook, mode):
         curl = commands / 'curl'
         curl.write_text('''#!/bin/bash
 case "$*" in
-  *releases.atom*) echo '<link href="https://github.com/megamen32/gptadmin_opensource/releases/tag/v1247"/>' ;;
+  *releases.atom*) echo '<link href="https://github.com/megamen32/bezhands/releases/tag/v1247"/>' ;;
   */deploy/install.sh*) cat "$RELEASE_INSTALLER" ;;
   *reader/1d4ef1b9/cli.py*) while [[ $# -gt 0 ]]; do if [[ "$1" = -o ]]; then cp "$CANDIDATE" "$2"; exit; fi; shift; done; exit 1 ;;
   *bezhook-linux-amd64*)

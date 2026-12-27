@@ -11,7 +11,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	meshcore "github.com/megamen32/mesh-core/bindings/go"
 )
 
@@ -42,7 +42,7 @@ func (o *orderedControl) currentPeer(ctx context.Context, peer string) bool {
 }
 
 // A lagging daemon must not shrink the signed electorate, even temporarily.
-func (o *orderedControl) matchesRoster(group orderedElectorate, r quorum.RosterState) bool {
+func (o *orderedControl) matchesRoster(group orderedElectorate, r controlstore.RosterState) bool {
 	if r.Serial == 0 {
 		return !r.Limited && !o.configured
 	}
@@ -133,7 +133,7 @@ func (o *orderedControl) confirmWriteContext(parent context.Context, change stri
 	}
 	roster := o.RosterState()
 	if roster.Limited {
-		return quorum.ErrRosterLimited
+		return controlstore.ErrRosterLimited
 	}
 	if o.sequencePromotion != nil {
 		if err := o.sequencePromotion(); err != nil {

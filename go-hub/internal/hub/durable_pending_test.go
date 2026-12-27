@@ -34,7 +34,7 @@ func TestLocalPendingSurvivesOwnerRestartEncrypted(t *testing.T) {
 	if next.shellJobs[j.ID].Status != "queued" {
 		t.Fatalf("lost queued task: %s", next.shellJobs[j.ID].Status)
 	}
-	if err := next.recoverQuorumPendingShellLocked(context.Background(), "host"); err != nil {
+	if err := next.recoverPendingShellLocked(context.Background(), "host"); err != nil {
 		t.Fatal(err)
 	}
 	got := next.shellJobs[j.ID]
@@ -56,7 +56,7 @@ func TestLocalPendingPreservesTTLAndNeverReplaysStarted(t *testing.T) {
 	s.Close()
 	n := New(Config{ConfigDir: dir})
 	defer n.Close()
-	if err := n.recoverQuorumPendingShellLocked(context.Background(), "host"); err != nil {
+	if err := n.recoverPendingShellLocked(context.Background(), "host"); err != nil {
 		t.Fatal(err)
 	}
 	if n.shellJobs["expired"].CreatedAt != created {
@@ -92,14 +92,14 @@ func TestLocalPendingLiveOwnerAndTamperFailClosed(t *testing.T) {
 	}
 	other := New(Config{ConfigDir: dir})
 	defer other.Close()
-	if err := other.recoverQuorumPendingShellLocked(context.Background(), "host"); err != nil {
+	if err := other.recoverPendingShellLocked(context.Background(), "host"); err != nil {
 		t.Fatal(err)
 	}
 	if len(other.shellQueues["host"]) != 0 {
 		t.Fatal("live owner stolen")
 	}
 	st, _ := s.readTaskRecords(j.ID)
-	if _, err := s.openPendingValue(quorumPendingShellNamespace, "wrong-id", st.Shell[j.ID].SealedPending); err == nil {
+	if _, err := s.openPendingValue(pendingShellNamespace, "wrong-id", st.Shell[j.ID].SealedPending); err == nil {
 		t.Fatal("ciphertext not bound to task")
 	}
 	j.Revision++

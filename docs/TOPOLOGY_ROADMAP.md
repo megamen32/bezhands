@@ -9,7 +9,7 @@ The operator describes which computers can run tasks, who can reach them and who
 | Topology | Mechanism | Verified by | Date | Open items |
 | --- | --- | --- | --- | --- |
 | Nested delegated authority | `access_profiles` `plan_tree`/`apply_tree` | `tests/e2e/node/access_tree_run.py` | 2026-11-29 | Interactive setup still offers split choices; legacy `INSTALL_HUB`/`INSTALL_SHELLMCP` silent installs still split; `--admin-password` one-time enrollment remains; public `/install_shellmcp.sh` and `/install_win.ps1` returned 502 at one check |
-| Hubless peer routing | `GPTADMIN_NODE_PEERS` and owner receipt routing | `tests/e2e/node/peer_run.py` REST and MCP | 2026-11-29 | Dependence of ordinary requests on the quorum leader on voter nodes is not yet inventoried; the installer defects above remain |
+| Hubless peer routing | `GPTADMIN_NODE_PEERS` and owner receipt routing | `tests/e2e/node/peer_run.py` REST and MCP | 2026-11-29 | The installer defects above remain |
 | Standalone managed executor | Separate `go-shellmcp/` artifact and managed enrollment | `tests/e2e/node/access_tree_run.py` | 2026-11-29 | Installer defects above remain |
 
 | Work | Acceptance |

@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -92,14 +92,14 @@ func (r verifiedRoster) advances(old verifiedRoster) error {
 	return nil
 }
 
-func (r verifiedRoster) state(self string, now int64) quorum.RosterState {
+func (r verifiedRoster) state(self string, now int64) controlstore.RosterState {
 	if r.Serial == 0 {
-		return quorum.RosterState{Limited: true} // Legacy peers are recovery addresses only.
+		return controlstore.RosterState{Limited: true} // Legacy peers are recovery addresses only.
 	}
 	// The signed issuance is the last freshness proof. Neither a restart,
 	// a local re-read nor a peer replay may extend it.
 	limited := !r.members[self] || now < r.Issued || now >= r.Expires || uint64(now-r.Issued) >= r.MaxStaleness
-	return quorum.RosterState{Serial: r.Serial, ConfirmedAt: r.Issued, ExpiresAt: r.Expires, Members: r.members, Limited: limited}
+	return controlstore.RosterState{Serial: r.Serial, ConfirmedAt: r.Issued, ExpiresAt: r.Expires, Members: r.members, Limited: limited}
 }
 
 type rosterFiles struct {
@@ -428,7 +428,7 @@ func bindOrderedRoster(ctx context.Context, control *orderedControl, cfg ordered
 	}
 	control.rosterDomain = current.Domain
 	control.rosterFiles, control.signedRoster = f, refresh
-	control.BindRoster(func() quorum.RosterState {
+	control.BindRoster(func() controlstore.RosterState {
 		r, _ := refresh()
 		return r.state(cfg.NodeID, time.Now().Unix())
 	})
@@ -478,12 +478,12 @@ func (o *orderedControl) rosterPeer(peer string) bool {
 	return r.Allows(o.id) && r.Allows(peer)
 }
 
-func (s *Server) mergeRosterRecords(ctx context.Context, peer string, records []quorum.ControlRecord) error {
+func (s *Server) mergeRosterRecords(ctx context.Context, peer string, records []controlstore.ControlRecord) error {
 	r := s.ordered.RosterState()
 	if !r.Allows(s.ordered.id) || !r.Allows(peer) {
 		return errors.New("ordered exchange requires current roster members")
 	}
-	accepted := make([]quorum.ControlRecord, 0, len(records))
+	accepted := make([]controlstore.ControlRecord, 0, len(records))
 	for _, record := range records {
 		if r.Accepts(record) {
 			accepted = append(accepted, record)

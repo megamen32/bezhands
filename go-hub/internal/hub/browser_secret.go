@@ -156,7 +156,7 @@ func (s *Server) saveTypedSecrets() error {
 	if err != nil {
 		return err
 	}
-	sealed, err := s.sealLocalPendingValue(typedSecretNamespace, "v1", plain)
+	sealed, err := s.sealPendingValue(typedSecretNamespace, "v1", plain)
 	if err != nil {
 		return err
 	}
@@ -172,7 +172,7 @@ func (s *Server) loadTypedSecrets() error {
 	if err != nil {
 		return err
 	}
-	plain, err := s.openLocalPendingValue(typedSecretNamespace, "v1", sealed)
+	plain, err := s.openPendingValue(typedSecretNamespace, "v1", sealed)
 	if err != nil {
 		return err
 	}
