@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -160,11 +159,16 @@ func runInternal(ctx context.Context, req Request, limitBytes int64, emit func(E
 	if req.InheritedEnvironment != nil {
 		env = append([]string(nil), req.InheritedEnvironment...)
 	}
-	for k, v := range req.Env {
-		env = append(env, k+"="+v)
+	user, explicit := targetRunUser(req)
+	throughSudo := !useAndroidShizuku(req, user, explicit) && runsThroughSudo(user, explicit)
+	// Another user's command reads them from its input, see user_environment.go.
+	if !throughSudo {
+		for k, v := range req.Env {
+			env = append(env, k+"="+v)
+		}
 	}
 	cmd.Env = env
-	if req.Stdin != "" {
+	if req.Stdin != "" && !throughSudo {
 		// Source/data is passed as standard input; never interpolated into a shell command.
 		cmd.Stdin = strings.NewReader(req.Stdin)
 	}
@@ -600,28 +604,32 @@ func ImplicitRootExecutionError(req Request) error {
 
 func TargetRunUser(req Request) (string, bool) { return targetRunUser(req) }
 
+// runsThroughSudo reports whether another user's command needs sudo.
+func runsThroughSudo(user string, explicit bool) bool {
+	return runtime.GOOS != "windows" && user != "" && user != "root" && (explicit || os.Geteuid() == 0)
+}
+
 func buildCommand(ctx context.Context, req Request) (*exec.Cmd, string) {
 	user, explicit := targetRunUser(req)
 	if useAndroidShizuku(req, user, explicit) {
 		return exec.CommandContext(ctx, shizukuRishPath(req), "-c", stripLeadingSudo(req.Cmd)), "shizuku"
 	}
-	if runtime.GOOS != "windows" && user != "" && user != "root" && (explicit || os.Geteuid() == 0) {
+	if runsThroughSudo(user, explicit) {
 		arguments := []string{"-H"}
-		environmentNames := make([]string, 0, len(req.Env))
-		for name := range req.Env {
-			environmentNames = append(environmentNames, name)
+		program := req.Argv
+		if program == nil {
+			program = []string{shellName(), shellArg(), req.Cmd}
 		}
-		sort.Strings(environmentNames)
-		if len(environmentNames) > 0 {
-			arguments = append(arguments, "--preserve-env="+strings.Join(environmentNames, ","))
+		input := req.Stdin
+		if len(req.Env) > 0 {
+			program = withUserEnvironment(program)
+			input = userEnvironmentLine(req.Env) + input
 		}
-		arguments = append(arguments, "-u", user, "--")
-		if req.Argv != nil {
-			arguments = append(arguments, req.Argv...)
-		} else {
-			arguments = append(arguments, shellName(), shellArg(), req.Cmd)
+		cmd := exec.CommandContext(ctx, "sudo", append(append(arguments, "-u", user, "--"), program...)...)
+		if input != "" {
+			cmd.Stdin = strings.NewReader(input)
 		}
-		return exec.CommandContext(ctx, "sudo", arguments...), user
+		return cmd, user
 	}
 	if req.Argv != nil {
 		return exec.CommandContext(ctx, req.Argv[0], req.Argv[1:]...), ""
