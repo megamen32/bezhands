@@ -3,7 +3,6 @@ package hub
 import (
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,11 +19,10 @@ func TestMemberAnswersForItsOwnForgottenTask(t *testing.T) {
 		receiptUnavailable(w)
 	}))
 	defer writer.Close()
-	member := New(Config{ConfigDir: filepath.Join(t.TempDir(), "member"), PollMaxTimeout: time.Second})
+	member := New(Config{ConfigDir: t.TempDir(), AuthMode: "reader", PollMaxTimeout: time.Second})
 	defer member.Close()
 	member.nodePeerClient = writer.Client()
-	member.memberQuorumHubs.Set([]string{writer.URL})
-	member.nodeIdentity = &nodeIdentity{NodeID: "mac", NodeKey: strings.Repeat("m", 32)}
+	member.nodeIdentity = &nodeIdentity{NodeID: "mac", NodeKey: strings.Repeat("m", 32), WriterURL: writer.URL}
 	if err := member.RegisterLocalExecutor("mac", map[string]string{"server_id": "mac", "fingerprint": "unit", "public_key": "unit"}, strings.Repeat("w", 32)); err != nil {
 		t.Fatal(err)
 	}
