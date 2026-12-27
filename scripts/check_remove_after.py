@@ -10,7 +10,7 @@ import re
 import subprocess
 import sys
 
-MARK = re.compile(r"REMOVE_AFTER\(([^)]*)")
+MARK = re.compile(r"REMOVE_AFTER\(([^)]*)(\)?)")
 WARN_DAYS = 14
 VERSION = re.compile(r"[1-9][0-9]{3}")
 # Text about the mark is not a mark: documentation, this script and its test.
@@ -39,7 +39,8 @@ def status(text, today, version):
 
 def findings(grep_lines, today, version):
     """(status, line) for every mark in `path:line:text` rows that needs attention."""
-    found = [(status(text, today, version), line) for line in grep_lines for text in MARK.findall(line)]
+    found = [(status(text, today, version) if closed else "invalid", line)
+             for line in grep_lines for text, closed in MARK.findall(line)]
     return [item for item in found if item[0] != "ok"]
 
 
