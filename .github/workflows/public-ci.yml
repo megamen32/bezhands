@@ -46,6 +46,8 @@ jobs:
         if [ "$base" = 0000000000000000000000000000000000000000 ]; then base="origin/main"; fi
         if [ -z "$base" ]; then base="HEAD^"; fi
         python3 tools/ci_test_shards.py file-size --base "$base"
+    - name: No replaced code past its removal term
+      run: python3 scripts/check_remove_after.py
   go-unit-tests:
     if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
     name: Go source regressions (${{ matrix.os }}, shard ${{ matrix.shard }})
