@@ -213,3 +213,20 @@ func TestFirstInHour(t *testing.T) {
 		t.Errorf("past hours stay in memory: %v", seen)
 	}
 }
+
+func TestTheSecurityWindowIsASetting(t *testing.T) {
+	s := New(Config{ConfigDir: t.TempDir(), AuditStateFile: filepath.Join(t.TempDir(), "audit.jsonl")})
+	defer s.Close()
+	for i := 0; i < 150; i++ {
+		s.addSecurityAudit("admin_login_ok", map[string]any{"n": i})
+	}
+	if got := auditPage(t, s, "security=1&limit=500"); len(got) != 150 {
+		t.Fatalf("default window: %d", len(got))
+	}
+	s.mu.Lock()
+	s.settings.Values["audit_security_events"] = 100
+	s.mu.Unlock()
+	if got := auditPage(t, s, "security=1&limit=500"); len(got) != 100 {
+		t.Fatalf("window set to 100: %d", len(got))
+	}
+}

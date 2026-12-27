@@ -138,7 +138,7 @@ func (s *Server) adminOperations(w http.ResponseWriter, r *http.Request) {
 		if info != nil {
 			truncated = info.Size() > auditHistoryReadBytes
 		}
-		history, readErr := readAuditTail(path, accessOperationHistoryEvents)
+		history, readErr := readAuditTail(path, accessOperationHistoryEvents, auditHistoryReadBytes)
 		if readErr != nil {
 			writeJSON(w, 503, map[string]any{"detail": "operation history read failed"})
 			return

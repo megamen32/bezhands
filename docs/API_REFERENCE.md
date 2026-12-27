@@ -75,7 +75,9 @@ once per administrator session and hour. None of them holds a name, reference
 or value. Sign-ins, reveals, decoys and changes of security settings are also
 kept in `audit-security.jsonl` beside `audit.jsonl`, so ordinary requests do not
 push them out: `GET /admin/api/audit?security=1`, or `name=` with one of these
-events, reads up to 5000 of them; in **Журнал** tick «Только входы и секреты».
+events, reads the last
+`audit_security_events` of them (a Hub setting, 5000 by default, the file itself
+is not cut); in **Журнал** tick «Только входы и секреты».
 
 A `decoy` is a trap: give it an invented value and a name no real task needs.
 Every connection that sees shared secrets, and a chat signed in with the owner

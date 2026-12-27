@@ -5,9 +5,6 @@ import (
 	"strings"
 )
 
-// auditSecurityEvents is how many security events the journal page looks through.
-const auditSecurityEvents = 5000
-
 // securityEvent tells the events that answer "who signed in and who looked at
 // secrets". They are rare, so they get their own file: in the common one,
 // ordinary requests push them out of reach within hours.
@@ -26,6 +23,10 @@ func securityEvent(name string) bool {
 	}
 	return false
 }
+
+// securityEventBytes is a generous size of one event, so the setting and not
+// the size of the read decides how far back the page looks.
+const securityEventBytes = 2 << 10
 
 func onlySecurityEvents(events []auditEvent) []auditEvent {
 	out := []auditEvent{}
@@ -48,15 +49,18 @@ func securityAuditPath(common string) string {
 // securityAuditSnapshot adds what the common window still holds, so records
 // older than the separate file and failed appends are not lost from view.
 func (s *Server) securityAuditSnapshot() ([]auditEvent, error) {
-	own, err := readAuditTail(securityAuditPath(s.auditStatePath()), auditSecurityEvents)
+	s.mu.Lock()
+	limit := s.hubSettingIntLocked("audit_security_events")
+	s.mu.Unlock()
+	own, err := readAuditTail(securityAuditPath(s.auditStatePath()), limit, limit*securityEventBytes)
 	if err != nil {
 		return nil, err
 	}
-	recent, err := s.auditSnapshot(auditSecurityEvents)
+	recent, err := s.auditSnapshot(limit)
 	if err != nil {
 		return nil, err
 	}
-	return mergeAudit(own, onlySecurityEvents(recent), auditSecurityEvents), nil
+	return mergeAudit(own, onlySecurityEvents(recent), limit), nil
 }
 
 // firstInHour reports the first call of a session in an hour and forgets
