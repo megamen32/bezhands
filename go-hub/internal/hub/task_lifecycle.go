@@ -248,6 +248,39 @@ func (s *Server) mcpTaskCancel(taskID, owner string) (any, any) {
 	return s.mcpTaskCancelAtRevision(taskID, owner, nil)
 }
 
+// mcpTaskCancelForRequest also cancels a command that outlived the Node that
+// admitted it: only its executor knows it then.
+func (s *Server) mcpTaskCancelForRequest(r *http.Request, taskID, owner string, expectedRevision *int64) (any, any) {
+	s.routeSurvivingCommand(r, taskID, owner)
+	return s.mcpTaskCancelAtRevision(taskID, owner, expectedRevision)
+}
+
+// routeSurvivingCommand restores the route of a running command from the record
+// of its executor, which also proves that this caller may see it.
+func (s *Server) routeSurvivingCommand(r *http.Request, taskID, owner string) {
+	s.mu.Lock()
+	known := s.refreshTaskRecordsLocked(taskID) != nil || s.shellJobs[taskID] != nil || s.relayJobs[taskID] != nil
+	s.mu.Unlock()
+	if known {
+		return
+	}
+	j, _ := s.clientHistoryTask(r, taskID, owner)
+	if j == nil || j.Status != "running" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shellJobs[taskID] != nil || s.relayJobs[taskID] != nil {
+		return
+	}
+	id, err := s.ensureTaskOwnerLocked()
+	if err != nil {
+		return
+	}
+	j.OwnerID, j.ClientHistory = id, true
+	s.shellJobs[taskID] = j
+}
+
 func (s *Server) mcpTaskCancelAtRevision(taskID, owner string, expectedRevision *int64) (any, any) {
 	if taskID == "" {
 		return nil, map[string]any{"code": -32602, "message": "taskId is required"}
@@ -490,9 +523,16 @@ func (s *Server) mcpTaskUpdateWithPermit(r *http.Request, taskID string, inputRe
 	resolvedArgs := originalArgs
 	r = withVaultUses(r, "shell:"+server, toolName)
 	secretValues := []string(nil)
+	displayCmd := ""
+	var displayArguments map[string]any
 	if toolName == "shell_exec" {
-		var err error
-		resolvedArgs, secretValues, err = s.resolveSecretEnvForRequest(r, "shell:"+server, originalArgs)
+		marked, err := s.markShellArgs(r, "shell:"+server, originalArgs)
+		if err != nil {
+			return nil, map[string]any{"code": -32003, "message": err.Error()}
+		}
+		displayCmd = marked.display
+		displayArguments = marked.displayArgs
+		resolvedArgs, secretValues, err = s.resolveSecretEnvForMarked(r, "shell:"+server, marked)
 		if err != nil {
 			return nil, map[string]any{"code": -32003, "message": err.Error()}
 		}
@@ -523,7 +563,10 @@ func (s *Server) mcpTaskUpdateWithPermit(r *http.Request, taskID string, inputRe
 	job.Arguments = cloneMap(resolvedArgs)
 	job.SecretValues = append([]string(nil), secretValues...)
 	job.VaultUse = s.snapshotVaultUse(r)
+	job.echoLabels = requestEchoLabels(r)
 	if toolName == "shell_exec" {
+		job.DisplayCmd = displayCmd
+		job.DisplayArguments = displayArguments
 		job.Cmd = firstString(resolvedArgs, "cmd", "command")
 		job.Cwd = firstString(resolvedArgs, "cwd")
 		job.Timeout = intFromAny(resolvedArgs["timeout"])

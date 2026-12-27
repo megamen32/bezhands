@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
+	"time"
 
 	"github.com/megamen32/gptadmin/go-hub/internal/hub"
 	shell "github.com/megamen32/gptadmin/go-shellmcp/runtime"
@@ -87,8 +89,14 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 	log.SetOutput(router.ProtectedLog(previousLog))
 	defer log.SetOutput(previousLog)
 	executorConfig.OutputFilter = router.LocalOutputFilter
+	if os.Getenv("SHELLMCP_CONNECTION_RIGHTS_KEY") != "" {
+		log.Print("SHELLMCP_CONNECTION_RIGHTS_KEY is not used in a node: its executor takes the key from its own Hub")
+	}
+	executorConfig.ConnectionRightsKey = ""
+	executorConfig.ConnectionRightsSource = router.ConnectionRightsKey
+	executorConfig.OutputSecrets = router.LocalOutputSecrets
 	executor := shell.New(executorConfig)
-	if executable, err := os.Executable(); err == nil && shell.DurableWorkerRequested() {
+	if executable, err := os.Executable(); err == nil {
 		executor.SetDetachedWorkerExecutable(executable)
 	}
 	defer executor.Close()
@@ -128,6 +136,8 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 	defer stopNativeReconcile()
 	if activated {
 		var shellErr error
+		var stopping atomic.Int64
+		defer context.AfterFunc(hubCtx, func() { stopping.Store(time.Now().UnixNano()) })()
 		err := router.ServeWithReader(hubCtx, listener, func(handler http.Handler) func() {
 			executor.SetLocalReceiptHandler(handler)
 			executor.SetLocalQueueHandler(handler)
@@ -139,7 +149,7 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 			return func() {
 				cancelShell()
 				shellErr = <-done
-				executor.StopCallbacks()
+				executor.StopCallbacksWithin(hub.ExecutorGrace(executorConfig.ShutdownGrace, stopping.Load(), time.Now()))
 			}
 		}, reader)
 		if err != nil {

@@ -223,7 +223,7 @@ func (s *Server) pollFencedLocalShell(w http.ResponseWriter, r *http.Request) bo
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "executor requires recoverable acceptance support", "retryable": true, "executed": false})
 			return true
 		}
-		body := map[string]any{"runtime_settings": s.shellRuntimeSettingsLocked()}
+		body := map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)}
 		if needsRedaction {
 			body["required_receipt_redaction"] = 1
 		}
@@ -288,6 +288,9 @@ func (s *Server) encodeShellQueueJobLocked(job *shellJob, r *http.Request) ([]by
 	if !opaque && r != nil && r.URL.Query().Get("task_history") == "1" && strings.HasSuffix(job.ID, historySuffix(job.Server)) && (len(job.SecretValues) == 0 || policy != nil) {
 		job.ClientHistory = true
 		payload["history_record"] = historyRecord(job)
+	}
+	if r != nil && r.URL.Query().Get("call_journal") == "1" {
+		payload["call_journal"] = s.callJournalBlock(job)
 	}
 	if job.ClientKey != "" {
 		payload["idempotency_key"] = job.ClientKey

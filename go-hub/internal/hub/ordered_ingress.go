@@ -101,6 +101,9 @@ type orderedObservation struct {
 	Digest, Receipts string
 	Generation       uint64
 	Writable         bool
+	// Stalled is the coordinator's own word that it cannot use its state.
+	// Members of the previous version neither send nor read it.
+	Stalled bool `json:",omitempty"`
 }
 
 // agreementRefusal is why an ingress lookup must not name a writer from two
@@ -153,22 +156,6 @@ func (s *Server) orderedAdmission() orderedObservation {
 	defer cancel()
 	observation, _ := s.routingAdmission(ctx)
 	return observation
-}
-
-// orderedDestinationWait bounds how long a routed request waits for the
-// coordinator to finish writing its own authority. Nothing has run yet.
-const orderedDestinationWait = 10 * time.Second
-
-// writableDestination is the last check before a routed request runs here. It
-// uses only finished authority, so it outlasts a commit instead of refusing.
-func (s *Server) writableDestination(ctx context.Context) bool {
-	if s.requireSequencePromotion() != nil {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(ctx, orderedDestinationWait)
-	defer cancel()
-	observation, _ := s.localAdmission(ctx)
-	return observation.Writable
 }
 
 // Publish under s.mu at each authority transition. Mesh witnesses must not
@@ -261,18 +248,28 @@ func (s *Server) describeAdmission(ctx context.Context, group orderedElectorate,
 	if writer == view.Node && s.requireSequencePromotion() != nil {
 		return orderedObservation{}, "local_authority_unavailable"
 	}
+	// A coordinator on a stopped disk says so at once: silence would cost every
+	// caller the whole resolver budget.
 	view.Writable = view.Writable && writer == view.Node
+	view.Stalled = view.Writable && s.stateLocks.stalled(time.Now())
+	view.Writable = view.Writable && !view.Stalled
 	return view, ""
 }
 
 // Loopback nginx auth_request. The peer is configured by the operator, never
 // inferred from reachability. No client body or credentials cross this RPC.
 func (s *Server) orderedIngress(w http.ResponseWriter, r *http.Request) {
+	path, _, _ := strings.Cut(r.Header.Get("X-GPTAdmin-Original-URI"), "?")
+	member := s.ordered != nil && s.ordered.mesh != nil && s.authContinuityEnabled()
+	if member && oauthDiscoveryPath(path) {
+		w.Header().Set("X-GPTAdmin-Writer", "independent")
+		w.WriteHeader(204)
+		return
+	}
 	writer, reason := s.ingressDecision(r)
-	if writer == "" && s.ordered != nil && s.ordered.mesh != nil && s.authContinuityEnabled() {
-		path, _, _ := strings.Cut(r.Header.Get("X-GPTAdmin-Original-URI"), "?")
+	if writer == "" && member {
 		switch path {
-		case "/mcp", "/mcp-relay/call", "/servers", oauthResourceMetadataPath, oauthServerMetadataPath:
+		case "/mcp", "/mcp-relay/call", "/servers":
 			writer, reason = "independent", ""
 		default:
 			if strings.HasPrefix(path, "/mcp-relay/job/") || limitedAccessPath(path) && s.ordered.RosterState().Limited {
@@ -328,7 +325,7 @@ func (s *Server) rosterIngressDecision(r *http.Request) (string, string) {
 	defer cancel()
 	for {
 		writer, reason := s.rosterIngressAttempt(ctx)
-		if reason != "coordinator_changed" && reason != "writer_unanswered" {
+		if !passingRefusal(reason) {
 			return writer, reason
 		}
 		select {
@@ -364,17 +361,12 @@ func (s *Server) rosterIngressAttempt(ctx context.Context) (string, string) {
 	remotes := s.rosterObservations(witnesses, local, group)
 	writer := agreeRosterWriter(local, remotes, roster)
 	if writer == "" {
-		// Ask a coordinator that said nothing once more while there is time.
-		// An answer that disagrees stands.
-		if writerObservation(local, remotes, owner).Node == "" {
-			return "", "writer_unanswered"
-		}
-		return "", "peer_unanswered"
+		return "", noWriterReason(local, writerObservation(local, remotes, owner))
 	}
 	// The writer must not lag the local authority or carry a different one at
 	// the local generation, whichever pair agreed on it.
-	if !rosterWriterAgreed(local, remotes, writer) {
-		return "", "writer_behind"
+	if refusal := rosterWriterRefusal(local, remotes, writer); refusal != "" {
+		return "", refusal
 	}
 	if current, owner, reason := s.ordered.liveElection(ctx); reason != "" || owner != writer || current.fingerprint != local.Roster {
 		return "", "coordinator_changed"
@@ -455,27 +447,32 @@ func rosterSettled(writer string, local orderedObservation, remotes []orderedObs
 	return silent == 0 || local.Node == writer
 }
 
-// rosterWriterAgreed is the final writer check, applied to every answer the
+// rosterWriterRefusal is the final writer check, applied to every answer the
 // resolver collected. A remote writer must not lag the local authority or
 // carry a different one at the local generation, and no answering reader may
 // be ahead of it: such a reader saw a newer authority. Readers are compared
 // with the writer only, so two readers of different generations both agree
 // with a newer writer. The local writer is its own authority; readers ahead
 // of it are compared with it the same way.
-func rosterWriterAgreed(local orderedObservation, remotes []orderedObservation, writer string) bool {
+func rosterWriterRefusal(local orderedObservation, remotes []orderedObservation, writer string) string {
 	writerView := writerObservation(local, remotes, writer)
 	if writerView.Node == "" {
-		return false
+		return "observation_missing"
 	}
-	if local.Node != writer && agreementRefusal(local, writerView) != "" {
-		return false
-	}
-	for _, remote := range remotes {
-		if remote.Node != "" && !remote.Writable && remote.Node != writer && remote.Writer == writer && agreementRefusal(remote, writerView) != "" {
-			return false
+	if local.Node != writer {
+		if refusal := agreementRefusal(local, writerView); refusal != "" {
+			return refusal
 		}
 	}
-	return true
+	for _, remote := range remotes {
+		if remote.Node == "" || remote.Writable || remote.Node == writer || remote.Writer != writer {
+			continue
+		}
+		if refusal := agreementRefusal(remote, writerView); refusal != "" {
+			return refusal
+		}
+	}
+	return ""
 }
 
 // rosterObservations asks every other roster member at once and stops once the
@@ -534,12 +531,6 @@ func (s *Server) rosterObservations(ctx context.Context, local orderedObservatio
 	return remotes
 }
 
-// OAuth discovery is built from configuration alone, so any node may serve it.
-const (
-	oauthResourceMetadataPath = "/.well-known/oauth-protected-resource"
-	oauthServerMetadataPath   = "/.well-known/oauth-authorization-server"
-)
-
 func limitedAccessPath(path string) bool {
 	const prefix = "/admin/api/client-access/"
 	if !strings.HasPrefix(path, prefix) {
@@ -554,6 +545,9 @@ func limitedAccessPath(path string) bool {
 func (s *Server) independentRequest(r *http.Request) bool {
 	if s.ordered == nil || s.ordered.mesh == nil || !s.authContinuityEnabled() {
 		return false
+	}
+	if oauthDiscoveryRead(r) {
+		return true
 	}
 	if r.Method == http.MethodGet {
 		if id, ok := strings.CutPrefix(r.URL.Path, "/mcp-relay/job/"); ok {
@@ -570,7 +564,7 @@ func (s *Server) independentRequest(r *http.Request) bool {
 			return job != nil && job.ToolName == systemResourceSummaryTool && job.ReceiptTarget == "shell:"+job.Server &&
 				s.localShellIdentityLocked(job.ReceiptTarget) != nil && s.relayJobs[id] == nil
 		}
-		return r.URL.Path == "/mcp" || r.URL.Path == "/servers" || r.URL.Path == oauthResourceMetadataPath || r.URL.Path == oauthServerMetadataPath || limitedAccessPath(r.URL.Path) && s.ordered.RosterState().Limited
+		return r.URL.Path == "/mcp" || r.URL.Path == "/servers" || limitedAccessPath(r.URL.Path) && s.ordered.RosterState().Limited
 	}
 	if r.Method != http.MethodPost || (r.URL.Path != "/mcp" && r.URL.Path != "/mcp-relay/call") {
 		return false
