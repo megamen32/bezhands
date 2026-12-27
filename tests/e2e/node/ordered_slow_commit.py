@@ -40,7 +40,7 @@ def status_of(url, body=None, token='', timeout=60):
         return error.code
 
 
-def frozen(stack, coordinator, token, in_node):
+def frozen(root, stack, coordinator, token, in_node):
     initialize = dict(jsonrpc='2.0', id=1, method='initialize', params=dict(
         protocolVersion='2025-03-26', capabilities={}, clientInfo=dict(name='frozen-disk', version='1')))
     requests = {
@@ -87,6 +87,12 @@ def frozen(stack, coordinator, token, in_node):
     assert commits and commits[0][1] > args.freeze / 2, f'the disk was not stopped long enough: {commits}'
     assert any(status == 503 for status, _ in answers['call']), f'nothing noticed the stopped disk: {answers}'
     wait('coordinator serves again', lambda: requests['call']() == 200)
+    # The journals must name the cause: who is stuck, and on what.
+    reasons = Counter(re.findall(r'ordered ingress refused reason=(\S+)', (root / 'b' / 'dev.log').read_text()))
+    held = re.findall(r'ordered state is .*', (root / 'a' / 'dev.log').read_text())
+    print(f'refusals at the entry: {dict(reasons)}', *held, sep='\n', flush=True)
+    assert reasons.most_common(1)[0][0] == 'writer_stalled', reasons
+    assert len(held) == 2 and 'waiting for the disk: ' in held[0] and not held[0].endswith(': ') and 'usable again' in held[1], held
     # One question may still wait for a disk that could be merely slow.
     assert all(status == 200 for status, _ in answers['discovery'] + answers['initialize'][1:]), answers
     assert max(took for rows in answers.values() for _, took in rows) < 7, answers
@@ -96,7 +102,7 @@ def frozen(stack, coordinator, token, in_node):
 def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
     if args.freeze:
         start_ingress(root, namespaces[1][0], nodes, stack, stop)
-        return frozen(stack, processes[0][1].pid, token, in_node)
+        return frozen(root, stack, processes[0][1].pid, token, in_node)
     slowed = 'ab'.index(args.slow_member)
     directory = root / nodes[slowed]['name']
     stop(processes[slowed][1])
