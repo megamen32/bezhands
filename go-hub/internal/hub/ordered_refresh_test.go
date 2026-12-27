@@ -165,8 +165,16 @@ func refreshPair(t *testing.T, client string) (writer, temporary *Server, token 
 
 func exchangeRecords(t *testing.T, a, b *Server) {
 	t.Helper()
-	if err := controlstore.AntiEntropy(context.Background(), a.ordered.OrderedLwwStore, b.ordered.OrderedLwwStore); err != nil {
-		t.Fatal(err)
+	ctx := context.Background()
+	for _, pair := range [][2]*Server{{a, b}, {b, a}} {
+		to, from := pair[0].ordered.OrderedLwwStore, pair[1].ordered.OrderedLwwStore
+		records, err := from.Pull(ctx, controlstore.MissingDigests(to.KnownDigests(), from.KnownDigests()))
+		if err == nil {
+			err = to.Merge(ctx, records)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

@@ -400,10 +400,6 @@ func (t *taskTransaction) prune(taskCutoff, idempotencyCutoff float64) error {
 	return nil
 }
 
-// readTaskState is a full export/test read; startup and normal saves never
-// load or serialize unrelated completed results.
-func (s *Server) readTaskState() (persistedTaskState, error) { return s.readTaskRecords() }
-
 func (s *Server) readTaskRecords(ids ...string) (persistedTaskState, error) {
 	return s.readTaskRecordsQuery("", false, ids...)
 }

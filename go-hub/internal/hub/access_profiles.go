@@ -100,10 +100,6 @@ type accessProfileRequest struct {
 	WorkspaceRefs    []WorkspaceRef   `json:"workspace_refs"`
 }
 
-type clientBindingRequest struct {
-	ProfileID string `json:"profile_id"`
-}
-
 type accessProfileContextKey struct{}
 
 // AccessProfileFromRequest returns the profile snapshot attached during JWT
@@ -224,10 +220,6 @@ func (s *Server) accessProfilesStatePath() string {
 		return ""
 	}
 	return filepath.Join(s.authStoreDir(), accessProfilesStateFilename)
-}
-
-func readAccessProfilesState(statePath string) (map[string]AccessProfile, error) {
-	return loadAccessProfilesFile(&accessFileCache{}, statePath, time.Time{})
 }
 
 // loadAccessProfilesFile returns profiles that belong to the caller.

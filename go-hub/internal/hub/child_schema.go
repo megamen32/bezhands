@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 )
 
 const childSchemaMethod = "child/tools/list"
@@ -157,38 +156,6 @@ func (s *Server) childSchemaJobForRequest(r *http.Request, id string) (map[strin
 		return taskPersistenceFailure(err), true
 	}
 	return s.childSchemaReceiptLocked(r, id)
-}
-
-func (s *Server) childSchemaForRequest(r *http.Request, child Agent) map[string]any {
-	if !agentOwnerConnectionAllowed(r, child) {
-		return map[string]any{"server_id": child.AgentID, "status": "failed", "error": connectionOwnerRPCError()}
-	}
-	s.mu.Lock()
-	id, createdAt := s.newOwnerTaskID(s.localReadbackOwnerIDLocked())
-	receipt := &relayJob{ID: id, AgentID: child.AgentID, Caller: taskCallerFromRequest(r), CreatedAt: createdAt, TraceID: requestTraceID(r), TraceParent: requestTraceParent(r)}
-	if err := s.dispatchChildSchemaLocked(r, child, receipt); err != nil {
-		s.mu.Unlock()
-		return taskPersistenceFailure(err)
-	}
-	s.mu.Unlock()
-	// A schema facade has a bounded synchronous window, then returns the same
-	// durable receipt. Reading it neither resubmits nor allocates another job.
-	deadline := time.Now().Add(minDuration(s.cfg.DefaultTimeout, 3*time.Second))
-	for {
-		response, _ := s.childSchemaJobForRequest(r, id)
-		status := firstString(response, "status")
-		if status == "completed" || status == "failed" || status == "cancelled" {
-			return response
-		}
-		if time.Now().After(deadline) {
-			response["background"] = true
-			return response
-		}
-		if r != nil && r.Context().Err() != nil {
-			return response
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
 }
 
 // A child-only profile may read its own receipt via the parent's owner hint;

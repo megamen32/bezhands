@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/url"
 	"regexp"
-	"sort"
 	"strings"
 )
 
@@ -125,8 +124,6 @@ type shellMarkArgs struct {
 	changed     bool
 }
 
-var mcpShHelperArgv = []string{"bash", "-c", "IFS= read -r -d \"\" __gptadmin_source || :; eval -- \"unset __gptadmin_source\n$__gptadmin_source\" </dev/null"}
-
 // isMCPShHelperArgv is true only for the exact argv of the mcp.sh helper.
 func isMCPShHelperArgv(argv any) bool {
 	var want []any
@@ -200,36 +197,6 @@ func markPlaceholder(value string) (map[string]any, bool) {
 		out["prefix"] = prefix
 	}
 	return out, true
-}
-
-// placeholderKeys lists the $secret keys of every placeholder in value, in a
-// stable order.
-func placeholderKeys(value any) []string {
-	var keys []string
-	var walk func(any)
-	walk = func(item any) {
-		switch typed := item.(type) {
-		case map[string]any:
-			if key, ok := typed["$secret"].(string); ok {
-				keys = append(keys, key)
-				return
-			}
-			names := make([]string, 0, len(typed))
-			for name := range typed {
-				names = append(names, name)
-			}
-			sort.Strings(names)
-			for _, name := range names {
-				walk(typed[name])
-			}
-		case []any:
-			for _, next := range typed {
-				walk(next)
-			}
-		}
-	}
-	walk(value)
-	return keys
 }
 
 // outputHasVisibleMark reports whether any string in a masked output holds a

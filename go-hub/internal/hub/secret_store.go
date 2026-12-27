@@ -126,11 +126,6 @@ type SecretStore struct {
 	sets     map[string]string
 }
 
-// NewSecretStore loads or creates the AES-256-GCM key and persistent request state.
-func NewSecretStore(configDir, storeDir, keyFile string, now func() time.Time) (*SecretStore, error) {
-	return newSecretStore(configDir, storeDir, keyFile, filepath.Join(storeDir, "requests.json"), now)
-}
-
 // NewSecretStoreWithStateFile is the configurable constructor used by Hub deployments.
 func NewSecretStoreWithStateFile(configDir, storeDir, keyFile, stateFile string, now func() time.Time) (*SecretStore, error) {
 	return newSecretStore(configDir, storeDir, keyFile, stateFile, now)

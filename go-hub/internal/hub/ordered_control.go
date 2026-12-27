@@ -103,12 +103,6 @@ func (o *orderedControl) writable() error {
 	return o.confirmWrite("")
 }
 
-// health reports the decision inputs behind the write gate so ingress and
-// update admission can tell a fenced reader from a node without an observer.
-func (o *orderedControl) health() map[string]any {
-	return o.healthContext(context.Background())
-}
-
 func (o *orderedControl) healthContext(parent context.Context) map[string]any {
 	// Leave response time inside the updater's one-second health deadline.
 	ctx, cancel := context.WithTimeout(parent, 750*time.Millisecond)

@@ -56,14 +56,6 @@ func scanShellMarks(script, reserved string, first int, rewrite bool) shellMarkS
 	return shellMarkScan{out: sc.out.String(), env: sc.env, left: sc.left, next: sc.next}
 }
 
-// rewriteShellMarks turns each mark in script into a reference to an
-// environment variable GPTADMIN_MARK_n, by quoting context. env maps the
-// variable names to the mark keys. Marks that stay text are listed in leftAsText.
-func rewriteShellMarks(script string) (out string, env map[string]string, leftAsText []string) {
-	scan := scanShellMarks(script, script, 1, true)
-	return scan.out, scan.env, scan.left
-}
-
 func (sc *markScanner) top() byte      { return sc.stack[len(sc.stack)-1] }
 func (sc *markScanner) push(kind byte) { sc.stack = append(sc.stack, kind) }
 func (sc *markScanner) pop() {

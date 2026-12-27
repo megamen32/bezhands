@@ -128,26 +128,6 @@ func (e *telemetryExporter) submit(record telemetryRecord) {
 	}
 }
 
-func (e *telemetryExporter) flush(timeout time.Duration) bool {
-	if timeout <= 0 {
-		timeout = time.Second
-	}
-	done := make(chan struct{})
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case e.queue <- telemetryExportItem{Done: done}:
-	case <-timer.C:
-		return false
-	}
-	select {
-	case <-done:
-		return true
-	case <-timer.C:
-		return false
-	}
-}
-
 func (e *telemetryExporter) post(record telemetryRecord) {
 	var payload otlpLogsPayload
 	entry := otlpResourceLogs{}
@@ -240,13 +220,6 @@ func (s *Server) enqueueTelemetryAudit(event auditEvent) {
 	if s.telemetryExporter != nil {
 		s.telemetryExporter.submit(telemetryRecordFromAudit(event))
 	}
-}
-
-func (s *Server) flushTelemetry(timeout time.Duration) bool {
-	if s.telemetryExporter == nil {
-		return true
-	}
-	return s.telemetryExporter.flush(timeout)
 }
 
 var activationTelemetryEvents = map[string]struct{}{
