@@ -234,6 +234,11 @@ func (s *Server) proxyMemberResult(w http.ResponseWriter, r *http.Request, name,
 	if strings.HasSuffix(r.URL.Path, "/result") && s.finishPendingVaultAudit(w, r, name, receipt.ID, raw) {
 		return true
 	}
+	// The writer answers "retry later" for every task it did not issue. Only
+	// this Hub can tell its executor that it no longer holds one of its own.
+	if owner, scoped, err := decodeOwnerHandle(receipt.ID); err == nil && scoped && owner.OwnerID == s.localReadbackOwnerID() {
+		return false
+	}
 	s.proxyMemberRequest(w, r, origin, true)
 	return true
 }
