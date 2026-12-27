@@ -16,7 +16,7 @@ BezHands Server检查权限，并将请求路由到获准设备上的 BezHands C
 
 BezHands 从一开始便以自托管为设计目标。Server 由安装者管理。项目提供的 FRP 隧道是可选的便利服务，用户也可以选择自行管理的域名。提供网络传输本身不应授予管理权限或执行权限。
 
-可独立审查[公开发布的构建产物](https://github.com/megamen32/gptadmin_opensource/releases)和[安全模型](docs/cn/SECURITY_DOCS.md)。核心自托管不意味着每个可选集成或下载渠道都不依赖外部服务。完整的运行时依赖和信任边界需要针对具体版本进行验证。
+可独立审查[公开发布的构建产物](https://github.com/megamen32/bezhands/releases)和[安全模型](docs/cn/SECURITY_DOCS.md)。核心自托管不意味着每个可选集成或下载渠道都不依赖外部服务。完整的运行时依赖和信任边界需要针对具体版本进行验证。
 
 ## 安装
 
@@ -34,7 +34,7 @@ iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 
 [Windows 安装程序](https://became.bezrabotnyi.com/download/windows/bezhands-setup.exe)（[SHA-256](https://became.bezrabotnyi.com/download/windows/bezhands-setup.exe.sha256)） · [安装独立 Client](docs/cn/SHELLMCP.md)
 
-如果网站无法访问，可从 GitHub 下载 [Linux/macOS](https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh) 或 [Windows](https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install_win.ps1) 安装脚本。两个脚本都会选择版本号最高的完整稳定版，并在安装前校验软件包的 SHA-256。
+如果网站无法访问，可从 GitHub 下载 [Linux/macOS](https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh) 或 [Windows](https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install_win.ps1) 安装脚本。两个脚本都会选择版本号最高的完整稳定版，并在安装前校验软件包的 SHA-256。
 
 ## 开始使用
 

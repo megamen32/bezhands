@@ -6,7 +6,7 @@ set -euo pipefail
 #
 # Usage in Termux:
 #   pkg install -y curl tar
-#   curl -fsSL https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install_android.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install_android.sh | bash
 #
 # Env overrides:
 #   PACKAGE_URL, GPTADMIN_DIR, HUB_URL, SHELLMCP_NAME, SHELLMCP_TOKEN,

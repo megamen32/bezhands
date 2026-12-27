@@ -45,10 +45,10 @@ The installer auto-detects the mode:
 
 ```bash
 # Linux / macOS — user-mode (default)
-curl -s https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh | bash
+curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | bash
 
 # Linux / macOS — system-mode (when you need root)
-curl -s https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh | sudo bash
+curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | sudo bash
 ```
 
 ```powershell

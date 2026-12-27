@@ -30,7 +30,7 @@ own stable public Server URL.
 For a fresh Linux or macOS executor, replace `https://hub.example` with your managing Server's HTTPS URL:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh | GPTADMIN_INSTALL_SILENT=1 GPTADMIN_INSTALL_MODE=user GPTADMIN_INSTALL_ROLE=client GPTADMIN_SETUP_HUB_URL=https://hub.example bash
+curl -fsSL https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | GPTADMIN_INSTALL_SILENT=1 GPTADMIN_INSTALL_MODE=user GPTADMIN_INSTALL_ROLE=client GPTADMIN_SETUP_HUB_URL=https://hub.example bash
 ```
 
 The bare interactive command installs Full. For a [managed executor](./SHELLMCP.md#install-a-managed-executor), compare the printed fingerprint with the pending device on your Server before approving it. Ask the connected client to run `pwd` on that device and check the returned directory.

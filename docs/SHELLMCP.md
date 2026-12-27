@@ -35,7 +35,7 @@ Full runs Server and Client together. Choose Client to run only the executor. Th
 For a new user-mode executor, replace the example with your own HTTPS Server URL:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh | GPTADMIN_INSTALL_SILENT=1 GPTADMIN_INSTALL_MODE=user GPTADMIN_INSTALL_ROLE=client GPTADMIN_SETUP_HUB_URL=https://hub.example bash
+curl -fsSL https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | GPTADMIN_INSTALL_SILENT=1 GPTADMIN_INSTALL_MODE=user GPTADMIN_INSTALL_ROLE=client GPTADMIN_SETUP_HUB_URL=https://hub.example bash
 ```
 
 The Server owner must approve the device before it can run commands. The installer selects a published full release rather than GitHub's `latest` pointer, which may designate a Full-only release. The macOS binaries are not notarized; the device's security policy may block them.
@@ -122,7 +122,7 @@ asset before starting the update:
 read -r -p 'Published v-build (1276 or newer): ' BUILD
 [[ "$BUILD" =~ ^[0-9]+$ && "$BUILD" -ge 1276 ]] || { echo 'Build must be numeric and at least 1276' >&2; exit 1; }
 ARCH=arm64                         # M1/M-series; use x64 for Intel
-BASE="https://github.com/megamen32/gptadmin_opensource/releases/download/v${BUILD}"
+BASE="https://github.com/megamen32/bezhands/releases/download/v${BUILD}"
 ASSET="bezhands-macos-${ARCH}-client.tar.gz"
 curl -fSLo "$ASSET" "$BASE/$ASSET"
 curl -fSLo bezhands-checksums.txt "$BASE/bezhands-checksums.txt"

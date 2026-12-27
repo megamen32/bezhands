@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from scripts import gptadmin_node_manage as manager
 
-REPO = "megamen32/gptadmin_opensource"
+REPO = "megamen32/bezhands"
 SOURCE = "5" * 40
 INSTALLED = "3" * 40
 NAME = "bezhands-full-linux-amd64.tar.gz"

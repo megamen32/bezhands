@@ -229,7 +229,7 @@ else:
     FRPC_CONF = ETC_DIR / 'frpc.toml'
 
 # Package URLs can be overridden by env or args
-PKG_BASE_URL_DEFAULT = os.environ.get('PKG_BASE_URL', 'https://github.com/megamen32/gptadmin_opensource/releases/latest/download').rstrip('/')
+PKG_BASE_URL_DEFAULT = os.environ.get('PKG_BASE_URL', 'https://github.com/megamen32/bezhands/releases/latest/download').rstrip('/')
 PKG_ALL_URL_DEFAULT   = os.environ.get('PKG_ALL_URL',   f'{PKG_BASE_URL_DEFAULT}/gptadmin.tar.gz')
 PKG_HUB_URL_DEFAULT   = os.environ.get('PKG_HUB_URL',   f'{PKG_BASE_URL_DEFAULT}/gptadmin-hub.tar.gz')
 PKG_SHELLMCP_URL_DEFAULT = os.environ.get('PKG_SHELLMCP_URL', f'{PKG_BASE_URL_DEFAULT}/gptadmin-shellmcp.tar.gz')
@@ -797,7 +797,7 @@ def _read_release_metadata(url, limit):
 def _published_full_release():
     # GitHub's historical "latest" pointer is independent of the immutable full
     # releases. The public feed also works on networks sharing a GitHub API limit.
-    repo = 'https://github.com/megamen32/gptadmin_opensource'
+    repo = 'https://github.com/megamen32/bezhands'
     feed = _read_release_metadata(repo + '/releases.atom', 1024 * 1024)
     if b'<!doctype' in feed.lower() or b'<!entity' in feed.lower():
         raise ValueError('Unexpected release feed markup')
@@ -821,8 +821,14 @@ def _published_full_release():
     return version, {asset['file'] for asset in matrix['artifacts']}
 
 
+# REMOVE_AFTER(2027-03-31): the name before the rename; an older site script still passes it.
+OLD_RELEASES = 'https://github.com/megamen32/gptadmin_opensource/releases/'
+
+
 def _role_package_url(url):
-    base = 'https://github.com/megamen32/gptadmin_opensource/releases/'
+    base = 'https://github.com/megamen32/bezhands/releases/'
+    if url.startswith(OLD_RELEASES):
+        url = base + url[len(OLD_RELEASES):]
     prefix = base + 'latest/download/'
     if not url.startswith(prefix):
         return url
@@ -834,7 +840,7 @@ def _role_package_url(url):
 
 
 def _verify_role_install_download(url, archive):
-    if re.fullmatch(r'https://github[.]com/megamen32/gptadmin_opensource/releases/download/v[1-9][0-9]*/[^/]+', url):
+    if re.fullmatch(r'https://github[.]com/megamen32/bezhands/releases/download/v[1-9][0-9]*/[^/]+', url):
         if _release_manifest_bypass_enabled():
             raise ValueError('Role installation requires release verification')
         _verify_downloaded_artifact(archive, _remote_artifact_build_info(url), require_metadata=True)

@@ -1,6 +1,6 @@
 # Public Node release and automatic update
 
-Only megamen32/gptadmin_opensource is the binary origin. Standard public GitHub
+Only megamen32/bezhands is the binary origin. Standard public GitHub
 runners build Linux amd64 and arm64; publication runs after the full product gate.
 The job uses only the ephemeral built-in github.token with contents:write. No
 private checkout, PAT, SSH key, fleet credential or custom GitHub secret is read.
@@ -292,7 +292,7 @@ exact verified Public Product CI attempt. The manual
 `publish-full-release.yml` uses that same repository, artifact evidence,
 and `gptadmin-public-full-release` concurrency group. Both use repository
 scoped `contents: write` and `actions: read`, and publish release assets
-to `megamen32/gptadmin_opensource`. The self-hosted HAOS workflow is a
+to `megamen32/bezhands`. The self-hosted HAOS workflow is a
 separate publisher. This arrangement does not provide a persistent
 publisher checkout, pointer storage, or a read-only pointer origin.
 
