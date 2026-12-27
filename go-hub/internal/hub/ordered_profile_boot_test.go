@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 // The policy namespace replicates to every node, while its instruction sets
@@ -21,9 +21,8 @@ func TestOrderedBootSurvivesReplicatedProfileWithMissingInstructionSet(t *testin
 	cfg.MeshMode = "ordered"
 	cfg.ConfigDir = t.TempDir()
 	cfg.OrderedConfigFile = filepath.Join(cfg.ConfigDir, "missing-ordered.json")
-	cfg.QuorumConfigFile = filepath.Join(cfg.ConfigDir, "legacy-raft.json")
 	cfg.AuthMode = "writer"
-	store, err := quorum.OpenOrderedLwwStore(filepath.Join(cfg.ConfigDir, "ordered-control.json"), "node-local")
+	store, err := controlstore.OpenOrderedLwwStore(filepath.Join(cfg.ConfigDir, "ordered-control.json"), "node-local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +31,7 @@ func TestOrderedBootSurvivesReplicatedProfileWithMissingInstructionSet(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := commitOrderedChanges(&orderedControl{OrderedLwwStore: store}, []quorum.Mutation{{Namespace: "policy", Key: profile.ID, Record: quorum.Record{Value: raw}}}); err != nil {
+	if err := commitOrderedChanges(&orderedControl{OrderedLwwStore: store}, []controlstore.Mutation{{Namespace: "policy", Key: profile.ID, Record: controlstore.Record{Value: raw}}}); err != nil {
 		t.Fatal(err)
 	}
 

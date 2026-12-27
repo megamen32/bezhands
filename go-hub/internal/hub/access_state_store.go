@@ -219,12 +219,10 @@ func (s *Server) saveManagedMCPStateCheckedLocked(check func(map[string]managedM
 		}
 		if !reflect.DeepEqual(latest, merged) {
 			candidate := managedMCPTokenState{Tokens: merged}
-			rollback, err := s.quorumPrepareAuthMutationLocked(&candidate, nil, nil)
-			if err != nil {
+			if err := s.confirmAuthMutation(&candidate, nil); err != nil {
 				return err
 			}
 			if err := writeAccessStateJSON(path, candidate, 8<<20); err != nil {
-				s.quorumRollbackAuthMutationLocked(rollback)
 				return err
 			}
 		}
@@ -313,12 +311,10 @@ func (s *Server) saveOAuthClientsStateCheckedLocked(check func(map[string]oauthC
 		}
 		if !reflect.DeepEqual(latest, merged) {
 			candidate := oauthClientsState{Clients: merged}
-			rollback, err := s.quorumPrepareAuthMutationLocked(nil, &candidate, nil)
-			if err != nil {
+			if err := s.confirmAuthMutation(nil, &candidate); err != nil {
 				return err
 			}
 			if err := writeAccessStateJSON(path, candidate, oauthClientsStateMaxBytes); err != nil {
-				s.quorumRollbackAuthMutationLocked(rollback)
 				return err
 			}
 		}

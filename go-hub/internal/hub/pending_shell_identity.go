@@ -118,7 +118,7 @@ type pendingShellRefresh struct {
 
 func (s *Server) boundShellRefreshCredentialLocked(r *http.Request, target string) bool {
 	return s.pendingShellEnrollmentAllowedLocked(strings.TrimPrefix(target, "shell:"), r) ||
-		r.Context().Value(attestedVoterKey{}) == target || r.Context().Value(memberExecutorKey{}) == target
+		r.Context().Value(memberExecutorKey{}) == target
 }
 
 func (s *Server) shellRefreshAuthorizedLocked(r *http.Request, target string, pin shellRefreshPin) bool {

@@ -4,7 +4,7 @@ package main
 
 import (
 	"fmt"
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	"os"
 	"syscall"
 )
@@ -22,7 +22,7 @@ func main() {
 			syscall.Kill(os.Getpid(), syscall.SIGSTOP)
 		}
 	}
-	if err := quorum.RunStagedWriter(os.Args[1:], os.Stdin, slot); err != nil {
+	if err := controlstore.RunStagedWriter(os.Args[1:], os.Stdin, slot); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

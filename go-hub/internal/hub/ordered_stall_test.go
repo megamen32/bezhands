@@ -165,11 +165,11 @@ func TestDiskWaitersNamesWhoHoldsTheDisk(t *testing.T) {
 	const hub = "github.com/megamen32/gptadmin/go-hub/internal/hub"
 	stacks := strings.Join([]string{
 		"goroutine 7 [syscall, 6 minutes]:\nsyscall.Fsync(0x9)\n\t/go/syscall.go:1 +0x1\nos.(*File).Sync(0xc0)\n\t/go/file.go:2 +0x1\n" +
-			hub + "/quorum.(*OrderedLwwStore).save(0xc000, {0x1, 0x2})\n\t/hub/control_store.go:177 +0x1\n" + hub + ".(*Server).commit(...)\n\t/hub/a.go:1",
+			hub + "/controlstore.(*OrderedLwwStore).save(0xc000, {0x1, 0x2})\n\t/hub/control_store.go:177 +0x1\n" + hub + ".(*Server).commit(...)\n\t/hub/a.go:1",
 		"goroutine 8 [sync.Mutex.Lock, 6 minutes]:\nsync.(*Mutex).Lock(0x1)\n\t/go/mutex.go:1\n" + hub + ".(*Server).heartbeat(0x1)\n\t/hub/b.go:1",
 		"goroutine 9 [syscall]:\nsyscall.Read(0x1)\n\t/go/syscall.go:1\n" + hub + ".read(0x1)\n\t/hub/c.go:1",
 	}, "\n\n")
-	want := []string{"quorum.(*OrderedLwwStore).save < (*Server).commit"}
+	want := []string{"controlstore.(*OrderedLwwStore).save < (*Server).commit"}
 	if got := diskWaiters(stacks); !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}

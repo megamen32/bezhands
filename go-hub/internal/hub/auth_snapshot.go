@@ -364,7 +364,7 @@ func (s *Server) authSnapshotGate(next http.Handler) http.Handler {
 			_ = r.Body.Close()
 			r.Body = io.NopCloser(bytes.NewReader(raw))
 		}
-		if (s.quorumNode != nil && offlineShellMCP(r)) || strings.HasPrefix(r.URL.Path, "/admin/api/auth-snapshot/") {
+		if strings.HasPrefix(r.URL.Path, "/admin/api/auth-snapshot/") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -423,9 +423,6 @@ func (s *Server) acquireAuthSnapshotAdmission(r *http.Request, guard *authAdmiss
 	}
 	if offlineShellMCP(r) {
 		r = r.WithContext(context.WithValue(r.Context(), memberOfflineSnapshotKey{}, memberOfflineSnapshot{state: state, bundle: slot.snapshot()}))
-	}
-	if s.quorumControlOnly() {
-		r = r.WithContext(context.WithValue(r.Context(), localShellAuthStateKey{}, state))
 	}
 	return r, nil
 }
@@ -605,9 +602,6 @@ func (s *Server) commitAuthSnapshotLocked(bundle authSnapshot, reader bool) erro
 		if err := s.ordered.confirmImage("auth", bundle); err != nil {
 			return err
 		}
-	}
-	if err := s.commitQuorumAuthorityState("auth", "bundle", bundle); err != nil {
-		return fmt.Errorf("commit quorum auth state: %w", err)
 	}
 	return s.writeAuthSnapshotLocked(bundle, reader)
 }

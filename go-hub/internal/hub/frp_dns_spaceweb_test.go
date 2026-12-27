@@ -1,21 +1,16 @@
 package hub
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestFRPRelayJoinSpaceWebHelper(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	voters := authorityTestVoters(t, ctx)
-	leader := voters[0]
+	leader := orderedCoordinatorHub(t)
 	root := t.TempDir()
 	helper := filepath.Join(root, "helper")
 	creds := filepath.Join(root, "gptadmin-spaceweb")
@@ -63,13 +58,10 @@ print(json.dumps({"ok": True, "values": ["192.0.2.22"] if (root / "visible").exi
 	if grantResponse.Code != http.StatusOK || json.Unmarshal(grantResponse.Body.Bytes(), &grant) != nil || grant.Grant == "" {
 		t.Fatalf("grant HTTP %d", grantResponse.Code)
 	}
-	authorityTestTransfer(t, ctx, leader, voters[1])
-	leader = voters[1]
-	leader.cfg.CtlToken = "fixture-owner"
 	conflict := membershipHTTP(leader, http.MethodPost, "/admin/api/nodes/grant", "fixture-owner",
 		[]byte(`{"name":"shell:another","frp_relay_ipv4":"192.0.2.23","frp_spaceweb_pool":{"zone":"relay.test","name":"other.relay.test"}}`))
 	if conflict.Code != http.StatusConflict {
-		t.Fatalf("second leader changed the approved DNS name: HTTP %d", conflict.Code)
+		t.Fatalf("second grant changed the approved DNS name: HTTP %d", conflict.Code)
 	}
 	join := func(key string, want int) map[string]any {
 		t.Helper()

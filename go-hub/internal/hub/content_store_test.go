@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -107,28 +106,16 @@ func TestContentStoreIdenticalAutomaticSaveHasNoSideEffects(t *testing.T) {
 	}
 	defer s.Close()
 	s.ownerID = func() string { return "owner" }
-	if _, err = s.db.Exec("ALTER TABLE content_sources ADD COLUMN standby_generation TEXT NOT NULL DEFAULT ''"); err != nil {
-		t.Fatal(err)
-	}
-	copies := 0
-	s.standby = &contentCopyHooks{generation: "gen", owner: "owner", put: func(context.Context, contentCopy) error {
-		copies++
-		return nil
-	}}
 	first, err := s.SaveFormatted("p", codeModeResultSourceName, contentFreeTextOrigin, "text", "same body")
-	if err != nil || first.Durability != "confirmed" {
+	if err != nil {
 		t.Fatalf("first automatic save: %#v %v", first, err)
 	}
-	copies = 0
 	second, err := s.SaveFormatted("p", codeModeResultSourceName, contentFreeTextOrigin, "text", "same body")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if second.ID != first.ID {
 		t.Fatalf("identical automatic save created a new source: first=%q second=%q", first.ID, second.ID)
-	}
-	if copies != 0 {
-		t.Fatalf("identical automatic save contacted the standby %d time(s)", copies)
 	}
 }
 

@@ -444,7 +444,6 @@ func New(cfg Config) *Server {
 		hc = hub.New(cfg.HubURL, ident, cfg.Token, cfg.HubDNSServer, cfg.HubResolveTo)
 		hc.OperationSequenceV1 = cfg.OperationSequenceV1
 		hc.LocalFilter = cfg.OutputFilter != nil && !cfg.sshConfigured()
-		hc.RestoreQuorumRoutes(cfg.IdentityDir)
 	}
 
 	var auditLog *audit.Logger

@@ -64,9 +64,6 @@ func (s *Server) reserveDurableTaskRequest(key, fingerprint string) (durableRequ
 			if affected, err := result.RowsAffected(); err != nil {
 				return err
 			} else if affected == 1 {
-				if err := t.captureQuorumRow("task_requests", expiredKey, nil, true); err != nil {
-					return err
-				}
 			}
 		}
 		var storedFingerprint, storedOwner, jobID string
@@ -114,7 +111,7 @@ func (s *Server) reserveDurableTaskRequest(key, fingerprint string) (durableRequ
 			if err != nil {
 				return err
 			}
-			return t.captureTaskRequest(key)
+			return nil
 		}
 		if err != nil {
 			return err
@@ -186,7 +183,7 @@ func (t *taskTransaction) finishRequest(key string, response map[string]any, sta
 				return err
 			}
 		}
-		return t.captureTaskRequest(key)
+		return nil
 	}
 	return errors.New("request reservation is missing while finalizing")
 }
@@ -208,7 +205,7 @@ func (t *taskTransaction) linkRequestTask(key, id string) error {
 	if err := t.bindOwnerRequest(key, id); err != nil {
 		return err
 	}
-	return t.captureTaskRequest(key)
+	return nil
 }
 
 func (s *Server) executeDurableTaskRequest(key, fingerprint string, operation func() (map[string]any, int), requests ...*http.Request) (map[string]any, int) {
@@ -260,12 +257,7 @@ func (s *Server) executeDurableTaskRequest(key, fingerprint string, operation fu
 		return decision.response, decision.status
 	}
 	response, status := operation()
-	if taskResponseStatus(response) == http.StatusServiceUnavailable || s.quorumControlOnly() && status == http.StatusServiceUnavailable {
-		// A transport error can occur after the owner accepted the command.
-		// Only an explicit pre-dispatch refusal permits releasing its claim.
-		if s.quorumControlOnly() && response["executed"] != false {
-			return response, http.StatusServiceUnavailable
-		}
+	if taskResponseStatus(response) == http.StatusServiceUnavailable {
 		// A known pre-commit failure is retryable with the SAME key. Release
 		// only a reservation with no committed task association. If a task
 		// exists, preserve its pending association rather than cache a transient
@@ -297,9 +289,6 @@ func (s *Server) executeDurableTaskRequest(key, fingerprint string, operation fu
 				if u != nil {
 					u.action = "release"
 					t.afterOwnerCommit = append(t.afterOwnerCommit, *u)
-				}
-				if err := t.captureQuorumRow("task_requests", key, nil, true); err != nil {
-					return err
 				}
 			}
 			return err

@@ -8,59 +8,32 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 type ownerRequestUpdate struct {
 	key    string
-	op     quorum.Operation
+	op     controlstore.Operation
 	action string
-}
-
-type ownerAdmissionTermKey struct{}
-
-// A long poll may have authenticated before an election. Recheck majority
-// contact and the term whose policies admitted it before handing out work.
-func (s *Server) verifyOwnerDispatch(ctx context.Context) error {
-	if !s.quorumControlOnly() {
-		return nil
-	}
-	node := s.quorumNode
-	term, ok := ctx.Value(ownerAdmissionTermKey{}).(uint64)
-	if !ok {
-		term = s.quorumAuthorityTerm.Load()
-	}
-	if node == nil || term == 0 || !s.quorumAuthorityActiveWriter.Load() || term != node.CurrentTerm() {
-		return errors.New("quorum authority changed before dispatch")
-	}
-	if err := node.VerifyLeader(ctx); err != nil {
-		return err
-	}
-	if term != node.CurrentTerm() || !s.quorumAuthorityActiveWriter.Load() {
-		return errors.New("quorum authority changed before dispatch")
-	}
-	return nil
 }
 
 func ownerRequestWitness(localOwner string, created float64) string {
 	return sha256Hex([]byte(localOwner + "\x00" + strconv.FormatFloat(created, 'g', -1, 64)))
 }
 
-func (s *Server) updateOwnerRequest(action, digest string, op quorum.Operation) (quorum.OperationDecision, error) {
+func (s *Server) updateOwnerRequest(action, digest string, op controlstore.Operation) (controlstore.OperationDecision, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return s.controlStore().UpdateOperation(ctx, action, digest, op)
+	return s.ordered.UpdateOperation(ctx, action, digest, op)
 }
 
 // A locally generated row witness survives restarts. An ambiguous majority
 // commit followed by a missing local row is never treated as a fresh request.
 func (s *Server) claimOwnerRequest(key, fingerprint, localOwner string, created float64, localExists bool) (durableRequestDecision, error) {
-	op := quorum.Operation{Owner: s.controlOwnerID(), Fingerprint: sha256Hex([]byte(fingerprint)), Witness: ownerRequestWitness(localOwner, created)}
+	op := controlstore.Operation{Owner: s.ordered.id, Fingerprint: sha256Hex([]byte(fingerprint)), Witness: ownerRequestWitness(localOwner, created)}
 	res, err := s.updateOwnerRequest("claim", sha256Hex([]byte(key)), op)
 	switch {
-	case errors.Is(err, quorum.ErrOperationCapacity):
-		return durableRequestDecision{status: http.StatusTooManyRequests, replay: true, response: map[string]any{"detail": "owner request reservation budget exhausted"}}, nil
-	case errors.Is(err, quorum.ErrOperationConflict):
+	case errors.Is(err, controlstore.ErrOperationConflict):
 		return durableRequestConflict(), nil
 	case err != nil:
 		return durableRequestDecision{}, err
@@ -93,13 +66,13 @@ func (t *taskTransaction) ownerRequest(key, jobID string) (*ownerRequestUpdate, 
 	}
 	s := t.ownerControl
 	digest := sha256Hex([]byte(key))
-	op, ok := s.controlStore().LocalOperation(digest)
+	op, ok := s.ordered.LocalOperation(digest)
 	if !ok {
-		// An ordinary task admitted before quorum can have no reservation.
+		// An ordinary task admitted before the mesh can have no reservation.
 		return nil, nil
 	}
-	if op.Owner != s.controlOwnerID() {
-		return nil, quorum.ErrOperationOwner
+	if op.Owner != s.ordered.id {
+		return nil, controlstore.ErrOperationOwner
 	}
 	var localOwner, fingerprint string
 	var created float64
@@ -107,7 +80,7 @@ func (t *taskTransaction) ownerRequest(key, jobID string) (*ownerRequestUpdate, 
 		return nil, err
 	}
 	if op.Witness != ownerRequestWitness(localOwner, created) || op.Fingerprint != sha256Hex([]byte(fingerprint)) || op.JobID != "" && op.JobID != jobID {
-		return nil, quorum.ErrOperationOwner
+		return nil, controlstore.ErrOperationOwner
 	}
 	if op.Expires != 0 {
 		return nil, nil
@@ -149,8 +122,8 @@ func (t *taskTransaction) publishOwnerCompletions() {
 func (t *taskTransaction) ownerRequestCanExpire(key string) (bool, error) {
 	s := t.ownerControl
 	digest := sha256Hex([]byte(key))
-	op, ok := s.controlStore().LocalOperation(digest)
-	if !ok || op.Owner != s.controlOwnerID() {
+	op, ok := s.ordered.LocalOperation(digest)
+	if !ok || op.Owner != s.ordered.id {
 		return true, nil
 	}
 	var process, jobID string
@@ -185,17 +158,4 @@ func (t *taskTransaction) reconcileOwnerResponse(key, jobID string) error {
 		}
 	}
 	return t.completeOwnerRequest(key, jobID)
-}
-
-func (s *Server) controlStore() quorum.ControlStore {
-	if s.ordered != nil {
-		return s.ordered
-	}
-	return s.quorumNode
-}
-func (s *Server) controlOwnerID() string {
-	if s.ordered != nil {
-		return s.ordered.id
-	}
-	return s.quorumNode.Status().NodeID
 }

@@ -61,8 +61,8 @@ type AuthorityHandoffPlan struct {
 	EnvironmentFile            string                  `json:"environment_file,omitempty"`
 	IdentityDerivedEnvironment bool                    `json:"identity_derived_environment,omitempty"`
 	PhysicalIdentityFile       string                  `json:"physical_identity_file,omitempty"`
-	LegacyRecords              []quorumTaskRecordRow   `json:"legacy_records,omitempty"`
-	LegacyRequests             []quorumTaskRequestRow  `json:"legacy_requests,omitempty"`
+	LegacyRecords              []taskRecordRow         `json:"legacy_records,omitempty"`
+	LegacyRequests             []taskRequestRow        `json:"legacy_requests,omitempty"`
 }
 
 // AuthorityReaderTransition is also private. The former primary can lack a
@@ -154,7 +154,6 @@ func handoffProjectConfig(cfg Config, root string) Config {
 		*p = filepath.Join(root, rel)
 	}
 	cfg.NodeIdentityFile = filepath.Join(root, "node-identity.json")
-	cfg.QuorumConfigFile = ""
 	cfg.OutputDir = filepath.Join(root, "outputs")
 	cfg.NetworkProxyStateFile = filepath.Join(root, "network_proxy_state.json")
 	cfg.TelemetryStateFile = filepath.Join(root, "telemetry_state.json")
@@ -623,7 +622,7 @@ func PrepareStoppedAuthorityWriter(cfg Config, options AuthorityHandoffPrepareOp
 	if err != nil {
 		return result, err
 	}
-	var sourceSecrets quorumSecretIngressState
+	var sourceSecrets secretIngressState
 	if err := json.Unmarshal(bundle.Domains["secret_ingress/current"], &sourceSecrets); err != nil {
 		return result, err
 	}
@@ -760,7 +759,7 @@ func PrepareStoppedAuthorityWriter(cfg Config, options AuthorityHandoffPrepareOp
 	if err := s.Close(); err != nil {
 		return result, err
 	}
-	plan, err := handoffMakePlan(cfg, stageCfg, options.Target, local["server_id"], options.BundleDigest, "writer", map[string]string{"GPTADMIN_AUTH_MODE": "writer", "GPTADMIN_AUTH_SOURCE_ID": "", "GPTADMIN_NODE_SEED": "", "GPTADMIN_NODE_WRITER_CONNECT_TO": "", "GPTADMIN_NODE_PEERS": "", "GPTADMIN_QUORUM_CONFIG_FILE": "", "PUBLIC_ORIGIN": bundle.PublicOrigin, "MCP_RESOURCE": bundle.MCPResource})
+	plan, err := handoffMakePlan(cfg, stageCfg, options.Target, local["server_id"], options.BundleDigest, "writer", map[string]string{"GPTADMIN_AUTH_MODE": "writer", "GPTADMIN_AUTH_SOURCE_ID": "", "GPTADMIN_NODE_SEED": "", "GPTADMIN_NODE_WRITER_CONNECT_TO": "", "GPTADMIN_NODE_PEERS": "", "PUBLIC_ORIGIN": bundle.PublicOrigin, "MCP_RESOURCE": bundle.MCPResource})
 	if err != nil {
 		return result, err
 	}

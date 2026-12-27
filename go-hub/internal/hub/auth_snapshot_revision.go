@@ -87,16 +87,12 @@ func (s *Server) reviseWriterControlBundle() (authSnapshot, error) {
 		next.Generation = bundle.Generation
 		next.Digest = authSnapshotDigest(bundle)
 		next.ToolSwitchDigest = toolSwitchDigest(bundle)
-		// Replicate the same sanitized state before publishing its revision.
-		// In non-quorum mode this is a no-op.
-		replica := bundle
-		replica.Tokens = &managedMCPTokenState{Tokens: cloneAccessRecords(bundle.Tokens.Tokens)}
-		s.excludeSnapshotControlCredentials(&replica)
-		if err := s.validateAuthSnapshot(replica); err != nil {
+		// Validate the sanitized state before publishing its revision.
+		clean := bundle
+		clean.Tokens = &managedMCPTokenState{Tokens: cloneAccessRecords(bundle.Tokens.Tokens)}
+		s.excludeSnapshotControlCredentials(&clean)
+		if err := s.validateAuthSnapshot(clean); err != nil {
 			return authSnapshot{}, accessStateError("snapshot", err)
-		}
-		if err := s.commitQuorumAuthorityState("auth", "bundle", replica); err != nil {
-			return authSnapshot{}, err
 		}
 		if err := writeAccessStateJSON(s.authStatePath(), next, 4096); err != nil {
 			return authSnapshot{}, err

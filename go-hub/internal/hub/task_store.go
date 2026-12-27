@@ -185,7 +185,7 @@ func (s *Server) saveTaskStateLocked(taskIDs ...string) error {
 		}
 		sealedPending, err := s.sealPendingShellInput(j)
 		if err != nil {
-			return fmt.Errorf("seal queued quorum task input: %w", err)
+			return fmt.Errorf("seal queued task input: %w", err)
 		}
 		sealedReceipt, err := s.sealOriginalReceiptSecrets(j)
 		if err != nil {
@@ -276,8 +276,7 @@ func (s *Server) saveTaskStateLocked(taskIDs ...string) error {
 
 // deleteTaskRecordLocked durably consumes one completed receipt before the
 // HTTP acknowledgement is returned. Revision binding prevents a stale Hub
-// from deleting a newer task record, and the quorum tombstone keeps replicas
-// from resurrecting the acknowledged row.
+// from deleting a newer task record.
 func (s *Server) deleteTaskRecordLocked(kind, id string, revision int64) error {
 	if (kind != "shell" && kind != "relay") || id == "" {
 		return errors.New("invalid task receipt deletion key")
@@ -296,9 +295,6 @@ func (s *Server) deleteTaskRecordLocked(kind, id string, revision int64) error {
 		}
 		if currentRevision != revision {
 			return fmt.Errorf("%w: changed %s/%s receipt", errTaskConflict, kind, id)
-		}
-		if err := tx.captureQuorumRow("task_records/"+kind, id, nil, true); err != nil {
-			return err
 		}
 		result, err := tx.tx.Exec(`DELETE FROM task_records WHERE kind=? AND key=? AND revision=?`, kind, id, revision)
 		if err != nil {
@@ -476,8 +472,8 @@ func (s *Server) loadTaskState() error {
 		status := p.Status
 		errVal := p.Error
 		done := p.DoneAt
-		quorumPending := status == "queued" && p.StartedAt == 0 && len(p.SealedPending) > 0
-		if status == "queued" && !alive && !quorumPending {
+		pendingInput := status == "queued" && p.StartedAt == 0 && len(p.SealedPending) > 0
+		if status == "queued" && !alive && !pendingInput {
 			status = "failed"
 			errVal = map[string]any{"code": "hub_restarted_before_dispatch", "message": "Hub restarted before queued shell task was dispatched; task was not replayed"}
 			done = now
@@ -488,7 +484,7 @@ func (s *Server) loadTaskState() error {
 			done = now
 			recoveredIDs = append(recoveredIDs, id)
 		}
-		s.shellJobs[id] = &shellJob{sequenceAdmissionSelector: p.SequenceAdmissionSelector, VaultUse: p.VaultUse, receiptRedactionSealed: p.ReceiptRedactionSealed, LocalExecutor: p.LocalExecutor, ReceiptTarget: p.ReceiptTarget, ChildTaskPollOnly: p.ChildTaskPollOnly, quorumPendingSealed: append(json.RawMessage(nil), p.SealedPending...), quorumPendingUnmaterialized: quorumPending, Timeout: p.Timeout, ID: p.ID, RequestKey: p.RequestKey, Revision: p.Revision, OwnerID: p.OwnerID, Caller: p.Caller, MachineID: p.MachineID, Server: p.Server, TraceID: p.TraceID, TraceParent: p.TraceParent, ToolName: p.ToolName, CreatedAt: p.CreatedAt, StartedAt: p.StartedAt, DoneAt: done, Status: status, Result: p.Result, Error: errVal, ApprovalID: p.ApprovalID, ParentTaskID: p.ParentTaskID}
+		s.shellJobs[id] = &shellJob{sequenceAdmissionSelector: p.SequenceAdmissionSelector, VaultUse: p.VaultUse, receiptRedactionSealed: p.ReceiptRedactionSealed, LocalExecutor: p.LocalExecutor, ReceiptTarget: p.ReceiptTarget, ChildTaskPollOnly: p.ChildTaskPollOnly, pendingSealed: append(json.RawMessage(nil), p.SealedPending...), pendingUnmaterialized: pendingInput, Timeout: p.Timeout, ID: p.ID, RequestKey: p.RequestKey, Revision: p.Revision, OwnerID: p.OwnerID, Caller: p.Caller, MachineID: p.MachineID, Server: p.Server, TraceID: p.TraceID, TraceParent: p.TraceParent, ToolName: p.ToolName, CreatedAt: p.CreatedAt, StartedAt: p.StartedAt, DoneAt: done, Status: status, Result: p.Result, Error: errVal, ApprovalID: p.ApprovalID, ParentTaskID: p.ParentTaskID}
 		s.shellJobs[id].nativeReceiptSealed = p.NativeReceiptSealed
 		if status == "cancelled" && p.StartedAt > 0 && p.Server != "" {
 			s.shellControls[p.Server] = append(s.shellControls[p.Server], shellControl{TaskID: p.ID})

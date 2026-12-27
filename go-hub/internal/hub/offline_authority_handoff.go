@@ -46,8 +46,8 @@ type AuthorityHandoffBundle struct {
 	Domains           map[string]json.RawMessage      `json:"domains"`
 	DomainDigests     map[string]string               `json:"domain_digests"`
 	ContentDigest     string                          `json:"content_digest,omitempty"`
-	LegacyRecords     []quorumTaskRecordRow           `json:"legacy_records,omitempty"`
-	LegacyRequests    []quorumTaskRequestRow          `json:"legacy_requests,omitempty"`
+	LegacyRecords     []taskRecordRow                 `json:"legacy_records,omitempty"`
+	LegacyRequests    []taskRequestRow                `json:"legacy_requests,omitempty"`
 	RetainedLegacy    *AuthorityLegacyBaselineReceipt `json:"retained_legacy,omitempty"`
 }
 
@@ -119,15 +119,15 @@ type AuthorityLegacyBaselineReceipt struct {
 	LookupPath    string `json:"lookup_path"`
 }
 
-func handoffLegacyRowDigest(row quorumTaskRecordRow) string {
+func handoffLegacyRowDigest(row taskRecordRow) string {
 	raw, _ := json.Marshal(row)
 	return handoffDigest(raw)
 }
-func handoffLegacyRequest(tx *sql.Tx, task persistedShellTask) (*quorumTaskRequestRow, error) {
+func handoffLegacyRequest(tx *sql.Tx, task persistedShellTask) (*taskRequestRow, error) {
 	if task.RequestKey == "" {
 		return nil, nil
 	}
-	var req quorumTaskRequestRow
+	var req taskRequestRow
 	if err := tx.QueryRow(`SELECT key,fingerprint,owner,created,job_id,response,status FROM task_requests WHERE key=?`, task.RequestKey).Scan(&req.Key, &req.Fingerprint, &req.Owner, &req.Created, &req.JobID, &req.Response, &req.Status); err != nil {
 		return nil, err
 	}
@@ -136,7 +136,7 @@ func handoffLegacyRequest(tx *sql.Tx, task persistedShellTask) (*quorumTaskReque
 	}
 	return &req, nil
 }
-func handoffLegacyBaselineRow(tx *sql.Tx, row quorumTaskRecordRow) (authorityLegacyBaselineRow, error) {
+func handoffLegacyBaselineRow(tx *sql.Tx, row taskRecordRow) (authorityLegacyBaselineRow, error) {
 	var task persistedShellTask
 	if err := json.Unmarshal(row.Payload, &task); err != nil {
 		return authorityLegacyBaselineRow{}, err
@@ -215,7 +215,7 @@ func CaptureStoppedLegacyBaseline(cfg Config, target, localID, physical, output 
 		return receipt, err
 	}
 	for rows.Next() {
-		var row quorumTaskRecordRow
+		var row taskRecordRow
 		if err := rows.Scan(&row.Kind, &row.Key, &row.Updated, &row.Done, &row.Payload, &row.Revision); err != nil {
 			rows.Close()
 			return receipt, err
@@ -400,45 +400,45 @@ func sequenceRuntimeLock(cfg Config) (*flock.Flock, error) {
 	return lock, nil
 }
 
-func handoffReadSecrets(cfg Config) (quorumSecretIngressState, error) {
+func handoffReadSecrets(cfg Config) (secretIngressState, error) {
 	if err := regularAuthPath(cfg.SecretStoreKeyFile, false); err != nil {
-		return quorumSecretIngressState{}, err
+		return secretIngressState{}, err
 	}
 	key, err := os.ReadFile(cfg.SecretStoreKeyFile)
 	if err != nil {
-		return quorumSecretIngressState{}, err
+		return secretIngressState{}, err
 	}
 	defer zeroBytes(key)
 	if len(key) != secretKeySize {
-		return quorumSecretIngressState{}, ErrSecretStoreCorrupt
+		return secretIngressState{}, ErrSecretStoreCorrupt
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return quorumSecretIngressState{}, err
+		return secretIngressState{}, err
 	}
 	aead, err := cipher.NewGCM(block)
 	if err != nil {
-		return quorumSecretIngressState{}, err
+		return secretIngressState{}, err
 	}
 	state := persistedSecretState{Requests: map[string]persistedSecretRequest{}}
 	if err := handoffReadJSON(cfg.SecretIngressStateFile, &state, true, 16<<20); err != nil {
-		return quorumSecretIngressState{}, err
+		return secretIngressState{}, err
 	}
 	if state.Requests == nil {
 		state.Requests = map[string]persistedSecretRequest{}
 	}
 	for ref, request := range state.Requests {
 		if ref == "" || strings.ContainsAny(ref, "/\\") || request.Ref != ref || request.TokenHash == "" || request.OwnerFingerprint == "" || request.Label == "" || !validSecretEnvName.MatchString(request.EnvName) || (request.Status != "pending" && request.Status != "ready") {
-			return quorumSecretIngressState{}, ErrSecretStoreCorrupt
+			return secretIngressState{}, ErrSecretStoreCorrupt
 		}
 		if request.Status == "ready" {
 			if err := regularAuthPath(filepath.Join(cfg.SecretStoreDir, ref+".json"), false); err != nil {
-				return quorumSecretIngressState{}, err
+				return secretIngressState{}, err
 			}
 		}
 	}
 	store := &SecretStore{configDir: cfg.ConfigDir, storeDir: cfg.SecretStoreDir, keyFile: cfg.SecretStoreKeyFile, stateFile: cfg.SecretIngressStateFile, cipher: aead, requests: state.Requests, now: cfg.Now}
-	return store.quorumAuthorityState()
+	return store.authorityState()
 }
 
 func handoffReadDomains(cfg Config, expectedWriter, sourceTarget string) (map[string]json.RawMessage, error) {
@@ -594,7 +594,7 @@ func handoffReadDomains(cfg Config, expectedWriter, sourceTarget string) (map[st
 // admitted nonterminal record blocks the source export. Legacy terminal rows
 // whose execution target differed from the old controller are captured intact
 // because their original owner hint cannot locate their physical storage.
-func handoffReadLegacy(cfg Config, sourceTarget string, baselines ...*authorityLegacyBaseline) ([]quorumTaskRecordRow, []quorumTaskRequestRow, error) {
+func handoffReadLegacy(cfg Config, sourceTarget string, baselines ...*authorityLegacyBaseline) ([]taskRecordRow, []taskRequestRow, error) {
 	var baseline *authorityLegacyBaseline
 	if len(baselines) > 0 {
 		baseline = baselines[0]
@@ -640,9 +640,9 @@ func handoffReadLegacy(cfg Config, sourceTarget string, baselines ...*authorityL
 	if err != nil {
 		return nil, nil, err
 	}
-	var records []quorumTaskRecordRow
+	var records []taskRecordRow
 	for rows.Next() {
-		var row quorumTaskRecordRow
+		var row taskRecordRow
 		if err := rows.Scan(&row.Kind, &row.Key, &row.Updated, &row.Done, &row.Payload, &row.Revision); err != nil {
 			rows.Close()
 			return nil, nil, err
@@ -675,7 +675,7 @@ func handoffReadLegacy(cfg Config, sourceTarget string, baselines ...*authorityL
 	if len(seen) != len(baselineRows) {
 		return nil, nil, errors.New("a retained baseline receipt disappeared or changed physical ownership")
 	}
-	var requests []quorumTaskRequestRow
+	var requests []taskRequestRow
 	for _, row := range records {
 		var task persistedShellTask
 		if err := json.Unmarshal(row.Payload, &task); err != nil {
@@ -965,10 +965,10 @@ func readAuthorityHandoffBundle(directory, expectedDigest string) (AuthorityHand
 	if err := handoffReadJSON(path, &bundle, false, authorityHandoffBudget); err != nil {
 		return bundle, err
 	}
-	if bundle.Schema != authorityHandoffSchema || len(bundle.Domains) != len(quorumRequiredAuthorityRecords) || len(bundle.DomainDigests) != len(bundle.Domains) {
+	if bundle.Schema != authorityHandoffSchema || len(bundle.Domains) != len(authorityRecords) || len(bundle.DomainDigests) != len(bundle.Domains) {
 		return bundle, errors.New("incomplete authority handoff bundle")
 	}
-	for namespace, key := range quorumRequiredAuthorityRecords {
+	for namespace, key := range authorityRecords {
 		name := namespace + "/" + key
 		raw, ok := bundle.Domains[name]
 		if !ok || handoffDomainDigest(raw) != bundle.DomainDigests[name] {
@@ -987,7 +987,7 @@ func readAuthorityHandoffBundle(directory, expectedDigest string) (AuthorityHand
 // These helpers deliberately keep equality based on exact bytes for immutable
 // receipts. A hash collision or same ID with different owner/caller is not a
 // last-write-wins migration decision.
-func equalHandoffRecord(a, b quorumTaskRecordRow) bool {
+func equalHandoffRecord(a, b taskRecordRow) bool {
 	return a.Kind == b.Kind && a.Key == b.Key && a.Updated == b.Updated && a.Done == b.Done && a.Revision == b.Revision && bytes.Equal(a.Payload, b.Payload)
 }
 func sortedHandoffDomainNames(values map[string]json.RawMessage) []string {
@@ -1075,7 +1075,7 @@ func InspectAuthorityConfiguration(cfg Config, target, expectedLocalID string, p
 	if err != nil {
 		return nil, err
 	}
-	result := map[string]any{"schema": authorityHandoffSchema, "read_only": true, "consistent_stopped_export": false, "at": time.Now().UTC(), "target": target, "local_id": local["server_id"], "config_dir": cfg.ConfigDir, "auth_mode": cfg.AuthMode, "auth_source_id": cfg.AuthSourceID, "auth_writer_id": state.WriterID, "auth_generation": state.Generation, "auth_pending": state.Pending, "auth_state_stable_during_read": before == after, "validated_writer_domains": domains, "pending_task_records": pending, "pending_task_controls": controls, "legacy_terminal_candidates": legacy, "offline_shared_signer": cfg.ReaderOfflineSharedSigner, "node_seed_url": cfg.NodeSeedURL, "writer_connect_to": cfg.NodeWriterConnectTo, "node_public_url": cfg.NodePublicURL, "listener": cfg.Addr, "quorum_configured": cfg.QuorumConfigFile != ""}
+	result := map[string]any{"schema": authorityHandoffSchema, "read_only": true, "consistent_stopped_export": false, "at": time.Now().UTC(), "target": target, "local_id": local["server_id"], "config_dir": cfg.ConfigDir, "auth_mode": cfg.AuthMode, "auth_source_id": cfg.AuthSourceID, "auth_writer_id": state.WriterID, "auth_generation": state.Generation, "auth_pending": state.Pending, "auth_state_stable_during_read": before == after, "validated_writer_domains": domains, "pending_task_records": pending, "pending_task_controls": controls, "legacy_terminal_candidates": legacy, "offline_shared_signer": cfg.ReaderOfflineSharedSigner, "node_seed_url": cfg.NodeSeedURL, "writer_connect_to": cfg.NodeWriterConnectTo, "node_public_url": cfg.NodePublicURL, "listener": cfg.Addr}
 	result["signer_fingerprint"] = handoffDigest([]byte(cfg.OAuthClientSecret))
 	result["oauth_key_id"] = cfg.OAuthKeyID
 	result["public_origin"] = cfg.PublicOrigin
@@ -1088,4 +1088,25 @@ func InspectAuthorityConfiguration(cfg Config, target, expectedLocalID string, p
 		result["node_identity_absent"] = true
 	}
 	return result, nil
+}
+
+// taskRecordRow and taskRequestRow are rows of a retained task database that a
+// stopped role transfer reads.
+type taskRecordRow struct {
+	Kind     string  `json:"kind"`
+	Key      string  `json:"key"`
+	Updated  float64 `json:"updated"`
+	Done     float64 `json:"done"`
+	Payload  []byte  `json:"payload"`
+	Revision int64   `json:"revision"`
+}
+
+type taskRequestRow struct {
+	Key         string  `json:"key"`
+	Fingerprint string  `json:"fingerprint"`
+	Owner       string  `json:"owner"`
+	Created     float64 `json:"created"`
+	JobID       string  `json:"job_id"`
+	Response    []byte  `json:"response,omitempty"`
+	Status      int     `json:"status"`
 }

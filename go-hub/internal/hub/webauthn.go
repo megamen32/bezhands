@@ -129,8 +129,8 @@ func saveWebAuthnState(path string, state webAuthnState) error {
 }
 
 func (s *Server) saveWebAuthnState(state webAuthnState) error {
-	if err := s.commitQuorumAuthorityState("webauthn", "credentials", state); err != nil {
-		return fmt.Errorf("commit quorum WebAuthn credentials: %w", err)
+	if err := s.confirmAuthorityImage("webauthn", state); err != nil {
+		return fmt.Errorf("confirm WebAuthn credentials: %w", err)
 	}
 	return saveWebAuthnState(s.webauthnPath, state)
 }

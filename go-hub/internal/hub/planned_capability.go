@@ -115,7 +115,7 @@ func (s *Server) plannedCapabilityHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) servingPlannedCapability(ctx context.Context) (plannedCapabilityIdentity, bool) {
 	id := plannedCapabilityIdentity{PID: os.Getpid(), Invocation: os.Getenv("INVOCATION_ID"), Commit: GitCommit, Build: BuildVersion}
-	if s.ordered == nil || s.ordered.mesh == nil || s.quorumNode != nil || s.cfg.AuthMode != "reader" {
+	if s.ordered == nil || s.ordered.mesh == nil || s.cfg.AuthMode != "reader" {
 		return id, false
 	}
 	// No fallback to a cached file for this proof: the status must come from

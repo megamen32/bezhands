@@ -12,11 +12,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 type orderedConfig struct {
-	quorum.Config
+	peerConfig
 	StatusFile     string `json:"status_file"`
 	ObserverConfig string `json:"observer_config,omitempty"`
 	NodeConfig     string `json:"node_config,omitempty"`
@@ -162,14 +162,14 @@ func (s *Server) orderedInvitation(ctx context.Context, nodeID, name string) (st
 	}
 	o := s.ordered
 	if o == nil || o.signedRoster == nil || o.id != cfg.NodeID {
-		return "", quorum.ErrRosterLimited
+		return "", controlstore.ErrRosterLimited
 	}
 	current, err := o.signedRoster()
 	if err != nil {
 		return "", err
 	}
 	if current.state(cfg.NodeID, time.Now().Unix()).Limited {
-		return "", quorum.ErrRosterLimited
+		return "", controlstore.ErrRosterLimited
 	}
 	if !current.members[nodeID] {
 		current, err = o.publishRoster(ctx, current, nodeID, name)

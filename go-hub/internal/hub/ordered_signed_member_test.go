@@ -131,7 +131,7 @@ func TestOrderedSignedPendingSurvivesOwnerRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{ConfigDir: dir, OperationSequenceV1: true, QuorumConfigFile: filepath.Join(dir, "absent.json")}
+	cfg := Config{ConfigDir: dir, OperationSequenceV1: true}
 	s := New(cfg)
 	defer s.Close()
 	s.sequenceAdmissionBindings = proof
@@ -153,13 +153,13 @@ func TestOrderedSignedPendingSurvivesOwnerRestart(t *testing.T) {
 	if err != nil || bytes.Contains(db, original) || bytes.Contains(db, []byte(firstString(args, "original_b64"))) {
 		t.Fatal("missing database or unsealed pending original")
 	}
-	next := New(cfg)
+	next := New(cfg) // no deployment proof yet: the queue stays unopened
 	defer next.Close()
-	next.sequenceAdmissionBindings = proof
+	next.sequenceAdmissionBindings, next.sequenceStartupErr = proof, nil
 	if err := next.loadTaskState(); err != nil {
 		t.Fatal(err)
 	}
-	if err := next.recoverQuorumPendingShellLocked(context.Background(), job.Server); err != nil {
+	if err := next.recoverPendingShellLocked(context.Background(), job.Server); err != nil {
 		t.Fatal(err)
 	}
 	got := next.shellJobs[job.ID]

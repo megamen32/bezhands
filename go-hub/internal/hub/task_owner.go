@@ -98,12 +98,6 @@ func (s *Server) Close() error {
 	s.taskRuntimeClosed = true
 	s.cancelParkedPollsLocked()
 	var closeErr error
-	if s.quorumNode != nil {
-		if err := s.quorumNode.Close(); err != nil {
-			closeErr = err
-		}
-		s.quorumNode = nil
-	}
 	if s.authRuntimeLock != nil {
 		_ = s.authRuntimeLock.Close()
 	}

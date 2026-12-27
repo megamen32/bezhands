@@ -27,7 +27,7 @@ func TestQueuedMarkCommandStaysReadableByBuild1277(t *testing.T) {
 	if err != nil || len(sealed) == 0 {
 		t.Fatalf("seal: %d bytes, %v", len(sealed), err)
 	}
-	plain, err := s.openPendingValue(quorumPendingShellNamespace, job.ID, sealed)
+	plain, err := s.openPendingValue(pendingShellNamespace, job.ID, sealed)
 	if err != nil {
 		t.Fatal(err)
 	}

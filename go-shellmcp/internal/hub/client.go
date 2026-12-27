@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
 	"io"
 	"net"
 	"net/http"
@@ -18,14 +17,13 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
+
 	"github.com/megamen32/gptadmin/go-shellmcp/connectionrights"
-	"github.com/megamen32/gptadmin/go-shellmcp/hubroute"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/security"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/system"
 	"github.com/megamen32/gptadmin/go-shellmcp/receiptredaction"
@@ -43,10 +41,6 @@ type Client struct {
 	Token                string
 	LocalReceipt         http.Handler
 	LocalQueue           http.Handler
-	routes               hubroute.Origins
-	unpinned             *http.Client
-	routeMu              sync.Mutex
-	cache                string
 }
 
 // Queue arguments may use the Hub's existing 64 MiB request envelope.
@@ -54,43 +48,7 @@ type Client struct {
 const queueResponseMaxBytes = 64 << 20
 
 func New(base string, id *security.Identity, token, dnsServer, resolveTo string) *Client {
-	return &Client{BaseURL: strings.TrimRight(base, "/"), Identity: id, Token: token, HTTP: newHTTPClient(dnsServer, resolveTo), unpinned: newHTTPClient(dnsServer, "")}
-}
-
-// Cache only HTTPS origins learned on an authenticated queue connection. A
-// different configured seed starts a new trust relationship. The embedded
-// executor always polls loopback and gets its route from its own Node.
-func (c *Client) RestoreQuorumRoutes(dir string) {
-	if dir == "" || len(hubroute.Parse(c.BaseURL)) != 1 {
-		return
-	}
-	c.cache = filepath.Join(dir, "shellmcp-quorum-hubs.json")
-	data, err := os.ReadFile(c.cache)
-	var cached struct{ Seed, Hubs string }
-	if err == nil && json.Unmarshal(data, &cached) == nil && cached.Seed == c.BaseURL {
-		c.routes.Set(hubroute.Parse(c.BaseURL + "," + cached.Hubs))
-	}
-}
-
-func (c *Client) learnQuorumRoutes(raw string) {
-	if raw == "" || len(hubroute.Parse(c.BaseURL)) != 1 {
-		return
-	}
-	c.routeMu.Lock()
-	defer c.routeMu.Unlock()
-	if !c.routes.Set(hubroute.Parse(c.BaseURL+","+raw)) || c.cache == "" {
-		return
-	}
-	data, _ := json.Marshal(struct{ Seed, Hubs string }{c.BaseURL, raw})
-	f, err := os.CreateTemp(filepath.Dir(c.cache), ".quorum-hubs-*")
-	if err != nil {
-		return
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	if closeErr := f.Close(); err == nil && closeErr == nil {
-		_ = os.Rename(f.Name(), c.cache)
-	}
+	return &Client{BaseURL: strings.TrimRight(base, "/"), Identity: id, Token: token, HTTP: newHTTPClient(dnsServer, resolveTo)}
 }
 
 func newHTTPClient(dnsServer, resolveTo string) *http.Client {
@@ -296,19 +254,15 @@ func (c *Client) Heartbeat(ctx context.Context, beat Beat) (*http.Response, []by
 	return c.doJSON(ctx, http.MethodPost, "/heartbeat", beat)
 }
 func (c *Client) PollQueue(ctx context.Context, beat Beat, timeout int) (QueueJob, bool, error) {
-	return c.pollQueue(ctx, beat, timeout, "", false, "")
+	return c.pollQueue(ctx, beat, timeout, "", false)
 }
 
 func (c *Client) PollQueueDurable(ctx context.Context, beat Beat, timeout int) (QueueJob, bool, error) {
-	origin := c.routes.Current()
-	if origin == "" {
-		origin = c.BaseURL
-	}
-	durable, err := c.probeDurableQueue(ctx, beat, origin)
+	durable, err := c.probeDurableQueue(ctx, beat)
 	if err != nil {
 		return QueueJob{}, false, err
 	}
-	return c.pollQueue(ctx, beat, timeout, "", durable, origin)
+	return c.pollQueue(ctx, beat, timeout, "", durable)
 }
 
 var (
@@ -317,10 +271,10 @@ var (
 )
 
 // The dedicated path cannot lease a job on an older Hub.
-func (c *Client) probeDurableQueue(ctx context.Context, beat Beat, origin string) (bool, error) {
+func (c *Client) probeDurableQueue(ctx context.Context, beat Beat) (bool, error) {
 	q := url.Values{"server_id": {beat.ServerID}, "fingerprint": {beat.Fingerprint}, "public_key": {beat.PublicKey}}
 	p := "/queue/" + url.PathEscape(beat.Name) + "/durable-capability?" + q.Encode()
-	resp, body, err := c.doRequest(ctx, http.MethodGet, p, nil, 1<<20, 0, origin)
+	resp, body, err := c.doRequest(ctx, http.MethodGet, p, nil, 1<<20, 0)
 	if err != nil {
 		return false, err
 	}
@@ -343,11 +297,11 @@ func (c *Client) probeDurableQueue(ctx context.Context, beat Beat, origin string
 }
 
 func (c *Client) ReplyQueueIdentity(ctx context.Context, beat Beat, challenge string) error {
-	_, _, err := c.pollQueue(ctx, beat, 0, challenge, false, "")
+	_, _, err := c.pollQueue(ctx, beat, 0, challenge, false)
 	return err
 }
 
-func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challenge string, durable bool, origin string) (QueueJob, bool, error) {
+func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challenge string, durable bool) (QueueJob, bool, error) {
 	name := beat.Name
 	p := "/queue/" + url.PathEscape(name)
 	q := url.Values{}
@@ -481,7 +435,7 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	if enc := q.Encode(); enc != "" {
 		p += "?" + enc
 	}
-	resp, body, err := c.doRequest(ctx, http.MethodGet, p, nil, queueResponseMaxBytes, time.Duration(timeout)*time.Second, origin)
+	resp, body, err := c.doRequest(ctx, http.MethodGet, p, nil, queueResponseMaxBytes, time.Duration(timeout)*time.Second)
 	if err != nil {
 		return QueueJob{}, false, err
 	}
@@ -496,9 +450,6 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return QueueJob{}, false, fmt.Errorf("queue poll HTTP %d: %s", resp.StatusCode, string(body))
-	}
-	if resp.TLS != nil && len(resp.TLS.VerifiedChains) > 0 {
-		c.learnQuorumRoutes(resp.Header.Get(hubroute.Header))
 	}
 	return decodeQueueReply(body)
 }
@@ -689,25 +640,17 @@ func (c *Client) do(ctx context.Context, method, p string, body []byte) (*http.R
 }
 
 func (c *Client) doWithResponseLimit(ctx context.Context, method, p string, body []byte, maxBytes int64) (*http.Response, []byte, error) {
-	return c.doRequest(ctx, method, p, body, maxBytes, 0, "")
+	return c.doRequest(ctx, method, p, body, maxBytes, 0)
 }
 
-func (c *Client) doRequest(ctx context.Context, method, p string, body []byte, maxBytes int64, pollTimeout time.Duration, origin string) (*http.Response, []byte, error) {
-	if origin == "" {
-		origin = c.routes.Current()
-	}
+func (c *Client) doRequest(ctx context.Context, method, p string, body []byte, maxBytes int64, pollTimeout time.Duration) (*http.Response, []byte, error) {
 	client := c.HTTP
-	if origin == "" {
-		origin = c.BaseURL
-	} else if origin != c.BaseURL {
-		client = c.unpinned
-	}
 	if pollTimeout > 0 && client.Timeout > 0 {
 		copy := *client
 		copy.Timeout += pollTimeout
 		client = &copy
 	}
-	u, err := url.Parse(origin)
+	u, err := url.Parse(c.BaseURL)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -734,7 +677,7 @@ func (c *Client) doRequest(ctx context.Context, method, p string, body []byte, m
 	}
 	req.GetBody = nil
 	var resp *http.Response
-	if c.LocalQueue != nil && origin == c.BaseURL && strings.HasPrefix(u.Path, "/queue/") {
+	if c.LocalQueue != nil && strings.HasPrefix(u.Path, "/queue/") {
 		// Use the same signed request and Hub middleware even when the public
 		// socket is paused for replacement.
 		if client.Timeout > 0 {
@@ -747,28 +690,20 @@ func (c *Client) doRequest(ctx context.Context, method, p string, body []byte, m
 		resp, err = client.Do(req)
 	}
 	if err != nil {
-		if ctx.Err() == nil {
-			c.routes.Failed(origin)
-		}
 		return nil, nil, err
-	}
-	if resp.StatusCode >= 500 || resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		c.routes.Failed(origin)
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		c.routes.Failed(origin)
 		return nil, nil, fmt.Errorf("Hub response read failed: %w", err)
 	}
 	if int64(len(b)) > maxBytes {
 		return nil, nil, fmt.Errorf("Hub response exceeds %d bytes", maxBytes)
 	}
 	// Drain the idle reader reply before retiring its pooled connection.
-	// Only the next independent probe/poll selects a new route.
+	// The next independent probe or poll dials again and can reach a new owner.
 	if pollTimeout > 0 && c.LocalQueue == nil && resp.StatusCode == http.StatusOK && resp.Header.Get("X-GPTAdmin-Queue-Route") == "reader" {
 		client.CloseIdleConnections()
-		c.routes.Failed(origin)
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(b))
 	return resp, b, nil
