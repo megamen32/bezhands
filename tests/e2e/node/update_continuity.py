@@ -217,7 +217,7 @@ def instruction_context(hub):
 COMMANDS = Path('/system.slice/system-gptadmin\\x2dcommands.slice')
 
 
-def verify(hub, unit, legacy=False, separate=True):
+def verify(hub, unit):
     assert subprocess.check_output(['systemctl', 'show', unit, '-p', 'NRestarts', '--value'], text=True).strip() == '0'
     pid = subprocess.check_output(['systemctl', 'show', unit, '-p', 'MainPID', '--value'], text=True).strip()
     group = Path(f'/proc/{pid}/cgroup').read_text().strip().removeprefix('0::')
@@ -226,22 +226,16 @@ def verify(hub, unit, legacy=False, separate=True):
     assert limit == str(1 << 30), (group, limit)
     assert (root / 'memory.swap.max').read_text().strip() == '0'
     quota = (root.parent / 'cpu.max').read_text().split()[0]
-    if legacy:
-        assert quota == '100000', quota
-    else:
-        assert quota == 'max', quota
-        for leaf in (root, root.with_name('work')):
-            assert (leaf / 'cpu.max').read_text().strip() == '100000 100000'
+    assert quota == 'max', quota
+    for leaf in (root, root.with_name('work')):
+        assert (leaf / 'cpu.max').read_text().strip() == '100000 100000'
     cmd = json.dumps({'cmd': 'cat /proc/self/cgroup', 'run_as_user': 'root'})
     worker = exact_stdout(rpc(hub, 1, 'exec', f'return await mcp.call("shell:{hub.name}","shell_exec",{cmd})'))
-    if separate:
-        own = Path(worker.strip().removeprefix('0::'))
-        assert own.parent == COMMANDS and own.name.startswith('gptadmin-detached-'), worker
-        limits = Path('/sys/fs/cgroup') / str(COMMANDS).lstrip('/')
-        assert (limits / 'cpu.max').read_text().strip() == '100000 100000'
-        assert (limits / 'memory.max').read_text() == (root.parent / 'memory.max').read_text()
-    else:
-        assert worker.strip() == '0::' + str(Path(group).with_name('work')), worker
+    own = Path(worker.strip().removeprefix('0::'))
+    assert own.parent == COMMANDS and own.name.startswith('gptadmin-detached-'), worker
+    limits = Path('/sys/fs/cgroup') / str(COMMANDS).lstrip('/')
+    assert (limits / 'cpu.max').read_text().strip() == '100000 100000'
+    assert (limits / 'memory.max').read_text() == (root.parent / 'memory.max').read_text()
     print('verified:', pid, group, limit, 'bytes; parent CPU', quota, 'command in sibling cgroup', flush=True)
     return pid
 
@@ -369,7 +363,6 @@ def run(package, previous=None):
         layout.config(name).mkdir(parents=True)
         blue = layout.versions_root() / 'blue'
         manifest = node.verify_and_extract(previous or package, 'amd64', blue)
-        legacy_cpu = bool(previous) and manifest.get('node_cpu_leaves') is not True
         sha = manifest['git_commit']
         layout.current_link().symlink_to(blue)
         hub = Hub(stack, root, name, blue / 'bin/gptadmin-node')
@@ -385,12 +378,10 @@ def run(package, previous=None):
         assert not any(p.exists() for p in (sock, service, drop))
         try:
             node.write_unit_template(layout)
-            if legacy_cpu:
-                service.write_text(service.read_text().replace('Delegate=cpu memory', 'Delegate=memory\nCPUQuota=100%'))
             node.install_node_socket_activation(runner, name, hub.env)
             node.systemctl(runner, 'start', unit)
             node.wait_healthy(hub.origin, sha)
-            pid = verify(hub, unit, legacy_cpu, separate=not previous)
+            pid = verify(hub, unit)
             call = strict_rpc(hub, instruction_context(hub))
             writes = root / 'writes'
             writes.mkdir()
@@ -427,7 +418,7 @@ def run(package, previous=None):
                             assert receipt['phase'] == 'committed' and receipt['target_dir'] == 'blue', receipt['target_dir']
                         switch_end = time.monotonic()
                         after_switch[0] = switch_end
-                        successor = verify(hub, unit, legacy_cpu and direction == 'rollback', separate=not previous or direction == 'upgrade')
+                        successor = verify(hub, unit)
                         assert successor != pid
                         pid = successor
                         if background:
