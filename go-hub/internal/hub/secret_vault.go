@@ -51,6 +51,7 @@ type SecretRequestMeta struct {
 	Remember bool
 	// External and ExternalHash are kept when a synced secret is replaced.
 	External     string
+	OwnerLogin   bool
 	ExternalHash string
 }
 
