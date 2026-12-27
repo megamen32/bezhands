@@ -79,6 +79,39 @@ from it. Set `SHELLMCP_CONNECTION_RIGHTS_KEY` to `connection_rights.key` from
 newer. An older one sends no decisions, and the executor refuses its commands
 with `access_rights_missing`. To go back, remove the variable and restart.
 
+## A node that cannot sign
+
+A node outside home can hold every signed decision without the signing key and
+serve commands while no node at home answers. It must not be able to act for a
+connection that never came to it. This starts when the signed list of members
+names a node with the role `standby`. Until then nothing below applies.
+
+- Each decision then also names up to four commitments: hashes of the digests of
+  the connection's live credentials, a permanent token or refresh tokens. Access
+  tokens are not among them.
+- A node that can lead signs every offer for one machine and one job
+  (`connection_offer`). It never sends a digest.
+- A node that cannot sign shows the digest itself (`connection_proof`). It learns
+  a digest only when a client presents the credential.
+- The executor needs one of the two. Work that a Hub starts itself is bound to a
+  value derived from `OAUTH_CLIENT_SECRET`, so only home can deliver it.
+
+What a taken over standby still can do: anything on the allowed machines in the
+name of a connection that came through it, beyond the tools and folders of its
+profile, because the Hub checks those. It cannot use other connections, extend a
+decision or add rights.
+
+Before such a node is listed:
+
+- every executor it serves must run this version and check decisions;
+- decisions issued earlier carry no commitment. A machine that has not seen a
+  newer one accepts them until they end, so wait one `revoked_access_max_hours`
+  after listing before relying on this;
+- the node must not receive or keep the access state with digests, and must not
+  have `OAUTH_CLIENT_SECRET`.
+
+A profile can then name 60 machines instead of 64.
+
 ## Changing OAUTH_CLIENT_SECRET
 
 The signing key is derived from this secret, so it changes too. Nodes follow by
@@ -105,6 +138,7 @@ Every refusal says `executed: false`.
 | `access_machine_denied` | The connection has no access to this machine. |
 | `access_rights_missing` | The Hub sent no decision, usually because it is older. |
 | `access_rights_invalid` | The decision does not match the trusted key. |
+| `access_proof_missing` | The node that delivered the command neither can lead nor proved that the connection came to it. |
 | `access_rights_unavailable` | The executor cannot read or save decisions, or its key is unusable. |
 
 ## Limits

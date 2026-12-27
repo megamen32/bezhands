@@ -1678,7 +1678,7 @@ func (s *Server) startPolledJob(ctx context.Context, q hub.QueueJob) error {
 	admitted := run
 	run = func(ctx context.Context) {
 		s.journalJob(q, nil)
-		admitted(withConnectionOffer(ctx, q.ConnectionRights))
+		admitted(withConnectionOffer(ctx, q))
 	}
 	for {
 		_, err := s.startOperationDispatch(ctx, q.OperationID, q.ID, true, run)
