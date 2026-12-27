@@ -228,15 +228,13 @@ func (s *Server) nodeBearerAdmissionResult(r *http.Request, token string) ([]byt
 	initialized := s.authInitialized
 	s.mu.Unlock()
 	s.authMu.RUnlock()
-	bundle, readErr := s.readAuthSlot(state)
+	slot, readErr := s.loadAuthSlot(state)
 	if !initialized || state.Pending || state.Generation == 0 || readErr != nil {
 		return nil, http.StatusServiceUnavailable
 	}
 	// Match the exact control snapshot sent to readers, which intentionally
 	// excludes legacy/control credentials even when the writer retains them.
-	bundle.WriterID = s.memberControlSourceID(s.authLocalID)
-	s.excludeSnapshotControlCredentials(&bundle)
-	authorityDigest := authSnapshotDigest(bundle)
+	authorityDigest := slot.memberDigest(s.memberControlSourceID(s.authLocalID), s.cfg.CtlToken)
 	origin := s.cfg.PublicOrigin
 	if origin == "" {
 		return nil, http.StatusServiceUnavailable
@@ -265,16 +263,15 @@ func (s *Server) nodeBearerAdmissionResult(r *http.Request, token string) ([]byt
 	if latest.Generation != state.Generation || latest.Digest != state.Digest {
 		return nil, http.StatusServiceUnavailable
 	}
-	current, currentErr := s.readAuthSlot(latest)
+	current, currentErr := s.loadAuthSlot(latest)
 	if currentErr != nil {
 		return nil, http.StatusServiceUnavailable
 	}
-	current.WriterID = s.memberControlSourceID(s.authLocalID)
-	s.excludeSnapshotControlCredentials(&current)
-	if authSnapshotDigest(current) != authorityDigest {
+	writerID := s.memberControlSourceID(s.authLocalID)
+	if current.memberDigest(writerID, s.cfg.CtlToken) != authorityDigest {
 		return nil, http.StatusServiceUnavailable
 	}
-	output := nodeBearerAdmission{WriterID: current.WriterID, Generation: state.Generation,
+	output := nodeBearerAdmission{WriterID: writerID, Generation: state.Generation,
 		AuthorityDigest: authorityDigest, TokenDigest: hashNodeSecret(token), Claims: claims}
 	data, err := json.Marshal(output)
 	if err != nil || len(data) > nodeBearerAdmissionLimit {
@@ -491,8 +488,8 @@ func (s *Server) readerOfflineAuthReady() bool {
 		s.nodeIdentity.WriterID != s.cfg.AuthSourceID || state.WriterID != s.nodeIdentity.WriterID {
 		return false
 	}
-	bundle, err := s.readAuthSlot(state)
-	return err == nil && authSnapshotDigest(bundle) == state.Digest
+	slot, err := s.loadAuthSlot(state)
+	return err == nil && slot.digest(state.WriterID) == state.Digest
 }
 
 // Keep HTTP transport semantics separate from the stable machine-readable

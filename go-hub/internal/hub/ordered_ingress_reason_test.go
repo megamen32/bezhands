@@ -137,6 +137,40 @@ func TestOrderedIngressPureDecisionsNameTheRefusal(t *testing.T) {
 	}
 }
 
+// Two members agree on the writer, the third does not: the refusal names what
+// they differ in, not a writer that lags.
+func TestRosterWriterRefusalNamesTheDifference(t *testing.T) {
+	writer := orderedObservation{Node: "a", Writer: "a", Generation: 7, Digest: "d", Receipts: "r", Writable: true}
+	reader := func(node string, change func(*orderedObservation)) orderedObservation {
+		view := orderedObservation{Node: node, Writer: "a", Generation: 7, Digest: "d", Receipts: "r"}
+		if change != nil {
+			change(&view)
+		}
+		return view
+	}
+	waits := func(v *orderedObservation) { v.Writer = v.Node }
+	ahead := func(v *orderedObservation) { v.Generation = 8 }
+	other := func(v *orderedObservation) { v.Digest = "other" }
+	for _, tc := range []struct {
+		name, want string
+		local      orderedObservation
+		remotes    []orderedObservation
+	}{
+		{name: "all agree", local: reader("b", nil), remotes: []orderedObservation{writer, reader("c", nil)}},
+		{name: "third member silent", local: reader("b", nil), remotes: []orderedObservation{writer, {}}},
+		{name: "another member still names itself", local: reader("b", nil), remotes: []orderedObservation{writer, reader("c", waits)}},
+		{name: "local role has not returned yet", local: reader("b", waits), remotes: []orderedObservation{writer, reader("c", nil)}, want: "coordinator_disagreement"},
+		{name: "local authority is ahead", local: reader("b", ahead), remotes: []orderedObservation{writer, reader("c", nil)}, want: "writer_behind"},
+		{name: "another member is ahead", local: reader("b", nil), remotes: []orderedObservation{writer, reader("c", ahead)}, want: "writer_behind"},
+		{name: "local authority differs", local: reader("b", other), remotes: []orderedObservation{writer, reader("c", nil)}, want: "divergent_authority"},
+		{name: "writer silent", local: reader("b", nil), remotes: []orderedObservation{reader("c", nil)}, want: "observation_missing"},
+	} {
+		if got := rosterWriterRefusal(tc.local, tc.remotes, "a"); got != tc.want {
+			t.Fatalf("%s: refusal %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 // A restarted Hub is admitted only with a fresh mirror, so it republishes the
 // observer's view itself instead of waiting for the periodic republish.
 func TestOrderedRepublishRefreshesAStaleMirrorBeforeTheHubAnswers(t *testing.T) {

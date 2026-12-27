@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/server"
@@ -45,15 +46,15 @@ func main() {
 		return
 	}
 	cfg := server.FromEnv()
+	cfg.CallJournal = cfg.CallJournal.WithDefaultDir(cfg.IdentityDir)
 	if err := cfg.Validate(); err != nil {
 		log.Fatal(err)
 	}
+	cfg.ConnectionRightsKey = strings.TrimSpace(os.Getenv("SHELLMCP_CONNECTION_RIGHTS_KEY"))
 	srv := server.New(cfg)
 	defer srv.Close()
-	if server.DurableWorkerRequested() {
-		if executable, err := os.Executable(); err == nil {
-			srv.SetDetachedWorkerExecutable(executable)
-		}
+	if executable, err := os.Executable(); err == nil {
+		srv.SetDetachedWorkerExecutable(executable)
 	}
 	if server.MCPTransportRequested(os.Args[1:], os.Getenv("SHELLMCP_TRANSPORT")) {
 		if err := srv.ServeMCPStdio(ctx, os.Stdin, os.Stdout); err != nil && ctx.Err() == nil {

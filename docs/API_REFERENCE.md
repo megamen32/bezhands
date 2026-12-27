@@ -7,6 +7,7 @@
 | `GET` | `/healthz` | none | Liveness only; returns `ok`. |
 | `GET` | `/version` | none | Build version and commit identity. |
 | `GET` | `/metrics` | none | Bounded aggregate Server counts; never includes credentials, arguments or file contents. |
+| `GET` | `/admin/api/calls?limit=50&machine=&q=&failed=1&connection=&session=&tool=&since=&until=&id=&cursor=` | ctl bearer | What each machine was asked to run: the command or arguments, caller, outcome, duration and answer size, newest first. Read from the machines on request; `machines` names those that did not answer. `id` returns one call with its full request. |
 | `GET` | `/admin/api/connection-debug?limit=200&server_id=...` | ctl bearer | Secret-safe operator snapshot of Server, published child MCP connections, heartbeat age, topology metadata, jobs and recent trace-linked audit events. |
 
 REST + MCP endpoints exposed by the hub.
@@ -44,7 +45,7 @@ session. `POST /admin/api/secrets` accepts same-origin JSON only. `list`
 returns managed metadata and a `sets` map of immutable IDs to names.
 `create_set` takes `name`; `delete_set` takes `secret_set` (ID). `add` needs
 `name`, `value` and explicit `visibility`: `sets` with one or more distinct IDs
-in `sets`, `shared`, or the legacy `profile` with an existing `profile_id`.
+in `sets`, `shared`, `decoy`, or the legacy `profile` with an existing `profile_id`.
 Membership in several sets uses one encrypted value and one reference.
 `update` takes `ref`, `name`, `scope`, `account`, and explicit `visibility`
 (`sets` with IDs or `shared`); it changes metadata and membership without
@@ -62,6 +63,17 @@ single-use verification bound to the administrator session and secret. The
 password path additionally requires a fresh TOTP when enrolled; WebAuthn uses
 a user-verified assertion. The response is no-store and the UI clears the value
 after a short interval.
+
+A `decoy` is a trap: give it an invented value and a name no real task needs.
+Every connection that sees shared secrets, and a chat signed in with the owner
+role, sees it in `secret_status` as an ordinary secret, and only the administrator list says `decoy`. Listing or
+searching it changes nothing. When a call reads its value, the call gets the
+invented value as usual, and the audit log receives `decoy_secret_used` with
+the connection and client IDs; the service log gets the same as a line starting
+with `SECURITY decoy secret used`. The connection keeps working: disabling it is
+the administrator's decision. A real secret of the same name always wins. A
+decoy can be replaced or deleted, but not turned into a working secret. A
+release without decoys shows them to nobody.
 
 In **Подключения** (`/admin/#clients`), select a managed or OAuth connection.
 Its action permissions, secret set and instructions are independent. `binding`

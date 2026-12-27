@@ -35,6 +35,7 @@ type Client struct {
 	OperationSequenceV1  bool
 	OriginalCommandReady func() bool
 	ConnectionRights     bool
+	CallJournal          bool
 	LocalFilter          bool
 	BaseURL              string
 	HTTP                 *http.Client
@@ -226,6 +227,7 @@ type QueueJob struct {
 	LocalDrain        bool                     `json:"local_drain,omitempty"`
 	History           *HistoryQuery            `json:"history_query,omitempty"`
 	Record            *HistoryRow              `json:"history_record,omitempty"`
+	Journal           *CallJournal             `json:"call_journal,omitempty"`
 	OutputKey         []byte                   `json:"output_key,omitempty"`
 	SealedStreamLimit int64                    `json:"sealed_stream_limit,omitempty"`
 	WithholdOutput    bool                     `json:"withhold_output,omitempty"`
@@ -359,6 +361,9 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	q.Set("protected_output", "1")
 	q.Set("sealed_output", "1")
 	q.Set("task_history", "1")
+	if c.CallJournal {
+		q.Set("call_journal", "1")
+	}
 	if c.LocalFilter && c.LocalReceipt != nil {
 		q.Set("local_filter", "1")
 	}
@@ -541,6 +546,16 @@ func (c *Client) PostResultJSON(ctx context.Context, name, id string, body []byt
 
 func (c *Client) PostStarted(ctx context.Context, name, id string, process LaunchProcess) error {
 	body, err := json.Marshal(map[string]any{"id": id, "process": process})
+	if err != nil {
+		return err
+	}
+	return c.postQueueEvent(ctx, name, id, "/progress", body)
+}
+
+// PostPartial hands over what a running call has answered so far. It is only a
+// preview: the result holds everything, so a lost part is never sent again.
+func (c *Client) PostPartial(ctx context.Context, name, id string, parts any) error {
+	body, err := json.Marshal(map[string]any{"id": id, "partial": parts})
 	if err != nil {
 		return err
 	}

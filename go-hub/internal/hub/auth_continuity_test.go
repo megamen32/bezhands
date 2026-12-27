@@ -51,7 +51,7 @@ func TestAuthSnapshotResponseDoesNotHoldLocks(t *testing.T) {
 }
 
 // Authority handoff checks every destination ancestor, including macOS's /var symlink.
-func physicalTempDir(t *testing.T) string {
+func physicalTempDir(t testing.TB) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -60,7 +60,7 @@ func physicalTempDir(t *testing.T) string {
 	return dir
 }
 
-func authContinuityNode(t *testing.T, mode, source string) *Server {
+func authContinuityNode(t testing.TB, mode, source string) *Server {
 	t.Helper()
 	dir := physicalTempDir(t)
 	t.Setenv("GPTADMIN_AUTH_MODE", mode)

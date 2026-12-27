@@ -35,14 +35,14 @@ func newSignedFleet(t *testing.T, key string) *signedFleet {
 	f := &signedFleet{t: t, writer: writer, member: member, token: token, dir: t.TempDir()}
 	f.entry = httptest.NewServer(member.Handler())
 	t.Cleanup(f.entry.Close)
+	var source func() string // As in a real node, unless the key is pinned.
 	if key == "" {
-		bundle, _ := writer.connectionRights.current()
-		key = bundle.Key
+		source = member.ConnectionRightsKey
 	}
 	secret := strings.Repeat("w", 32)
-	worker := shell.New(shell.Config{Name: "member-a", Token: secret, HubURL: f.entry.URL, ConnectionRightsKey: key,
+	worker := shell.New(shell.Config{Name: "member-a", Token: secret, HubURL: f.entry.URL, ConnectionRightsKey: key, ConnectionRightsSource: source,
 		IdentityDir: filepath.Join(f.dir, "identity"), OutboxDir: filepath.Join(f.dir, "outbox"), SpillDir: filepath.Join(f.dir, "spill"),
-		DefaultCwd: f.dir, DefaultHome: f.dir, QueueEnabled: true, Mode: "long_poll", QueueTimeout: 1, QueueRetry: 50 * time.Millisecond,
+		DefaultCwd: f.dir, DefaultHome: f.dir, QueueEnabled: true, Mode: "long_poll", QueueTimeout: 1, QueueRetry: 50 * time.Millisecond, HeartbeatEnabled: true, HeartbeatInterval: time.Second,
 		ExecTimeout: 10, LogLimit: 1024, DisableSelfUpdate: true})
 	t.Cleanup(func() { worker.Close() })
 	name, identity, err := worker.LocalIdentity()
@@ -74,11 +74,11 @@ func newSignedFleet(t *testing.T, key string) *signedFleet {
 
 // run sends one marker command through the reader and returns the answer and
 // whether the command had an effect.
-func (f *signedFleet) run(marker string) (string, bool) {
+func (f *signedFleet) run(marker string, comment ...string) (string, bool) {
 	f.t.Helper()
 	path := filepath.Join(f.dir, marker)
 	for range 2 {
-		args := map[string]any{"cmd": "echo run >> " + path}
+		args := map[string]any{"cmd": "echo run >> " + path + " #" + strings.Join(comment, " ")}
 		if f.context != "" {
 			args["context"] = f.context
 		}
@@ -103,6 +103,25 @@ func (f *signedFleet) run(marker string) (string, bool) {
 	}
 	f.t.Fatal("the instructions exchange did not finish")
 	return "", false
+}
+
+// awaitExecutorContacts waits until the executor has polled or sent a heartbeat
+// that many times, so that it has seen what its Hub announces.
+func (f *signedFleet) awaitExecutorContacts(count int) {
+	f.t.Helper()
+	var last float64
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		f.member.mu.Lock()
+		seen := f.member.agents["shell:member-a"].LastSeen
+		f.member.mu.Unlock()
+		if seen != last {
+			if last = seen; count == 0 {
+				return
+			}
+			count--
+		}
+	}
+	f.t.Fatal("the executor stopped contacting its Hub")
 }
 
 func (f *signedFleet) tick() {
@@ -136,6 +155,66 @@ func TestExecutorRunsAllowedAndRefusesRevokedWithLeaderOff(t *testing.T) {
 	}
 	if bundle.Revision == revoked.Revision {
 		t.Fatal("a revocation did not change the signed set")
+	}
+}
+
+// Replacing hundreds of keys must not stop a connection that keeps its access:
+// neither by the size of its commands nor by the room in the executor's memory.
+func TestBulkRevocationLeavesOtherConnectionsWorking(t *testing.T) {
+	f := newSignedFleet(t, "")
+	for wave := range 5 {
+		revokeBulkConnections(t, f.writer, fmt.Sprintf("wave-%d", wave), connectionRightsMaxUpdates)
+		f.tick()
+		if announced := len(f.member.connectionRights.revocations()); announced != connectionRightsMaxUpdates {
+			t.Fatalf("the reader announces %d revocations", announced)
+		}
+		f.awaitExecutorContacts(4)
+	}
+	// This is the first command of its connection on this executor.
+	if answer, ran := f.run("allowed", strings.Repeat("x", 3000)); !ran {
+		t.Fatalf("an allowed command stopped after others were revoked: %.500s", answer)
+	}
+	revokeFixtureConnection(t, f.writer)
+	f.tick()
+	if answer, ran := f.run("revoked"); ran || !strings.Contains(answer, "unauthorized") {
+		t.Fatalf("revoked command: %.500s", answer)
+	}
+}
+
+// A changed OAUTH_CLIENT_SECRET changes the signing key. The reader takes the
+// new set from its leader, and its executor takes the new key from the reader.
+func TestExecutorFollowsLeaderWithNewSecret(t *testing.T) {
+	f := newSignedFleet(t, "")
+	if answer, ran := f.run("before"); !ran {
+		t.Fatalf("allowed command refused: %.500s", answer)
+	}
+	former, _ := f.writer.connectionRights.current()
+	f.writer.cfg.OAuthClientSecret = strings.Repeat("n", 32)
+	f.writer.updateConnectionRights()
+	signed, _ := f.writer.connectionRights.current()
+	if err := f.member.acceptConnectionRights(signed, true); err != nil || f.member.ConnectionRightsKey() == former.Key {
+		t.Fatalf("the reader kept the former key: %v", err)
+	}
+	token, err := f.writer.issueOAuthAccessToken("fixture-oauth", f.writer.cfg.MCPResource, "gptadmin.read gptadmin.exec")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.token = token
+	if answer, ran := f.run("after"); !ran {
+		t.Fatalf("the executor kept the former key: %.500s", answer)
+	}
+	// A leader that was cut off with the former secret comes back.
+	former.Generation, signed.Generation = 4, 5
+	if err := f.member.acceptConnectionRights(signed, false); err != nil {
+		t.Fatal(err)
+	}
+	f.member.cfg.OAuthClientSecret = "neither of them"
+	if err := f.member.acceptConnectionRights(former, false); err == nil || f.member.ConnectionRightsKey() != signed.Key {
+		t.Fatal("an older set with another key replaced newer decisions")
+	}
+	former.Generation = 6
+	if err := f.member.acceptConnectionRights(former, false); err != nil {
+		t.Fatalf("a newer set was refused: %v", err)
 	}
 }
 

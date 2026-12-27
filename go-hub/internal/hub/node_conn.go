@@ -395,6 +395,9 @@ func (s *Server) writeNodePeerFailure(w http.ResponseWriter, target, origin, end
 		payload["executed"], payload["retryable"] = false, true
 	}
 	if endpoint == "/mcp" {
+		if unknown && writeUnconfirmedToolCall(w, body, payload) {
+			return
+		}
 		var envelope map[string]json.RawMessage
 		_ = json.Unmarshal(body, &envelope)
 		writeJSON(w, status, map[string]any{"jsonrpc": "2.0", "id": envelope["id"],
@@ -646,10 +649,17 @@ func (s *Server) nodeConnServeLoop(ctx context.Context, ws *websocket.Conn, atta
 			case <-ctx.Done():
 				return
 			}
+			if !s.linkCalls.begin() {
+				<-limiter
+				body, _ := json.Marshal(map[string]any{"detail": nodeDrainRetryDetail, "retryable": true, "executed": false})
+				_ = write(nodeConnFrame{Op: "result", ID: frame.ID, Status: http.StatusServiceUnavailable, Body: body})
+				continue
+			}
 			wg.Add(1)
 			go func(frame nodeConnFrame) {
 				defer wg.Done()
 				defer func() { <-limiter }()
+				defer s.linkCalls.end()
 				status, headers, body := s.nodeConnLocalExecute(frame)
 				result := nodeConnFrame{Op: "result", ID: frame.ID, Status: status, Body: body}
 				if len(headers) > 0 {
