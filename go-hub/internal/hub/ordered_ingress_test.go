@@ -40,6 +40,8 @@ func TestOrderedIngressAgreement(t *testing.T) {
 // ingressMesh doubles the mesh daemon: the verified roster view, the transport
 // peer list and the admission observation each member answers.
 type ingressMesh struct {
+	// answer replies for a peer to anything but the plain observation.
+	answer             func(peer string, body json.RawMessage) []byte
 	coordinator        string
 	roster             []string
 	peers              []string
@@ -117,6 +119,13 @@ func (m *ingressMesh) send(w http.ResponseWriter, r *http.Request) {
 	if json.NewDecoder(r.Body).Decode(&request) != nil || request.Service != "gptadmin-control" {
 		w.WriteHeader(http.StatusBadRequest)
 		return
+	}
+	if m.answer != nil {
+		if reply := m.answer(request.Peer, request.Body); reply != nil {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(reply)
+			return
+		}
 	}
 	var ask map[string]orderedWriteVote
 	if json.Unmarshal(request.Body, &ask) == nil && ask[orderedVoteKey].Writer != "" {

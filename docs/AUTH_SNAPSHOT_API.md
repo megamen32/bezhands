@@ -25,13 +25,18 @@ logical issuer/resource. Neither signing secrets nor CTL credentials travel in
 snapshots. Node private identity, jobs, registry, audit and command history are
 also excluded. Profile-referenced instruction sets must already exist locally.
 
-For an ordered standby serving existing members, set
-`GPTADMIN_LEGACY_MEMBER_CONTROL_SOURCE_ID` to the original enrolled source
-after comparing it with the installed identity and applied reader snapshot.
-Only the local identity or configured `GPTADMIN_AUTH_SOURCE_ID` can match.
-The pin keeps membership, bearer proofs and control snapshot digests stable
-on promotion; `/healthz` still identifies the physical coordinator. Without
-the pin, the existing physical source is used.
+An ordered network announces its rights under one source id, that of its first
+coordinator. Members remember it at enrollment and refuse any other id. A
+successor receives the id together with the rights and goes on announcing it, so
+members, bearer proofs and snapshot digests stay valid; `/healthz` still
+identifies the physical coordinator. Nothing has to be configured. A voter keeps
+the id as `control_source` in `auth-continuity/state.json` and follows the
+elected coordinator even when its own `GPTADMIN_AUTH_SOURCE_ID` is older. It
+takes rights under an unknown id only when that coordinator states the same
+generation and digest over the signed mesh.
+
+`GPTADMIN_LEGACY_MEMBER_CONTROL_SOURCE_ID` is read once more by 1.2.7.9, on a
+node that led with it under 1.2.7.8. After that it can be removed.
 
 ## Owner API
 

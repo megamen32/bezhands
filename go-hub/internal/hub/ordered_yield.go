@@ -53,6 +53,10 @@ func (s *Server) yieldStalledRole(ctx context.Context) {
 			return
 		case now := <-ticker.C:
 			yield.step(ctx, s.ordered.mesh, s.stateLocks.waited(now), now)
+			if yield.asked.Equal(now) {
+				// Another node may lead before this one can look around again.
+				s.rightsUnconfirmed.Store(true)
+			}
 		}
 	}
 }

@@ -202,6 +202,30 @@ counts the traffic of three idle members and times one change. Add
 rights change and fails on any refusal at the public entry. With `--freeze 40` the
 coordinator's disk stops instead, and it fails on any request that hangs.
 
+## A coordinator that comes back
+
+The role returns by priority, but another node may have changed rights
+meanwhile. A Node that has just started, or has lost the role, therefore acts as
+a reader. It asks the other voters what they hold. If one holds a newer
+generation, the Node takes that voter's rights directly over the signed mesh, in
+parts of 512 KiB, and checks them against the digest the voter stated. Only then,
+and only with the consent of the majority, does it write again. Its log says
+`rights are not confirmed yet` with the reason while it waits.
+
+The first change a successor makes skips 1000 generations. The former
+coordinator may have made a few that reached only some members, and those would
+refuse other rights under the same number.
+
+`tests/e2e/node/ordered_source_change.py` moves the role away from a network's
+first coordinator and back. A plain client, running or asleep, must keep its
+commands and receive the rights issued by each of them.
+
+## A client that is refused
+
+A client that has not taken the network's current rights for ten minutes, or has
+been denied its command queue for as long, carries `problem` with the reason in
+`discover`. A client that is simply switched off does not.
+
 ## Commands while the writer is unavailable
 
 A reader can verify a managed durable bearer against the last token record it

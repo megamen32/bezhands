@@ -97,8 +97,14 @@ func (s *Server) memberExecutorQueue(w http.ResponseWriter, r *http.Request) {
 	req.Header.Del(globalShellAuthHeader)
 	req.URL.Path = "/queue/" + strings.TrimPrefix(r.URL.Path, memberQueuePrefix)
 	target, err := executorTarget(req)
+	refused := func(member *nodeMember) {
+		s.memberTroubles.note(target, troubleQueue, memberQueueRefusal(member), 0, s.now())
+	}
 	if err != nil || member == nil || target == "" || member.Name != target || !containsString(member.Capabilities, "executor") ||
 		(member.State != nodeStateReady && member.State != nodeStateOffline && member.State != nodeStateDraining) {
+		if err == nil && member != nil && member.Name == target {
+			refused(member)
+		}
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member does not own this executor queue"})
 		return
 	}
@@ -106,6 +112,7 @@ func (s *Server) memberExecutorQueue(w http.ResponseWriter, r *http.Request) {
 	owner, ownerErr := s.executorEnrollmentLocked(target)
 	if ownerErr != nil || owner == nil || owner.voter || owner.NodeID != member.NodeID || owner.KeyHash != member.KeyHash {
 		s.mu.Unlock()
+		refused(member)
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member does not own this executor queue"})
 		return
 	}
@@ -120,12 +127,18 @@ func (s *Server) memberExecutorQueue(w http.ResponseWriter, r *http.Request) {
 	disabled := agent != nil && agent.Status == "disabled"
 	s.mu.Unlock()
 	if local || conflict || disabled {
+		if !disabled {
+			refused(member)
+		}
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member executor identity conflict"})
 		return
 	}
 	if req.Method == http.MethodGet {
 		id, fp := executorPollIdentity(req)
 		if member.State == nodeStateDraining || !owner.matches(id, fp) {
+			if member.State != nodeStateDraining {
+				refused(member)
+			}
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member poll does not match enrolled identity"})
 			return
 		}
@@ -145,6 +158,7 @@ func (s *Server) memberExecutorQueue(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member executor identity is not approved"})
 		return
 	}
+	s.memberTroubles.clear(target, troubleQueue)
 	s.queue(w, req.WithContext(context.WithValue(req.Context(), memberExecutorKey{}, target)))
 }
 

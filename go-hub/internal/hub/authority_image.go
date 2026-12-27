@@ -55,7 +55,7 @@ func (s *Server) authModeForOwner(owner string) string {
 		// Ordered authority comes from the signed mesh coordinator view. A
 		// static reader setting must not keep the elected coordinator read-only,
 		// and a stale writer setting must not keep a non-coordinator writable.
-		if owner == s.ordered.id && s.authInitialized && !s.authState.ReadOnly {
+		if owner == s.ordered.id && s.authInitialized && !s.authState.ReadOnly && !s.rightsUnconfirmed.Load() {
 			return "writer"
 		}
 		if s.ordered.statusFile != "" || s.ordered.mesh != nil {

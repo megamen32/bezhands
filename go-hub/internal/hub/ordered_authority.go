@@ -4,7 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
+)
+
+var errRightsReplaced = errors.New("took newer rights from another voter, confirming them")
+
+const (
+	orderedAuthorityInterval = 500 * time.Millisecond
+	orderedAuthorityRetry    = 100 * time.Millisecond
+	orderedTakeoverStep      = 1000
 )
 
 // authorityRecheck is how old the majority's consent to a change may be when
@@ -75,34 +84,153 @@ func (s *Server) finishAuthorityChangeLocked(change authorityChange, previous, n
 // local auth-continuity generation. The mesh view is the fencing decision, so
 // a static reader configuration can safely become writable only while this
 // node owns the coordinator role.
+//
+// The role alone is not enough. Another node may have led while this one was
+// away, so a node that has just started or lost the role reads like any other
+// until a majority confirms that its rights are the latest.
 func (s *Server) reconcileOrderedAuthority() error {
 	if s.ordered == nil || !s.authContinuityEnabled() {
 		return nil
 	}
-	if s.ordered.view().Roles["coordinator"].Owner != s.ordered.id {
+	if owner := s.ordered.view().Roles["coordinator"].Owner; owner != s.ordered.id {
+		if owner != "" && s.ordered.mesh != nil {
+			s.rightsUnconfirmed.Store(true)
+		}
 		return nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.authInitialized || s.authState.Pending || s.authState.Generation == 0 {
+	before, initialized := s.authState, s.authInitialized
+	s.mu.Unlock()
+	if !initialized || before.Pending || before.Generation == 0 {
 		return errors.New("ordered auth continuity is not ready")
 	}
-	if !s.authState.ReadOnly {
+	if !before.ReadOnly && !s.rightsUnconfirmed.Load() {
 		return nil
 	}
 	if s.authLocalID == "" {
 		return errors.New("ordered local auth identity is missing")
 	}
+	// Peers answer over the network: nobody waits for them on the state lock.
+	if s.ordered.mesh != nil {
+		if behind, err := s.catchUp(); err != nil {
+			return err
+		} else if behind {
+			return errRightsReplaced
+		}
+	}
 	if err := s.ordered.writable(); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.authState != before {
+		return errors.New("rights changed during confirmation")
+	}
+	if before.ReadOnly {
+		if err := s.takeOverRightsLocked(); err != nil {
+			return err
+		}
+	}
+	s.rightsUnconfirmed.Store(false)
+	s.publishAdmissionLocked()
+	return nil
+}
+
+// catchUp reports whether this node was behind another voter, and installs that
+// voter's rights if so.
+func (s *Server) catchUp() (bool, error) {
+	newest, found, err := s.newerVoter(context.Background())
+	if err != nil || !found {
+		return false, err
+	}
+	return true, s.catchUpFrom(context.Background(), newest)
+}
+
+// takeOverRightsLocked makes the rights received here the network's current
+// ones, under the source id they came with.
+func (s *Server) takeOverRightsLocked() error {
 	next := s.authState
-	next.WriterID = s.authLocalID
-	next.ReadOnly = false
+	if next.ControlSource = s.networkSource(); next.ControlSource == "" {
+		next.ControlSource = next.WriterID
+	}
+	next.WriterID, next.ReadOnly, next.TakenOver = s.authLocalID, false, true
 	if err := writeAccessStateJSON(s.authStatePath(), next, 4096); err != nil {
 		return err
 	}
 	s.authState = next
-	s.publishAdmissionLocked()
+	s.controlSource.Store(&next.ControlSource)
 	return nil
+}
+
+// ownGenerationLocked numbers a change made here. The first one after a
+// takeover jumps: the former coordinator may have made a few that reached only
+// some members, and those would refuse other rights under the same number.
+func (s *Server) ownGenerationLocked(next uint64) uint64 {
+	if !s.authState.TakenOver {
+		return next
+	}
+	return max(next, s.authState.Generation+orderedTakeoverStep)
+}
+
+// confirmOwnRightsLocked spares a write that comes right after the start the
+// wait for the next look. A majority has just agreed to it.
+func (s *Server) confirmOwnRightsLocked() bool {
+	if !s.orderedVoter() || !s.rightsUnconfirmed.Load() || !s.authInitialized || s.authState.Pending || s.authState.ReadOnly ||
+		s.ordered.view().Roles["coordinator"].Owner != s.ordered.id {
+		return false
+	}
+	// The state lock is held: only compare, never install.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	local, reason := s.localAdmission(ctx)
+	group, _, _ := s.ordered.liveElection(ctx)
+	if reason != "" {
+		return false
+	}
+	if _, behind := newestRights(local, s.rosterObservations(ctx, local, group), true); behind {
+		return false
+	}
+	s.rightsUnconfirmed.Store(false)
+	s.publishAdmissionLocked()
+	return true
+}
+
+// followOrderedAuthority repeats the check, quickly while this node holds the
+// role and still has to confirm its rights: the entry waits for that.
+func (s *Server) followOrderedAuthority(ctx context.Context) {
+	retry, said, current, claimed := orderedAuthorityRetry, "", false, false
+	for {
+		pause := orderedAuthorityInterval
+		err := s.reconcileOrderedAuthority()
+		if owner := s.ordered.view().Roles["coordinator"].Owner; owner == "" || owner == s.ordered.id {
+			current = false
+			if !claimed && s.authContinuityEnabled() && s.effectiveAuthMode() == "writer" {
+				// The membership loop started before the rights were confirmed.
+				s.claimWriterMembership()
+				claimed = true
+			}
+		} else if err == nil && !current && s.authContinuityEnabled() {
+			// A follower that has just started need not wait for its heartbeat.
+			var behind bool
+			behind, err = s.catchUp()
+			current = err == nil && !behind
+		}
+		if err != nil {
+			pause = retry
+			retry = min(2*retry, 2*time.Second)
+			if err.Error() != said && err != errRightsReplaced {
+				said = err.Error()
+				log.Printf("rights are not confirmed yet: %s", said)
+			}
+		} else {
+			retry, said = orderedAuthorityRetry, ""
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.taskRuntimeStop:
+			return
+		case <-time.After(pause):
+		}
+	}
 }
