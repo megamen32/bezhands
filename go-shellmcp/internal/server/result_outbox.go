@@ -457,8 +457,7 @@ func (s *Server) sendOutboxAt(ctx context.Context, dir, id string) bool {
 	cancelled, err := s.hub.PostResultJSON(postCtx, s.cfg.Name, id, entry.Payload)
 	cancel()
 	if cancelled {
-		// The Hub drops its own cancellation once it has the result.
-		s.childInteractions.stop(id)
+		go s.stopHandedOverWork(entry.Payload)
 	}
 	if err == nil {
 		// Keep the outbox as replay evidence until the terminal marker is

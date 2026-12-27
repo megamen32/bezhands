@@ -1776,8 +1776,8 @@ func (s *Server) cancelCallbackJob(jobID string) {
 	}
 	s.callbackMu.Unlock()
 	s.cancelDetachedWorkerByJob(jobID)
-	s.childInteractions.stop(jobID)
 	if cancel != nil {
+		s.childInteractions.stop(jobID)
 		cancel()
 	}
 	s.auditLog.Event(audit.PollJob, map[string]any{"job_id": jobID, "status": "cancel_requested"})

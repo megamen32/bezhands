@@ -2,67 +2,64 @@ package server
 
 import (
 	"context"
-	"sync"
+	"encoding/json"
+	"sync/atomic"
 	"time"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/hub"
 )
 
 // The queue dispatch supplies this marker after admitting the owner-bound
 // Job. It is not accepted from MCP metadata or request arguments.
 type childTaskJobKey struct{}
 
-// childJobKept is how long a finished job may still be cancelled. The Hub takes
-// a job for running until its answer arrives, so its cancellation can cross
-// with the answer "still working".
-const childJobKept = time.Minute
-
-// childJobWatch ties a child call to its Hub Job: cancelling that job also stops
-// the server's work, while a node that shuts down only lets go of it.
-type childJobWatch struct {
-	mu      sync.Mutex
-	stopped bool
-	left    func() // stops the work that the finished call left behind
-	forget  func()
-}
-
-func (t *childInteractionTable) watch(ctx context.Context) *childJobWatch {
+// watch ties a child call to its Hub Job: cancelling that job also stops the
+// server's work, while a node that shuts down only lets go of it.
+func (t *childInteractionTable) watch(ctx context.Context) (*atomic.Bool, func()) {
+	stopped := &atomic.Bool{}
 	job, _ := ctx.Value(childTaskJobKey{}).(string)
-	w := &childJobWatch{forget: func() {}}
-	if job != "" {
-		w.forget = func() { t.watched.CompareAndDelete(job, w) }
-		t.watched.Store(job, w)
+	if job == "" {
+		return stopped, func() {}
 	}
-	return w
-}
-
-// end is called with what stops the unfinished work, or nil. A cancellation is
-// seen either here or by stop, whichever comes second.
-func (w *childJobWatch) end(left func()) {
-	w.mu.Lock()
-	stopped := w.stopped
-	w.left = left
-	w.mu.Unlock()
-	if left != nil && !stopped {
-		time.AfterFunc(childJobKept, w.forget)
-		return
-	}
-	w.forget()
-	if left != nil {
-		left()
-	}
+	t.watched.Store(job, stopped)
+	return stopped, func() { t.watched.Delete(job) }
 }
 
 func (t *childInteractionTable) stop(job string) {
-	value, ok := t.watched.Load(job)
-	if !ok {
+	if stopped, ok := t.watched.Load(job); ok {
+		stopped.(*atomic.Bool).Store(true)
+	}
+}
+
+// stopHandedOverWork stops the work that a cancelled job left going on. The Hub
+// drops its own message once it has the result, so this starts from the result:
+// the saved record behind its id outlives a restart and an absent Hub.
+func (s *Server) stopHandedOverWork(done []byte) {
+	var payload hub.TaskResult
+	if json.Unmarshal(done, &payload) != nil {
 		return
 	}
-	w := value.(*childJobWatch)
-	w.mu.Lock()
-	first, left := !w.stopped, w.left
-	w.stopped = true
-	w.mu.Unlock()
-	if first && left != nil {
-		w.forget()
-		go left()
+	id := handedOverWork(payload)
+	entry, err := s.readChildInteraction(id)
+	if err != nil {
+		return
 	}
+	agent, err := s.supervisor.Agent(entry.Ref)
+	if err != nil {
+		return
+	}
+	// Somebody may be waiting for this work right now, and lets it go in time.
+	ctx, cancel := context.WithTimeout(context.Background(), s.childTaskWait()+10*time.Second)
+	defer cancel()
+	childCall{s: s, agent: agent, tool: entry.Tool, scope: entry.Scope, caller: entry.Caller}.stopWork(ctx, id)
+}
+
+// handedOverWork reads that id from the result of a job.
+func handedOverWork(done hub.TaskResult) string {
+	raw, _ := json.Marshal(done.Result)
+	var result struct {
+		StructuredContent struct{ Result map[string]any } `json:"structuredContent"`
+	}
+	_ = json.Unmarshal(raw, &result)
+	return continuedAs(result.StructuredContent.Result)
 }

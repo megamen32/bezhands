@@ -26,7 +26,7 @@ const (
 type childInteractionTable struct {
 	mu      sync.Mutex
 	held    map[string]struct{}
-	watched sync.Map // job id to *childJobWatch
+	watched sync.Map
 }
 
 // hold admits one continuation of a waiting point at a time. An answer waits

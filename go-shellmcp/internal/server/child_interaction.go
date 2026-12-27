@@ -54,9 +54,14 @@ type childCall struct {
 
 // callChildInteractively makes a call, or goes on with a waiting one.
 func (s *Server) callChildInteractively(ctx context.Context, call childCall, next *childContinue) (map[string]any, error) {
-	watch := s.childInteractions.watch(ctx)
+	stopped, release := s.childInteractions.watch(ctx)
+	defer release()
 	result, err := call.advance(ctx, next)
-	watch.end(call.unfinishedWork(ctx, result))
+	if id := continuedAs(result); id != "" && stopped.Load() {
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		call.stopWork(stop, id)
+	}
 	return result, err
 }
 
@@ -71,31 +76,20 @@ func (c childCall) advance(ctx context.Context, next *childContinue) (map[string
 	return c.settle(ctx, result, nil)
 }
 
-// unfinishedWork is what stops the server's work that this call leaves behind,
-// or nil when nothing goes on.
-func (c childCall) unfinishedWork(ctx context.Context, result map[string]any) func() {
+// continuedAs is the id of the work that goes on after this result, if any.
+func continuedAs(result map[string]any) string {
 	meta, _ := result["_meta"].(map[string]any)
 	waiting, _ := meta[childContinueMeta].(map[string]any)
 	id, _ := waiting["id"].(string)
-	if id == "" {
-		return nil
-	}
-	c.arguments, c.meta = nil, nil // may be large, and stopping needs neither
-	return func() {
-		if entry, err := c.load(id); err == nil && entry.State == interactionTask {
-			c.stopTask(ctx, entry)
-		}
-	}
+	return id
 }
 
-// stopTask asks the server to stop even when the job itself is already
-// cancelled. Asking twice changes nothing there, so a lost request is repeated:
+// stopWork cancels unfinished work the way its caller would, so work that was
+// already stopped is not stopped again. A request that got lost is repeated:
 // another call that breaks off closes the connection they share.
-func (c childCall) stopTask(ctx context.Context, entry *childInteraction) {
-	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	for delay := time.Duration(0); sleepContext(stop, delay) == nil; delay += 100 * time.Millisecond {
-		if _, err := c.task(stop, "tasks/cancel", entry, nil); err == nil || mcpclient.ChildRefused(err) {
+func (c childCall) stopWork(ctx context.Context, id string) {
+	for delay := time.Duration(0); delay < time.Second && sleepContext(ctx, delay) == nil; delay += 200 * time.Millisecond {
+		if _, err := c.resume(ctx, &childContinue{ID: id, Cancel: true}); err == nil || mcpclient.ChildRefused(err) {
 			return
 		}
 	}
@@ -372,7 +366,9 @@ func (c childCall) follow(ctx context.Context, entry *childInteraction, peek boo
 				break
 			}
 			if method := unsupportedInput(open); method != "" {
-				c.stopTask(ctx, entry)
+				stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				_, _ = c.task(stop, "tasks/cancel", entry, nil)
+				cancel()
 				failure := fmt.Sprintf("the server asked for %q, which this connection does not offer; the work was cancelled", method)
 				c.finish(entry, nil, failure)
 				return nil, errors.New("mcp child: " + failure)
