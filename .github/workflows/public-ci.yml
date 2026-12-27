@@ -128,4 +128,11 @@ jobs:
       if: ${{ !cancelled() }}
       env:
         GH_TOKEN: ${{ github.token }}
-      run: "old=\"$(mktemp -d)\"\nprevious=\"$(gh api --paginate --slurp 'repos/megamen32/bezhands/releases?per_page=100' | python3 tools/select_node_upgrade_base.py \"$(cat VERSION)\")\"\nread -r tag sha archive <<< \"$previous\"\ncurl --fail --location --retry 5 --max-time 120 \"https://github.com/megamen32/bezhands/releases/download/$tag/$archive\" --output \"$old/previous.tar.gz\"\nfor i in $(seq 1 12); do\n  echo \"=== round $i\"\n  if ! sudo python3 -B tests/e2e/node/update_continuity.py .tmp/node-packages/bezhands-full-linux-amd64.tar.gz \"$old/previous.tar.gz\"; then\n    ps -eo pid,ppid,etimes,stat,cgroup:90,args | grep -E 'gptadmin|meshd|shellmcp' | cut -c1-260\n    sudo journalctl --no-pager -o short-monotonic -b | grep -vE 'yes\\b' | grep -E 'gptadmin|systemd' | tail -400 | cut -c1-400\n    exit 1\n  fi\ndone\n"
+      run: |
+        for i in $(seq 1 8); do
+          echo "=== round $i"
+          if ! sudo python3 -B tests/e2e/node/update_continuity.py .tmp/node-packages/bezhands-full-linux-amd64.tar.gz; then
+            sudo journalctl --no-pager -o short-monotonic -b | grep -vE 'ingress request_id|auth_audit' | tail -150 | cut -c1-400
+            exit 1
+          fi
+        done

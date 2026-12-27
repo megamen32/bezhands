@@ -251,6 +251,10 @@ def check_background(pid, path):
     size = path.stat().st_size if path.exists() else 0
     deadline = time.monotonic() + 10
     while not path.exists() or path.stat().st_size <= size:
+        if time.monotonic() >= deadline:
+            print('pid', pid, Path(f'/proc/{pid}').exists(), path.exists(), flush=True)
+            for args in (['ps', '-eo', 'pid,ppid,pgid,etimes,stat,wchan:20,cgroup:110,args'], ['systemctl', 'list-units', '--all', '--no-pager', 'gptadmin*'], ['cat', '/sys/fs/cgroup' + str(COMMANDS) + '/cpu.stat', '/sys/fs/cgroup' + str(COMMANDS) + '/memory.events']):
+                print(subprocess.run(args, capture_output=True, text=True).stdout[-9000:], flush=True)
         assert time.monotonic() < deadline, 'background program stopped'
         time.sleep(.2)
     group = Path(f'/proc/{pid}/cgroup').read_text().strip().removeprefix('0::')
