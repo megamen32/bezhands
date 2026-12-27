@@ -333,3 +333,47 @@ func TestCancelledJobStopsTheServersWorkAtAnyMoment(t *testing.T) {
 		})
 	}
 }
+
+// An id in the result of a job is only a pointer. It leads to work of that very
+// job, or nowhere: a result may repeat an id that belongs to somebody else.
+func TestCancelledJobCannotStopTheWorkOfAnother(t *testing.T) {
+	var stops atomic.Int32
+	s := serverOfChild(t, func(w http.ResponseWriter, _ *http.Request, id any, method string, _ map[string]any) {
+		result := map[string]any{"taskId": "work-1", "status": "working", "pollIntervalMs": 5000}
+		switch method {
+		case "tools/call":
+			result["resultType"] = "task"
+		case "tasks/cancel":
+			stops.Add(1)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	})
+	s.cfg.ChildTaskWait = time.Second
+	call := func(job string, arguments map[string]any) map[string]any {
+		result, err := s.mcpChildCall(context.WithValue(asConnection(job), childTaskJobKey{}, job), map[string]any{"ref": "asks", "name": "order", "arguments": arguments})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	stop := func(job string, result map[string]any) int32 {
+		raw, _ := json.Marshal(hub.TaskResult{ID: job, Result: result})
+		s.stopHandedOverWork(job, raw)
+		return stops.Swap(0)
+	}
+	mine, theirs := call("mine", nil), call("theirs", nil)
+	if stop("mine", theirs) != 0 || stop("", mine) != 0 || stop("unknown", mine) != 0 {
+		t.Fatal("a job stopped the work of another one")
+	}
+	id := handedOverWork(hub.TaskResult{Result: mine})
+	again := context.WithValue(asConnection("mine"), childTaskJobKey{}, "mine-again")
+	if _, err := s.mcpChildCall(again, map[string]any{"ref": "asks", "name": "order", "arguments": map[string]any{childContinueArgument: map[string]any{"id": id}}}); err != nil {
+		t.Fatal(err)
+	}
+	if stop("mine-again", mine) != 1 || stop("mine", mine) != 0 {
+		t.Fatal("a job that went on with the work must stop it once")
+	}
+	if stop("theirs", theirs) != 1 {
+		t.Fatal("the other work must still be stopped by its own job")
+	}
+}

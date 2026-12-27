@@ -35,6 +35,17 @@ for line in sys.stdin:
 """
 
 
+def listens(port):
+    """A busy machine starts the HTTP fixture later than the node, and the first call would be refused."""
+    end = time.monotonic() + 25
+    while True:
+        try:
+            return socket.create_connection(("127.0.0.1", port), 1).close()
+        except OSError:
+            assert time.monotonic() < end, "the HTTP fixture does not listen"
+            time.sleep(.05)
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -47,6 +58,7 @@ class Lab:
         port, child = free_port(), free_port()
         self.origin = f"http://127.0.0.1:{port}"
         self.start([sys.executable, FIXTURE, "--log", root / "http.log", "--port", str(child)])
+        listens(child)
         agents = [{"ref": "stdio", "transport": "stdio", "command": sys.executable, "args": [str(FIXTURE), "--log", str(root / "stdio.log")]},
                   {"ref": "http", "transport": "streamable-http", "url": f"http://127.0.0.1:{child}/mcp"}]
         for name, exits in (("silent", False), ("exits", True)):

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -33,15 +34,17 @@ func (t *childInteractionTable) stop(job string) {
 
 // stopHandedOverWork stops the work that a cancelled job left going on. The Hub
 // drops its own message once it has the result, so this starts from the result:
-// the saved record behind its id outlives a restart and an absent Hub.
-func (s *Server) stopHandedOverWork(done []byte) {
+// the saved record behind its id outlives a restart and an absent Hub. The id is
+// only a pointer, the record itself names the jobs that may use it. A node that
+// dies right after the Hub's reply does not get here again.
+func (s *Server) stopHandedOverWork(job string, done []byte) {
 	var payload hub.TaskResult
 	if json.Unmarshal(done, &payload) != nil {
 		return
 	}
 	id := handedOverWork(payload)
 	entry, err := s.readChildInteraction(id)
-	if err != nil {
+	if err != nil || !slices.Contains(entry.Jobs, job) {
 		return
 	}
 	agent, err := s.supervisor.Agent(entry.Ref)

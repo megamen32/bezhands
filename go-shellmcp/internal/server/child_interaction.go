@@ -22,6 +22,7 @@ type childInteraction struct {
 	Definition                             string // the server that asked
 	State                                  string // question, sending, task or done
 	Next                                   string
+	Jobs                                   []string // that were told of this waiting point
 	TaskID                                 string
 	PollMS                                 int64
 	RequestState                           string
@@ -48,6 +49,7 @@ type childCall struct {
 	tool      string
 	scope     string
 	caller    string
+	job       string
 	arguments map[string]any
 	meta      map[string]any
 }
@@ -169,7 +171,7 @@ func withoutForgedContinue(result map[string]any) map[string]any {
 // open saves a new waiting point and links the previous one to it.
 func (c childCall) open(from *childInteraction, entry childInteraction) (*childInteraction, error) {
 	entry.Ref, entry.Tool, entry.Scope, entry.Caller = c.agent.Ref, c.tool, c.scope, c.caller
-	entry.Definition = mcpclient.DefinitionFingerprint(c.agent)
+	entry.Definition, entry.Jobs = mcpclient.DefinitionFingerprint(c.agent), c.toldJobs(nil)
 	if err := c.s.createChildInteraction(&entry); err != nil {
 		return nil, err
 	}
@@ -180,6 +182,15 @@ func (c childCall) open(from *childInteraction, entry childInteraction) (*childI
 		}
 	}
 	return &entry, nil
+}
+
+// toldJobs adds this job to those that may stop the work after they ended. A
+// job beyond the limit can still stop it while it runs, like any other.
+func (c childCall) toldJobs(jobs []string) []string {
+	if c.job == "" || len(jobs) >= 32 || slices.Contains(jobs, c.job) {
+		return jobs
+	}
+	return append(jobs, c.job)
 }
 
 func (c childCall) finish(entry *childInteraction, result map[string]any, failure string) {
@@ -224,6 +235,12 @@ func (c childCall) resume(ctx context.Context, next *childContinue) (map[string]
 			return nil, err
 		}
 		next = &childContinue{ID: entry.ID, Cancel: next.Cancel, Peek: next.Peek}
+	}
+	if jobs := c.toldJobs(entry.Jobs); entry.State != interactionDone && !next.Peek && len(jobs) != len(entry.Jobs) {
+		entry.Jobs = jobs
+		if err := c.s.writeChildInteraction(entry); err != nil {
+			return nil, err
+		}
 	}
 	switch entry.State {
 	case interactionDone:
