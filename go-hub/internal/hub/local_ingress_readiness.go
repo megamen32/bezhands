@@ -61,9 +61,6 @@ func (s *Server) withLocalIngressReadiness(next http.Handler) http.Handler {
 		ready := !s.taskRuntimeClosed && (!s.authContinuityEnabled() ||
 			s.authInitialized && !s.authState.Pending && s.authState.Generation != 0)
 		s.mu.Unlock()
-		if ready && s.quorumNode != nil {
-			ready = s.taskQuorumReplicaReady() == nil
-		}
 		status := http.StatusOK
 		if !ready {
 			status = http.StatusServiceUnavailable

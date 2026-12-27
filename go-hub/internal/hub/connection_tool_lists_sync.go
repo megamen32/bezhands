@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"reflect"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 // connectionToolListsDomain holds one shared record per connection. Any Hub can
@@ -20,7 +20,7 @@ const connectionToolListsDomain = "connection_tool_list"
 // mergeToolLists applies shared records to the lists of this Hub: a deleted
 // record removes the list. A list this build cannot read, for example one that
 // names a tool of a newer build, is skipped and leaves the present one.
-func mergeToolLists(present map[string]any, records []quorum.ControlRecord) map[string]any {
+func mergeToolLists(present map[string]any, records []controlstore.ControlRecord) map[string]any {
 	merged := maps.Clone(present)
 	if merged == nil {
 		merged = map[string]any{}

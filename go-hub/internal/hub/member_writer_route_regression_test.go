@@ -8,7 +8,6 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -41,23 +40,12 @@ func TestPinnedReaderWriterRouteAfterOwnerMove(t *testing.T) {
 	if s.memberQueuePeerClient(seed, true) == s.nodePeerClient || s.memberQueuePeerClient(stale, true) != s.nodePeerClient || s.memberQueuePeerClient(seed, false) != s.nodePeerClient {
 		t.Fatal("writer physical pin did not follow only the effective writer route")
 	}
-	s.memberQuorumHubs.Set([]string{seed})
-	if got, client := s.memberWriterRoute(membershipClient); got != seed || client != membershipClient {
-		t.Fatal("same writer in roster lost physical pin")
-	}
-	const voter = "https://different-voter.invalid"
-	s.memberQuorumHubs.Set([]string{voter})
-	if got, client := s.memberWriterRoute(membershipClient); got != voter || client != s.nodePeerClient || s.memberPollOriginFallback() != stale || s.memberQueuePeerClient(voter, true) != s.nodePeerClient {
-		t.Fatal("authenticated quorum roster was overridden by unrelated physical pin")
-	}
 	if s.nodeIdentity.WriterURL != stale || s.nodeIdentity.WriterID != writerID {
 		t.Fatal("route selection mutated enrollment")
 	}
 	// An authenticated heartbeat from an ordered writer may update its public
-	// alias while explicitly withdrawing quorum_hubs (no Raft roster). That
-	// logical source is unchanged and the next ordinary poll/heartbeat must
-	// continue through the installation's physical pin.
-	s.memberQuorumHubs.Clear()
+	// alias. That logical source is unchanged and the next ordinary
+	// poll/heartbeat must continue through the installation's physical pin.
 	s.nodeIdentity.WriterURL = "https://canonical-announced-alias.invalid"
 	if got, client := s.memberWriterRoute(membershipClient); got != seed || client != membershipClient || s.memberPollOriginFallback() != seed {
 		t.Fatal("authenticated writer alias update displaced the explicit physical route")
@@ -130,16 +118,6 @@ func TestPinnedReaderDurableProbeStillRequiresLocalAndRemoteAuthorization(t *tes
 	}
 	if got := probe(localKey); got != http.StatusForbidden || probeCount.Load() != 1 || unexpected.Load() != 0 {
 		t.Fatalf("remote denial was not preserved: status=%d probes=%d unexpected=%d", got, probeCount.Load(), unexpected.Load())
-	}
-}
-
-func TestQuorumVoterDoesNotUseInstallerSeedOverride(t *testing.T) {
-	const seed = "https://seed.invalid"
-	const canonical = "https://enrolled.invalid"
-	s := &Server{cfg: Config{AuthMode: "reader", AuthSourceID: "writer", NodeSeedURL: seed, NodeWriterConnectTo: "127.0.0.1"},
-		quorumNode: &quorum.Node{}, nodeIdentity: &nodeIdentity{WriterID: "writer", WriterURL: canonical}, nodePeerClient: &http.Client{}}
-	if s.memberWriterURL() != canonical || s.memberQueuePeerClient(seed, true) != s.nodePeerClient {
-		t.Fatal("Raft voter was routed through the installation's writer seed")
 	}
 }
 

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 // A writer's approval reaches a reader as an offline enrollment record. The
@@ -40,11 +40,11 @@ func TestReplicatedApprovalReplacesPendingStatusOnReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := quorum.OpenOrderedLwwStore(filepath.Join(dir, "ordered-control.json"), "writer-node")
+	store, err := controlstore.OpenOrderedLwwStore(filepath.Join(dir, "ordered-control.json"), "writer-node")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := commitOrderedChanges(&orderedControl{OrderedLwwStore: store}, []quorum.Mutation{{Namespace: "enrollment", Key: aid, Record: quorum.Record{Value: raw}}}); err != nil {
+	if err := commitOrderedChanges(&orderedControl{OrderedLwwStore: store}, []controlstore.Mutation{{Namespace: "enrollment", Key: aid, Record: controlstore.Record{Value: raw}}}); err != nil {
 		t.Fatal(err)
 	}
 	status := filepath.Join(dir, "status.json")

@@ -37,20 +37,3 @@ func TestEffectiveMemberWriterOrigin(t *testing.T) {
 		})
 	}
 }
-
-func TestPinnedSeedRosterSelection(t *testing.T) {
-	for _, tc := range []struct {
-		pin, roster string
-		want        bool
-	}{
-		{"", "https://other.invalid", false},
-		{"https://seed.invalid", "", true},
-		{"https://seed.invalid", "https://seed.invalid", true},
-		{"https://seed.invalid", "https://seed.invalid/", true},
-		{"https://seed.invalid", "https://other.invalid", false},
-	} {
-		if got := memberPinnedRouteApplies(tc.pin, tc.roster); got != tc.want {
-			t.Fatalf("pin=%q roster=%q: got %t want %t", tc.pin, tc.roster, got, tc.want)
-		}
-	}
-}

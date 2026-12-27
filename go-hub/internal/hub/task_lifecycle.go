@@ -307,9 +307,6 @@ func (s *Server) mcpTaskCancelAtRevision(taskID, owner string, expectedRevision 
 	if s.hasActivePollOnlyChildLocked(taskID) {
 		return nil, childTaskControlUnsupported()
 	}
-	if err := s.fenceCancelCopiesLocked(taskID); err != nil {
-		return nil, taskCancelPersistenceRPCError(err, expectedRevision != nil)
-	}
 	// Fencing can refresh the row or release the lock for a peer callback.
 	if s.hasActivePollOnlyChildLocked(taskID) {
 		return nil, childTaskControlUnsupported()
@@ -392,10 +389,6 @@ func (s *Server) mcpTaskUpdateWithPermit(r *http.Request, taskID string, inputRe
 			if s.hasActivePollOnlyChildLocked(taskID) {
 				s.mu.Unlock()
 				return nil, childTaskControlUnsupported()
-			}
-			if err := s.fenceCancelCopiesLocked(group.ID); err != nil {
-				s.mu.Unlock()
-				return nil, taskCommitRPCError(err)
 			}
 			group = s.relayJobs[taskID]
 			if group == nil || group.Status != "input_required" {

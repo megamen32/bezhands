@@ -672,17 +672,11 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      # Reserve one initial runner slot for the release publisher.
-      max-parallel: 6
       matrix:
         suite:
         - legacy
         - member-outage
         - public-app-binding
-        - quorum-outages
-        - quorum-fencing
-        - quorum-storage
-        - quorum-dispatch-capacity
     steps:
     - name: Checkout exact source
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -701,21 +695,17 @@ jobs:
       uses: docker/bake-action@5be5f02ff8819ecd3092ea6b2e6261c31774f2b4
       with:
         source: .
-        files: |
-          tests/e2e/failover/docker-compose.yml
-          tests/e2e/node/compose.quorum.yml
-        targets: ${{ startsWith(matrix.suite, 'quorum-') && 'quorum-e2e' || 'failover-e2e' }}
+        files: tests/e2e/failover/docker-compose.yml
+        targets: failover-e2e
         load: true
         set: |
           *.context=.
           failover-e2e.cache-from=type=gha,scope=public-failover-base-v1
-          quorum-e2e.cache-from=type=gha,scope=public-failover-quorum-v1
           failover-e2e.tags=gptadmin-ci-failover:${{ github.sha }}
-          quorum-e2e.tags=gptadmin-ci-quorum:${{ github.sha }}
       env:
         DOCKER_BUILD_RECORD_UPLOAD: 'false'
     - name: Expose scoped Docker cache runtime
-      if: matrix.suite == 'member-outage' || matrix.suite == 'quorum-storage'
+      if: matrix.suite == 'member-outage'
       continue-on-error: true
       uses: megamen32/gptadmin_opensource/.github/actions/cache-runtime@36322c5f522630d619e4e4d485690e674e989e1c
     - name: Run real scenario alongside optional cache upload

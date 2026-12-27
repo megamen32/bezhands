@@ -13,7 +13,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	meshcore "github.com/megamen32/mesh-core/bindings/go"
 )
 
@@ -70,7 +70,7 @@ func (f rosterFiles) signingKey(r verifiedRoster) string {
 func (o *orderedControl) publishRoster(ctx context.Context, base verifiedRoster, nodeID, name string) (verifiedRoster, error) {
 	now := time.Now().Unix()
 	if base.state(o.id, now).Limited || (nodeID == "" && !base.renewalDue(o.id, now)) {
-		return verifiedRoster{}, quorum.ErrRosterLimited
+		return verifiedRoster{}, controlstore.ErrRosterLimited
 	}
 	if o.sequencePromotion != nil {
 		if err := o.sequencePromotion(); err != nil {
@@ -115,7 +115,7 @@ func (o *orderedControl) publishRoster(ctx context.Context, base verifiedRoster,
 			return err
 		}
 		if ctx.Err() != nil || current.state(o.id, time.Now().Unix()).Limited {
-			return quorum.ErrRosterLimited
+			return controlstore.ErrRosterLimited
 		}
 		next, err = f.acceptLocked(ctx, signed, true, o.id)
 		return err

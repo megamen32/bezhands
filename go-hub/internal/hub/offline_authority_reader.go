@@ -310,7 +310,7 @@ func PrepareStoppedAuthorityReader(cfg Config, options AuthorityReaderPrepareOpt
 	if err := writeAccessStateJSON(filepath.Join(root, "membership", "member-view.json"), view, nodeMembershipStateLimit); err != nil {
 		return result, err
 	}
-	plan := AuthorityHandoffPlan{Schema: authorityHandoffSchema, Role: "reader", ConfigDir: cfg.ConfigDir, Target: options.Target, LocalID: options.ExpectedLocalID, SourceDigest: options.TransitionDigest, Environment: map[string]string{"GPTADMIN_AUTH_MODE": "reader", "GPTADMIN_AUTH_SOURCE_ID": transition.WriterID, "GPTADMIN_NODE_SEED": seed, "GPTADMIN_NODE_WRITER_CONNECT_TO": "", "GPTADMIN_NODE_PEERS": "", "GPTADMIN_QUORUM_CONFIG_FILE": ""}}
+	plan := AuthorityHandoffPlan{Schema: authorityHandoffSchema, Role: "reader", ConfigDir: cfg.ConfigDir, Target: options.Target, LocalID: options.ExpectedLocalID, SourceDigest: options.TransitionDigest, Environment: map[string]string{"GPTADMIN_AUTH_MODE": "reader", "GPTADMIN_AUTH_SOURCE_ID": transition.WriterID, "GPTADMIN_NODE_SEED": seed, "GPTADMIN_NODE_WRITER_CONNECT_TO": "", "GPTADMIN_NODE_PEERS": ""}}
 	if options.ListenHost != "" {
 		if net.ParseIP(options.ListenHost) == nil || options.EnvironmentFile == "" {
 			return result, errors.New("listener transition requires an explicit IP and persistent environment file")
@@ -369,7 +369,7 @@ func PrepareStoppedAuthorityReader(cfg Config, options AuthorityReaderPrepareOpt
 		// immutable image entrypoint is an explicit reviewed dependency, not an
 		// invented environment file. Every other changed knob must already be
 		// the desired value; otherwise use a real persistent settings adapter.
-		if options.EnvironmentFile != "" || cfg.AuthMode != "reader" || cfg.NodeWriterConnectTo != "" || strings.TrimSpace(cfg.NodePeersJSON) != "" || cfg.QuorumConfigFile != "" || options.Target == transition.SourceTarget {
+		if options.EnvironmentFile != "" || cfg.AuthMode != "reader" || cfg.NodeWriterConnectTo != "" || strings.TrimSpace(cfg.NodePeersJSON) != "" || options.Target == transition.SourceTarget {
 			return result, errors.New("identity-derived startup would require additional persistent environment changes")
 		}
 		digest, err := handoffOptionalDigest(options.IdentityDerivedEntrypoint)

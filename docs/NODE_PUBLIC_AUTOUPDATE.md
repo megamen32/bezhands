@@ -208,8 +208,7 @@ private log. The recovery writes a durable receipt before clearing the hold;
 unknown outcomes and failed rollbacks remain held. No command is replayed.
 
 The existing socket-primary controller is selected only for the verified
-inherited listener. An ordinary voting member uses native quorum-aware rolling
-updates; do not install a second competing listener or scheduler. A legacy
+inherited listener. Do not install a second competing listener or scheduler. A legacy
 primary without an inherited socket still requires its supported socket
 migration, not an implicit stop/start by the reconciler.
 

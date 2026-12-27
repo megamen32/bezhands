@@ -32,7 +32,7 @@ returned by get; creating an existing ID is rejected rather than overwritten.
 The `instruction_sets` tool supports list, get and update for the shared
 `default` and existing named instruction sets. Get returns the content and
 ETag; update requires that ETag and the full replacement content, reuses the
-quorum-backed admin handlers, and returns an operation receipt. Existing
+existing admin handlers, and returns an operation receipt. Existing
 admin/owner authority and profile target/tool/action rules remain required.
 
 On a Node host, root can use the installed local owner credential with
@@ -150,7 +150,7 @@ plan again. Each profile belongs to at most one tree. Device assignments accept
 concrete shell, file, control or child MCP targets. Inspect the source of an
 effective target list through the profile's `target_group` (root, parent and
 direct targets). This groups authorization at the Hub; network routes, peer
-trust and Raft membership are configured independently. When upgrading a
+trust and mesh membership are configured independently. When upgrading a
 replicated deployment, write tree-managed policies only through versions that
 preserve the target group fields.
 

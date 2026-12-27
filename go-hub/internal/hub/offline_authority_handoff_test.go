@@ -462,7 +462,7 @@ func TestOfflineAuthorityPrepareMaterializesActualTarget(t *testing.T) {
 	if promoted.webhookRoutes["fixture-hook"].Token != "fixture-webhook-secret" || len(promoted.webauthnState.Credentials) != 1 || promoted.security.TOTPSecret != "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP" {
 		t.Fatal("webhooks, WebAuthn or security state lost")
 	}
-	secrets, err := promoted.secretStore.quorumAuthorityState()
+	secrets, err := promoted.secretStore.authorityState()
 	if err != nil || len(secrets.Values) != 1 {
 		t.Fatal("secret ingress did not survive target re-encryption")
 	}
@@ -522,7 +522,7 @@ func TestOfflineAuthorityExportActualDomainsAndContent(t *testing.T) {
 	if len(bundle.Domains) != 11 || bundle.SourceWriterID != "writer-identity" {
 		t.Fatalf("bad bundle metadata")
 	}
-	var secrets quorumSecretIngressState
+	var secrets secretIngressState
 	if err := json.Unmarshal(bundle.Domains["secret_ingress/current"], &secrets); err != nil {
 		t.Fatal(err)
 	}

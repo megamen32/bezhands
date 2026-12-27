@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	meshcore "github.com/megamen32/mesh-core/bindings/go"
 )
 
@@ -72,7 +72,7 @@ func refreshCoordinator(t *testing.T) (*Server, func() []string) {
 	}
 	s := New(Config{ConfigDir: t.TempDir(), OAuthClientSecret: "fixture", PublicOrigin: "https://qa.test", MCPResource: "https://qa.test/mcp"})
 	t.Cleanup(func() { _ = s.Close() })
-	store, err := quorum.OpenOrderedLwwStore(filepath.Join(s.cfg.ConfigDir, "ordered-control.json"), "mesh-a")
+	store, err := controlstore.OpenOrderedLwwStore(filepath.Join(s.cfg.ConfigDir, "ordered-control.json"), "mesh-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func refreshPair(t *testing.T, client string) (writer, temporary *Server, token 
 
 func exchangeRecords(t *testing.T, a, b *Server) {
 	t.Helper()
-	if err := quorum.AntiEntropy(context.Background(), a.ordered.OrderedLwwStore, b.ordered.OrderedLwwStore); err != nil {
+	if err := controlstore.AntiEntropy(context.Background(), a.ordered.OrderedLwwStore, b.ordered.OrderedLwwStore); err != nil {
 		t.Fatal(err)
 	}
 }

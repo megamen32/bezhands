@@ -33,7 +33,7 @@ func verifiedMalformedShellQueueEnvironment(job *shellJob) bool {
 	// legacy fields in a sealed original as the actual executor envelope.
 	return job.ToolName == "shell_exec" && job.Status == "queued" &&
 		job.StartedAt == 0 && job.DoneAt == 0 && job.Result == nil && job.Error == nil &&
-		!job.quorumPendingUnmaterialized && len(job.originalCommand) == 0 &&
+		!job.pendingUnmaterialized && len(job.originalCommand) == 0 &&
 		validateShellQueueEnvironment(job.Env) != nil
 }
 

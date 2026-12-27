@@ -11,7 +11,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 // toolListNode is a complete Hub whose record exchange a test drives by hand.
@@ -21,9 +21,9 @@ func toolListNode(t *testing.T, id string) exchangeNode {
 	return exchangeNode{s, shareToolListNode(t, s, cfg, id)}
 }
 
-func shareToolListNode(t *testing.T, s *Server, cfg Config, id string) *quorum.OrderedLwwStore {
+func shareToolListNode(t *testing.T, s *Server, cfg Config, id string) *controlstore.OrderedLwwStore {
 	t.Helper()
-	store, err := quorum.OpenOrderedLwwStore(filepath.Join(cfg.ConfigDir, "ordered-control.json"), id)
+	store, err := controlstore.OpenOrderedLwwStore(filepath.Join(cfg.ConfigDir, "ordered-control.json"), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,20 +274,20 @@ func TestConnectionToolListIsLearnedBesideAnUnrecordedExecutor(t *testing.T) {
 }
 
 func TestMergeToolLists(t *testing.T) {
-	record := func(key, value string) quorum.ControlRecord {
-		return quorum.ControlRecord{Key: key, Value: []byte(value), Deleted: value == ""}
+	record := func(key, value string) controlstore.ControlRecord {
+		return controlstore.ControlRecord{Key: key, Value: []byte(value), Deleted: value == ""}
 	}
 	for name, test := range map[string]struct {
 		present map[string]any
-		records []quorum.ControlRecord
+		records []controlstore.ControlRecord
 		want    map[string]any
 	}{
 		"nothing known":         {nil, nil, map[string]any{}},
-		"new list":              {nil, []quorum.ControlRecord{record("a", `["exec"]`)}, map[string]any{"a": []any{"exec"}}},
-		"shared list wins":      {map[string]any{"a": []any{"ro"}, "b": []any{"exec"}}, []quorum.ControlRecord{record("a", `["exec"]`)}, map[string]any{"a": []any{"exec"}, "b": []any{"exec"}}},
-		"deleted":               {map[string]any{"a": []any{"ro"}}, []quorum.ControlRecord{record("a", "")}, map[string]any{}},
-		"tool of a newer build": {map[string]any{"a": []any{"ro"}}, []quorum.ControlRecord{record("a", `["exec","later"]`)}, map[string]any{"a": []any{"ro"}}},
-		"unreadable list":       {nil, []quorum.ControlRecord{record("a", `["search"]`), record("b", `"exec"`)}, map[string]any{}},
+		"new list":              {nil, []controlstore.ControlRecord{record("a", `["exec"]`)}, map[string]any{"a": []any{"exec"}}},
+		"shared list wins":      {map[string]any{"a": []any{"ro"}, "b": []any{"exec"}}, []controlstore.ControlRecord{record("a", `["exec"]`)}, map[string]any{"a": []any{"exec"}, "b": []any{"exec"}}},
+		"deleted":               {map[string]any{"a": []any{"ro"}}, []controlstore.ControlRecord{record("a", "")}, map[string]any{}},
+		"tool of a newer build": {map[string]any{"a": []any{"ro"}}, []controlstore.ControlRecord{record("a", `["exec","later"]`)}, map[string]any{"a": []any{"ro"}}},
+		"unreadable list":       {nil, []controlstore.ControlRecord{record("a", `["search"]`), record("b", `"exec"`)}, map[string]any{}},
 	} {
 		if got := mergeToolLists(test.present, test.records); !reflect.DeepEqual(got, test.want) {
 			t.Errorf("%s: %v, want %v", name, got, test.want)

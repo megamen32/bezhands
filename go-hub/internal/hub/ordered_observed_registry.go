@@ -3,7 +3,7 @@ package hub
 import (
 	"maps"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 // Every node hears its executors, but only the coordinator records who is
@@ -16,7 +16,7 @@ func (o *orderedControl) follows() bool {
 	return writer != "" && writer != o.id
 }
 
-func withRecordedEnrollments(state, recorded persistentRegistryState, changes []quorum.Mutation) persistentRegistryState {
+func withRecordedEnrollments(state, recorded persistentRegistryState, changes []controlstore.Mutation) persistentRegistryState {
 	state.Agents = maps.Clone(state.Agents)
 	state.RelayCredentials = maps.Clone(state.RelayCredentials)
 	state.RelayEnrollments = maps.Clone(state.RelayEnrollments)

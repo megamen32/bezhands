@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	shellruntime "github.com/megamen32/gptadmin/go-shellmcp/runtime"
@@ -111,30 +110,6 @@ exec "$1" -test.run "^$2$"`, "sh", binary, t.Name())
 	if err != nil || state.Shell[job.ID].Status != "queued" || state.Shell[job.ID].StartedAt != 0 {
 		t.Fatal("poll executed, acknowledged, or advanced the persisted Job")
 	}
-	var attempts atomic.Int64
-	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		attempts.Add(1)
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer sink.Close()
-	s.memberQuorumHubs.Set([]string{sink.URL})
-	expectDenied(poll)
-	if attempts.Load() != 0 {
-		t.Fatal("private poll contacted a member")
-	}
-	// Prove the loopback sink is live, separately from the private poll.
-	resp, err := sink.Client().Get(sink.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if attempts.Load() != 1 {
-		t.Fatal("offline sink negative control was not observed")
-	}
-	s.memberQuorumHubs.Clear()
-	s.cfg.QuorumConfigFile = "must-not-open-fixture"
-	expectDenied(poll)
-	s.cfg.QuorumConfigFile = ""
 	s.cfg.OrderedConfigFile = "must-not-open-fixture"
 	expectDenied(poll)
 }

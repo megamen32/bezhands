@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	meshcore "github.com/megamen32/mesh-core/bindings/go"
 )
 
@@ -186,7 +186,7 @@ func (s *Server) exchangeOrdered(ctx context.Context, peer string, send orderedS
 // newer ones, reply after reply. A record this Hub refuses is named as well, so
 // it neither returns nor keeps the records behind it out of the next reply.
 func (s *Server) pullOrderedRecords(ctx context.Context, peer string, send orderedSend) error {
-	var received []quorum.Digest
+	var received []controlstore.Digest
 	for {
 		raw, err := send(ctx, peer, append(s.ordered.KnownDigests(), received...))
 		if err != nil {
@@ -206,7 +206,7 @@ func (s *Server) pullOrderedRecords(ctx context.Context, peer string, send order
 			return nil
 		}
 		for _, r := range exchange.Records {
-			received = append(received, quorum.Digest{NodeID: r.NodeID, Namespace: r.Namespace, Key: r.Key, HLC: r.HLC})
+			received = append(received, controlstore.Digest{NodeID: r.NodeID, Namespace: r.Namespace, Key: r.Key, HLC: r.HLC})
 		}
 	}
 }
@@ -238,16 +238,16 @@ func (s *Server) answerOrderedNote(peer string, note orderedSyncNote) map[string
 }
 
 // newerOrderedRecords answers a record list within one reply's budget.
-func (s *Server) newerOrderedRecords(ctx context.Context, have []quorum.Digest) (orderedExchange, error) {
+func (s *Server) newerOrderedRecords(ctx context.Context, have []controlstore.Digest) (orderedExchange, error) {
 	advertised, _ := s.ordered.Digests(ctx)
-	records, err := s.ordered.Pull(ctx, quorum.MissingDigests(have, advertised))
+	records, err := s.ordered.Pull(ctx, controlstore.MissingDigests(have, advertised))
 	if err != nil {
 		return orderedExchange{}, err
 	}
 	return boundedExchange(records, orderedReplyBudget), nil
 }
 
-func boundedExchange(records []quorum.ControlRecord, budget int) orderedExchange {
+func boundedExchange(records []controlstore.ControlRecord, budget int) orderedExchange {
 	size := 0
 	for i, r := range records {
 		size += len(orderedJSON(r)) + 1

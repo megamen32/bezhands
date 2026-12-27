@@ -133,7 +133,7 @@ func handoffWriteFileJSON(path string, value any) error {
 	return handoffAtomicFile(path, append(raw, '\n'), 0600)
 }
 
-func handoffValidateLegacy(records []quorumTaskRecordRow, requests []quorumTaskRequestRow) error {
+func handoffValidateLegacy(records []taskRecordRow, requests []taskRequestRow) error {
 	ids := map[string]persistedShellTask{}
 	if len(records) > 4096 || len(requests) > 4096 {
 		return errors.New("legacy immutable receipt budget exceeded")
@@ -199,7 +199,7 @@ func handoffValidateLegacy(records []quorumTaskRecordRow, requests []quorumTaskR
 	return nil
 }
 
-func handoffImportLegacy(cfg Config, records []quorumTaskRecordRow, requests []quorumTaskRequestRow, dry bool) error {
+func handoffImportLegacy(cfg Config, records []taskRecordRow, requests []taskRequestRow, dry bool) error {
 	if err := handoffValidateLegacy(records, requests); err != nil {
 		return err
 	}
@@ -209,11 +209,10 @@ func handoffImportLegacy(cfg Config, records []quorumTaskRecordRow, requests []q
 	// Use the canonical database schema/transaction manager, without New,
 	// runtime loading, pruning, queue recovery, task revision rewriting or
 	// pending-input decryption. Import is append-only, exact and idempotent.
-	cfg.QuorumConfigFile = ""
 	s := &Server{cfg: cfg}
 	return s.withTaskDatabase(func(tx *taskTransaction) error {
 		for _, row := range records {
-			var existing quorumTaskRecordRow
+			var existing taskRecordRow
 			err := tx.tx.QueryRow(`SELECT kind,key,updated,done,payload,revision FROM task_records WHERE kind=? AND key=?`, row.Kind, row.Key).Scan(&existing.Kind, &existing.Key, &existing.Updated, &existing.Done, &existing.Payload, &existing.Revision)
 			if err == nil {
 				if !equalHandoffRecord(existing, row) {
@@ -238,7 +237,7 @@ func handoffImportLegacy(cfg Config, records []quorumTaskRecordRow, requests []q
 			}
 		}
 		for _, row := range requests {
-			var old quorumTaskRequestRow
+			var old taskRequestRow
 			err := tx.tx.QueryRow(`SELECT key,fingerprint,owner,created,job_id,response,status FROM task_requests WHERE key=?`, row.Key).Scan(&old.Key, &old.Fingerprint, &old.Owner, &old.Created, &old.JobID, &old.Response, &old.Status)
 			if err == nil {
 				if old.Key != row.Key || old.Fingerprint != row.Fingerprint || old.Owner != row.Owner || old.Created != row.Created || old.JobID != row.JobID || old.Status != row.Status || !bytes.Equal(old.Response, row.Response) {

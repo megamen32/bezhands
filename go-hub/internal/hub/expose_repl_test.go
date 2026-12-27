@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
-// Without a quorum the store stays a plain local file (fail-open) and a stored
+// Without a mesh the store stays a plain local file (fail-open) and a stored
 // base domain wins over a missing per-node env.
 func TestExposeStoreBaseDomainFromState(t *testing.T) {
 	t.Setenv("GPTADMIN_EXPOSE_BASE_DOMAIN", "")
@@ -44,7 +44,7 @@ func configureExposeBaseDomainTest(t *testing.T, s *Server, mode string) string 
 	writeDir := filepath.Join(root, "store")
 	s.exposures.path = filepath.Join(writeDir, "exposures.json")
 	if mode == "ordered" {
-		store, err := quorum.OpenOrderedLwwStore(filepath.Join(writeDir, "ordered.json"), "n1")
+		store, err := controlstore.OpenOrderedLwwStore(filepath.Join(writeDir, "ordered.json"), "n1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -139,7 +139,7 @@ func TestExposeIngressRestoresDomainAfterRestart(t *testing.T) {
 				reopened := &Server{cfg: s.cfg, localExecutors: s.localExecutors}
 				reopened.exposures = exposeStore{path: s.exposures.path, srv: reopened}
 				if mode == "ordered" {
-					store, err := quorum.OpenOrderedLwwStore(filepath.Join(writeDir, "ordered.json"), "n1")
+					store, err := controlstore.OpenOrderedLwwStore(filepath.Join(writeDir, "ordered.json"), "n1")
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -190,7 +190,7 @@ func TestExposeColdIngressPreservesHostRoutingWithoutWritingState(t *testing.T) 
 			reopened := &Server{cfg: s.cfg, localExecutors: s.localExecutors}
 			reopened.exposures = exposeStore{path: s.exposures.path, srv: reopened}
 			if mode == "ordered" {
-				store, err := quorum.OpenOrderedLwwStore(persistedPath, "n1")
+				store, err := controlstore.OpenOrderedLwwStore(persistedPath, "n1")
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -49,7 +49,7 @@ func TestOrderedReaderDurableProbeForKnownStandaloneExecutor(t *testing.T) {
 	var writerCalls atomic.Int64
 	writer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writerCalls.Add(1); w.WriteHeader(http.StatusBadGateway) }))
 	defer writer.Close()
-	reader.memberQuorumHubs.Set([]string{writer.URL})
+	reader.nodeIdentity = &nodeIdentity{WriterURL: writer.URL}
 	type observation struct {
 		code    int
 		durable bool

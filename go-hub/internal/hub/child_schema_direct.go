@@ -338,16 +338,8 @@ func childSchemaRemoteResponseReason(status int, body []byte) string {
 			if status == 409 {
 				return code
 			}
-		case "quorum_leader_unavailable", "quorum_authority_not_ready", "quorum_replica_not_ready", "node_draining":
+		case "node_draining":
 			if status == 503 {
-				return code
-			}
-		case "quorum_leadership_changed":
-			if status == 409 {
-				return code
-			}
-		case "quorum_peer_route_missing", "quorum_delivery_unknown":
-			if status == 502 {
 				return code
 			}
 		}

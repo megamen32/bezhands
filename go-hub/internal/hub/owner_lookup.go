@@ -6,8 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -36,9 +34,7 @@ type ownerRead struct {
 	RO     bool           `json:"read_only,omitempty"`
 	// This binds a forwarded read to the same locally authorized profile and
 	// caller. It grants no rights: the recipient authenticates the bearer.
-	Replica        bool   `json:"replica,omitempty"`
-	Principal      string `json:"principal,omitempty"`
-	AuthorityIndex uint64 `json:"authority_index,omitempty"`
+	Principal string `json:"principal,omitempty"`
 }
 
 func (q ownerRead) kind() string {
@@ -117,7 +113,6 @@ func (q *ownerRead) validate() *lookupFailure {
 
 type lookupPeer struct {
 	id, target, origin string
-	private            bool
 }
 
 func (h ownerHint) matches(p lookupPeer) bool {
@@ -156,14 +151,6 @@ func (s *Server) lookupPeer(h ownerHint) (lookupPeer, bool) {
 		candidates[target] = p
 	}
 	for target, p := range candidates {
-		if s.quorumPrivateTLS != nil {
-			if voter, ok := s.quorumPrivateTLS.peers[p.NodeID]; ok {
-				if !add(lookupPeer{voter.ID, target, voter.HubURL, true}) {
-					return lookupPeer{}, false
-				}
-				continue
-			}
-		}
 		// A URL-only static route has no identity pin. An explicit target
 		// chooses that configured route; the handle still pins the expected
 		// identity at the recipient and in the reply. Never probe by ID alone.
@@ -171,17 +158,8 @@ func (s *Server) lookupPeer(h ownerHint) (lookupPeer, bool) {
 		if expectedID == "" && h.OwnerTarget == target {
 			expectedID = h.OwnerID
 		}
-		if !add(lookupPeer{expectedID, target, p.URL, false}) {
+		if !add(lookupPeer{expectedID, target, p.URL}) {
 			return lookupPeer{}, false
-		}
-	}
-	// Voters have a physical mTLS route even while their executor lease is
-	// draining. A handle names the Hub storing the body, independent of that lease.
-	if !found && h.OwnerTarget == "" && s.quorumPrivateTLS != nil {
-		for _, p := range s.quorumPrivateTLS.peers {
-			if !add(lookupPeer{p.ID, "", p.HubURL, true}) {
-				return lookupPeer{}, false
-			}
 		}
 	}
 	return match, found
@@ -221,7 +199,7 @@ func (s *Server) lookupOwner(r *http.Request, q ownerRead) ownerReadReply {
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), ownerReadStageTimeout)
 			defer cancel()
-			return s.forwardOwnerReadVia(r.WithContext(ctx), q, peer, false, conn)
+			return s.forwardOwnerRead(r.WithContext(ctx), q, peer, conn)
 		}
 	}
 	if q.kind() == "task" && clientHistoryID(q.ID) && len(s.historySources(r, q.ID)) > 0 {
@@ -234,17 +212,6 @@ func (s *Server) lookupOwner(r *http.Request, q ownerRead) ownerReadReply {
 	if q.Hint.matches(here) {
 		reply := s.readAtOwner(r, q, here.id)
 		if q.Hint == (ownerHint{}) && reply.Failure == &readMissing {
-			// Some pre-handle jobs have an exact, unexpired reservation in
-			// the control ledger. Consult only its owner. Missing, forbidden
-			// and unreachable lookups must not expose a foreign reservation.
-			if s.receiptCopyGeneration() != "" && q.kind() == "task" && r != nil {
-				if owner := s.quorumNode.LocalOperationOwner(q.ID, s.now()); owner != "" && owner != here.id {
-					q.Hint.OwnerID = owner
-					if recovered := s.lookupOwner(r, q); recovered.Failure == nil {
-						return recovered
-					}
-				}
-			}
 			reply.Failure = &readHistory
 		}
 		return reply
@@ -256,7 +223,6 @@ func (s *Server) lookupOwner(r *http.Request, q ownerRead) ownerReadReply {
 	if r.Header.Get("Authorization") == "" {
 		return ownerReadReply{Failure: &readMissing}
 	}
-	backup := s.ownerReadStandby(r, q)
 	reply := ownerReadReply{Failure: &readOffline}
 	if ok {
 		if peer.id != "" {
@@ -264,36 +230,9 @@ func (s *Server) lookupOwner(r *http.Request, q ownerRead) ownerReadReply {
 		} else if q.Hint.OwnerTarget == "" {
 			q.Hint.OwnerTarget = peer.target
 		}
-		reply = s.forwardOwnerRead(r, q, peer, backup != "")
-	}
-	// The issuer is authoritative for deletion and expiry while reachable.
-	// Fall back only on transport/availability failure, never access denial.
-	if reply.Failure != nil && reply.Failure.Code == readOffline.Code && backup != "" {
-		q.Replica = true
-		var copy ownerReadReply
-		if backup == here.id {
-			copy = s.readStandby(r, q)
-		} else {
-			copy = s.forwardOwnerRead(r, q, lookupPeer{id: backup, private: true}, false)
-		}
-		if copy.Value != nil && copy.Failure == nil || q.kind() == "content" && copy.Failure != nil && copy.Failure.Code != readMissing.Code && copy.Failure.Code != readOffline.Code {
-			return copy
-		}
+		reply = s.forwardOwnerRead(r, q, peer, nil)
 	}
 	return reply
-}
-
-// A short owner preference applies only to exact reads with an independently
-// enrolled standby. Legacy routing and mutations retain their original limits.
-func (s *Server) ownerReadStandby(r *http.Request, q ownerRead) string {
-	if s.receiptCopyGeneration() == "" || offlineShellMCP(r) || q.Action == "indexSource" {
-		return ""
-	}
-	h, scoped, err := decodeOwnerHandle(q.ID)
-	if !scoped || err != nil || h.Kind != q.kind() || h.OwnerID != q.Hint.OwnerID {
-		return ""
-	}
-	return s.receiptBackup(h.OwnerID)
 }
 
 // A stopped process can accept TCP without completing TLS or sending HTTP
@@ -301,25 +240,10 @@ func (s *Server) ownerReadStandby(r *http.Request, q ownerRead) string {
 // Once the owner sends its headers retain the normal deadline for large bodies.
 const ownerReadStageTimeout = 500 * time.Millisecond
 
-func boundOwnerReadTransport(t *http.Transport) {
-	dial := t.DialContext
-	t.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		d, cancel := context.WithTimeout(ctx, ownerReadStageTimeout)
-		defer cancel()
-		return dial(d, network, address)
-	}
-	t.TLSHandshakeTimeout = ownerReadStageTimeout
-	t.ResponseHeaderTimeout = ownerReadStageTimeout
-}
-
-func (s *Server) forwardOwnerRead(r *http.Request, q ownerRead, peer lookupPeer, preferOwner bool) ownerReadReply {
-	return s.forwardOwnerReadVia(r, q, peer, preferOwner, nil)
-}
-
 // Only exact, scoped receipts can consult an independently verified draining
 // member. Mutations and discovery continue using the ordinary ready routes.
 func (s *Server) drainingTaskOwner(q ownerRead) (lookupPeer, *nodeConn) {
-	if s.ordered == nil || !s.ordered.coordinator() || s.quorumNode != nil || q.Action != "task" || q.Replica {
+	if s.ordered == nil || !s.ordered.coordinator() || q.Action != "task" {
 		return lookupPeer{}, nil
 	}
 	h, scoped, err := decodeOwnerHandle(q.ID)
@@ -346,7 +270,7 @@ func (s *Server) drainingTaskOwner(q ownerRead) (lookupPeer, *nodeConn) {
 
 func drainingReceiptPeer(m *nodeMember, q ownerRead, now time.Time) (lookupPeer, bool) {
 	h, scoped, err := decodeOwnerHandle(q.ID)
-	if err != nil || !scoped || h.Kind != "task" || q.Action != "task" || q.Replica ||
+	if err != nil || !scoped || h.Kind != "task" || q.Action != "task" ||
 		m == nil || h.OwnerID != m.NodeID || h.OwnerID != q.Hint.OwnerID ||
 		m.State != nodeStateDraining || !m.LeaseExpires.After(now) ||
 		m.LocalID == "" || m.LocalFingerprint == "" || !m.OutboundWS ||
@@ -357,71 +281,26 @@ func drainingReceiptPeer(m *nodeMember, q ownerRead, now time.Time) (lookupPeer,
 	return peer, q.Hint.matches(peer)
 }
 
-func (s *Server) forwardOwnerReadVia(r *http.Request, q ownerRead, peer lookupPeer, preferOwner bool, conn *nodeConn) ownerReadReply {
+func (s *Server) forwardOwnerRead(r *http.Request, q ownerRead, peer lookupPeer, conn *nodeConn) ownerReadReply {
 	// Only a caller-provided endpoint is a continuity pin. A route's public
 	// alias can differ from the owner's local listener (e.g. behind NAT).
 	q.RO = readOnlyExecRequest(r)
 	q.Principal = operationPrincipal(r)
-	if peer.private {
-		if s.quorumNode.VerifyLeader(r.Context()) != nil {
-			return ownerReadReply{Failure: &readOffline}
-		}
-		q.AuthorityIndex = s.quorumNode.ExternalAppliedIndex()
-	}
 	body, err := json.Marshal(q)
 	if err != nil {
 		return ownerReadReply{Failure: &readInvalid}
 	}
-	var data []byte
-	var status int
-	if peer.private {
-		p := s.quorumPrivateTLS.peers[peer.id]
-		transport, err := s.quorumPrivateTLS.transport(peer.id)
-		if err != nil {
+	w := httptest.NewRecorder()
+	if conn != nil {
+		if !s.forwardViaNodeConn(conn, w, r, peer.target, peer.origin, body, ownerReadPath, true) {
 			return ownerReadReply{Failure: &readOffline}
 		}
-		defer transport.CloseIdleConnections()
-		if preferOwner {
-			boundOwnerReadTransport(transport)
-		}
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, strings.TrimRight(p.InternalHubURL, "/")+ownerReadPath, bytes.NewReader(body))
-		if err != nil {
-			return ownerReadReply{Failure: &readOffline}
-		}
-		req.Header.Set("Authorization", r.Header.Get("Authorization"))
-		req.Header.Set("Content-Type", "application/json")
-		releaseAuthAdmission(r)
-		res, err := (&http.Client{Transport: transport, CheckRedirect: refuseNodeRedirect, Timeout: s.nodePeerClient.Timeout}).Do(req)
-		if err != nil {
-			return ownerReadReply{Failure: &readOffline}
-		}
-		defer res.Body.Close()
-		status = res.StatusCode
-		if status == http.StatusForbidden || status == http.StatusUnauthorized {
-			return ownerReadReply{Failure: &readMissing}
-		}
-		data, err = io.ReadAll(io.LimitReader(res.Body, (64<<20)+1))
-		if err != nil || len(data) > 64<<20 {
-			return ownerReadReply{Failure: &readOffline}
-		}
-	} else {
-		w := httptest.NewRecorder()
-		if conn != nil {
-			if !s.forwardViaNodeConn(conn, w, r, peer.target, peer.origin, body, ownerReadPath, true) {
-				return ownerReadReply{Failure: &readOffline}
-			}
-		} else if !s.forwardNodePeerRequest(w, r, peer.target, body, ownerReadPath) {
-			return ownerReadReply{Failure: &readOffline}
-		}
-		status, data = w.Code, w.Body.Bytes()
+	} else if !s.forwardNodePeerRequest(w, r, peer.target, body, ownerReadPath) {
+		return ownerReadReply{Failure: &readOffline}
 	}
 	var reply ownerReadReply
-	expected := peer.id
-	if q.Replica {
-		expected = q.Hint.OwnerID
-	}
-	if status != http.StatusOK || decodeOwnerReply(data, &reply) != nil || reply.ID != q.ID ||
-		(expected != "" && reply.OwnerID != expected) || reply.Value == nil && reply.Failure == nil {
+	if w.Code != http.StatusOK || decodeOwnerReply(w.Body.Bytes(), &reply) != nil || reply.ID != q.ID ||
+		(peer.id != "" && reply.OwnerID != peer.id) || reply.Value == nil && reply.Failure == nil {
 		return ownerReadReply{Failure: &readOffline}
 	}
 	return reply
@@ -433,46 +312,7 @@ func decodeOwnerReply(data []byte, reply *ownerReadReply) error {
 	return d.Decode(reply)
 }
 
-// Only a TLS-authenticated current leader can deliver a read to a voter
-// outside normal leader admission. The owner still checks the original bearer.
-func (s *Server) readFromQuorumLeader(r *http.Request) bool {
-	if s.quorumPrivateTLS == nil || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
-		return false
-	}
-	leader := s.quorumNode.Status().LeaderID
-	p, ok := s.quorumPrivateTLS.peers[leader]
-	return ok && r.TLS.PeerCertificates[0].VerifyHostname(p.ServerName) == nil
-}
-
 type ownerReadAuthorityKey struct{}
-
-// A voter may have been a writer before the election. Its ordinary auth
-// slots and enrolled writer URL can still describe that term. Verify the
-// original bearer against the locally applied policy for this admitted read.
-// The request owns the in-memory auth view; it never installs a snapshot.
-func (s *Server) authenticateVoterRead(w http.ResponseWriter, r *http.Request, index uint64) (*http.Request, bool) {
-	var bundle authSnapshot
-	var security securitySettings
-	if !s.readFromQuorumLeader(r) || index == 0 || s.quorumNode.ExternalAppliedIndex() < index ||
-		s.readQuorumAuthorityState("auth", "bundle", &bundle) != nil || bundle.Generation == 0 || bundle.Tokens == nil || bundle.Clients == nil ||
-		s.readQuorumAuthorityState("security", "settings", &security) != nil {
-		writeJSON(w, http.StatusServiceUnavailable, readOffline)
-		return r, false
-	}
-	view := &Server{cfg: s.cfg, security: security, authRate: make(map[string]authRateWindow)}
-	view.cfg.ConfigDir, view.cfg.AuthMode = "", ""
-	view.installAuthMapsLocked(bundle)
-	if !view.mcpAuth(w, r) {
-		return r, false
-	}
-	// Apply identity-bound targets against the physical owner's registry.
-	if prof, ok := AccessProfileFromRequest(r); ok && bundle.Profiles != nil {
-		if stored, ok := bundle.Profiles.Profiles[prof.ID]; ok {
-			r = requestWithAccessProfile(r, s.resolveAccessProfileTargets(stored))
-		}
-	}
-	return r.WithContext(context.WithValue(r.Context(), ownerReadAuthorityKey{}, view)), true
-}
 
 func (s *Server) ownerReadHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -480,7 +320,7 @@ func (s *Server) ownerReadHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if s.quorumNode == nil && !s.mcpAuth(w, r) {
+	if !s.mcpAuth(w, r) {
 		return
 	}
 	var q ownerRead
@@ -488,15 +328,8 @@ func (s *Server) ownerReadHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, readInvalid)
 		return
 	}
-	if s.quorumNode != nil {
-		var ok bool
-		r, ok = s.authenticateVoterRead(w, r, q.AuthorityIndex)
-		if !ok {
-			return
-		}
-	}
 	here := s.localLookupPeer()
-	if (!q.Replica && !q.Hint.matches(here) || q.Replica && (s.receiptCopyGeneration() == "" || s.receiptBackup(q.Hint.OwnerID) != here.id)) || q.Principal == "" || q.Principal != operationPrincipal(r) {
+	if !q.Hint.matches(here) || q.Principal == "" || q.Principal != operationPrincipal(r) {
 		writeJSON(w, http.StatusServiceUnavailable, readOffline)
 		return
 	}
@@ -512,10 +345,6 @@ func (s *Server) ownerReadHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if q.Action != "task" && s.authorizePublicFacade(r, facade, nil) != nil {
 		writeJSON(w, http.StatusOK, ownerReadReply{OwnerID: here.id, ID: q.ID, Failure: &readMissing})
-		return
-	}
-	if q.Replica {
-		writeJSON(w, http.StatusOK, s.readStandby(r, q))
 		return
 	}
 	writeJSON(w, http.StatusOK, s.readAtOwner(r, q, here.id))

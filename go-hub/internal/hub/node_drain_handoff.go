@@ -17,7 +17,7 @@ type localDrainExecutor interface {
 
 func (s *Server) stageLocalDrain(hook NodeRuntimeCounters) {
 	ex, ok := hook.(localDrainExecutor)
-	if !ok || s.quorumNode != nil {
+	if !ok {
 		return
 	}
 	s.mu.Lock()
@@ -53,7 +53,7 @@ func (s *Server) stageLocalDrain(hook NodeRuntimeCounters) {
 
 func (s *Server) restoreLocalDrainLocked(hook NodeRuntimeCounters) {
 	ex, ok := hook.(localDrainExecutor)
-	if !ok || s.quorumNode != nil {
+	if !ok {
 		return
 	}
 	ex.LocalDrainRoutes(func(name, fingerprint, operation string, metadata []byte) {

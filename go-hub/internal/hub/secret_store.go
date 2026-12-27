@@ -106,7 +106,7 @@ type persistedSecretState struct {
 	Requests map[string]persistedSecretRequest `json:"requests"`
 }
 
-type quorumSecretIngressState struct {
+type secretIngressState struct {
 	Sets     map[string]string                 `json:"sets,omitempty"`
 	Requests map[string]persistedSecretRequest `json:"requests"`
 	Values   map[string]string                 `json:"values"`
@@ -125,12 +125,11 @@ type SecretStore struct {
 	stateFile string
 	now       func() time.Time
 
-	mu              sync.Mutex
-	key             []byte
-	cipher          cipher.AEAD
-	requests        map[string]persistedSecretRequest
-	sets            map[string]string
-	commitAuthority func(any) error
+	mu       sync.Mutex
+	key      []byte
+	cipher   cipher.AEAD
+	requests map[string]persistedSecretRequest
+	sets     map[string]string
 }
 
 // NewSecretStore loads or creates the AES-256-GCM key and persistent request state.
@@ -392,15 +391,6 @@ func (s *SecretStore) findRequestByTokenHashLocked(tokenHash string) (string, pe
 }
 
 func (s *SecretStore) saveStateLocked() error {
-	if s.commitAuthority != nil {
-		state, err := s.quorumStateLocked()
-		if err != nil {
-			return err
-		}
-		if err := s.commitAuthority(state); err != nil {
-			return fmt.Errorf("commit quorum secret ingress state: %w", err)
-		}
-	}
 	data, err := json.MarshalIndent(persistedSecretState{Requests: s.requests, Sets: s.sets}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal secret state: %w", err)
@@ -408,8 +398,10 @@ func (s *SecretStore) saveStateLocked() error {
 	return writeSecretFileAtomic(s.stateFile, append(data, '\n'), s.configDir)
 }
 
-func (s *SecretStore) quorumStateLocked() (quorumSecretIngressState, error) {
-	state := quorumSecretIngressState{
+func (s *SecretStore) authorityState() (secretIngressState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := secretIngressState{
 		Sets:     s.sets,
 		Requests: make(map[string]persistedSecretRequest, len(s.requests)),
 		Values:   map[string]string{},
@@ -421,45 +413,39 @@ func (s *SecretStore) quorumStateLocked() (quorumSecretIngressState, error) {
 		}
 		value, err := s.decryptRecord(ref)
 		if err != nil {
-			return quorumSecretIngressState{}, err
+			return secretIngressState{}, err
 		}
 		state.Values[ref] = value
 	}
 	return state, nil
 }
 
-func (s *SecretStore) quorumAuthorityState() (quorumSecretIngressState, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.quorumStateLocked()
-}
-
-func (s *SecretStore) restoreQuorumAuthorityState(state quorumSecretIngressState) error {
+func (s *SecretStore) restoreAuthorityState(state secretIngressState) error {
 	if state.Requests == nil || state.Values == nil {
-		return fmt.Errorf("restore quorum secret ingress: %w", ErrSecretStoreCorrupt)
+		return fmt.Errorf("restore secret ingress: %w", ErrSecretStoreCorrupt)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for ref, request := range state.Requests {
 		if ref == "" || request.Ref != ref || request.TokenHash == "" || request.OwnerFingerprint == "" || request.Label == "" || !validSecretEnvName.MatchString(request.EnvName) {
-			return fmt.Errorf("validate quorum secret ingress: %w", ErrSecretStoreCorrupt)
+			return fmt.Errorf("validate secret ingress: %w", ErrSecretStoreCorrupt)
 		}
 		switch request.Status {
 		case "pending":
 			if _, exists := state.Values[ref]; exists {
-				return fmt.Errorf("pending quorum secret request carries a value: %w", ErrSecretStoreCorrupt)
+				return fmt.Errorf("pending secret request carries a value: %w", ErrSecretStoreCorrupt)
 			}
 		case "ready":
 			if _, exists := state.Values[ref]; !exists {
-				return fmt.Errorf("ready quorum secret request is missing its value: %w", ErrSecretStoreCorrupt)
+				return fmt.Errorf("ready secret request is missing its value: %w", ErrSecretStoreCorrupt)
 			}
 		default:
-			return fmt.Errorf("validate quorum secret status %q: %w", request.Status, ErrSecretStoreCorrupt)
+			return fmt.Errorf("validate secret status %q: %w", request.Status, ErrSecretStoreCorrupt)
 		}
 	}
 	for ref := range state.Values {
 		if _, exists := state.Requests[ref]; !exists {
-			return fmt.Errorf("orphan quorum secret value: %w", ErrSecretStoreCorrupt)
+			return fmt.Errorf("orphan secret value: %w", ErrSecretStoreCorrupt)
 		}
 	}
 	for ref, value := range state.Values {

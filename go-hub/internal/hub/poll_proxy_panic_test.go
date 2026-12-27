@@ -18,7 +18,7 @@ func TestPollShellQueueKeepsMutexLockedWhenProxyPanics(t *testing.T) {
 		panic(http.ErrAbortHandler)
 	}))
 	defer remote.Close()
-	s.memberQuorumHubs.Set([]string{remote.URL})
+	s.nodeIdentity = &nodeIdentity{WriterURL: remote.URL}
 	s.nodePeerClient = remote.Client()
 	if err := s.RegisterLocalExecutor("mac", map[string]string{"server_id": "mac-id", "public_key": "mac-key", "fingerprint": "mac-fp"}, strings.Repeat("w", 32)); err != nil {
 		t.Fatal(err)
