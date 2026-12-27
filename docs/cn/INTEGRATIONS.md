@@ -91,7 +91,7 @@ POST /mcp-relay/call
 > 每个客户的范围、轮换、审核和撤销，无需复制服务
 > 将凭据添加到客户端配置中。
 
-### 故障排除- **“未找到操作”** — 无法从 ChatGPT 端访问架构 URL。中心必须位于公共 HTTPS（Cloudflare Tunnel、公共域或 `become.bezrabotnyi.com` 样式镜像）上； `http://localhost` 不起作用。
+### 故障排除- **“未找到操作”** — 无法从 ChatGPT 端访问架构 URL。中心必须位于公共 HTTPS（Cloudflare Tunnel、公共域或 `became.bezrabotnyi.com` 样式镜像）上； `http://localhost` 不起作用。
 - **每次调用都会出现 401** — 重新打开 Server 连接页面并完成 OAuth
   再次；必须更新过期或不匹配范围的连接。若应用保存了旧元数据，请重新创建
   ChatGPT 应用或 Codex MCP 连接，并请求 `gptadmin.read gptadmin.exec offline_access`。
