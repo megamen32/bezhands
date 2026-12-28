@@ -809,7 +809,7 @@ def _published_full_release():
     for entry in root.findall(ns + 'entry'):
         match = re.fullmatch(r'tag:github[.]com,[0-9]+:Repository/[0-9]+/v([1-9][0-9]*)',
                              entry.findtext(ns + 'id', ''))
-        if match and entry.findtext(ns + 'title') == 'Bez Hands v' + match[1]:
+        if match:
             versions.append(int(match[1]))
     if not versions:
         raise ValueError('No published full release was found')

@@ -346,7 +346,6 @@ function Get-WindowsReleaseCandidates {
             if ($items.Count -eq 1 -and $items[0] -is [array]) { $items = $items[0] }
             foreach ($release in $items) {
                 if ($release.draft -eq $false -and $release.prerelease -eq $false -and
-                    $release.name -ceq "Bez Hands $($release.tag_name)" -and
                     $release.tag_name -cmatch '^v([1-9][0-9]*)$') {
                     $number = [long]$Matches[1]
                     $names = @($release.assets | Where-Object { $_.state -ceq 'uploaded' -and $_.size -gt 0 } | ForEach-Object { $_.name })
@@ -369,8 +368,7 @@ function Get-WindowsReleaseCandidates {
         $namespaces.AddNamespace('a','http://www.w3.org/2005/Atom')
         $pattern = '^tag:github\.com,[0-9]+:Repository/[0-9]+/(v([1-9][0-9]*))$'
         foreach ($entry in $feed.SelectNodes('/a:feed/a:entry', $namespaces)) {
-            if ($entry.SelectSingleNode('a:id', $namespaces).InnerText -cmatch $pattern -and
-                $entry.SelectSingleNode('a:title', $namespaces).InnerText -ceq "Bez Hands $($Matches[1])") {
+            if ($entry.SelectSingleNode('a:id', $namespaces).InnerText -cmatch $pattern) {
                 $candidates += [pscustomobject]@{ Tag=$Matches[1]; Version=[long]$Matches[2]; FromFeed=$true }
             }
         }

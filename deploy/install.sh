@@ -116,9 +116,6 @@ def read(url, limit=8*1024*1024):
     if path.stat().st_size > limit: sys.exit('Release metadata exceeds installer limit')
     return path.read_bytes()
 
-def stable(tag, title):
-    return re.fullmatch(r'v[1-9][0-9]*', tag) and title == 'Bez Hands ' + tag
-
 def next_version(versions):
     """The release after the installed one; the newest one when there is no such."""
     newer = [v for v in versions if v > installed]
@@ -130,7 +127,7 @@ def api_versions():
         if not isinstance(releases, list) or len(releases) > 100: sys.exit('Invalid release list')
         for release in releases:
             tag = release.get('tag_name', '')
-            if release.get('draft') is not False or release.get('prerelease') is not False or not stable(tag, release.get('name')):
+            if release.get('draft') is not False or release.get('prerelease') is not False or not re.fullmatch(r'v[1-9][0-9]*', tag):
                 continue
             names = {a['name'] for a in release['assets'] if a.get('state') == 'uploaded' and a.get('size', 0) > 0}
             if required <= names: yield int(tag[1:])
@@ -145,7 +142,7 @@ def feed_versions():
     tags = set()
     for entry in root.findall(ns + 'entry'):
         match = re.fullmatch(r'tag:github[.]com,[0-9]+:Repository/[0-9]+/(v[1-9][0-9]*)', entry.findtext(ns + 'id', ''))
-        if match and stable(match[1], entry.findtext(ns + 'title')): tags.add(match[1])
+        if match: tags.add(match[1])
     order = sorted((int(tag[1:]) for tag in tags), reverse=True)
     if installed: order = sorted(v for v in order if v > installed) + [v for v in order if v <= installed]
     for tag in (f'v{v}' for v in order):
