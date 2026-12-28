@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
 	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/connectionrights"
@@ -149,6 +150,7 @@ type Beat struct {
 	ServerID             string           `json:"server_id"`
 	PublicKey            string           `json:"public_key"`
 	Fingerprint          string           `json:"fingerprint"`
+	PhysicalMachineID    string           `json:"physical_machine_id,omitempty"`
 	BaseURL              string           `json:"base_url"`
 	Arch                 string           `json:"arch,omitempty"`
 	Cores                int              `json:"cores"`
@@ -341,6 +343,9 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	}
 	if beat.Hostname != "" {
 		q.Set("hostname", beat.Hostname)
+	}
+	if beat.PhysicalMachineID != "" {
+		q.Set("physical_machine_id", beat.PhysicalMachineID)
 	}
 	if beat.PublicKey != "" {
 		q.Set("public_key", beat.PublicKey)
@@ -624,7 +629,7 @@ func NewBeat(id *security.Identity, baseURL, mode string, build int) Beat {
 	if id != nil && id.Name != "" {
 		name = id.Name
 	}
-	b := Beat{Name: name, Hostname: info.Host, BaseURL: baseURL, Cores: info.Cores, MemMB: info.MemMB, Time: time.Now().Unix(), Mode: mode, TransportRole: "shellmcp_transport_layer", Backend: "local", OS: info.OS, Arch: info.Arch, BuildVersion: build, FilesystemACLVersion: 1, FileTransferVersion: 4, GitCommit: "go-shellmcp"}
+	b := Beat{Name: name, Hostname: info.Host, PhysicalMachineID: machineid.ID(), BaseURL: baseURL, Cores: info.Cores, MemMB: info.MemMB, Time: time.Now().Unix(), Mode: mode, TransportRole: "shellmcp_transport_layer", Backend: "local", OS: info.OS, Arch: info.Arch, BuildVersion: build, FilesystemACLVersion: 1, FileTransferVersion: 4, GitCommit: "go-shellmcp"}
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		b.FilesystemACLVersion = FullInspectionACLVersion
 	}

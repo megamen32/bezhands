@@ -250,7 +250,7 @@ func (s *Server) adminCalls(w http.ResponseWriter, r *http.Request) {
 	for _, row := range result.Rows {
 		ids[row.Connection] = true
 	}
-	names := s.connectionNames(ids)
+	names, titles := s.connectionNames(ids), s.machineTitles()
 	rows := make([]map[string]any, 0, len(result.Rows))
 	for _, row := range result.Rows {
 		item := map[string]any{"id": row.ID, "at": row.At, "machine": row.machine, "target": row.target(), "tool": row.toolName(), "state": row.State,
@@ -258,6 +258,9 @@ func (s *Server) adminCalls(w http.ResponseWriter, r *http.Request) {
 			"connection": row.Connection, "connection_name": row.Name, "client": row.Client, "session": row.Session, "account": row.Account}
 		if known, ok := names[row.Connection]; ok {
 			item["connection_name"], item["connection_app"] = known.Name, known.App
+		}
+		if title := titles[row.machine]; title != "" {
+			item["machine_title"] = title
 		}
 		row.outcomeFields(item)
 		rows = append(rows, item)

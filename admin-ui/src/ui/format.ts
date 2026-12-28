@@ -1,6 +1,6 @@
 export function friendlyServerName(serverId?: string, name?: string): string {
   const id = serverId || "";
-  const raw = name || id.replace(/^shell:/, "");
+  const raw = name?.replace(/^Shell:\s*/, "") || id.replace(/^shell:/, "");
   const match = raw.match(/(?:admin-node-|node-)(\d+)$/);
   return match ? `Сервер ${match[1]}` : raw || "Без имени";
 }

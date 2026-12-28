@@ -1,5 +1,5 @@
 export type Call = {
-  id: string; at: number; machine: string; target: string; tool: string; state: string; request: string;
+  id: string; at: number; machine: string; machine_title?: string; target: string; tool: string; state: string; request: string;
   arguments?: unknown; shortened_bytes?: number; connection?: string; connection_name?: string; connection_app?: string; client?: string;
   session?: string; account?: string; exit_code?: number; error?: string; duration_ms?: number; answer_bytes?: number; answer?: string;
 };

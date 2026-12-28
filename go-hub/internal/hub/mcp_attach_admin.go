@@ -61,6 +61,12 @@ func (s *Server) handleAdminMCPAttach(w http.ResponseWriter, r *http.Request, ac
 			}
 		}
 		s.mu.Unlock()
+		titles := s.machineTitles()
+		for _, machine := range machines {
+			if title := titles[strings.TrimPrefix(firstString(machine, "target"), "shell:")]; title != "" {
+				machine["name"] = title
+			}
+		}
 		sort.Slice(machines, func(i, j int) bool { return firstString(machines[i], "target") < firstString(machines[j], "target") })
 		writeJSON(w, http.StatusOK, map[string]any{"machines": machines})
 		return

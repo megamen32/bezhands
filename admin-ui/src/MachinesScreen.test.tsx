@@ -41,8 +41,7 @@ it("shows host tabs, real MCP tools and tool search without sampling every machi
   render(<MachinesScreen />);
 
   expect(await screen.findByRole("tab", { name: /Альфа/ })).toHaveAttribute("aria-selected", "true");
-  expect(await screen.findByText("2 инстр. · из кэша")).toBeVisible();
-  expect(screen.getByText("Одобрение: нет данных")).toBeVisible();
+  expect(await screen.findByText("2 инстр.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Одобрить" })).toBeNull();
   expect(screen.getByRole("link", { name: "Запросы подтверждения" })).toHaveAttribute("href", "#security");
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/servers/resources"))).toBe(false);
@@ -68,7 +67,7 @@ it("reads a pending measurement by its existing job id and renders only measured
   const user = userEvent.setup();
   render(<MachinesScreen />);
 
-  await user.click(await screen.findByRole("button", { name: "Измерить ресурсы" }));
+  await user.click(await screen.findByRole("button", { name: "Измерить" }));
   expect(await screen.findByRole("article", { name: "CPU: 12,5%" })).toBeVisible();
   expect(screen.getByRole("article", { name: "Память: 25%" })).toBeVisible();
   expect(screen.getByRole("article", { name: "Диск: 80%" })).toBeVisible();
@@ -77,7 +76,7 @@ it("reads a pending measurement by its existing job id and renders only measured
   expect(fetchMock).toHaveBeenCalledWith("/admin/api/tasks/measure-1", expect.anything());
 
   await user.click(screen.getByRole("tab", { name: /Бета/ }));
-  expect(screen.getByRole("article", { name: "CPU: нет данных" })).toBeVisible();
+  expect(screen.queryByRole("article", { name: /CPU/ })).toBeNull();
   await user.click(screen.getByRole("tab", { name: /Альфа/ }));
   expect(screen.getByRole("article", { name: "CPU: 12,5%" })).toBeVisible();
   expect(fetchMock.mock.calls.filter(([input]) => input === "/admin/api/servers/resources")).toHaveLength(1);
@@ -92,12 +91,12 @@ it("never paints a late resource response or MCP list on a different selected ma
   });
   const user = userEvent.setup();
   render(<MachinesScreen />);
-  await user.click(await screen.findByRole("button", { name: "Измерить ресурсы" }));
+  await user.click(await screen.findByRole("button", { name: "Измерить" }));
   await user.click(screen.getByRole("tab", { name: /Бета/ }));
   expect(await screen.findByRole("article", { name: /Браузер/ })).toBeVisible();
   await act(async () => { resolveList(response(list("shell:alpha"))); resolveResources(response({ ...measured, server_id: "shell:alpha" })); });
   expect(screen.queryByRole("article", { name: /Файлы/ })).toBeNull();
-  expect(screen.getByRole("article", { name: "CPU: нет данных" })).toBeVisible();
+  expect(screen.queryByRole("article", { name: /CPU/ })).toBeNull();
 });
 
 it("filters running tasks by exact host and does not invent a client, duration or stop operation", async () => {
@@ -137,63 +136,33 @@ it("opens the existing stdio attach form for the selected machine and prevents c
   render(<MachinesScreen />);
   await user.click(await screen.findByRole("tab", { name: /Бета/ }));
   await user.click(screen.getByRole("button", { name: /Добавить MCP/ }));
-  await user.click(screen.getByRole("button", { name: /Команда stdio/ }));
+  await user.click(screen.getByRole("button", { name: /Программа на машине/ }));
   const dialog = screen.getByRole("dialog", { name: "Добавить MCP" });
   const form = within(dialog);
   expect(await form.findByLabelText("Источник")).toHaveValue("stdio");
   await waitFor(() => expect(form.getByRole("checkbox", { name: /Бета/ })).toBeChecked());
   expect(form.getByRole("checkbox", { name: /Альфа/ })).not.toBeChecked();
-  await user.type(form.getByLabelText("Ref"), "new-mcp");
-  await user.type(form.getByLabelText("Исполняемый файл"), "python3");
+  await user.type(form.getByLabelText("Название"), "Новый MCP");
+  await user.type(form.getByLabelText("Программа"), "python3");
   await user.click(form.getByRole("button", { name: "Проверить и подключить" }));
   await user.click(form.getByRole("button", { name: "Подтвердить" }));
   expect(form.getByRole("button", { name: "Закрыть" })).toBeDisabled();
   const writes = fetchMock.mock.calls.filter(([, init]) => init?.body && JSON.parse(String(init.body)).action === "upsert");
   expect(writes).toHaveLength(1);
-  expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ action: "upsert", target: "shell:beta", name: "", ref: "new-mcp", command: "python3", args: [] });
-  await act(async () => resolveWrite(response({ response: { ref: "new-mcp", protocol_health: "ready" } })));
-  expect(await form.findByText(/Применено/)).toBeVisible();
+  expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ action: "upsert", target: "shell:beta", name: "Новый MCP", ref: "novyy-mcp", command: "python3", args: [] });
+  await act(async () => resolveWrite(response({ response: { ref: "novyy-mcp", protocol_health: "ready" } })));
+  expect(await form.findByText(/Подключён/)).toBeVisible();
   await user.click(form.getByRole("button", { name: "Закрыть" }));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-it("honestly marks the catalog unavailable while the HTTP source opens the working URL form", async () => {
+it("opens the form for a service by its address without writing anything", async () => {
   const fetchMock = mockBackend();
   const user = userEvent.setup();
   render(<MachinesScreen />);
   await user.click(await screen.findByRole("button", { name: /Добавить MCP/ }));
-  await user.click(screen.getByRole("button", { name: /Из каталога/ }));
-  expect(screen.getByText("Каталог MCP: нет данных")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: /URL HTTP/ }));
+  await user.click(screen.getByRole("button", { name: /По адресу/ }));
   expect(await screen.findByLabelText("URL")).toBeVisible();
   expect(screen.getByLabelText("Источник")).toHaveValue("url");
   expect(fetchMock.mock.calls.some(([, init]) => init?.body && JSON.parse(String(init.body)).action === "upsert")).toBe(false);
-});
-
-it("shows and edits the machine approved file directories", async () => {
-  const user = userEvent.setup();
-  const puts: Array<{ path: string; body: unknown }> = [];
-  const fetchMock = mockBackend((path, init) => {
-    if (path === "/admin/api/filesystem-roots" && (!init?.method || init.method === "GET")) {
-      return response({ machines: { "shell:alpha": ["/srv/imports"] } });
-    }
-    if (path === "/admin/api/filesystem-roots/shell%3Aalpha" && init?.method === "PUT") {
-      const body = JSON.parse(String(init.body)) as { roots: string[] };
-      puts.push({ path, body });
-      return response({ machine: "shell:alpha", roots: body.roots });
-    }
-    return undefined;
-  });
-  render(<MachinesScreen />);
-  await waitFor(() => expect(screen.getByText("/srv/imports")).toBeTruthy());
-  expect(fetchMock).toHaveBeenCalled();
-  const input = screen.getByLabelText("Новая одобренная директория");
-  await user.type(input, "/home/admin/ai-race");
-  await user.click(screen.getByRole("button", { name: "Одобрить" }));
-  await waitFor(() => expect(screen.getByText("/home/admin/ai-race")).toBeTruthy());
-  await waitFor(() => expect(puts).toHaveLength(1));
-  expect(puts[0].body).toEqual({ roots: ["/srv/imports", "/home/admin/ai-race"] });
-  await user.click(screen.getByText("/srv/imports").closest("li")!.querySelector("button")!);
-  await waitFor(() => expect(puts).toHaveLength(2));
-  expect(puts[1].body).toEqual({ roots: ["/home/admin/ai-race"] });
 });

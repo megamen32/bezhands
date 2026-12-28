@@ -237,7 +237,7 @@ export default function AgentsScreen() {
     <ConnectAgentPanel />
     <section className={`agent-native-layout ${selected ? "has-detail" : ""}`}>
       <article className="card agent-native-list">
-        <p className="muted-help">{reportedBuildLabel("Отвечающий Hub", hubBuild, !error)}</p>
+        <p className="muted-help">{reportedBuildLabel("Хаб", hubBuild, !error)}</p>
         <div className="list-toolbar"><input className="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Фильтр серверов" /><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Все статусы</option><option value="online">Работают</option><option value="offline">Недоступны</option><option value="stale">Давно не отвечают</option><option value="failed">Ошибка</option></select></div>
         {filtered.length === 0 && !loading ? <div className="compact-empty"><strong>Серверов не найдено</strong><span>Измените фильтр или обновите данные.</span></div> : <div className="compact-list">{filtered.map((server) => {
           const qualifier = serverRowQualifier(server.server_id, server.name, server.kind, server.meta);
@@ -245,7 +245,7 @@ export default function AgentsScreen() {
           const lastSeen = formatServerLastSeen(server.status, server.last_seen);
           const isShell = server.kind === "virtual_shell" || Boolean(server.server_id?.startsWith("shell:"));
           const shellBuild = isShell
-            ? reportedBuildLabel("ShellMCP", server.meta?.build_version, !error && server.status === "online" && hasLastSeen)
+            ? reportedBuildLabel("Клиент", server.meta?.build_version, !error && server.status === "online" && hasLastSeen)
             : undefined;
           return <button type="button" className={`node-native-row ${selectedId === server.server_id ? "selected" : ""}`} key={server.server_id || server.name} onClick={() => setSelectedId(server.server_id || null)}><span className={`status-dot status-${server.status || "unknown"}`} /><span className="node-native-main"><strong>{friendlyServerName(server.server_id, server.name)}{qualifier ? <span className="small-pill"> · {qualifier}</span> : null}</strong><small>{hasLastSeen ? <span title={formatTimestamp(server.last_seen)}>Последний ответ: {lastSeen}</span> : "Ещё не отвечал"}</small>{shellBuild ? <small>{shellBuild}</small> : null}</span><span className="node-native-status">{serverStatusLabel(server.status)}</span></button>;
         })}</div>}

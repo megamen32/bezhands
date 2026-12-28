@@ -4010,7 +4010,7 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 		"poll_heartbeat":        true,
 		"heartbeat_best_effort": true,
 	}
-	for _, key := range []string{"server_id", "public_key", "fingerprint", "hostname", "base_url", "os", "arch", "git_commit", "default_user", "default_home", "default_cwd", "self_repair_state"} {
+	for _, key := range []string{"server_id", "public_key", "fingerprint", "hostname", "base_url", "os", "arch", "git_commit", "default_user", "default_home", "default_cwd", "self_repair_state", "physical_machine_id"} {
 		if v := strings.TrimSpace(r.URL.Query().Get(key)); v != "" {
 			meta[key] = v
 		}

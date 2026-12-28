@@ -6,7 +6,7 @@ import {
 } from "./api";
 import { appLabel, logicalConnections, renamed, type Connection } from "./connections";
 import { ago, exactTime } from "./when";
-import ConnectionCalls from "./ConnectionCalls";
+import RecentCalls from "./RecentCalls";
 import {
   accessLevelForConnection, accessLevelLabel, isBuiltinProfile, parseFolderRoots, toggleMachineTargets,
   type AccessLevel, type ConnectionProfilePatch,
@@ -334,7 +334,7 @@ export default function ConnectionsScreen() {
           <div><dt>Идентификатор</dt><dd><code>{selected.id}</code></dd></div>
         </dl>
         {selected.unfinished && <p className="v2-notice">Приложение зарегистрировалось, но вход никто не подтвердил. Доступа у него нет.</p>}
-        <ConnectionCalls key={`calls:${selected.id}`} id={selected.id} />
+        <RecentCalls key={`calls:${selected.id}`} filter={{ connection: selected.id }} all="Все команды этого подключения" />
         {pending && <div className="v2-card" role="status"><p>Сохранён запрос с неподтверждённым результатом. Проверьте его перед следующим изменением.</p><div className="v2-header-actions"><button className="v2-button v2-primary" type="button" disabled={busy} onClick={() => void recoverPending(false)}>Проверить результат</button><button className="v2-button" type="button" disabled={busy} onClick={() => void recoverPending(true)}>Повторить этот запрос</button></div></div>}
         <div className="v2-card"><h3>Уровень доступа</h3>
           <AccessLevelPicker value={customOpen ? "custom" : level} onChange={(next) => void applyLevel(next)} disabled={busy || !canManage} allowedLevels={selected.capabilities?.allowed_levels ?? []} unavailableReasons={Object.fromEntries(Object.entries(selected.capabilities?.unavailable_reasons ?? {}).map(([key, code]) => [key, capabilityReason(code)]))} />
@@ -354,13 +354,13 @@ export default function ConnectionsScreen() {
           {inventoryError && <p className="v2-muted">{inventoryError}</p>}
           {inventory && !inventory.complete && <p className="v2-muted">Каталог неполный. Изменение списка машин недоступно.</p>}
           <div className="v2-folder-summary"><span>Папки: <strong>{profile ? foldersSummary(profile) : "нет данных"}</strong></span><button className="v2-text-button" type="button" onClick={() => setFolderOpen(true)} disabled={!profile || !canScope || busy}>{profile && foldersSummary(profile) !== "все" ? "Изменить" : "Сузить"}</button></div>
-        </div><div className="v2-card"><h3>Видит наверху</h3>{profile?.root_tools == null ? <p className="v2-muted">нет данных</p> : profile.root_tools.length === 0 ? <p className="v2-muted">Нет инструментов</p> : <div className="v2-chip-list">{profile.root_tools.map((tool) => <code className="v2-tool-chip" key={tool}>{tool}</code>)}</div>}</div></div>
+        </div>{profile?.root_tools != null && <div className="v2-card"><h3>Инструменты, которые агент видит сразу</h3>{profile.root_tools.length === 0 ? <p className="v2-muted">Нет инструментов</p> : <div className="v2-chip-list">{profile.root_tools.map((tool) => <code className="v2-tool-chip" key={tool}>{tool}</code>)}</div>}</div>}</div>
         <div className="v2-card v2-denial-list"><h3>Отказы за сутки</h3>
           {!audit && <p className="v2-empty">{auditError ? "нет данных" : "Загрузка журнала…"}</p>}
-          {audit && denials.length === 0 && <p className="v2-empty">{auditComplete ? "Отказов нет" : "В загруженной части отказов нет"}</p>}
+          {audit && denials.length === 0 && <p className="v2-empty">{auditHasMore ? "В загруженной части отказов нет" : "Отказов нет"}</p>}
           {denials.map((denial) => <div className="v2-denial-row" key={JSON.stringify([denial.target, denial.tool, denial.reason])}><span className="v2-denial-count">×{denial.count}</span><code>{denial.target}{denial.tool ? ` · ${denial.tool}` : ""}</code><span>{denial.reason}</span></div>)}
           {auditError && <p className="v2-muted">{auditError}</p>}
-          {audit && !auditComplete && <div className="v2-denial-pagination"><span className="v2-muted">Часть журнала: {audit.events.length}{audit.total === null ? " событий" : ` из ${audit.total}`}</span>{auditHasMore && <button className="v2-text-button" type="button" disabled={moreAudit} onClick={() => void loadMoreAudit()}>{moreAudit ? "Загружаем…" : "Загрузить ещё"}</button>}</div>}
+          {auditHasMore && <div className="v2-denial-pagination"><span className="v2-muted">Просмотрено записей: {audit.events.length} из {audit.total}</span><button className="v2-text-button" type="button" disabled={moreAudit} onClick={() => void loadMoreAudit()}>{moreAudit ? "Загружаем…" : "Загрузить ещё"}</button></div>}
         </div>
         <div className="v2-detail-actions"><button type="button" className="v2-text-button v2-danger" onClick={() => setDisconnectOpen(true)} disabled={!canRevoke || busy || requiresRefresh}>Отключить подключение</button></div>
         {selected.token_kind === "oauth" && <div className="v2-card"><button className="v2-text-button" type="button" aria-expanded={credentialsOpen} disabled={busy} onClick={() => setCredentialsOpen((value) => !value)}>История credentials{selected.credentials_count !== undefined ? " · " + selected.credentials_count : ""}</button>
