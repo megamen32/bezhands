@@ -24,7 +24,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def prove(hub, password, on_registration=lambda _: None):
+def connect_mcp(hub, password, on_registration=lambda _: None):
     http = build_opener(NoRedirect())
     auth = {"Accept": "application/json, text/event-stream"}
 
@@ -90,14 +90,22 @@ def prove(hub, password, on_registration=lambda _: None):
             args["context"] = detail["context"]
             result = rpc(seq + 1, "tools/call", params)
         assert not result.get("isError"), (tool, "tool call failed")
+        if tool == "exec":
+            return result  # exact_stdout handles both compact and wrapped shell responses.
         return result["structuredContent"]["result"]
 
+    return call
+
+
+def prove(hub, password, on_registration=lambda _: None):
+    call = connect_mcp(hub, password, on_registration)
     local_marker, server_marker = secret(), secret()
     assert call(3, "ro", "return " + json.dumps(local_marker)) == local_marker, "local result did not match"
     command = json.dumps({"cmd": "printf " + server_marker, "timeout": 5})
     output = call(5, "exec", f"return await mcp.call('shell:node-100', 'shell_exec', {command});")
     assert exact_stdout(output) == server_marker, "fresh node-100 stdout was not returned"
     print("Packaged Node: OAuth authorization + PKCE, MCP initialize/list, local result and node-100 command stdout verified")
+    return call
 
 
 def deadline(*_):

@@ -12,7 +12,28 @@ period and members time out. `work` is capped separately by
 Check `nr_throttled` in `cpu.stat` of each leaf: it should barely grow.
 The service memory and task limits still apply to both leaves together.
 Check the running PID's `hub` leaf, not the aggregate systemd unit:
-`memory.max=1073741824`, `memory.swap.max=0`. Go targets at most 640 MiB.
+`memory.swap.max=0`. Each start (including upgrades and rollback) uses the
+running binary's policy. RAM is Linux usable RAM limited by ancestor slices.
+Go targets 5/64 of RAM (maximum 640 MiB); `hub/memory.max` gets one quarter
+(maximum 1 GiB). Values in MiB for exact capacities:
+
+| RAM | Go | hub | generated service high/max | updater high/max |
+| ---: | ---: | ---: | ---: | ---: |
+| 512 | 40 | 128 | 384/448 | 128/192 |
+| 1024 | 80 | 256 | 768/896 | 256/384 |
+| 2048 | 160 | 512 | 1536/1792 | 512/768 |
+| 8192 | 640 | 1024 | 3072/6144 | 512/768 |
+| 65536 | 640 | 1024 | 3072/6144 | 512/768 |
+
+Service templates use physical RAM when rendered. Existing systemd drop-ins
+remain in force. Set `GPTADMIN_HUB_MEMORY_MIB` (1–1024) and `GOMEMLIMIT` in
+the instance environment to override startup defaults. Old units supply
+`640MiB` automatically; use `655360KiB` to explicitly select that amount.
+Keep Go well below the hub ceiling. On a 1 GiB VPS the normal target is
+160 MiB: 80 for Go, 40 for meshd and 40 for connection buffers. The CI
+sample covers one local MCP client; large fleets require bounded buffers
+and a minimal service set.
+
 External commands and supervised workloads run in the sibling `work` group.
 The kernel can kill an over-budget Hub; the ceiling is not an availability guarantee.
 Keep the systemd listener open across upgrades and rollbacks. The backlog queues
