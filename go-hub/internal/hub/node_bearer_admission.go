@@ -362,7 +362,7 @@ func (s *Server) verifyNodeWriterBearerAttempt(r *http.Request, token string, ma
 	}
 	state := s.authState
 	s.mu.Unlock()
-	if identity.WriterID == "" || identity.WriterID != s.cfg.AuthSourceID || state.WriterID != identity.WriterID || state.Pending || state.Generation == 0 {
+	if identity.WriterID == "" || identity.WriterID != s.authSource() || state.WriterID != identity.WriterID || state.Pending || state.Generation == 0 {
 		return nil, unavailable(nodeBearerReasonState)
 	}
 	u, err := url.Parse(identity.WriterURL)
@@ -485,7 +485,7 @@ func (s *Server) readerOfflineAuthReady() bool {
 	state := s.authState
 	if !s.authInitialized || !state.ReadOnly || state.Pending || state.Generation == 0 ||
 		s.nodeIdentity == nil || s.nodeIdentity.WriterID == "" ||
-		s.nodeIdentity.WriterID != s.cfg.AuthSourceID || state.WriterID != s.nodeIdentity.WriterID {
+		s.nodeIdentity.WriterID != s.authSource() || state.WriterID != s.nodeIdentity.WriterID {
 		return false
 	}
 	slot, err := s.loadAuthSlot(state)

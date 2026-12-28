@@ -23,7 +23,7 @@ const (
 	node   = "this-computer"
 	target = "shell:" + node
 
-	privateRefusal = "Nothing was published: this BezHook cannot ask visitors to sign in, so it has no private links. If the user agrees that anyone with the URL may open the service, repeat the call with private:false. Links with sign-in are made by expose_service in Bez Hands."
+	privateRefusal = "Nothing was published: this BezHook cannot ask visitors to sign in, so it has no private links. If the user agrees that anyone with the URL may open the service, repeat the call with private:false. Links with sign-in are made by expose_service in BezHands."
 )
 
 // Opener brings one link up and returns its hostname. The link must close when
@@ -65,7 +65,7 @@ func (e *Engine) Call(args map[string]any) (map[string]any, int) {
 	}
 	delete(args, "base_domain")
 	if named, _ := args["target"].(string); !thisComputer(named) {
-		return failure("target must be left out: a standalone BezHook publishes only this computer. Bez Hands publishes other machines.", http.StatusBadRequest)
+		return failure("target must be left out: a standalone BezHook publishes only this computer. BezHands publishes other machines.", http.StatusBadRequest)
 	}
 	args["target"] = node
 	result, status := publisher.Dispatch(args, publisher.Adapters{

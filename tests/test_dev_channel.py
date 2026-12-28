@@ -157,12 +157,15 @@ class DevNodeTests(unittest.TestCase):
         rows = [dev(1277, 2, B), dev(1277, 1, A), full(1276)]
         self.assertEqual(run_check([], 1277, A, atom=rows, index=False), rows[0]['tag_name'])
         self.assertEqual(run_check([], 1277, B, atom=rows, index=False)['reason'], 'already_current')
-        self.assertEqual(run_check([], 1276, F, atom=[dev(1277, 1, A, name='x'), full(1276)],
-                                   index=False)['updated'], False)
 
-    def test_drafts_and_foreign_names_are_ignored(self):
-        rows = [dev(1277, 1, A, draft=True), dev(1277, 2, B, prerelease=False), dev(1277, 3, C, name='x'),
-                full(1277, prerelease=True)]
+    def test_the_title_of_a_release_does_not_matter(self):
+        rows = [dev(1277, 1, A, name='BezHands v1277-dev.1'), full(1276, name='x')]
+        self.assertEqual(run_check([], 1276, F, atom=rows, index=False), rows[0]['tag_name'])
+        self.assertEqual(run_check(rows, 1276, F), rows[0]['tag_name'])
+
+    def test_drafts_and_foreign_tags_are_ignored(self):
+        rows = [dev(1277, 1, A, draft=True), dev(1277, 2, B, prerelease=False),
+                release(f'x1277-dev.3-{C[:12]}', prerelease=True), full(1277, prerelease=True)]
         self.assertEqual(run_check(rows, 1276, F)['updated'], False)
 
 

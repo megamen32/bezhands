@@ -7,15 +7,17 @@ name: Public Product CI
   pull_request:
     branches:
     - main
+    - release/**
   workflow_dispatch: {}
 permissions:
   contents: read
-# Two tiers. Full (main, tags, pull requests, manual runs) runs every job and
-# is the only tier that can feed a release. Fast (pushes to the release/<VERSION>
-# integration branch) runs only the cheap source gates below, sharded for
-# about three minutes of wall time; every release-only job is skipped.
+# Two tiers. Full (main, tags, pull requests to main, manual runs) runs every
+# job and is the only tier that can feed a release. Fast (pushes to a
+# release/<VERSION> integration branch and pull requests to it) runs only the
+# cheap source gates below, sharded for about three minutes of wall time; every
+# release-only job is skipped.
 concurrency:
-  group: public-product-${{ github.ref }}-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && 'fast' || 'full' }}
+  group: public-product-${{ github.ref }}-${{ startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && 'fast' || 'full' }}
   cancel-in-progress: true
 env:
   GOMAXPROCS: '2'
@@ -49,7 +51,7 @@ jobs:
     - name: No replaced code past its removal term
       run: python3 scripts/check_remove_after.py
   go-unit-tests:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Go source regressions (${{ matrix.os }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -144,7 +146,7 @@ jobs:
     strategy:
       fail-fast: false
       # Fast tier: eight shards at once. Full tier: the previous four runners.
-      max-parallel: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) && 8 || 4 }}
+      max-parallel: ${{ startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && 8 || 4 }}
       matrix:
         os:
         - ubuntu-latest
@@ -230,7 +232,7 @@ jobs:
           ${{ runner.temp }}/gptadmin-go-mod
         key: ${{ steps.go-cache.outputs.cache-primary-key }}
   node-artifact:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Exact Node package (${{ matrix.platform }}/${{ matrix.arch }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -304,7 +306,7 @@ jobs:
           ${{ runner.temp }}/gptadmin-go-mod
         key: ${{ steps.node-go-cache.outputs.cache-primary-key }}
   node-runtime-acceptance:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Linux Node runtime acceptance (${{ matrix.suite }})
     needs: [node-artifact]
     runs-on: ubuntu-latest
@@ -495,6 +497,11 @@ jobs:
           sudo unshare -n python3 tests/e2e/node/ordered_writer_restart.py \
             "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario $scenario
         done
+        # The role leaves the first coordinator and comes back; a plain client keeps its commands and gets the new rights.
+        for client in "" "--asleep"; do
+          sudo unshare -n python3 -B tests/e2e/node/ordered_source_change.py \
+            "$fixture/bin/gptadmin-node" "$fixture/bin" --observe 15 $client
+        done
     - name: Gate installed updater history selection through isolated HTTPS and package verification
       if: matrix.suite == 'restart-upgrade'
       timeout-minutes: 2
@@ -671,7 +678,7 @@ jobs:
         test -s dist/index.html
         grep -q '/admin/assets/' dist/index.html
   failover-e2e:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Real failover (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -728,7 +735,7 @@ jobs:
     - name: Run real Linux install e2e (served installer, systemd container)
       run: tests/e2e/install/run-install-e2e.sh
   candidate-client-contract:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Candidate client contract
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -780,7 +787,7 @@ jobs:
           --package build/gptadmin-hub.tar.gz \
           --local-origin
   macos-release-packages:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Verify both macOS ShellMCP release packages
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1085,7 +1092,7 @@ jobs:
       fail-fast: false
       # Fast tier runs all six shards at once; the full tier keeps its
       # established two-runner footprint in the initial CI wave.
-      max-parallel: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) && 6 || 2 }}
+      max-parallel: ${{ startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && 6 || 2 }}
       matrix:
         shard:
         - 0
@@ -1148,7 +1155,7 @@ jobs:
             print(path, ran, 'tests ran')
         PY
   desktop-installers:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Desktop installers
     needs: [node-artifact, release-platform]
     uses: ./.github/workflows/native-installers.yml
@@ -1190,7 +1197,7 @@ jobs:
     - name: Require every public product gate of the selected tier
       env:
         RESULTS: ${{ toJSON(needs) }}
-        FULL_TIER: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+        FULL_TIER: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
       run: |
         python3 - <<'PY'
         import json,os
@@ -1205,24 +1212,24 @@ jobs:
         assert not bad, bad
         PY
     - name: Checkout source for exact Linux Node acceptance attestation
-      if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+      if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
     - name: Download the exact accepted Linux Node package
-      if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+      if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         pattern: gptadmin-node-linux-amd64-${{ github.sha }}-*
         path: .tmp/node-attempts
         merge-multiple: false
     - name: Download every Linux Node acceptance receipt of this run
-      if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+      if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         pattern: node-acceptance-*-${{ github.sha }}-*
         path: .tmp/node-acceptance-receipts
         merge-multiple: false
     - name: Verify all Linux Node gates exercised the exact immutable archive
-      if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+      if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
       run: |
         test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
         python3 tools/ci_newest_artifacts.py gptadmin-node-linux-amd64 --directory .tmp/node-attempts \
@@ -1265,7 +1272,7 @@ jobs:
         python3 tools/publish_dev_release.py --directory .tmp/node-packages --source "$GITHUB_SHA" \
           --version "$version" --keep "$DEV_RELEASES_KEEP"
   release-platform-critical:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Release bundles (${{ matrix.pair }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -1379,7 +1386,7 @@ jobs:
         compression-level: 0
         retention-days: 1
   release-platform-android:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Release bundles (${{ matrix.pair }})
     needs: node-artifact
     runs-on: ubuntu-latest
@@ -1490,7 +1497,7 @@ jobs:
         compression-level: 0
         retention-days: 1
   release-platform:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Release bundles (${{ matrix.pair }})
     needs: release-platform-critical
     runs-on: ubuntu-latest

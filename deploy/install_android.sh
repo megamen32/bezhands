@@ -124,7 +124,7 @@ if [[ -z "$PACKAGE_URL" ]]; then
         $2 == "name" && $4 == asset && tag ~ /^v[1-9][0-9]*$/ { print substr(tag, 2) }' \
     | sort -rn | sed -n 1p)
   if [[ -z "$version" ]]; then
-    echo "ERROR: cannot find a Bez Hands release with the Android package on GitHub; set PACKAGE_URL and rerun." >&2
+    echo "ERROR: cannot find a BezHands release with the Android package on GitHub; set PACKAGE_URL and rerun." >&2
     exit 1
   fi
   PACKAGE_URL=https://github.com/megamen32/bezhands/releases/download/v$version/$asset

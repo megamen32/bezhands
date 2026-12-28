@@ -147,7 +147,7 @@ HTTP	go-hub/internal/hub	* /artifacts/shellmcp.json	s.requireArtifact(s.shellmcp
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp.tar.gz	s.requireArtifact(s.shellmcpArtifactDownload))	server.go:shellmcpArtifactDownload	0b98d042245e7416	alias: executor download
 HTTP	go-hub/internal/hub	* /cloudos	s.cloudOSUI)	server.go:cloudOSUI	ca78e234203b68d8	no verified counterpart
 HTTP	go-hub/internal/hub	* /cloudos/	s.cloudOSUI)	server.go:cloudOSUI	ca78e234203b68d8	no verified counterpart
-HTTP	go-hub/internal/hub	* /healthz	s.healthz)	server.go:healthz	7faefbb02f23ea2f	no verified counterpart
+HTTP	go-hub/internal/hub	* /healthz	s.healthz)	server.go:healthz	605af4ec008ca8cd	no verified counterpart
 HTTP	go-hub/internal/hub	* /livez	s.livez)	server.go:livez	e5c12542303c58eb	no verified counterpart
 HTTP	go-hub/internal/hub	* /mcp-relay/agents	s.requireCtl(s.mcpRelayAgents))	server.go:mcpRelayAgents	fde98b5b3c55d3e1	related: relay agents
 HTTP	go-hub/internal/hub	* /mcp-relay/get_mcp_job/	s.requireCtl(s.mcpRelayJob))	server.go:mcpRelayJob	fcff3fd19262e575	related: job receipt
@@ -190,8 +190,8 @@ HTTP	go-hub/internal/hub	GET /admin/api/mcp/tokens/{id}/value	s.requireCtl(s.tra
 HTTP	go-hub/internal/hub	GET /admin/api/mesh-commands	s.requireCtl(s.meshCommandsHTTP))	mesh_commands.go:meshCommandsHTTP	5e3dee8226aaa345	pair: commands over meshd
 HTTP	go-hub/internal/hub	GET /admin/api/node/drain	s.requireCtl(s.nodeDrainHTTP))	node_drain.go:nodeDrainHTTP	6c0b320aad30e56f	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/node/handoff	s.requireCtl(s.nodeHandoffHTTP))	node_handoff.go:nodeHandoffHTTP	320dd432b4bf28bd	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/nodes/executor/queue/{executor}	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/nodes/executor/queue/{executor}/durable-capability	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
+HTTP	go-hub/internal/hub	GET /admin/api/nodes/executor/queue/{executor}	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
+HTTP	go-hub/internal/hub	GET /admin/api/nodes/executor/queue/{executor}/durable-capability	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/oauth/registration-status	s.requireCtl(s.adminOAuthRegistrationStatus))	oauth_registration_status.go:adminOAuthRegistrationStatus	c72fb820f922d104	pair: owner OAuth registration status
 HTTP	go-hub/internal/hub	GET /admin/api/operations	s.requireCtl(s.adminOperations))	access_operations.go:adminOperations	a7437cf753c689d9	pair: operations
 HTTP	go-hub/internal/hub	GET /admin/api/plugins/grepmesh-browser	s.adminBrowserGrepMeshEnrollment)	browser_grepmesh_enrollment.go:adminBrowserGrepMeshEnrollment	8323758a22dfaf50	no verified counterpart
@@ -222,7 +222,7 @@ HTTP	go-hub/internal/hub	GET /connect	s.connectionPage)	connection_page.go:conne
 HTTP	go-hub/internal/hub	GET /connect.json	s.connectionPage)	connection_page.go:connectionPage	530ae826b81c4229	related: connection setup; published: GET /connect.json
 HTTP	go-hub/internal/hub	GET /connect/callback	s.browserOAuthCallback)	browser_oauth.go:browserOAuthCallback	e529d3001f031547	no verified counterpart
 HTTP	go-hub/internal/hub	GET /internal/ordered/sync	s.orderedSync)	ordered_control.go:orderedSync	4b5ee37fd6ad0546	no verified counterpart
-HTTP	go-hub/internal/hub	GET /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	69cab2bad2071089	no verified counterpart
+HTTP	go-hub/internal/hub	GET /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	f4cad1bdaf3d1b4c	no verified counterpart
 HTTP	go-hub/internal/hub	GET /mcp-relay/grepmesh	s.requireCtl(s.mcpRelayGrepMeshTopology))	grepmesh_topology.go:mcpRelayGrepMeshTopology	c1353bb425b8d6fd	no verified counterpart
 HTTP	go-hub/internal/hub	GET /mcp-relay/poll/	s.mcpRelayPoll)	server.go:mcpRelayPoll	7ecb29bf2695ea9a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /metrics	s.hubMetrics)	hub_metrics.go:hubMetrics	8f2b0ac82dd3416a	no verified counterpart
@@ -246,13 +246,13 @@ HTTP	go-hub/internal/hub	HEAD /bootstrap/	bootstrapNoStore(s.externalBootstrap))
 HTTP	go-hub/internal/hub	OPTIONS /agent/	s.agentMCPEndpoint)	server.go:agentMCPEndpoint	f5e90a4c4ce0e0e8	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	5f89a7050d9ca5f2	no verified counterpart
-HTTP	go-hub/internal/hub	OPTIONS /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	69cab2bad2071089	no verified counterpart
+HTTP	go-hub/internal/hub	OPTIONS /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	f4cad1bdaf3d1b4c	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /mcp-prompt/call	s.mcpPromptCall)	server.go:mcpPromptCall	6293a278485f0b44	no verified counterpart
-HTTP	go-hub/internal/hub	OPTIONS /mcp-prompt/prompt	s.mcpPrompt)	server.go:mcpPrompt	5ddd7c688312d028	no verified counterpart
+HTTP	go-hub/internal/hub	OPTIONS /mcp-prompt/prompt	s.mcpPrompt)	server.go:mcpPrompt	0ba46a151d2598db	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /server/	s.serverMCPEndpoint)	server.go:serverMCPEndpoint	0e989aa1a35f71b0	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/access-profile-trees/	s.requireCtl(s.trackAccessOperation(s.adminAccessProfileTree)))	access_profile_tree.go:adminAccessProfileTree	ef85c41d730e5b9b	pair: plan profile tree
 HTTP	go-hub/internal/hub	POST /admin/api/approvals/	s.requireCtl(s.adminApproval))	server.go:adminApproval	628ce65e8d9b0d8f	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/auth-snapshot/	s.authSnapshotHTTP)	auth_snapshot.go:authSnapshotHTTP	f3417f77251a3108	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/auth-snapshot/	s.authSnapshotHTTP)	auth_snapshot.go:authSnapshotHTTP	474da9d0a4e87d79	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/auth/rotate-oauth	s.requireCtl(s.adminRotateOAuth))	server.go:adminRotateOAuth	bcfe97a1d43973aa	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/bootstrap-links	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/bootstrap-links/	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
@@ -271,11 +271,11 @@ HTTP	go-hub/internal/hub	POST /admin/api/node/drain	s.requireCtl(s.nodeDrainHTTP
 HTTP	go-hub/internal/hub	POST /admin/api/node/handoff	s.requireCtl(s.nodeHandoffHTTP))	node_handoff.go:nodeHandoffHTTP	320dd432b4bf28bd	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/nodes	s.nodeMembershipHTTP)	node_membership.go:nodeMembershipHTTP	09e205c5a121d3da	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/nodes/	s.nodeMembershipHTTP)	node_membership.go:nodeMembershipHTTP	09e205c5a121d3da	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/accept	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/acl-check	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/progress	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/reject	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/result	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/accept	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/acl-check	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/progress	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/reject	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/result	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/oauth/recover-registration	s.requireCtl(s.adminRecoverOAuthRegistration))	oauth_registration_recovery.go:adminRecoverOAuthRegistration	9a7def8387f79b01	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/plugins/grepmesh-browser	s.adminBrowserGrepMeshEnrollment)	browser_grepmesh_enrollment.go:adminBrowserGrepMeshEnrollment	8323758a22dfaf50	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/proxy-route/disable	s.requireCtl(s.adminProxyRoute))	admin_proxy_route.go:adminProxyRoute	a77636c5a827f0d9	no verified counterpart
@@ -317,7 +317,7 @@ HTTP	go-hub/internal/hub	POST /connection/	s.connectionMCPEndpoint)	connection_s
 HTTP	go-hub/internal/hub	POST /heartbeat	s.requireShell(s.heartbeat))	server.go:heartbeat	81295ed299ae76f2	no verified counterpart
 HTTP	go-hub/internal/hub	POST /internal/ordered/sync	s.orderedSync)	ordered_control.go:orderedSync	4b5ee37fd6ad0546	no verified counterpart
 HTTP	go-hub/internal/hub	POST /internal/owner/read	s.ownerReadHTTP)	owner_lookup.go:ownerReadHTTP	4a2d0c517f0538a2	no verified counterpart
-HTTP	go-hub/internal/hub	POST /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	69cab2bad2071089	no verified counterpart
+HTTP	go-hub/internal/hub	POST /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	f4cad1bdaf3d1b4c	no verified counterpart
 HTTP	go-hub/internal/hub	POST /mcp-relay/call	s.requireCtl(s.mcpRelayCall))	server.go:mcpRelayCall	215031d0306c9462	related: routed call; published: POST /mcp-relay/call
 HTTP	go-hub/internal/hub	POST /mcp-relay/call_mcp_tool	s.requireCtl(s.mcpRelayCall))	server.go:mcpRelayCall	215031d0306c9462	related: routed call
 HTTP	go-hub/internal/hub	POST /mcp-relay/expand	s.requireCtl(s.mcpRelayExpand))	token_output.go:mcpRelayExpand	96305b351bb77678	related: expansion; published: POST /mcp-relay/expand
@@ -546,17 +546,17 @@ MCP	shell:local	file_transfer upload_replace	target/profile/action filtered	acti
 MCP	shell:local	file_transfer upload_status	target/profile/action filtered	action!,data_base64{"maxLength": 1398104},expected_sha256,hash,max_bytes{"maximum": 1048576, "minimum": 1},offset{"minimum": 0},path!,pattern{"maxLength": 256},record_effect_receipt,sha256,size{"minimum": 0},transfer_id	6566e2b2a8e6668b	no verified counterpart
 MCP	shell:local	mcp_call	target/profile/action filtered	_connection_expires_at,_connection_instance,_connection_scope,_mcp_apps_meta,arguments,name!,ref!	34f1e2e21d125115	related: routed call
 MCP	shell:local	mcp_connection_close	target/profile/action filtered	_connection_instance!,_connection_scope!,ref!	4e694afba1334cb4	no verified counterpart
-MCP	shell:local	mcp_manage config	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	8de169266841f015	no verified counterpart
-MCP	shell:local	mcp_manage disable	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	8de169266841f015	no verified counterpart
-MCP	shell:local	mcp_manage enable	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	8de169266841f015	no verified counterpart
-MCP	shell:local	mcp_manage list	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	8de169266841f015	no verified counterpart
-MCP	shell:local	mcp_manage oauth_complete	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	8de169266841f015	no verified counterpart
-MCP	shell:local	mcp_manage oauth_start	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	8de169266841f015	no verified counterpart
-MCP	shell:local	mcp_manage oauth_state	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	8de169266841f015	no verified counterpart
-MCP	shell:local	mcp_manage remove	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	8de169266841f015	related: child config
-MCP	shell:local	mcp_manage restart	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	8de169266841f015	no verified counterpart
-MCP	shell:local	mcp_manage status	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	8de169266841f015	no verified counterpart
-MCP	shell:local	mcp_manage upsert	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	8de169266841f015	related: child config
+MCP	shell:local	mcp_manage config	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	no verified counterpart
+MCP	shell:local	mcp_manage disable	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	no verified counterpart
+MCP	shell:local	mcp_manage enable	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	no verified counterpart
+MCP	shell:local	mcp_manage list	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	no verified counterpart
+MCP	shell:local	mcp_manage oauth_complete	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	no verified counterpart
+MCP	shell:local	mcp_manage oauth_start	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	no verified counterpart
+MCP	shell:local	mcp_manage oauth_state	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	no verified counterpart
+MCP	shell:local	mcp_manage remove	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	related: child config
+MCP	shell:local	mcp_manage restart	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	no verified counterpart
+MCP	shell:local	mcp_manage status	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	no verified counterpart
+MCP	shell:local	mcp_manage upsert	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	related: child config
 MCP	shell:local	mcp_request	target/profile/action filtered	_connection_expires_at,_connection_instance,_connection_scope,method!{"enum": ["resources/list", "resources/read", "resources/templates/list", "prompts/list", "prompts/get", "completion/complete"]},params,ref!	c31e796784647789	no verified counterpart
 MCP	shell:local	mcp_tools	target/profile/action filtered	_connection_expires_at,_connection_instance,_connection_scope,_mcp_apps_meta,ref!	ad3ab0eddb7e74ef	related: local vs relay discovery
 MCP	shell:local	shell_exec	target/profile/action filtered	argv{"maxItems": 256, "minItems": 1},background,cmd,cwd,env,run_as_user,stdin,timeout	cd9292ea2124a84b	related: shell execution
@@ -565,25 +565,25 @@ MCP	shell:local	system_inspect list_directory	target/profile/action filtered	act
 MCP	shell:local	system_inspect read_file	target/profile/action filtered	action!,max_bytes{"maximum": 67108864, "minimum": 1},offset{"minimum": 0},path!	ab689698d7a081cf	no verified counterpart
 MCP	shell:local	system_resource_summary	target/profile/action filtered		fdca8d9bd184204b	no verified counterpart
 MCP	shell:local	tasks	target/profile/action filtered	task_id	cbe39372d01c0067	no verified counterpart
-OpenAPI	public/openapi.yaml	DELETE /webhook-routes/{route}	published	shared specification	5bf1261a6e1f2723	registered: webhook_routes.go:webhookRoutesEndpoint
-OpenAPI	public/openapi.yaml	GET /admin/api/webhook-jobs/{job_id}	published	shared specification	5bf1261a6e1f2723	registered: webhook_tools.go:adminWebhookJobEndpoint
-OpenAPI	public/openapi.yaml	GET /connect.json	published	shared specification	5bf1261a6e1f2723	registered: connection_page.go:connectionPage
-OpenAPI	public/openapi.yaml	GET /mcp-relay/job/{job_id}	published	shared specification	5bf1261a6e1f2723	registered: server.go:mcpRelayJob
-OpenAPI	public/openapi.yaml	GET /mcp-relay/servers	published	shared specification	5bf1261a6e1f2723	registered: server.go:mcpRelayServers
-OpenAPI	public/openapi.yaml	GET /proxy-control/v1/status	published	shared specification	5bf1261a6e1f2723	registered: network_proxy.go:networkProxyStatusHTTP
-OpenAPI	public/openapi.yaml	GET /webhook-jobs/{job_id}	published	shared specification	5bf1261a6e1f2723	registered: webhook_gateway.go:webhookJobEndpoint
-OpenAPI	public/openapi.yaml	GET /webhook-routes	published	shared specification	5bf1261a6e1f2723	registered: webhook_routes.go:webhookRoutesEndpoint
-OpenAPI	public/openapi.yaml	POST /mcp-relay/call	published	shared specification	5bf1261a6e1f2723	registered: server.go:mcpRelayCall
-OpenAPI	public/openapi.yaml	POST /mcp-relay/expand	published	shared specification	5bf1261a6e1f2723	registered: token_output.go:mcpRelayExpand
-OpenAPI	public/openapi.yaml	POST /mcp-relay/tools	published	shared specification	5bf1261a6e1f2723	registered: server.go:mcpRelayTools
-OpenAPI	public/openapi.yaml	POST /proxy-control/v1/approve	published	shared specification	5bf1261a6e1f2723	registered: network_proxy.go:networkProxyApproveHTTP
-OpenAPI	public/openapi.yaml	POST /proxy-control/v1/issue	published	shared specification	5bf1261a6e1f2723	registered: network_proxy.go:networkProxyIssueHTTP
-OpenAPI	public/openapi.yaml	POST /proxy-control/v1/open	published	shared specification	5bf1261a6e1f2723	registered: network_proxy.go:networkProxyOpenHTTP
-OpenAPI	public/openapi.yaml	POST /proxy-control/v1/request	published	shared specification	5bf1261a6e1f2723	registered: network_proxy.go:networkProxyRequestHTTP
-OpenAPI	public/openapi.yaml	POST /proxy-control/v1/revoke	published	shared specification	5bf1261a6e1f2723	registered: network_proxy.go:networkProxyRevokeHTTP
-OpenAPI	public/openapi.yaml	POST /webhook-routes	published	shared specification	5bf1261a6e1f2723	registered: webhook_routes.go:webhookRoutesEndpoint
-OpenAPI	public/openapi.yaml	POST /webhooks/v1/{route}	published	shared specification	5bf1261a6e1f2723	registered: webhook_gateway.go:webhookEndpoint
-OpenAPI	public/openapi.yaml	PUT /webhook-routes/{route}	published	shared specification	5bf1261a6e1f2723	registered: webhook_routes.go:webhookRoutesEndpoint
+OpenAPI	public/openapi.yaml	DELETE /webhook-routes/{route}	published	shared specification	6ab858d647f42095	registered: webhook_routes.go:webhookRoutesEndpoint
+OpenAPI	public/openapi.yaml	GET /admin/api/webhook-jobs/{job_id}	published	shared specification	6ab858d647f42095	registered: webhook_tools.go:adminWebhookJobEndpoint
+OpenAPI	public/openapi.yaml	GET /connect.json	published	shared specification	6ab858d647f42095	registered: connection_page.go:connectionPage
+OpenAPI	public/openapi.yaml	GET /mcp-relay/job/{job_id}	published	shared specification	6ab858d647f42095	registered: server.go:mcpRelayJob
+OpenAPI	public/openapi.yaml	GET /mcp-relay/servers	published	shared specification	6ab858d647f42095	registered: server.go:mcpRelayServers
+OpenAPI	public/openapi.yaml	GET /proxy-control/v1/status	published	shared specification	6ab858d647f42095	registered: network_proxy.go:networkProxyStatusHTTP
+OpenAPI	public/openapi.yaml	GET /webhook-jobs/{job_id}	published	shared specification	6ab858d647f42095	registered: webhook_gateway.go:webhookJobEndpoint
+OpenAPI	public/openapi.yaml	GET /webhook-routes	published	shared specification	6ab858d647f42095	registered: webhook_routes.go:webhookRoutesEndpoint
+OpenAPI	public/openapi.yaml	POST /mcp-relay/call	published	shared specification	6ab858d647f42095	registered: server.go:mcpRelayCall
+OpenAPI	public/openapi.yaml	POST /mcp-relay/expand	published	shared specification	6ab858d647f42095	registered: token_output.go:mcpRelayExpand
+OpenAPI	public/openapi.yaml	POST /mcp-relay/tools	published	shared specification	6ab858d647f42095	registered: server.go:mcpRelayTools
+OpenAPI	public/openapi.yaml	POST /proxy-control/v1/approve	published	shared specification	6ab858d647f42095	registered: network_proxy.go:networkProxyApproveHTTP
+OpenAPI	public/openapi.yaml	POST /proxy-control/v1/issue	published	shared specification	6ab858d647f42095	registered: network_proxy.go:networkProxyIssueHTTP
+OpenAPI	public/openapi.yaml	POST /proxy-control/v1/open	published	shared specification	6ab858d647f42095	registered: network_proxy.go:networkProxyOpenHTTP
+OpenAPI	public/openapi.yaml	POST /proxy-control/v1/request	published	shared specification	6ab858d647f42095	registered: network_proxy.go:networkProxyRequestHTTP
+OpenAPI	public/openapi.yaml	POST /proxy-control/v1/revoke	published	shared specification	6ab858d647f42095	registered: network_proxy.go:networkProxyRevokeHTTP
+OpenAPI	public/openapi.yaml	POST /webhook-routes	published	shared specification	6ab858d647f42095	registered: webhook_routes.go:webhookRoutesEndpoint
+OpenAPI	public/openapi.yaml	POST /webhooks/v1/{route}	published	shared specification	6ab858d647f42095	registered: webhook_gateway.go:webhookEndpoint
+OpenAPI	public/openapi.yaml	PUT /webhook-routes/{route}	published	shared specification	6ab858d647f42095	registered: webhook_routes.go:webhookRoutesEndpoint
 Registry	hub	instruction_sets.default	default	gptadmin instructions show	bf0a62248f6bece6	verified: default instruction read
 Registry	hub	instruction_sets.get	named_non_default	gptadmin node instruction-set show	e85a9cb1145d1233	verified: named non-default read
 Registry	hub	instruction_sets.list	default_and_named	gptadmin node instruction-set list	3089a616c04142bd	verified: instruction list

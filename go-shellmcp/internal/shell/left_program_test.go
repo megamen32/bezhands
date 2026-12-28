@@ -16,6 +16,14 @@ import (
 // command is over before the goroutine that watches for its cancellation runs.
 func TestProgramLeftInTheBackgroundSurvivesAFastCommand(t *testing.T) {
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	// In parts, so that only a few dozen programs are alive at a time.
+	for range 15 {
+		leaveProgramsBehind(t, 40)
+	}
+}
+
+func leaveProgramsBehind(t *testing.T, count int) {
+	t.Helper()
 	var pids []string
 	defer func() {
 		for _, text := range pids {
@@ -24,7 +32,7 @@ func TestProgramLeftInTheBackgroundSurvivesAFastCommand(t *testing.T) {
 			}
 		}
 	}()
-	for range 600 {
+	for range count {
 		result := Run(context.Background(), Request{Cmd: "sleep 60 >/dev/null 2>&1 & echo $!", Timeout: 20, SpillDir: t.TempDir()}, 1<<16)
 		pids = append(pids, strings.TrimSpace(result.Stdout))
 	}
