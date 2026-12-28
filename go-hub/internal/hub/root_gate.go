@@ -1,0 +1,278 @@
+package hub
+
+import (
+	"fmt"
+	"log"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	// taskAwaitingRoot is a command that is accepted and not yet queued.
+	taskAwaitingRoot = "awaiting_root"
+
+	rootWaitMessage = "Root waits for the owner, who has the request on their phone. The command starts by itself once they allow it. Do not send it again and do not look for another way to root: go on with other work and read this job id later."
+
+	rootMaxRequests  = 256
+	rootShownText    = 8 << 10
+	rootSilentReason = "the owner did not answer within a day"
+)
+
+type rootGate struct {
+	mu      sync.Mutex // memory
+	write   sync.Mutex // one change of the stored state at a time
+	sending sync.Mutex
+	memory  *rootState
+	// requests is guarded by Server.mu, like the jobs it points to.
+	requests map[string]rootRequest
+}
+
+// rootRequest is one waiting command. Its id is the id of the job.
+type rootRequest struct {
+	Job       string
+	Machine   string
+	Agent     string
+	User      string
+	Asker     rootAsker
+	Command   string
+	Bytes     int
+	Digest    string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
+var rootClientNames = map[string]string{
+	"chatgpt": "ChatGPT", "claude": "Claude", "claude-code": "Claude Code", "codex": "Codex",
+	"opencode": "OpenCode", "zcode": "ZCode", "hermes": "Hermes", "openclaw": "OpenClaw",
+}
+
+// rootAgentName is a label for the owner. It is what the caller says about
+// itself, so it decides nothing.
+func rootAgentName(origin executionOrigin, actor string) string {
+	name := firstNonEmpty(rootClientNames[origin.NativeHarnessHint], rootClientNames[origin.CallerClient])
+	switch {
+	case name != "" && origin.ConnectionName != "":
+		return name + " · " + origin.ConnectionName
+	case name != "" || origin.ConnectionName != "":
+		return name + origin.ConnectionName
+	case actor == "admin_session":
+		return "Админка"
+	case actor == "legacy_ctl":
+		return "Управляющий ключ"
+	case actor == "":
+		return "BezHands"
+	}
+	return actor
+}
+
+// rootSessionLabel prefers the chat a client names over its MCP session, which
+// one client may share between chats.
+func rootSessionLabel(origin executionOrigin) string {
+	if origin.CallerSession != "" {
+		return origin.CallerSessionSource + ":" + origin.CallerSession
+	}
+	if origin.MCPSessionHash != "" {
+		return "mcp:" + origin.MCPSessionHash
+	}
+	return ""
+}
+
+func unixTime(seconds int64) time.Time {
+	if seconds <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(seconds, 0)
+}
+
+func (s *Server) rootAskerLocked(caller *taskCaller, actor string) rootAsker {
+	if caller == nil {
+		return rootAsker{Connection: actor}
+	}
+	origin := executionOriginForCaller(caller)
+	asker := rootAsker{Connection: firstNonEmpty(origin.ConnectionID, caller.ConnectionID, caller.ClientID), Session: rootSessionLabel(origin)}
+	if token, ok := s.managedMCP[caller.TokenID]; ok {
+		asker.Since = unixTime(max(token.CreatedAt, token.IssuedAt))
+	} else if client, ok := s.oauthClients[asker.Connection]; ok {
+		asker.Since = unixTime(client.CreatedAt)
+	}
+	return asker
+}
+
+func rootRequestedUser(job *shellJob) string {
+	return firstString(job.Arguments, "run_as_user", "user")
+}
+
+// rootQuestionLocked decides whether a job may be queued at once. It returns a
+// request when the owner has to be asked, and an error when the rule cannot be
+// read: then nothing runs as root.
+func (s *Server) rootQuestionLocked(r *http.Request, job *shellJob) (*rootRequest, error) {
+	ordinary := ""
+	if agent := s.agents["shell:"+job.Server]; agent != nil {
+		ordinary = firstString(agent.Meta, "default_user")
+	}
+	user := rootRequestedUser(job)
+	if !needsRoot(job.ToolName, user, ordinary) {
+		return nil, nil
+	}
+	state, err := s.loadRootState()
+	if err != nil {
+		return nil, err
+	}
+	actor := ""
+	if r != nil && job.Caller == nil {
+		actor = s.rootActor(r)
+	}
+	now, asker := s.now(), s.rootAskerLocked(job.Caller, actor)
+	if state.allows(job.Server, asker, now) {
+		return nil, nil
+	}
+	return &rootRequest{Job: job.ID, Machine: job.Server, Agent: rootAgentName(executionOriginForCaller(job.Caller), actor),
+		User: firstNonEmpty(user, ordinary), Asker: asker, CreatedAt: now, ExpiresAt: now.Add(rootRequestTTL)}, nil
+}
+
+// rootActor names a caller without a connection of its own.
+func (s *Server) rootActor(r *http.Request) string {
+	if s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken) {
+		return "legacy_ctl"
+	}
+	if s.authenticatedAdminCookie(r) {
+		return "admin_session"
+	}
+	return ""
+}
+
+// rootCommandText is the command as its caller wrote it: saved secrets appear
+// as marks. The owner sees the beginning and the full size.
+func (s *Server) rootCommandText(job *shellJob) (string, int) {
+	arguments, _ := shellCallText(job)
+	masked, err := s.maskCallText(redactSecretValues(arguments, job.SecretValues))
+	if err != nil {
+		return "Команду нельзя показать: хранилище секретов не отвечает.", 0
+	}
+	shown := mapValue(masked)
+	parts := []string{}
+	if argv := outputRows(shown["argv"]); len(argv) > 0 {
+		words := make([]string, len(argv))
+		for i, word := range argv {
+			words[i] = fmt.Sprintf("%q", fmt.Sprint(word))
+		}
+		parts = append(parts, strings.Join(words, " "))
+	} else {
+		parts = append(parts, firstString(shown, "cmd", "command"))
+	}
+	if cwd := firstString(shown, "cwd"); cwd != "" {
+		parts = append(parts, "Папка: "+cwd)
+	}
+	env := mapValue(shown["env"])
+	names := make([]string, 0, len(env))
+	for name := range env {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		parts = append(parts, name+"="+fmt.Sprint(env[name]))
+	}
+	if stdin := firstString(shown, "stdin"); stdin != "" {
+		parts = append(parts, "На вход:\n"+stdin)
+	}
+	text := strings.Join(parts, "\n")
+	return fmt.Sprint(headOfTexts(text, rootShownText)), len(text)
+}
+
+// holdForRootLocked keeps an accepted job out of the queue until the owner
+// answers. The caller has already stored the job as awaiting_root.
+func (s *Server) holdForRootLocked(job *shellJob, request rootRequest) {
+	request.Command, request.Bytes = s.rootCommandText(job)
+	request.Digest = sha256Hex([]byte(job.ID + "\x00" + request.Machine + "\x00" + request.User + "\x00" + request.Command))
+	if s.root.requests == nil {
+		s.root.requests = map[string]rootRequest{}
+	}
+	s.root.requests[job.ID] = request
+	s.addAuditLocked("root_requested", rootAuditFields(request))
+	time.AfterFunc(rootRequestTTL, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := s.failRootLocked(job.ID, "root_not_answered", rootSilentReason); err != nil {
+			log.Printf("root request %s was not closed: %v", job.ID, err)
+		}
+	})
+	s.notifyRoot(request)
+}
+
+func rootAuditFields(request rootRequest) map[string]any {
+	return map[string]any{"job_id": request.Job, "server": request.Machine, "agent": request.Agent, "user": request.User, "connection_id": request.Asker.Connection}
+}
+
+func rootWaitResponse(target string, job *shellJob) map[string]any {
+	return map[string]any{"server_id": target, "status": taskAwaitingRoot, "background": true, "job_id": job.ID, "task_id": job.ID, "message": rootWaitMessage}
+}
+
+// waitingRootLocked drops requests whose job was cancelled or replaced.
+func (s *Server) waitingRootLocked() []rootRequest {
+	out := make([]rootRequest, 0, len(s.root.requests))
+	now := s.now()
+	for id, request := range s.root.requests {
+		job := s.shellJobs[id]
+		if job == nil || job.Status != taskAwaitingRoot {
+			delete(s.root.requests, id)
+			continue
+		}
+		if now.Before(request.ExpiresAt) {
+			out = append(out, request)
+		}
+	}
+	slices.SortFunc(out, func(a, b rootRequest) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	return out
+}
+
+// releaseRootLocked queues one waiting job. The Hub starts it itself: the
+// agent does not have to come back.
+func (s *Server) releaseRootLocked(id string) error {
+	job := s.shellJobs[id]
+	if job == nil || job.Status != taskAwaitingRoot {
+		return errRootGone
+	}
+	change := s.beginTaskMutationLocked(id)
+	job.Status = "queued"
+	if err := change.commit(); err != nil {
+		return err
+	}
+	delete(s.root.requests, id)
+	s.shellQueues[job.Server] = append(s.shellQueues[job.Server], id)
+	s.cond.Broadcast()
+	return nil
+}
+
+func (s *Server) failRootLocked(id, code, reason string) error {
+	job := s.shellJobs[id]
+	delete(s.root.requests, id)
+	if job == nil || job.Status != taskAwaitingRoot {
+		return nil
+	}
+	change := s.beginTaskMutationLocked(id)
+	job.Status, job.DoneAt = "failed", nowFloat()
+	job.Error = map[string]any{"code": code, "message": "root was not allowed: " + reason + "; the command did not run"}
+	if err := change.commit(); err != nil {
+		return err
+	}
+	s.cond.Broadcast()
+	return nil
+}
+
+// releaseCoveredLocked starts every other command that a new permission
+// answers as well, so one tap is enough for one chat.
+func (s *Server) releaseCoveredLocked(state rootState) error {
+	now := s.now()
+	for _, request := range s.waitingRootLocked() {
+		if !state.allows(request.Machine, request.Asker, now) {
+			continue
+		}
+		if err := s.releaseRootLocked(request.Job); err != nil {
+			return err
+		}
+	}
+	return nil
+}

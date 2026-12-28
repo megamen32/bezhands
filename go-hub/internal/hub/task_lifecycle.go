@@ -551,11 +551,21 @@ func (s *Server) mcpTaskUpdateWithPermit(r *http.Request, taskID string, inputRe
 		job.Timeout = intFromAny(resolvedArgs["timeout"])
 		job.Env = mapValue(resolvedArgs["env"])
 	}
-	job.Status = "queued"
+	question, err := s.rootQuestionLocked(r, job)
+	if err != nil {
+		return nil, map[string]any{"code": -32003, "message": err.Error()}
+	}
+	if job.Status = "queued"; question != nil {
+		job.Status = taskAwaitingRoot
+	}
 	if err := change.commit(); err != nil {
 		return nil, taskCommitRPCError(err)
 	}
 	s.recordVaultUsesLocked(r, job.ID)
+	if question != nil {
+		s.holdForRootLocked(job, *question)
+		return map[string]any{"resultType": "complete"}, nil
+	}
 	s.shellQueues[job.Server] = append(s.shellQueues[job.Server], job.ID)
 	s.cond.Broadcast()
 	return map[string]any{"resultType": "complete"}, nil

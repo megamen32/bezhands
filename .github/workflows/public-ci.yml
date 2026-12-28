@@ -1129,6 +1129,7 @@ jobs:
       env:
         GPTADMIN_BROWSER_TESTS: '1'
       run: |
+        export BEZHANDS_PAGE_PICTURES="$RUNNER_TEMP/page-pictures"
         GPTADMIN_CI_BROWSER_EXECUTABLE="$(uv run python -c 'from playwright.sync_api import sync_playwright as p; print(p().start().chromium.executable_path)')"
         export GPTADMIN_CI_BROWSER_EXECUTABLE
         test -x "$GPTADMIN_CI_BROWSER_EXECUTABLE"
@@ -1147,6 +1148,14 @@ jobs:
             assert ran, f'no test ran from {path}'
             print(path, ran, 'tests ran')
         PY
+    - name: Keep the pictures of the tested pages
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: page-pictures-${{ github.sha }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/page-pictures
+        if-no-files-found: ignore
+        retention-days: 7
   desktop-installers:
     if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
     name: Desktop installers

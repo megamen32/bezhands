@@ -686,7 +686,7 @@ func utf8Prefix(data []byte, n int) string {
 func hasMediaOrFailure(value any) bool {
 	switch v := value.(type) {
 	case map[string]any:
-		if truthyAny(v["isError"]) || v["error"] != nil || v["status"] == "failed" || v["status"] == "approval_required" || v["status"] == "running" || v["status"] == "queued" || v["status"] == "input_required" || v["status"] == "cancelled" || (v["returncode"] != nil && intFromAny(v["returncode"]) != 0) {
+		if truthyAny(v["isError"]) || v["error"] != nil || v["status"] == "failed" || v["status"] == "approval_required" || v["status"] == "running" || v["status"] == "queued" || v["status"] == "input_required" || v["status"] == taskAwaitingRoot || v["status"] == "cancelled" || (v["returncode"] != nil && intFromAny(v["returncode"]) != 0) {
 			return true
 		}
 		if kind := firstString(v, "type"); kind == "image" || kind == "audio" || kind == "resource" || kind == "resource_link" {

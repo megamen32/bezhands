@@ -683,7 +683,7 @@ func (b *codeModeBridge) facade(this *qjs.This) (*qjs.Value, error) {
 	} else {
 		result = mapValue(b.server.appsSDKCallForRequest(request, name, args))
 	}
-	if status := firstString(result, "status"); status == "failed" || status == "approval_required" || status == "running" || status == "queued" {
+	if status := firstString(result, "status"); status == "failed" || status == "approval_required" || status == "running" || status == "queued" || status == taskAwaitingRoot {
 		receipt := map[string]any{"status": status}
 		for _, key := range []string{"job_id", "task_id", "operation_id"} {
 			if v := firstString(result, key); v != "" {
@@ -1838,6 +1838,8 @@ func codeModeCallTerminal(response, inner map[string]any, status int) (string, s
 			detail = "nested tool failed"
 		}
 		return "failed", detail
+	case taskAwaitingRoot:
+		return "nonterminal", rootWaitMessage
 	case "running", "queued":
 		return "nonterminal", "the call is still running; read it with the job endpoint instead of retrying"
 	}
