@@ -31,6 +31,7 @@ var (
 const (
 	standbyRefusalCode   = "standby_refused"
 	standbyHomeMachine   = "home is unreachable; this spare node does not send commands to machines at home"
+	standbyHomeUnknown   = "home is unreachable; this spare node cannot tell whether this machine is at home, so it does not send it commands"
 	standbyUnverified    = "this machine does not check signed access, so this spare node does not send it commands"
 	standbySecretRefusal = "home is unreachable; this spare node does not handle secrets"
 	standbyChangeRefusal = "home is unreachable; this spare node cannot issue access, revoke it or change settings"
@@ -114,17 +115,41 @@ func (s *Server) standbyProof(subject connectionrights.Subject) string {
 	return text
 }
 
-// homeMachines are the executors of the nodes that can lead.
-func homeMachines(r verifiedRoster, members map[string]*nodeMember) map[string]bool {
-	home := map[string]bool{}
+// homePlace says whether the executor of a member is at home. The order
+// matters: of two records with one name, the stricter one wins.
+type homePlace int
+
+const (
+	placeOutside homePlace = iota
+	placeUnknown
+	placeHome
+)
+
+// memberPlace finds the member in the roster by its roster key. Members
+// enrolled before 1279 have none, and their node_id is not a roster key, so
+// their own record decides: a candidate can lead, a leaf cannot, and a record
+// without an ordered role says nothing.
+func memberPlace(r verifiedRoster, m *nodeMember) homePlace {
+	node, listed := r.nodes[m.OrderedNodeID]
+	if m.OrderedNodeID == "" {
+		node, listed = r.nodes[m.NodeID]
+	}
+	switch {
+	case listed && node.candidate(), !listed && m.OrderedNodeID == "" && m.OrderedRole == "candidate":
+		return placeHome
+	case listed || m.OrderedNodeID != "" || m.OrderedRole == "leaf" || m.OrderedRole == standbyRole:
+		return placeOutside
+	default:
+		return placeUnknown
+	}
+}
+
+// homeMachines places the executors of the members, by machine name.
+func homeMachines(r verifiedRoster, members map[string]*nodeMember) map[string]homePlace {
+	home := map[string]homePlace{}
 	for _, m := range members {
-		id := m.OrderedNodeID
-		if id == "" {
-			id = m.NodeID
-		}
-		if r.nodes[id].candidate() {
-			home[strings.TrimPrefix(m.Name, "shell:")] = true
-		}
+		name := strings.TrimPrefix(m.Name, "shell:")
+		home[name] = max(home[name], memberPlace(r, m))
 	}
 	return home
 }
@@ -145,8 +170,11 @@ func (s *Server) standbyShellRefusal(server string, secrets bool) string {
 	}
 	home := homeMachines(r, members)
 	s.membershipMu.Unlock()
-	if home[server] {
+	switch home[server] {
+	case placeHome:
 		return standbyHomeMachine
+	case placeUnknown:
+		return standbyHomeUnknown
 	}
 	if _, verifies := s.standbyVerifiers.Load(server); !verifies {
 		return standbyUnverified
