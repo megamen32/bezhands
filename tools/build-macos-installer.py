@@ -194,8 +194,8 @@ def main():
         shutil.move(app, final_app)
         (image_root / "Applications").symlink_to("/Applications")
         (image_root / "Прочитайте перед установкой.txt").write_text(
-            "Bez Hands\n\nПеретащите приложение в «Программы» и откройте его.\n"
-            "Выберите, хотите ли вы начать пользоваться своим Bez Hands или подключить этот Mac к существующему.\n"
+            "BezHands\n\nПеретащите приложение в «Программы» и откройте его.\n"
+            "Выберите, хотите ли вы начать пользоваться своим BezHands или подключить этот Mac к существующему.\n"
             "Установка выполняется для вашего пользователя; программа запускается при входе в macOS.\n"
             + ("\nApple не проверяла эту сборку. После проверки SHA-256 откройте приложение и подтвердите запуск в разделе «Конфиденциальность и безопасность» системных настроек macOS.\n" if not args.release else ""), encoding="utf-8")
         dmg = output / ("bezhands-macos-notarized.dmg" if args.release else "bezhands-macos.dmg")
@@ -203,7 +203,7 @@ def main():
             raise RuntimeError(f"Refusing to overwrite an existing artifact: {dmg}")
         for attempt in range(3):
             try:
-                run(["hdiutil", "create", "-volname", "Bez Hands", "-srcfolder", image_root, "-format", "UDZO", "-ov", dmg], stderr=subprocess.PIPE, text=True)
+                run(["hdiutil", "create", "-volname", "BezHands", "-srcfolder", image_root, "-format", "UDZO", "-ov", dmg], stderr=subprocess.PIPE, text=True)
                 break
             except subprocess.CalledProcessError as error:
                 print(error.stderr, file=sys.stderr)

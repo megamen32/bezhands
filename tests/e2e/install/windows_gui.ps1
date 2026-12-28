@@ -200,7 +200,7 @@ try {
         Start-Sleep -Milliseconds 250
     }
     if ($window -eq [IntPtr]::Zero) { throw 'No native wizard window appeared.' }
-    if ([NativeWizard]::ReadText($window) -notlike '*Bez Hands*') { throw 'Wizard product name must be Bez Hands.' }
+    if ([NativeWizard]::ReadText($window) -notlike '*BezHands*') { throw 'Wizard product name must be BezHands.' }
     [void][NativeWizard]::SendMessage([NativeWizard]::GetDlgItem($window, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
     $radios = @()
     for ($i=0; $i -lt 40; $i++) {
@@ -233,7 +233,7 @@ try {
     Run-Setup @('/ROLE=node', "/HUBPORT=$hubPort", ('/PORT=' + (Get-FreePort)), "/NAME=$nodeName") $node
     $cfg = Read-Settings "$node/node.env"
     $nodeReceipt = Get-Content "$node/setup/install-result.json" -Raw | ConvertFrom-Json
-    $nodeMenu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) ("Bez Hands ($($nodeReceipt.install_id))")
+    $nodeMenu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) ("BezHands ($($nodeReceipt.install_id))")
     if (-not (Test-Path -LiteralPath $nodeMenu)) { throw 'Node Start Menu shortcut is missing.' }
     $tray = Join-Path $node 'setup/gptadmin-status.exe'
     $pref = Join-Path $env:APPDATA "GPTAdmin/status/$($nodeReceipt.install_id)/visible"
@@ -280,13 +280,27 @@ try {
     if ($receipt.role -ne 'executor' -or $receipt.hub_url -ne $url -or $receipt.scope -ne 'system') { throw 'Installer receipt does not describe the actual executor.' }
     $registry = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GPTAdmin-$($receipt.install_id)"
     if ((Get-ItemProperty -LiteralPath $registry).InstallLocation -ne $leaf) { throw 'Installed Apps registration is missing.' }
+    # Give this installation the shortcuts that 1278 left under the former product name.
+    $programs = [Environment]::GetFolderPath('CommonPrograms')
+    $startup = [Environment]::GetFolderPath('CommonStartup')
+    $leafMenu = Join-Path $programs ("BezHands ($($receipt.install_id))")
+    $formerMenu = Join-Path $programs ("Bez Hands ($($receipt.install_id))")
+    $formerStartup = Join-Path $startup "Bez Hands Status $($receipt.install_id).lnk"
+    $currentStartup = Join-Path $startup "BezHands Status $($receipt.install_id).lnk"
+    Move-Item -LiteralPath $leafMenu $formerMenu
+    Move-Item -LiteralPath $currentStartup $formerStartup
+    $ini = "$leaf/setup/installed.ini"
+    $text = [IO.File]::ReadAllText($ini).Replace('menu_folder=BezHands (', 'menu_folder=Bez Hands (')
+    if ($text -notlike '*menu_folder=Bez Hands (*') { throw 'The menu folder is not recorded.' }
+    [IO.File]::WriteAllText($ini, $text, [Text.Encoding]::Unicode)
     Run-Setup @() $leaf
+    if ((Test-Path -LiteralPath $formerMenu) -or (Test-Path -LiteralPath $formerStartup)) { throw 'Upgrade left shortcuts under the former product name.' }
+    if (-not (Test-Path -LiteralPath $leafMenu) -or -not (Test-Path -LiteralPath $currentStartup)) { throw 'Upgrade did not create shortcuts under the product name.' }
     $after = Read-Settings "$leaf/shellmcp.env"
     if ($after.SHELLMCP_TOKEN -ne $before.SHELLMCP_TOKEN -or $after.HUB_URL -ne $url -or (Test-Path "$leaf/node.env")) { throw 'GUI update changed existing identity, manager or role.' }
     Stop-Installation $leaf
     if (-not (Test-Path "$leaf/shellmcp.env") -or (Test-Path "$leaf/bin/shellmcp.exe") -or (Test-Path "$leaf/Uninstall.exe") -or (Test-Path -LiteralPath $registry)) { throw 'Uninstall did not remove the program while retaining settings.' }
     if (Get-ScheduledTask -TaskName $before.SHELLMCP_SERVICE_NAME -ErrorAction SilentlyContinue) { throw 'Uninstall left its startup task.' }
-    $leafMenu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) ("Bez Hands ($($receipt.install_id))")
     if ((Test-Path -LiteralPath $leafMenu) -or -not (Test-Path -LiteralPath $nodeMenu)) { throw 'Uninstall changed the shortcuts of another installation.' }
     Stop-Installation $node
     Check-Tray 0
