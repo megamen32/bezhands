@@ -546,6 +546,8 @@ jobs:
           sudo unshare -n python3 -B tests/e2e/node/ordered_source_change.py \
             "$fixture/bin/gptadmin-node" "$fixture/bin" --observe 15 $client
         done
+        # The coordinator, still running, loses the network and must catch up when it returns.
+        sudo unshare -n python3 -B tests/e2e/node/ordered_cut_off.py "$fixture/bin/gptadmin-node" "$fixture/bin"
     - name: Gate installed updater history selection through isolated HTTPS and package verification
       if: matrix.suite == 'restart-upgrade'
       timeout-minutes: 2
