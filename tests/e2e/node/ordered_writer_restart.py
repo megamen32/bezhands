@@ -9,6 +9,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import ssl
 import subprocess as sp
 from tempfile import TemporaryDirectory
 import threading
@@ -26,7 +27,9 @@ STEP = .25
 
 def request(url, timeout, headers=None, body=None):
     try:
-        with urlopen(Request(url, body, headers or {}), timeout=timeout) as response:
+        # The stand names its own authority in SSL_CERT_FILE after the first plain request.
+        context = ssl.create_default_context() if url.startswith('https:') else None
+        with urlopen(Request(url, body, headers or {}), timeout=timeout, context=context) as response:
             return response.status, response.read(), response.headers
     except HTTPError as error:
         return error.code, error.read(), error.headers
@@ -181,7 +184,8 @@ def roster_renewal(root, nodes, call, seconds):
 
 
 def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
-    start_ingress(root, namespaces[1][0], nodes, stack, stop, fleet=args.scenario == 'fleet')
+    if not args.direct:
+        start_ingress(root, namespaces[1][0], nodes, stack, stop, fleet=args.scenario == 'fleet')
     letter = {node['node_id']: node['name'] for node in nodes}
     admin = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
     call = lambda: answered(INGRESS + '/mcp-relay/call', 6, admin, json.dumps(dict(
@@ -238,6 +242,22 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
         stop(processes[0][1])
         if args.scenario in ('held', 'fleet', 'node', 'crash'):
             stop(processes[0][0])
+            if args.direct:
+                from live_canary_native import exact_stdout
+                marker = 'during-election-' + os.urandom(8).hex()
+                status, raw, _ = request(INGRESS + '/mcp-relay/call', 10, admin, json.dumps(dict(
+                    target='shell:b', tool='shell_exec', arguments=dict(
+                        argv=['/usr/bin/printf', marker], timeout=5, run_as_user='root'))).encode())
+                assert status == 200, ('command during election', status, raw[:300])
+                result = json.loads(raw)
+                if result.get('status') in ('queued', 'running'):
+                    receipt = INGRESS + '/mcp-relay/job/' + result['job_id'] + '?detail=full'
+                    def completed():
+                        code, data, _ = request(receipt, 5, admin)
+                        return code == 200 and exact_stdout(json.loads(data)) == marker
+                    wait('candidate execution receipt during election', completed)
+                else:
+                    assert exact_stdout(result) == marker, ('candidate execution', result.get('status'))
             if args.scenario == 'fleet':
                 def successor():
                     if resolver() != (204, 'c'):
@@ -333,8 +353,13 @@ if __name__ == '__main__':
     parser.add_argument('--outage-seconds', type=float, default=12)
     parser.add_argument('--observe', type=float, default=45)
     parser.add_argument('--bound', type=float, default=30)
+    parser.add_argument('--direct', action='store_true', help='use the surviving candidate HTTPS listener without nginx')
     parser.add_argument('--member-mesh', type=Path, help='mesh binaries of the two other members, for a mixed-version mesh')
     args = parser.parse_args()
+    if args.direct:
+        if args.scenario not in ('node', 'crash'):
+            parser.error('direct ingress requires node or crash')
+        INGRESS = 'https://192.0.2.3:4301'
     checked_outcome()
     args.binary, args.mesh = args.binary.resolve(strict=True), args.mesh.resolve(strict=True)
     # A Node restarts with its observer, which comes back on another port.
@@ -343,6 +368,6 @@ if __name__ == '__main__':
         parser.error('GPTADMIN_QA_MESH_COMMANDS must name a relay binary')
     with TemporaryDirectory(prefix='gptadmin-writer-restart-') as tmp, ExitStack() as resources:
         main(Path(tmp), resources, args.binary, args.mesh, member_recovery=True, update=exercise,
-             third_member=True, fleet=args.scenario == 'fleet', roaming=roaming,
+             third_member=True, fleet=args.scenario == 'fleet', roaming=roaming, direct=args.direct,
              roster_seconds=100 if args.scenario == 'renewal' else 86400,
              member_mesh=args.member_mesh and args.member_mesh.resolve(strict=True))
