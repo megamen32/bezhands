@@ -48,7 +48,8 @@ type orderedControl struct {
 	signedRoster      func() (verifiedRoster, error)
 	mesh              *meshcore.Client
 	witnesses         singleflight.Group
-	doubted           atomic.Bool // a member does not see this node as the coordinator with the latest rights
+	doubted           atomic.Bool // no majority sees this node as the coordinator with the latest rights
+	questioned        atomic.Bool // one member refused a vote, perhaps because it knows newer rights
 	sync              orderedSyncState
 	mirror            orderedMirror
 	// observer names the supervised process that publishes the view:

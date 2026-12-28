@@ -97,7 +97,7 @@ func (s *Server) reconcileOrderedAuthority() error {
 		return nil
 	}
 	view := s.ordered.view()
-	if s.ordered.mesh != nil && (s.ordered.doubted.Swap(false) || view.outnumbered()) && !s.rightsUnconfirmed.Swap(true) {
+	if s.ordered.mesh != nil && (s.ordered.doubted.Swap(false) || view.outnumbered() || s.outranked()) && !s.rightsUnconfirmed.Swap(true) {
 		log.Printf("this node may have been replaced as coordinator, its rights need a new confirmation")
 	}
 	if owner := view.Roles["coordinator"].Owner; owner != s.ordered.id {
@@ -142,6 +142,17 @@ func (s *Server) reconcileOrderedAuthority() error {
 	s.rightsUnconfirmed.Store(false)
 	s.publishAdmissionLocked()
 	return nil
+}
+
+// outranked follows up a vote that one member refused while the others agreed.
+// Only newer rights count: a member that refuses for its own reasons must not
+// keep the coordinator from leading.
+func (s *Server) outranked() bool {
+	if !s.ordered.questioned.Swap(false) || s.rightsUnconfirmed.Load() {
+		return false
+	}
+	_, newer, err := s.newerVoter(context.Background())
+	return err == nil && newer
 }
 
 // catchUp reports whether this node was behind another voter, and installs that
