@@ -36,6 +36,7 @@ type Client struct {
 	OperationSequenceV1  bool
 	OriginalCommandReady func() bool
 	ConnectionRights     bool
+	Home                 *Home
 	CallJournal          bool
 	LocalFilter          bool
 	BaseURL              string
@@ -186,6 +187,7 @@ type Beat struct {
 	OutboxDelivered      int64            `json:"outbox_delivered,omitempty"`
 	SelfRepairDesired    int              `json:"self_repair_desired,omitempty"`
 	SelfRepairState      string           `json:"self_repair_state,omitempty"`
+	HomeKeyUnreadable    bool             `json:"home_key_unreadable,omitempty"`
 }
 
 type QueueJob struct {
@@ -278,6 +280,10 @@ func (c *Client) learnNetwork(resp *http.Response) {
 
 func (c *Client) Heartbeat(ctx context.Context, beat Beat) (*http.Response, []byte, error) {
 	beat.PhysicalMachineID = c.physicalMachineID()
+	if c.Home != nil {
+		_, err := c.Home.pollKey()
+		beat.HomeKeyUnreadable = err != nil
+	}
 	resp, body, err := c.doJSON(ctx, http.MethodPost, "/heartbeat", beat)
 	c.learnNetwork(resp)
 	return resp, body, err
@@ -359,7 +365,23 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 			}
 		}
 	}
-	if c.ConnectionRights {
+	if c.Home != nil {
+		key, err := c.Home.pollKey()
+		if err != nil {
+			// Queue-only executors have no periodic heartbeat to report this.
+			beat.HomeKeyUnreadable = true
+			if resp, _, _ := c.doJSON(ctx, http.MethodPost, "/heartbeat", beat); resp != nil {
+				resp.Body.Close()
+			}
+			return QueueJob{}, false, err
+		}
+		if key != "" {
+			q.Set("home_key", key)
+			q.Set(connectionrights.Capability, "1")
+		} else {
+			q.Set("home_key", "learn")
+		}
+	} else if c.ConnectionRights {
 		q.Set(connectionrights.Capability, "1")
 	}
 	if timeout > 0 {
@@ -493,6 +515,16 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 		return QueueJob{}, false, fmt.Errorf("queue poll HTTP %d: %s", resp.StatusCode, string(body))
 	}
 	c.learnNetwork(resp)
+	if c.Home != nil && resp.Header.Get(connectionrights.HomeHeader) != "" {
+		origin, err := url.Parse(c.BaseURL)
+		if err != nil || origin.Scheme != "https" || resp.TLS == nil || len(resp.TLS.VerifiedChains) == 0 || resp.Request == nil || resp.Request.URL.Host != origin.Host {
+			return QueueJob{}, false, fmt.Errorf("unverified home connection")
+		}
+		if err := c.Home.accept(resp.Header.Get(connectionrights.HomeHeader), resp.Header.Get(connectionrights.RotationHeader)); err != nil {
+			return QueueJob{}, false, err
+		}
+		return QueueJob{}, false, nil
+	}
 	return decodeQueueReply(body)
 }
 

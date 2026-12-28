@@ -132,6 +132,7 @@ type Config struct {
 	LegacyPublicOrigins []string
 	AdminPassword       string
 	OAuthClientSecret   string
+	PreviousSecret      string
 	OAuthKeyID          string
 	EnvFile             string
 	// OAuthAllowedRedirects contains exact, operator-provisioned HTTPS callbacks.
@@ -254,6 +255,7 @@ func FromEnv() Config {
 		LegacyPublicOrigins:        parsePublicURLList(env("GPTADMIN_LEGACY_PUBLIC_ORIGINS", "")),
 		AdminPassword:              env("ADMIN_PASSWORD", ""),
 		OAuthClientSecret:          env("OAUTH_CLIENT_SECRET", ""),
+		PreviousSecret:             env("OAUTH_CLIENT_SECRET_PREVIOUS", ""),
 		OAuthKeyID:                 env("GPTADMIN_JWT_KEY_ID", defaultJWTKeyID),
 		EnvFile:                    env("GPTADMIN_ENV_FILE", "/etc/gptadmin/gptadmin.env"),
 		OAuthAllowedRedirects:      parseExplicitOAuthRedirects(env("GPTADMIN_OAUTH_ALLOWED_REDIRECTS", "")),
@@ -779,6 +781,7 @@ type Server struct {
 	nodeBearerAdmissionSlots  chan struct{}
 	nodeBearerCache           nodeBearerCache
 	connectionRights          connectionRightsState
+	homeKeyBlocked            map[string]bool
 	nodeConns                 *nodeConnRegistry
 	membershipMu              sync.Mutex
 	membershipStopOnce        sync.Once
@@ -3852,6 +3855,9 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			writeJSON(w, http.StatusOK, map[string]any{"server_id": "shell:" + name, "status": "awaiting_approval"})
 			return
 		}
+		if s.offerHomeKey(w, r, name) {
+			return
+		}
 		if r.URL.Query().Get("task_history") == "1" && s.offerHistoryLocked(w, r, name) {
 			return
 		}
@@ -4044,6 +4050,7 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 		"transport_role":        firstNonEmpty(r.URL.Query().Get("transport_role"), "shellmcp_transport_layer"),
 		"backend":               firstNonEmpty(r.URL.Query().Get("backend"), "local"),
 		"poll_heartbeat":        true,
+		"connection_rights":     checksConnectionRights(r),
 		"heartbeat_best_effort": true,
 	}
 	for _, key := range []string{"server_id", "public_key", "fingerprint", "hostname", "base_url", "os", "arch", "git_commit", "default_user", "default_home", "default_cwd", "self_repair_state", "physical_machine_id"} {
@@ -5053,7 +5060,10 @@ func (s *Server) publicAgentsLocked(r *http.Request) []Agent {
 				freshCatalog = route.CatalogFresh
 			}
 		}
-		if problem := s.memberTroubles.text(cp.AgentID, s.now()); problem != "" {
+		if problem := s.homeProblemLocked(cp.AgentID); problem != "" {
+			cp.Meta = cloneMap(cp.Meta)
+			cp.Meta["connection_problem"] = problem
+		} else if problem := s.memberTroubles.text(cp.AgentID, s.now()); problem != "" {
 			cp.Meta = cloneMap(cp.Meta)
 			cp.Meta["connection_problem"] = problem
 		}
@@ -7086,6 +7096,10 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		}
 	}
 	s.mu.Lock()
+	if problem := s.homeProblemLocked("shell:"+server); problem != "" {
+		s.mu.Unlock()
+		return map[string]any{"server_id": target, "status": "failed", "error": problem, "executed": false}
+	}
 	attach := r != nil && r.Context().Value(adminMCPAttachKey{}) != nil
 	if attach {
 		if state, status := s.adminMCPMachineStateLocked("shell:" + server); status != http.StatusOK {

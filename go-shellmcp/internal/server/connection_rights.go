@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -124,10 +125,19 @@ func (s *Server) openConnectionAccess() {
 		return // Its files have no owner-only mode; the Hub alone decides.
 	}
 	if source == nil {
-		if s.cfg.ConnectionRightsKey == "" {
+		switch s.cfg.ConnectionRightsKey {
+		case "":
 			return
+		case "home":
+			if runtime.GOOS == "windows" || s.hub == nil || s.cfg.IdentityDir == "" || !strings.HasPrefix(s.hub.BaseURL, "https://") {
+				source = func() string { return "home" }
+				break
+			}
+			s.hub.Home = hub.OpenHome(s.cfg.IdentityDir)
+			source = s.hub.Home.Key
+		default:
+			source = func() string { return s.cfg.ConnectionRightsKey }
 		}
-		source = func() string { return s.cfg.ConnectionRightsKey }
 	}
 	s.connectionAccess = &connectionAccess{source: source, now: time.Now, open: func(key ed25519.PublicKey) (*authority.ConnectionRights, error) {
 		if s.identity == nil {

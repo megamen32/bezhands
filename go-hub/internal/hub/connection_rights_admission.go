@@ -13,6 +13,54 @@ import (
 
 var errConnectionRevoked = errors.New("OAuth connection is unavailable or revoked")
 
+func checksConnectionRights(r *http.Request) bool {
+	return r.URL.Query().Get(connectionrights.Capability) == "1"
+}
+
+const homeKeyProblem = "no verified path to the current home key; set OAUTH_CLIENT_SECRET_PREVIOUS on the leading Hub"
+const homeFileProblem = "executor cannot read or validate connection-home.pub; check file permissions or repair with set-home-key"
+
+func (s *Server) homeProblemLocked(id string) string {
+	if a := s.agents[id]; a != nil && a.Meta["home_key_unreadable"] == true {
+		return homeFileProblem
+	}
+	if s.homeKeyBlocked[id] {
+		return homeKeyProblem
+	}
+	return ""
+}
+
+// Finish negotiation before leasing anything. Older clients never ask.
+func (s *Server) offerHomeKey(w http.ResponseWriter, r *http.Request, name string) bool {
+	id := "shell:" + name
+	if a := s.agents[id]; a != nil {
+		delete(a.Meta, "home_key_unreadable")
+	}
+	delete(s.homeKeyBlocked, id)
+	pinned := r.URL.Query().Get("home_key")
+	if pinned == "" {
+		return false
+	}
+	b, _ := s.connectionRights.current()
+	if b.Key == "" || pinned == b.Key || pinned == "learn" && len(b.Records) == 0 {
+		return false
+	}
+	w.Header().Set(connectionrights.HomeHeader, b.Key)
+	if pinned != "learn" {
+		if !connectionrights.HasPath(pinned, b.Key, b.Transitions) {
+			if s.homeKeyBlocked == nil {
+				s.homeKeyBlocked = make(map[string]bool)
+			}
+			s.homeKeyBlocked[id] = true
+		} else {
+			proof, _ := json.Marshal(b.Transitions)
+			w.Header().Set(connectionrights.RotationHeader, string(proof))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
+	return true
+}
+
 type signedAdmission int
 
 const (

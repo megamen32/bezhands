@@ -2,6 +2,7 @@ package hub
 
 import (
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -137,6 +138,9 @@ func (s *Server) loadConnectionRights() {
 		return
 	}
 	s.connectionRights.report(s.acceptConnectionRights(bundle, false))
+	if key := s.ownConnectionRightsKey(); key != "" && bundle.Key != key && !connectionrights.HasPath(bundle.Key, key, verifiedTransitions(bundle.Transitions, s.cfg.PreviousSecret, key)) {
+		log.Print("saved home key differs from derived key: " + homeKeyProblem)
+	}
 }
 
 func readConnectionRights(path string) ([]byte, error) {
@@ -177,6 +181,7 @@ func (s *Server) acceptConnectionRights(bundle connectionRightsBundle, persist b
 	}
 	// The revision stays the leader's own, so that the next poll can say
 	// "unchanged" even when this node remembers more than the leader does.
+	bundle.Transitions = verifiedTransitions(bundle.Transitions, "", bundle.Key)
 	kept := bundle.withRecords(records)
 	kept.Revision = bundle.Revision
 	if persist {
@@ -242,6 +247,7 @@ func (s *Server) refreshConnectionRights(dry bool) (bool, error) {
 			return a.Record.Version == b.Record.Version || connectionrights.Revoked(a) == connectionrights.Revoked(b) && connectionrights.SameMachines(a, b)
 		}), partial
 	}
+	bundle.Transitions = verifiedTransitions(before.Transitions, s.cfg.PreviousSecret, bundle.Key)
 	if bundle = bundle.withRecords(records); bundle.Revision == before.Revision {
 		return false, partial
 	}
@@ -251,6 +257,32 @@ func (s *Server) refreshConnectionRights(dry bool) (bool, error) {
 	}
 	s.connectionRights.install(bundle, key, records, now)
 	return true, partial
+}
+
+func verifiedTransitions(previous []connectionrights.Transition, secret, target string) []connectionrights.Transition {
+	var chain []connectionrights.Transition
+	for _, link := range previous[max(0, len(previous)-connectionrights.MaxTransitions):] {
+		if !link.Valid() {
+			log.Print("ignoring invalid home key transition")
+			continue
+		}
+		chain = append(chain, link)
+	}
+	if secret == "" {
+		return chain
+	}
+	old, err := connectionrights.SigningKey(secret)
+	if err != nil {
+		log.Printf("cannot confirm home key transition: %v", err)
+		return chain
+	}
+	from := connectionrights.EncodeKey(old.Public().(ed25519.PublicKey))
+	if connectionrights.HasPath(from, target, chain) {
+		return chain
+	}
+	sig := ed25519.Sign(old, []byte(connectionrights.RotationDomain+target))
+	chain = append(chain, connectionrights.Transition{From: from, To: target, Signature: base64.RawURLEncoding.EncodeToString(sig)})
+	return chain[max(0, len(chain)-connectionrights.MaxTransitions):]
 }
 
 // updateConnectionRights is the maintenance entry. A changed decision first
