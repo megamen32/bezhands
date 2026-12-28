@@ -41,7 +41,7 @@ it("shows host tabs, real MCP tools and tool search without sampling every machi
   render(<MachinesScreen />);
 
   expect(await screen.findByRole("tab", { name: /Альфа/ })).toHaveAttribute("aria-selected", "true");
-  expect(await screen.findByText("2 инстр.")).toBeVisible();
+  expect(await screen.findByText("2 инструмента")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Одобрить" })).toBeNull();
   expect(screen.getByRole("link", { name: "Запросы подтверждения" })).toHaveAttribute("href", "#security");
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/servers/resources"))).toBe(false);

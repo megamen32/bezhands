@@ -69,12 +69,12 @@ it("defaults to compact groups, reveals every grouped call and makes parallel la
       : { recent: [] }), { status: 200 }));
   const user = userEvent.setup();
   const { container } = render(<ActivityScreen />);
-  expect(await screen.findByRole("button", { name: "30 операций — zai" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "30 запросов — zai" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Компактно" })).toHaveAttribute("aria-pressed", "true");
   expect(container.querySelector(".activity-lane")).toHaveStyle({ minHeight: "96px" });
   expect(screen.getByRole("slider", { name: "Положение таймлайна" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Таймлайн вправо" })).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "30 операций — zai" }));
+  await user.click(screen.getByRole("button", { name: "30 запросов — zai" }));
   const group = screen.getByRole("region", { name: "Операции группы" });
   expect(within(group).getAllByRole("button")).toHaveLength(31);
   await user.click(within(group).getByRole("button", { name: /tool_29/ }));

@@ -71,9 +71,12 @@ def add_mcp(page, _site, mcp):
     form.get_by_label("Программа", exact=True).fill(mcp)
     form.get_by_role("button", name=re.compile("Проверить и подключить")).click()
     form.get_by_role("button", name="Подтвердить").click()
-    expect(form.get_by_label("Результаты подключения")).to_contain_text("Подключён", timeout=20000)
+    expect(page.get_by_label("Результаты подключения")).to_contain_text("forecast", timeout=20000)
     page.keyboard.press("Escape")
-    expect(page.get_by_role("article", name=re.compile("Погода"))).to_be_visible(timeout=20000)
+    card = page.get_by_role("article", name=re.compile("Погода"))
+    expect(card).to_be_visible(timeout=45000)
+    card.get_by_text(re.compile("инструмент")).click()
+    expect(card).to_contain_text("forecast")
 
 
 @scenario(3, "Что последним делала машина")
@@ -105,7 +108,11 @@ def rename_connection(page, _site, _mcp):
     detail.get_by_role("button", name="Сохранить имя").click()
     expect(detail.get_by_role("heading", name="Claude на ноутбуке")).to_be_visible()
     menu(page, "Журнал")
-    expect(page.get_by_role("button", name=re.compile("Claude на ноутбуке")).first).to_be_visible()
+    page.get_by_role("textbox", name="Поиск по командам").fill("df")
+    page.get_by_role("button", name="Найти").click()
+    expect(page.locator(".calls-row").first).to_be_visible()
+    page.get_by_role("button", name="Сбросить").click()
+    expect(page.locator(".calls-row", has_text="Claude на ноутбуке").first).to_be_visible()
 
 
 @scenario(6, "Подключить программу на компьютере")
@@ -116,7 +123,7 @@ def new_connection(page, site, _mcp):
     dialog.get_by_label("Название подключения").fill("codex-noutbuk")
     expect(dialog).to_contain_text("Будет работать до")
     dialog.get_by_role("button", name="Выдать токен").click()
-    config = dialog.get_by_label(re.compile("Настройки для программы"))
+    config = dialog.get_by_label("Команда")
     expect(config).to_have_value(re.compile(re.escape(site) + "/mcp"))
     dialog.get_by_role("button", name="Готово").click()
     expect(page.get_by_role("region", name="Список подключений")).to_contain_text("codex-noutbuk")
@@ -130,6 +137,7 @@ def save_secret(page, _site, _mcp):
     dialog.get_by_label("Имя", exact=True).fill("Почта бухгалтерии")
     dialog.get_by_label(re.compile("Значение")).first.fill("fixture-accounting")
     dialog.get_by_role("button", name=re.compile("Сохранить|Добавить")).click()
+    expect(dialog).to_have_count(0)
     page.get_by_role("searchbox").fill("бухгалтерии")
     listed = page.get_by_role("region", name="Список секретов")
     expect(listed.get_by_role("article")).to_have_count(1)
@@ -160,21 +168,26 @@ def read_only(page, _site, _mcp):
 def disconnect(page, _site, _mcp):
     detail = connection(page, "Рабочий чат")
     detail.get_by_role("button", name="Отключить подключение").click()
-    page.get_by_role("dialog").get_by_role("button", name=re.compile("Отключить")).click()
+    page.get_by_role("dialog").get_by_role("button", name="Подтвердить отключение").click()
     expect(page.get_by_role("dialog")).to_have_count(0)
-    expect(page.get_by_role("region", name="Выбранное подключение")).to_contain_text(re.compile("[Оо]тключен"))
+    page.reload()
+    listed = page.get_by_role("region", name="Список подключений")
+    expect(listed).to_contain_text("ChatGPT")
+    expect(listed).not_to_contain_text("Рабочий чат")
 
 
 @scenario(11, "Почему машина не отвечает")
 def silent_machine(page, _site, _mcp):
-    expect(machine(page, "old-laptop")).to_contain_text(re.compile("последний раз отвечала"))
+    page.wait_for_function("fetch('/admin/api/machines').then((r) => r.json()).then((b) => b.machines.some((m) => m.status !== 'online'))", timeout=150000, polling=3000)
+    page.reload()
+    expect(machine(page, "old-laptop")).to_contain_text(re.compile("последний раз отвечала.*перестала выходить на связь", re.S))
 
 
 @scenario(12, "Сколько программ на одной машине")
 def two_clients(page, _site, _mcp):
-    panel = machine(page, "home-server")
+    panel = machine(page, "^home-server ·")
     panel.get_by_role("button", name="Показывать как одну машину").click()
-    expect(page.get_by_role("tabpanel")).to_contain_text("На этой машине 2 клиента", timeout=15000)
+    expect(page.get_by_role("tabpanel")).to_contain_text("На этом компьютере 2 программы BezHands", timeout=15000)
 
 
 @scenario(13, "С телефона: ошибка и секрет")
@@ -219,8 +232,7 @@ def pictures(browser, site, shots, strict):
         page = sign_in(browser, site, viewport)
         for name in PAGES:
             page.goto(f"{site}/admin/#{name}")
-            page.wait_for_load_state("networkidle")
-            time.sleep(.4)
+            time.sleep(1.5)
             if name == "calls" and page.locator(".calls-row").count() > 3:
                 page.locator(".calls-row", has_text="report.txt").first.click()
                 time.sleep(.6)

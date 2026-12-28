@@ -3,7 +3,7 @@ export type Call = {
   arguments?: unknown; shortened_bytes?: number; connection?: string; connection_name?: string; connection_app?: string; client?: string;
   session?: string; account?: string; exit_code?: number; error?: string; duration_ms?: number; answer_bytes?: number; answer?: string;
 };
-export type CallMachine = { machine: string; problem: string; off?: boolean; bytes?: number; limit_bytes?: number; lost?: number };
+export type CallMachine = { machine: string; title?: string; problem: string; off?: boolean; bytes?: number; limit_bytes?: number; lost?: number };
 export type CallsPage = { calls?: Call[]; next_cursor?: string; machines?: CallMachine[]; detail?: string };
 export type CallsFilter = { q: string; machine: string; failed: boolean; connection: string; session: string };
 

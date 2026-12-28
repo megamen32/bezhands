@@ -5,7 +5,7 @@ export type MachineCounts = Record<"configured" | "enabled" | "registered" | "re
 export type Machine = { id: string; name: string; hostname?: string; physicalId?: string; physicalSource?: string; reportedName?: string; displayAlias?: string; computerHint?: string; nodeCount?: number; status: string; primaryTarget?: string; primaryAvailable?: boolean; identityVerified?: boolean; targets?: string[]; aliases?: string[]; counts?: MachineCounts; countsComplete?: Record<string, boolean>; catalogComplete?: boolean; catalogFresh?: boolean; lastSeen?: number; statusSource?: string;
   lifecycle?: string; statusReason?: string; hubBuild?: number; shellBuild?: number; targetBuild?: number };
 export type MachineJob = { id: string; target: string; status: string; tool: string; createdAt?: string | number };
-export type MachineMcp = { target: string; ref: string; name: string; status: string; parentId?: string; enabled?: boolean; transport?: string; machineId?: string; configured?: boolean; registered?: boolean };
+export type MachineMcp = { target: string; ref: string; name: string; status: string; parentId?: string; enabled?: boolean; transport?: string; machineId?: string; configured?: boolean; registered?: boolean; toolsCount?: number };
 export type MachineOverview = { machines: Machine[]; registered: MachineMcp[]; jobs: MachineJob[] | null; canonical?: boolean; complete?: boolean; displayRevision?: number };
 export type MachineMcpInventory = { servers: MachineMcp[]; complete: boolean };
 export type ResourceGauge = { label: string; percent: number | null; value: string; detail: string };
@@ -131,7 +131,8 @@ function parseCanonicalMachines(body: Record<string, unknown>): MachineOverview 
       registered.push({ target, ref, name: text(child.name) || ref, status: text(child.status) || "unknown",
         machineId: id, parentId: text(child.parent_target), configured: child.configured === true, registered: child.registered === true,
         ...(typeof child.enabled === "boolean" ? { enabled: child.enabled } : {}),
-        ...(text(child.transport) ? { transport: text(child.transport) } : {}) });
+        ...(text(child.transport) ? { transport: text(child.transport) } : {}),
+        ...(finite(child.tools_count) ? { toolsCount: child.tools_count } : {}) });
     }
     const alias = row.identity_verified === true ? text(row.display_alias) : "", reportedName = text(row.name).replace(/^Shell:\s*/, "") || primary;
     return { id, name: alias || reportedName, reportedName, status: text(row.status) || "unknown",

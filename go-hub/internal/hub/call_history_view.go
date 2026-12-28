@@ -268,6 +268,9 @@ func (s *Server) adminCalls(w http.ResponseWriter, r *http.Request) {
 	machines := make([]map[string]any, 0, len(result.Machines))
 	for _, m := range result.Machines {
 		item := map[string]any{"machine": m.Machine, "problem": m.Problem}
+		if title := titles[m.Machine]; title != "" {
+			item["title"] = title
+		}
 		if m.Problem == "" {
 			item["off"], item["bytes"], item["limit_bytes"], item["lost"] = m.Page.Off, m.Page.Bytes, m.Page.Limit, m.Page.Lost
 		}

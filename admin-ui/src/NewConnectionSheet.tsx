@@ -4,6 +4,7 @@ import { accessLevelLabel, isBuiltinProfile, type AccessLevel } from "./accessLe
 import { ensureAccessLevelProfile } from "./accessMutations";
 import AccessLevelPicker from "./AccessLevelPicker";
 import V2Dialog from "./V2Dialog";
+import { connectionSetup, setupPrograms, type SetupProgram } from "./connectionSetup";
 import "./NewConnectionSheet.css";
 
 export type NewConnectionSheetProps = {
@@ -13,14 +14,6 @@ export type NewConnectionSheetProps = {
   onIssued: (token: TokenResponse, profile: AccessProfile) => void;
   onUnknown?: () => void;
 };
-
-function connectionConfig(url: string, accessToken: string): string {
-  return JSON.stringify({
-    mcpServers: {
-      bezhands: { type: "http", url, headers: { Authorization: `Bearer ${accessToken}` } },
-    },
-  }, null, 2);
-}
 
 const lastDay = (at: number) => new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric" }).format(at);
 
@@ -32,6 +25,7 @@ export default function NewConnectionSheet({ profiles, knownTargets, onClose, on
   const [issuing, setIssuing] = useState(false);
   const [outcomeUnknown, setOutcomeUnknown] = useState(false);
   const [error, setError] = useState("");
+  const [program, setProgram] = useState<SetupProgram>("claude-code");
   const [copyMessage, setCopyMessage] = useState("");
   const [issued, setIssued] = useState<{ token: TokenResponse; profile: AccessProfile; level: AccessLevel; until: number } | null>(null);
   const inFlight = useRef(false);
@@ -43,7 +37,7 @@ export default function NewConnectionSheet({ profiles, knownTargets, onClose, on
   const validProfile = level !== "custom" || customProfiles.some((profile) => profile.id === customProfileId);
   const canIssue = Boolean(clientId.trim()) && validTTL && validProfile && !issuing && !issued && !outcomeUnknown;
   const mcpUrl = issued?.token.mcp_url?.trim() || `${window.location.origin}/mcp`;
-  const mcpConfig = issued ? connectionConfig(mcpUrl, issued.token.access_token) : "";
+  const mcpConfig = issued ? connectionSetup(program, mcpUrl, issued.token.access_token) : "";
 
   async function issue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -96,7 +90,7 @@ export default function NewConnectionSheet({ profiles, knownTargets, onClose, on
     }
     try {
       await navigator.clipboard.writeText(value);
-      setCopyMessage(`${label} скопирован${label === "Конфигурация" ? "а" : ""}.`);
+      setCopyMessage(`${label} скопирован.`);
     } catch {
       setError("Не удалось скопировать. Выделите текст и скопируйте вручную.");
     }
@@ -109,10 +103,11 @@ export default function NewConnectionSheet({ profiles, knownTargets, onClose, on
         {issued ? (
           <section className="new-connection-result" aria-label="Выданный доступ">
             <div className="new-connection-summary"><strong>{issued.token.client_id || clientId.trim()}</strong><span>{accessLevelLabel(issued.level)} · до {lastDay(issued.until)}</span></div>
-            <p className="new-connection-hint">Вставьте эти настройки в файл MCP вашей программы: у Claude Code это .mcp.json в папке проекта, у остальных раздел «MCP» в настройках. Потом перезапустите её.</p>
-            <label htmlFor="new-connection-config">Настройки для программы (mcp.json)</label>
-            <textarea id="new-connection-config" className="new-connection-config" value={mcpConfig} readOnly spellCheck={false} rows={10} />
-            <button type="button" className="new-connection-primary" onClick={() => void copy(mcpConfig, "Конфигурация")}>Скопировать mcp.json</button>
+            <label>Какую программу подключаете<select value={program} onChange={(event) => setProgram(event.target.value as SetupProgram)}>{setupPrograms.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+            <p className="new-connection-hint">{setupPrograms.find((item) => item.id === program)!.hint}</p>
+            <label htmlFor="new-connection-config">{program === "claude-code" ? "Команда" : "Настройки для программы"}</label>
+            <textarea id="new-connection-config" className="new-connection-config" value={mcpConfig} readOnly spellCheck={false} rows={program === "other" ? 10 : 5} />
+            <button type="button" className="new-connection-primary" onClick={() => void copy(mcpConfig, "Текст")}>Скопировать</button>
             <details className="new-connection-parts"><summary>Программа просит адрес и токен отдельно</summary>
             <label htmlFor="new-connection-token">Токен подключения</label>
             <textarea id="new-connection-token" className="new-connection-token" value={issued.token.access_token} readOnly spellCheck={false} rows={3} />

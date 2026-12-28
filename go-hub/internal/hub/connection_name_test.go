@@ -70,3 +70,23 @@ func TestConnectionListShowsOneSignInOnce(t *testing.T) {
 		t.Fatalf("the journal and the list disagree: %q and %v", name, known)
 	}
 }
+
+// A journal line of the registration behind a sign-in must not look like one
+// more connection that the list does not have.
+func TestRegistrationIsNamedAfterItsOnlySignIn(t *testing.T) {
+	claude := []string{"https://claude.ai/api/mcp/auth_callback"}
+	s := &Server{oauthClients: map[string]oauthClientMetadata{
+		"gptadmin-one":              {RedirectURIs: claude},
+		"oauth-connection-aa111111": {RegistrationID: "gptadmin-one", Alias: "Ноутбук", RedirectURIs: claude},
+		"gptadmin-two":              {RedirectURIs: claude},
+		"oauth-connection-bb222222": {RegistrationID: "gptadmin-two", RedirectURIs: claude},
+		"oauth-connection-cc333333": {RegistrationID: "gptadmin-two", RedirectURIs: claude},
+	}}
+	names := s.connectionNames(map[string]bool{"gptadmin-one": true, "gptadmin-two": true})
+	if got := names["gptadmin-one"].Name; got != "Ноутбук" {
+		t.Fatalf("one sign-in: %q", got)
+	}
+	if got := names["gptadmin-two"].Name; got != "Claude, вход" {
+		t.Fatalf("several sign-ins: %q", got)
+	}
+}

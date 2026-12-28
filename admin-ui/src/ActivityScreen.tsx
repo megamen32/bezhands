@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorNotice, PageHeader, StatusBadge } from "./ui/Primitives";
 import { getTaskReceipt, parseConnectionNames, type ConnectionName } from "./api";
+import { plural } from "./ui/format";
 import "./ActivityScreen.css";
 
 type AuditEntry = { time: string; name: string; fields?: Record<string, unknown> };
@@ -342,13 +343,13 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
       <div className="activity-segment" role="group" aria-label="Вид операций">
         <button type="button" className={layout === "timeline" && !parallel ? "chosen" : ""} aria-pressed={layout === "timeline" && !parallel} onClick={() => { setLayout("timeline"); setParallel(false); }}>Компактно</button>
         <button type="button" className={layout === "timeline" && parallel ? "chosen" : ""} aria-pressed={layout === "timeline" && parallel} onClick={() => { setLayout("timeline"); setParallel(true); setCluster([]); }}>Параллельные</button>
-        <button type="button" className={layout === "list" ? "chosen" : ""} onClick={() => setLayout("list")}>Список</button>
+        <button type="button" className={layout === "list" ? "chosen" : ""} aria-pressed={layout === "list"} onClick={() => setLayout("list")}>Список</button>
       </div>
       <div className="activity-legend"><span><i className="ok" /> Принято</span><span><i className="error" /> Отказ или сбой</span><span><i className="running" /> Выполняется</span></div>
     </div>
     {layout === "timeline" && !parallel && <p className="activity-compact-help">Одна компактная полоса на клиента. Близкие вызовы сгруппированы: нажмите на число, чтобы увидеть каждый. Полные длительности доступны в режиме «Параллельные».</p>}
     {cluster.length > 0 && <section className="card activity-cluster-detail" aria-label="Операции группы">
-      <div><strong>{cluster.length} операций</strong><button type="button" onClick={() => setCluster([])}>Закрыть группу</button></div>
+      <div><strong>{plural(cluster.length, "запрос", "запроса", "запросов")}</strong><button type="button" onClick={() => setCluster([])}>Закрыть группу</button></div>
       {cluster.map((item) => <button key={item.id} className="activity-cluster-item" type="button" onClick={() => void select(item)}>
         <time>{timeLabel(item.time)}</time><strong>{item.tool}</strong><span>{item.target}</span>
       </button>)}
@@ -366,7 +367,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
               {Array.from({ length: 7 }, (_, i) => <span key={i} style={{ left: (i / 6 * 100) + "%" }}>{timeLabel(start + (now - start) * i / 6).slice(0, 5)}</span>)}
             </div></div>
             {lanes.map((lane) => <div className="activity-lane" key={lane.client} style={{ minHeight: parallel ? 20 + lane.tracks * 32 : 96 }}>
-              <div className="activity-lane-label"><strong title={lane.client}>{labelClient(lane.client)}</strong><small>{lane.items.length} вызовов</small></div>
+              <div className="activity-lane-label"><strong title={lane.client}>{labelClient(lane.client)}</strong><small>{plural(lane.items.length, "запрос", "запроса", "запросов")}</small></div>
               <div className="activity-lane-track" style={{ width }}>
                 {Array.from({ length: 7 }, (_, i) => <div className="activity-gridline" key={i} style={{ left: (i / 6 * 100) + "%" }} />)}
                 {parallel ? lane.items.map(({ item, x, width: span, track }) => <button
@@ -378,7 +379,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
                   key={group.key} type="button" className={"activity-mark activity-cluster " + group.outcome}
                   style={{ left: group.x, top: 8 + (group.outcome === "ok" ? 0 : group.outcome === "error" ? 1 : 2) * 26, width: 24 }}
                   title={group.items.map((item) => item.tool + " · " + timeLabel(item.time)).join("\n")}
-                  aria-label={group.items.length === 1 ? group.items[0].tool + " — " + labelClient(lane.client) + " — " + timeLabel(group.items[0].time) : group.items.length + " операций — " + labelClient(lane.client)}
+                  aria-label={group.items.length === 1 ? group.items[0].tool + " — " + labelClient(lane.client) + " — " + timeLabel(group.items[0].time) : plural(group.items.length, "запрос", "запроса", "запросов") + " — " + labelClient(lane.client)}
                   onClick={() => { if (group.items.length === 1) { setCluster([]); void select(group.items[0]); } else setCluster(group.items); }}>
                   {group.items.length > 1 ? group.items.length : "·"}
                 </button>)}

@@ -259,7 +259,7 @@ describe("ConnectionsScreen atomic access workflows", () => {
 
   it("loads credential history on demand and never substitutes issuance for last contact", async () => {
     const { reads, writes } = fixture(); await ready();
-    expect(screen.getByText("давно, в журнале этого уже нет")).toBeInTheDocument();
+    expect(screen.getByText("давно не заходил")).toBeInTheDocument();
     expect(reads.some((url) => url.includes("view=credentials"))).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: /История входов/ }));
     await screen.findByText("refresh-old");

@@ -167,7 +167,9 @@ type Beat struct {
 	DefaultUser          string           `json:"default_user,omitempty"`
 	DefaultHome          string           `json:"default_home,omitempty"`
 	DefaultCwd           string           `json:"default_cwd,omitempty"`
-	MCPAgents            []map[string]any `json:"mcp_agents,omitempty"`
+	// Sent even when empty: an absent list means the machine did not say, and
+	// the hub would never know that it has no MCP servers.
+	MCPAgents            []map[string]any `json:"mcp_agents"`
 	SpoolBytes           int64            `json:"spool_bytes,omitempty"`
 	StorageBytes         int64            `json:"storage_bytes,omitempty"`
 	OutboxDepth          int              `json:"outbox_depth,omitempty"`

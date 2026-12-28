@@ -52,7 +52,7 @@ function CallDetail({ call, onFilter, onClose }: { call: Call; onFilter: (next: 
     <dl className="activity-facts">
       <div><dt>Кто</dt><dd>{call.connection ? <a href={"#clients?client=" + encodeURIComponent(call.connection)} title="Открыть подключение">{callerOf(call)}</a> : callerOf(call)} {call.connection && <button className="text-button" type="button" onClick={() => onFilter({ connection: call.connection })}>Только его команды</button>}</dd></div>
       {call.session && <div><dt>Чат (со слов клиента)</dt><dd>{call.session} <button className="text-button" type="button" onClick={() => onFilter({ session: call.session })}>Только этот чат</button></dd></div>}
-      <div><dt>Где</dt><dd>{call.target}</dd></div>
+      <div><dt>Где</dt><dd>{call.machine_title || call.machine}{call.target.startsWith("mcp:") ? ", MCP " + call.target.split(":").at(-1) : ""}</dd></div>
       <div><dt>Когда</dt><dd>{dateLabel(call.at)}</dd></div>
       {call.duration_ms !== undefined && <div><dt>Длительность</dt><dd>{durationLabel(call.duration_ms)}</dd></div>}
       {call.exit_code !== undefined && <div><dt>Код завершения</dt><dd>{call.exit_code}</dd></div>}
@@ -117,6 +117,7 @@ export default function CallsScreen() {
   const shownName = calls.find((call) => call.connection === filter.connection)?.connection_name;
   const silent = machines.filter((entry) => entry.problem || entry.off);
   const kept = machines.filter((entry) => entry.limit_bytes);
+  const titleOf = (name: string) => machines.find((entry) => entry.machine === name)?.title || name;
   const filtered = JSON.stringify(filter) !== JSON.stringify(noFilter);
   return <div className="page-shell activity-page">
     <PageHeader title="Команды" description="Что запускал каждый агент, на какой машине и чем это кончилось."
@@ -130,27 +131,27 @@ export default function CallsScreen() {
       <div className="activity-control-line">
         <label>Машина <select value={filter.machine} onChange={(event) => change({ machine: event.target.value })}>
           <option value="">Все</option>
-          {[...new Set([...machines.map((entry) => entry.machine), filter.machine])].filter(Boolean).map((name) => <option key={name} value={name}>{name}</option>)}
+          {[...new Set([...machines.map((entry) => entry.machine), filter.machine])].filter(Boolean).map((name) => <option key={name} value={name}>{titleOf(name)}</option>)}
         </select></label>
         <label className="activity-live"><input type="checkbox" checked={filter.failed} onChange={(event) => change({ failed: event.target.checked })} /> Только ошибки</label>
       </div>
       {(filter.connection || filter.session) && <p className="muted-help">{filter.session ? "Показан один чат." : <>Показаны команды одного подключения{shownName && <>: <strong>{shownName}</strong></>}. <a href={"#clients?client=" + encodeURIComponent(filter.connection)}>Открыть подключение</a></>} «Сбросить» вернёт все.</p>}
     </div>
     <ErrorNotice message={error} />
-    {silent.map((entry) => <p className="calls-silent" role="status" key={entry.machine}><strong>{entry.machine}</strong>: {problems[entry.problem || "journal_off"] ?? "журнал не прочитан"}</p>)}
+    {silent.map((entry) => <p className="calls-silent" role="status" key={entry.machine}><strong>{entry.title || entry.machine}</strong>: {problems[entry.problem || "journal_off"] ?? "журнал не прочитан"}</p>)}
     <div className={selected ? "activity-content has-detail" : "activity-content"}>
       <section className="card activity-visual">
         <div className="calls-rows">
           {calls.map((call) => <button key={call.machine + call.id} type="button" className={"calls-row" + (selected?.id === call.id ? " active" : "")} onClick={() => setSelected(call)}>
             <span className={"activity-dot " + outcomeClass(call)} title={callStates[call.state] ?? call.state} />
-            <span className="calls-main"><code>{call.request || call.tool}</code>
-              <small>{[callerOf(call), call.machine_title || call.machine, chatOf(call), call.tool === "shell_exec" ? "" : call.tool].filter(Boolean).join(" · ")}</small></span>
+            <span className="calls-main"><code>{call.tool === "shell_exec" ? call.request : call.tool + " " + call.request}</code>
+              <small>{[callerOf(call), call.machine_title || call.machine, chatOf(call)].filter(Boolean).join(" · ")}</small></span>
             <span className="calls-side"><time>{dateLabel(call.at)}</time>
               <small>{[call.state === "completed" ? "" : callStates[call.state] ?? call.state, call.exit_code ? "код " + call.exit_code : "", durationLabel(call.duration_ms)].filter(Boolean).join(" · ")}</small></span>
           </button>)}
           {!calls.length && !loading && !error && <div className="activity-empty">Записанных команд по этому фильтру нет.</div>}
         </div>
-        <div className="activity-footer"><span>{kept.map((entry) => entry.machine + ": " + sizeLabel(entry.bytes ?? 0) + " из " + sizeLabel(entry.limit_bytes) + (entry.lost ? ", пропущено записей: " + entry.lost : "")).join(" · ")}</span>
+        <div className="activity-footer"><span>{kept.map((entry) => (entry.title || entry.machine) + ": " + sizeLabel(entry.bytes ?? 0) + " из " + sizeLabel(entry.limit_bytes) + (entry.lost ? ", пропущено записей: " + entry.lost : "")).join(" · ")}</span>
           {cursor && <button className="button secondary" type="button" disabled={loading} onClick={() => void load(cursor)}>Показать раньше</button>}</div>
       </section>
       {selected && <CallDetail call={selected} onFilter={change} onClose={() => setSelected(null)} />}

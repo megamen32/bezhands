@@ -18,7 +18,7 @@ export default function RecentCalls({ filter, all }: { filter: Partial<CallsFilt
   return <div className="v2-card v2-recent-calls"><div className="v2-card-heading"><h3>Последние команды</h3><a href={`#calls?${key}`}>{all} →</a></div>
     {error ? <p className="v2-muted">Журнал команд не прочитан: {error}</p> : !calls ? <p className="v2-muted">Читаю журнал…</p> : !calls.length ? <p className="v2-muted">Команд пока не было.</p>
       : <ul>{calls.map((call) => <li key={call.machine + call.id}>
-        <span className={"activity-dot " + outcomeClass(call)} title={callStates[call.state] ?? call.state} /><code>{call.request || call.tool}</code>
-        <small>{filter.machine ? callerOf(call) : call.machine_title || call.machine} · <time title={exactTime(call.at)}>{ago(call.at)}</time></small></li>)}</ul>}
+        <span className={"activity-dot " + outcomeClass(call)} title={callStates[call.state] ?? call.state} /><code>{call.tool === "shell_exec" ? call.request : call.tool}</code>
+        <small>{call.state === "failed" && <strong className="is-failed">Ошибка{call.exit_code ? `, код ${call.exit_code}` : ""} · </strong>}{filter.machine ? callerOf(call) : call.machine_title || call.machine} · <time title={exactTime(call.at)}>{ago(call.at)}</time></small></li>)}</ul>}
   </div>;
 }

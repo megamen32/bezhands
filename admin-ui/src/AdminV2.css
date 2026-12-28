@@ -24,6 +24,7 @@ body { background: #F5F5F7; }
 .v2-context-nav a { flex: 0 0 auto; min-height: 36px; display: inline-flex; align-items: center; padding: 7px 14px; color: #6E6E73; font-size: 13px; border-radius: 9px; text-decoration: none; white-space: nowrap; }
 .v2-context-nav a:hover { color: #1D1D1F; background: #FFFFFF66; }
 .v2-context-nav a.active { color: #1D1D1F; background: #fff; font-weight: 600; box-shadow: 0 1px 3px #00000014; }
+.v2-recent-calls .is-failed { color: #D70015; font-weight: 600; }
 .v2-context-more { position: static; flex: 0 0 auto; }
 .v2-context-more summary { min-height: 36px; display: inline-flex; align-items: center; padding: 7px 14px; color: #6E6E73; font-size: 13px; border-radius: 9px; cursor: pointer; list-style: none; white-space: nowrap; }
 .v2-context-more summary::-webkit-details-marker { display: none; }

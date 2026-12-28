@@ -8,6 +8,7 @@ import { formatTimestamp } from "./ui/format";
 import { groupPhysicalMachines } from "./physicalMachines";
 import MachineSummary from "./MachineSummary";
 import RecentCalls from "./RecentCalls";
+import McpTools from "./McpTools";
 import "./MachinesScreen.css";
 
 type InventoryState = { machineId: string; loading: boolean; data: MachineMcpInventory | null; error: string | null };
@@ -149,7 +150,14 @@ export default function MachinesScreen() {
     selectGroup(groups[next]);
     tabRefs.current.get(groups[next].id)?.focus();
   };
-  const closeAdd = () => { if (!attachBusy) { setAdd(null); if (canonical) setRevision((value) => value + 1); else setInventoryRevision((value) => value + 1); } };
+  // A new MCP reaches this page with the next signal of the client, so look again a few times.
+  const [recheck, setRecheck] = useState(0);
+  useEffect(() => {
+    if (!recheck) return;
+    const timer = window.setTimeout(() => { setRecheck(recheck - 1); setRevision((value) => value + 1); }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [recheck]);
+  const closeAdd = () => { if (!attachBusy) { setAdd(null); if (canonical) { setRevision((value) => value + 1); setRecheck(10); } else setInventoryRevision((value) => value + 1); } };
 
   return <div className="v2-page v2-machines-page">
     <header className="v2-page-header"><h1>Машины и MCP</h1><button type="button" className="v2-button" disabled={overviewLoading} onClick={() => setRevision((value) => value + 1)}>{overviewLoading ? "Обновляем…" : "Обновить"}</button></header>
@@ -183,8 +191,7 @@ export default function MachinesScreen() {
             return <article key={mcp.target} className={`v2-machine-mcp-card${mcp.status === "awaiting_approval" ? " is-pending" : ""}`} aria-label={`${mcp.name} · ${machineStatusLabel(mcp.status)}`}>
               <div className="v2-machine-mcp-title"><span className="v2-machine-mcp-icon" aria-hidden="true">{mcp.name.charAt(0).toLocaleUpperCase("ru-RU")}</span><strong title={mcp.name}>{mcp.name}</strong><span className={`v2-machine-dot is-${mcp.status === "online" ? "online" : mcp.status === "awaiting_approval" ? "pending" : "offline"}`} aria-hidden="true" /></div>
               <span className="v2-machine-mcp-state">{mcp.status !== "unknown" ? machineStatusLabel(mcp.status) : mcp.transport === "stdio" ? "Запустится по запросу" : "Ещё не проверялся"}{mcp.transport ? ` · ${mcp.transport}` : ""}</span>
-              {tools && <div className="v2-machine-tool-squares" aria-hidden="true">{Array.from({ length: Math.min(tools.count, 12) }, (_, index) => <i key={index} />)}</div>}
-              <span className="v2-machine-mcp-meta">{tools ? `${tools.truncated ? "≥ " : ""}${tools.count} инстр.` : ""}</span>
+              {mcp.status !== "awaiting_approval" && mcp.status !== "disabled" && <McpTools target={mcp.parentId || machine.primaryTarget || selected} mcp={mcp.ref} count={mcp.toolsCount ?? tools?.count} />}
               {mcp.status === "awaiting_approval" && <><a className="v2-text-button" href="#security">Запросы подтверждения</a></>}
             </article>;
           })}<button type="button" className="v2-machine-add" disabled={machine.primaryAvailable === false} onClick={() => { setAttachBusy(false); setAdd({ target: machine.primaryTarget ?? selected, source: "choose" }); }}><span aria-hidden="true">＋</span> Добавить MCP</button></div>

@@ -72,7 +72,7 @@ const levelColors: Record<AccessLevel, string> = { owner: "#1D1D1F", worker: "#0
 
 export function overviewConnections(clients: ClientInventoryItem[] | null, profiles: AccessProfile[] | null): OverviewConnections | null {
   if (clients === null || profiles === null) return null;
-  const active = logicalConnections(clients).filter((client) => client.registered && !client.revoked_at && !["expired", "revoked"].includes(client.status));
+  const active = logicalConnections(clients).filter((client) => client.registered && !client.unfinished && !client.revoked_at && !["expired", "revoked"].includes(client.status));
   return {
     total: active.length,
     segments: ACCESS_LEVELS.map(({ id, label }) => ({ id, label, count: active.filter((client) => accessLevelForConnection(client, profiles) === id).length, color: levelColors[id] })),

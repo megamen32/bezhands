@@ -3,6 +3,7 @@ import { putMachineDisplay, type MachineDisplayAction } from "./api";
 import { machineStatusLabel, type Machine } from "./machineData";
 import type { PhysicalMachine } from "./physicalMachines";
 import { ago, exactTime } from "./when";
+import { plural } from "./ui/format";
 
 /** "full" is a hub with a client in one program; everything else on a machine is a client alone. */
 const roleOf = (machine: Machine) => machine.nodeCount ? "хаб с клиентом" : "отдельный клиент";
@@ -10,7 +11,7 @@ const roleOf = (machine: Machine) => machine.nodeCount ? "хаб с клиент
 function advice(machine: Machine): string {
   if (machine.status === "online") return "";
   if (machine.status === "awaiting_approval") return "Клиент просит подключить его. Одобрите его в «Безопасности», если это ваша машина.";
-  if (["offline", "stale"].includes(machine.status)) return "Проверьте, что машина включена и видит интернет. Когда клиент заработает, она вернётся в список сама, ничего настраивать не нужно.";
+  if (["offline", "stale"].includes(machine.status)) return "Машина перестала выходить на связь: выключена, уснула, потеряла интернет или на ней остановлен клиент. Что именно, отсюда не видно. Включите её, и она вернётся в список сама.";
   return "";
 }
 
@@ -51,10 +52,10 @@ export default function MachineSummary({ machine, group, machines, revision, ver
     {error && <p className="v2-error" role="alert">{error}</p>}
     {machine.status !== "online" && (advice(machine) || machine.statusReason) && <p className="v2-notice">{advice(machine) || machine.statusReason}</p>}
     {machine.primaryAvailable === false && <p className="v2-notice">Старая запись. Под этим именем теперь работает другая машина, поэтому действия здесь закрыты.</p>}
-    {group.instances.length > 1 && <div className="v2-machine-clients"><h3>На этой машине {group.instances.length} {group.instances.length < 5 ? "клиента" : "клиентов"}</h3>
-      <p className="v2-muted">Это разные программы на одном компьютере, у каждой свои права и свои MCP. Выберите, какую показать.</p>
+    {group.instances.length > 1 && <div className="v2-machine-clients"><h3>На этом компьютере {plural(group.instances.length, "программа", "программы", "программ")} BezHands</h3>
+      <p className="v2-muted">У каждой свои права и свои MCP. Выберите, какую показать.</p>
       <div>{group.instances.map((item) => <button key={item.id} type="button" aria-pressed={item.id === machine.id} onClick={() => onSelect(item.id)}><strong>{item.reportedName ?? item.name}</strong><small>{roleOf(item)} · {machineStatusLabel(item.status).toLocaleLowerCase("ru-RU")}</small></button>)}</div></div>}
-    {editable && alike.map((item) => <p className="v2-notice" key={item.id}>Похоже, «{item.name}» работает на этом же компьютере. <button className="v2-text-button" type="button" disabled={busy} onClick={() => join(item)}>Показывать как одну машину</button></p>)}
+    {editable && alike.map((item) => <p className="v2-notice" key={item.id}>На этом же компьютере стоит ещё одна программа BezHands: «{item.name}», {roleOf(item)}. А эта запись: {roleOf(machine)}. <button className="v2-text-button" type="button" disabled={busy} onClick={() => join(item)}>Показывать как одну машину</button></p>)}
     <details className="v2-machine-technical"><summary>Технические данные</summary>
       <dl className="v2-facts">
         <div><dt>Имя для агентов</dt><dd><code>{machine.primaryTarget ?? machine.id}</code></dd></div>

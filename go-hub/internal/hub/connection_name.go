@@ -93,6 +93,24 @@ func registrationsOnly(clients map[string]oauthClientMetadata, tokens map[string
 	return out
 }
 
+// nameRegistration names an application that only stands behind its sign-ins.
+// With one sign-in it is that connection; with several no single one is right.
+func nameRegistration(id string, clients map[string]oauthClientMetadata) connectionName {
+	only := ""
+	for signIn, client := range clients {
+		if client.RegistrationID != id {
+			continue
+		}
+		if only != "" {
+			name := nameOAuthConnection(id, clients)
+			name.Name, name.Named = name.App+", вход", false
+			return name
+		}
+		only = signIn
+	}
+	return nameOAuthConnection(only, clients)
+}
+
 func nameManagedConnection(record managedMCPToken) connectionName {
 	name := connectionAlias(record.ID, firstNonEmpty(record.BootstrapLabel, record.ClientID))
 	return connectionName{Name: name, App: "Токен", Named: true}
@@ -104,7 +122,12 @@ func (s *Server) connectionNames(ids map[string]bool) map[string]connectionName 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make(map[string]connectionName, len(ids))
+	registrations := registrationsOnly(s.oauthClients, s.managedMCP)
 	for id := range ids {
+		if registrations[id] {
+			out[id] = nameRegistration(id, s.oauthClients)
+			continue
+		}
 		if _, ok := s.oauthClients[id]; ok {
 			out[id] = nameOAuthConnection(id, s.oauthClients)
 		} else if record, ok := s.managedMCP[id]; ok {

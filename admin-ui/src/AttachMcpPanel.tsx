@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { adminMcpAttachRequest as manage, type McpAttachMachine } from "./api";
+import { McpToolList, type McpTool } from "./McpTools";
 import { friendlyServerName, serverStatusLabel } from "./ui/format";
 
 const letters: Record<string, string> = { а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "c", ч: "ch", ш: "sh", щ: "sch", ы: "y", э: "e", ю: "yu", я: "ya" };
@@ -9,7 +10,7 @@ const shortName = (name: string) => [...name.toLowerCase()].map((char) => letter
 type Header = { id: number; name: string; value: string; sensitive: boolean };
 type Argument = { id: number; value: string };
 type Auth = "none" | "bearer" | "oauth";
-type Outcome = { target: string; ref: string; state: "applied" | "waiting" | "failed"; health: string; auth: Auth; saved?: boolean; link?: string; note?: string; warning?: string };
+type Outcome = { target: string; ref: string; state: "applied" | "waiting" | "failed"; health: string; auth: Auth; saved?: boolean; link?: string; note?: string; warning?: string; tools?: McpTool[] };
 type Inventory = { response: { servers: { ref: string; health?: { protocol?: { state?: string } } }[] } };
 
 const protectedName = /authorization|cookie|token|key|secret|password|passwd|credential|signature/i;
@@ -100,6 +101,7 @@ export default function AttachMcpPanel({ current, initialSource = "url", onBusyC
   const selected = available.filter((machine) => targets.includes(machine.target));
   const retryable = failed.filter((row) => available.some((machine) => machine.target === row.target));
   const submitted = results.length > 0;
+  const done = submitted && results.every((row) => row.state === "applied" && row.health !== "failed");
   const canEdit = !submitted || failed.some((row) => !row.saved);
   const confirmation = submitted ? retryable.map((row) => machines.find((machine) => machine.target === row.target)!) : selected;
 
@@ -163,9 +165,9 @@ export default function AttachMcpPanel({ current, initialSource = "url", onBusyC
       let row = initial;
       try {
         if (!row.saved) {
-          const { response } = await manage<{ response: { ref: string; protocol_health: string; warning?: string } }>({ action: "upsert", target: row.target, ...config });
+          const { response } = await manage<{ response: { ref: string; protocol_health: string; warning?: string; tools?: McpTool[] } }>({ action: "upsert", target: row.target, ...config });
           if (response.ref !== row.ref) throw new Error("unexpected ref");
-          row = { ...row, saved: true, health: response.protocol_health, warning: response.warning };
+          row = { ...row, saved: true, health: response.protocol_health, warning: response.warning, tools: response.tools };
         }
         if (row.auth === "oauth") {
           const { response } = await manage<{ response: { authorization_url?: string } }>({ action: "oauth_start", target: row.target, ref: row.ref });
@@ -207,15 +209,15 @@ export default function AttachMcpPanel({ current, initialSource = "url", onBusyC
   }
 
   return <section id="attach-mcp" className="card tool-native-card connect-agent-panel attach-mcp-panel" aria-labelledby="attach-mcp-title">
-    <h2 id="attach-mcp-title">Подключить MCP</h2>
+    <h2 id="attach-mcp-title">{done ? "Готово" : "Подключить MCP"}</h2>
     {machineError && <p role="alert" className="warning-text">{machineError}</p>}
     {review ? <div>
-      <p>Подключить <strong>{ref}</strong> к: {confirmation.map(machineName).join(", ")}.</p>
-      <p className="muted-help">Значения заголовков, токены и аргументы скрыты в подтверждении.</p>
+      <p>Подключить «{name}» к: {confirmation.map(machineName).join(", ")}.</p>
+      <p className="muted-help">{source === "stdio" ? <>Клиент запустит на машине программу <code>{command}</code>{args.length > 0 ? " с вашими параметрами" : ""}.</> : <>Адрес: <code>{url}</code></>}</p>
       {/^(http:)/.test(url) && source === "url" && <p className="warning-text">HTTP не шифрует соединение.</p>}
       <button type="button" className="button primary" onClick={() => void apply()}>Подтвердить</button>{" "}
       <button type="button" className="button secondary" onClick={() => setReview(false)}>Назад</button>
-    </div> : <form onSubmit={prepare} autoComplete="off">
+    </div> : done ? null : <form onSubmit={prepare} autoComplete="off">
       <fieldset className="workspace-fieldset" disabled={busy || submitted}>
         <legend>Машины</legend>
         {loading && <p role="status">Проверяем машины…</p>}
@@ -266,6 +268,7 @@ export default function AttachMcpPanel({ current, initialSource = "url", onBusyC
         {` · ${healthLabel[row.health] ?? "ещё не проверен"}`}
         {row.warning === "unencrypted_http" && <span> · HTTP без шифрования</span>}
         {row.note && <span> · {row.note}</span>}
+        {row.tools && row.tools.length > 0 && <><p>Теперь агенты могут:</p><McpToolList tools={row.tools} /></>}
         {row.link && <> · <a href={row.link} target="_blank" rel="noopener noreferrer">Авторизовать OAuth</a></>}
       </li>;
     })}</ul>}

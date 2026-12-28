@@ -43,7 +43,7 @@ export default function ConnectionProfiles({ id, disabled, onSaved }: { id: stri
         {instructions.map(key => <option key={key} value={key}>{key}</option>)}
       </select></label>
       <p className="v2-muted">Здесь выбирается, какие секреты доступны подключению. Что ему разрешено делать, задаёт уровень доступа. <a href="#secrets">Наборы секретов</a></p>
-      <button className="v2-button" disabled={disabled || busy}>Сохранить</button>
+      <button className="v2-button" disabled={disabled || busy}>Сохранить секреты и инструкции</button>
     </form>}
   </section>;
 }

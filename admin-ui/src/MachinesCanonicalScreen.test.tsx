@@ -111,7 +111,7 @@ it("suggests one computer for two clients that report the same one, and joins th
   return response({ sources: [], truncated: false, default_root_tools: [], eligible_default_root_tools: [], servers: [] });
  });
  render(<MachinesScreen/>);
- expect(await screen.findByText(/«server-root» работает на этом же компьютере/)).toBeInTheDocument();
+ expect(await screen.findByText(/ещё одна программа BezHands: «server-root»/)).toBeInTheDocument();
  fireEvent.click(screen.getByRole("button", { name: "Показывать как одну машину" }));
  expect(await screen.findByText("Теперь это одна машина.")).toBeInTheDocument();
  expect(writes).toEqual([{ action: "associate", machine_id: "m-hub", peer_machine_id: "m-client", confirmed: true, revision: 0 }]);

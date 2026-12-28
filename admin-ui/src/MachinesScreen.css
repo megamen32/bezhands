@@ -39,8 +39,6 @@
 .v2-machine-mcp-icon { display: grid; place-items: center; flex: 0 0 26px; width: 26px; height: 26px; border-radius: 8px; color: #0071E3; background: #E8F1FD; font-size: 12px; font-weight: 600; }
 .v2-machine-mcp-state, .v2-machine-mcp-meta { font-size: 12px; color: #6E6E73; }
 .v2-machine-mcp-card.is-pending .v2-machine-mcp-state { color: #995600; }
-.v2-machine-tool-squares { display: flex; flex-wrap: wrap; gap: 3px; min-height: 10px; }
-.v2-machine-tool-squares i { width: 10px; height: 10px; border-radius: 3px; background: #D6E6FB; }
 .v2-machine-mcp-card .v2-text-button { margin-top: auto; min-height: 34px; font-size: 12px; text-align: left; }
 .v2-machine-add { display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 86px; padding: 14px 12px; border: 2px dashed #C7C7CC; border-radius: 16px; background: transparent; color: #6E6E73; font-size: 13px; cursor: pointer; }
 .v2-machine-add span { font-size: 19px; }
@@ -77,3 +75,7 @@
   .v2-machine-add-sources small { grid-column: 2; }
   .v2-machine-attach .form-grid { grid-template-columns: minmax(0, 1fr); }
 }.v2-machine-add:disabled {opacity:.5;cursor:not-allowed}
+.mcp-tools summary { cursor: pointer; color: #0066CC; font-size: 13px; min-height: 32px; display: flex; align-items: center; }
+.mcp-tool-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; font-size: 13px; }
+.mcp-tool-list li { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.mcp-tool-list span { color: #6E6E73; }

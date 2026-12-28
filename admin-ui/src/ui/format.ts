@@ -164,3 +164,10 @@ export function formatServerLastSeen(status: string | undefined, value: string |
   if (!hasServerLastSeen(value)) return "Ещё не отвечал";
   return status === "online" ? formatRelativeTimestamp(value) : formatTimestamp(value);
 }
+
+const pluralRules = new Intl.PluralRules("ru-RU");
+/** "1 вызов", "2 вызова", "5 вызовов". */
+export function plural(count: number, one: string, few: string, many: string): string {
+  const form = pluralRules.select(count);
+  return `${count.toLocaleString("ru-RU")} ${form === "one" ? one : form === "few" ? few : many}`;
+}

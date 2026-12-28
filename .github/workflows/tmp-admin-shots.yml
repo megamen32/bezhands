@@ -3,7 +3,7 @@ on:
   push:
     branches: [feat/admin-look-1279]
 permissions:
-  contents: read
+  contents: write
 jobs:
   walk:
     runs-on: ubuntu-latest
@@ -36,8 +36,10 @@ jobs:
         wait $a && wait $b && wait $c
     - name: Walk
       run: uv run python tests/e2e/admin_scenarios/run.py "$RUNNER_TEMP/node" "$RUNNER_TEMP/client" panel/admin-ui/dist --shots "$RUNNER_TEMP/shots" ${{ matrix.side == 'before' && '--shots-only' || '' }}
-    - if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-      with:
-        name: shots-${{ matrix.side }}
-        path: ${{ runner.temp }}/shots
+    - name: Keep the pictures on their own branch (test data only)
+      if: always()
+      env:
+        TOKEN: ${{ github.token }}
+      run: |
+        cd "$RUNNER_TEMP/shots" && git init -q -b shots && git add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Pictures of the test stand: ${{ matrix.side }}"
+        git push -qf "https://x-access-token:$TOKEN@github.com/${{ github.repository }}" "shots:tmp/admin-shots-${{ matrix.side }}"
