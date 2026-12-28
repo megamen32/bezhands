@@ -513,6 +513,11 @@ jobs:
           sudo unshare -n python3 tests/e2e/node/ordered_writer_restart.py \
             "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario $scenario
         done
+        # The role leaves the first coordinator and comes back; a plain client keeps its commands and gets the new rights.
+        for client in "" "--asleep"; do
+          sudo unshare -n python3 -B tests/e2e/node/ordered_source_change.py \
+            "$fixture/bin/gptadmin-node" "$fixture/bin" --observe 15 $client
+        done
     - name: Gate installed updater history selection through isolated HTTPS and package verification
       if: matrix.suite == 'restart-upgrade'
       timeout-minutes: 2
