@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -83,6 +85,55 @@ func StartOrderedLeaf(ctx context.Context, cfg Config) (string, error) {
 		return "", err
 	}
 	daemon["services"] = map[string]string{LeafService: filepath.Join(cfg.ConfigDir, "direct-mcp", "service.sock")}
+	if input := os.Getenv("GPTADMIN_LEAF_HTTPS_ENTRY"); input != "" {
+		var entry struct {
+			Listen    string   `toml:"listen"`
+			Sites     []string `toml:"sites"`
+			Addresses []string `toml:"addresses"`
+			Service   string   `toml:"service"`
+			Nodes     []string `toml:"nodes"`
+		}
+		if err := json.Unmarshal([]byte(input), &entry); err != nil {
+			return "", err
+		}
+		if entry.Listen == "" || len(entry.Sites) == 0 {
+			return "", errors.New("leaf HTTPS entry requires listen and sites")
+		}
+		entry.Service = entryService
+		entry.Nodes = slices.Sorted(maps.Keys(r.members))
+		if len(entry.Nodes) > 0 {
+			daemon["https_entry"] = entry
+		}
+		c.refreshEntry = func(path string) (bool, error) {
+			next, err := control.signedRoster()
+			if err != nil {
+				return false, err
+			}
+			ids := slices.Sorted(maps.Keys(next.members))
+			if !next.nodes[c.NodeID].leaf() {
+				ids = nil
+			}
+			if slices.Equal(ids, entry.Nodes) {
+				return false, nil
+			}
+			updated := entry
+			updated.Nodes = ids
+			if len(ids) == 0 {
+				delete(daemon, "https_entry")
+			} else {
+				daemon["https_entry"] = updated
+			}
+			data, err := toml.Marshal(daemon)
+			if err != nil {
+				return false, err
+			}
+			if err = writeSecretFileAtomic(path, data); err != nil {
+				return false, err
+			}
+			entry = updated
+			return true, nil
+		}
+	}
 	raw, err = toml.Marshal(daemon)
 	if err != nil {
 		return "", err
