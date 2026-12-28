@@ -103,7 +103,7 @@ func (s *Server) launchDetachedWorker(ctx context.Context, plan workerRunIdentit
 	if detachedWorkerBackend() == workerBackendProcess {
 		return startWorkerSession(s.detachedWorkerExecutable, args)
 	}
-	unit := []string{"--quiet", "--no-block", "--collect", "--unit=" + plan.Unit, "--description=Bez Hands command worker"}
+	unit := []string{"--quiet", "--no-block", "--collect", "--unit=" + plan.Unit, "--description=BezHands command worker"}
 	properties := []string{"StandardOutput=null", "StandardError=null", "OOMPolicy=continue",
 		// A program the command left in the background goes on after it.
 		"KillMode=process", "ExecStopPost=" + workerFailureCleanup(plan.Unit),

@@ -1,8 +1,8 @@
 #requires -version 5.1
 <#
-Bez Hands Windows installer.
+BezHands Windows installer.
 
-Default (no -HubUrl): installs one Bez Hands Full with an embedded executor.
+Default (no -HubUrl): installs one BezHands Full with an embedded executor.
 Use -Role full for a full local installation. Use -Role client -HubUrl URL
 to run only ShellMCP against an existing Hub. Providing a remote -HubUrl
 continues to select executor mode. Repeat installs retain the existing role,
@@ -419,7 +419,7 @@ function Resolve-WindowsReleasePackage([string]$Edition, [string]$Arch) {
         }
         return [pscustomobject]@{ Url="$download/$name"; Tag=$release.Tag; Size=[long]$entries[0].size; Sha256=$entries[0].sha256 }
     }
-    throw 'No stable numeric Bez Hands release with a release matrix is available.'
+    throw 'No stable numeric BezHands release with a release matrix is available.'
 }
 
 function Assert-WindowsPackage([string]$Path, $Expected) {
@@ -613,7 +613,7 @@ function Write-Config {
             "ADMIN_PASSWORD=$AdminPassword",
             "OAUTH_CLIENT_SECRET=$OAuthClientSecret"
         )
-        @("Bez Hands Full", "Admin URL: $HubUrl/admin", "Connect: $HubUrl/connect", "AdminPassword: $AdminPassword") |
+        @("BezHands Full", "Admin URL: $HubUrl/admin", "Connect: $HubUrl/connect", "AdminPassword: $AdminPassword") |
             Set-Content -Path $CredentialsFile -Encoding UTF8
     }
     # Preserve explicit peer, profile and transport options set by the operator.
@@ -880,7 +880,7 @@ try {
         if ($script:PreparedReaderLabel) { $readerProcess = Start-VerifiedReader }
         elseif ($backend -eq 'task') { Start-ScheduledTask -TaskName $TaskName }
         else { Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $RunScript)) }
-        if ($LocalHub -and -not (Wait-HubHealth)) { throw "Bez Hands Full did not become healthy at $HubUrl/healthz." }
+        if ($LocalHub -and -not (Wait-HubHealth)) { throw "BezHands Full did not become healthy at $HubUrl/healthz." }
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
         while (-not @(Get-OwnedProcess -Name $runtimeName -Path $CurrentExe).Count -and [DateTime]::UtcNow -lt $deadline) {
             Start-Sleep -Milliseconds 250
@@ -926,7 +926,7 @@ foreach ($old in $legacyLaunchers) {
     if ($old.User) { Remove-Item -LiteralPath $old.Path -Force }
     else { Unregister-ScheduledTask -TaskName $old.Name -Confirm:$false }
 }
-Write-Host "Installed Bez Hands $(if ($LocalHub) { 'Full' } else { 'Client' })"
+Write-Host "Installed BezHands $(if ($LocalHub) { 'Full' } else { 'Client' })"
 Write-Host "TaskName: $TaskName"
 Write-Host "InstallDir: $InstallDir"
 Write-Host "Exe: $CurrentExe"

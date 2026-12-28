@@ -90,7 +90,7 @@ struct InstallerModel {
 
     func environment(role: InstallRole?, hub: String, existing: ExistingInstall) throws -> [String: String] {
         guard let role = role else { throw InstallerError.message("Сначала выберите, что вы хотите сделать.") }
-        if existing.managed { throw InstallerError.message("На компьютере найдена системная или управляемая установка Bez Hands. Для неё используйте штатное обновление: этот мастер не заменит её настройки и службы.") }
+        if existing.managed { throw InstallerError.message("На компьютере найдена системная или управляемая установка BezHands. Для неё используйте штатное обновление: этот мастер не заменит её настройки и службы.") }
         if existing.present && (existing.role == nil || existing.role != role) {
             throw InstallerError.message("Найдена установка с другим назначением. Мастер сохранит её. Изменение назначения требует отдельного переноса настроек.")
         }
@@ -98,7 +98,7 @@ struct InstallerModel {
         if existing.present && role == .executor {
             let previousHub = try Self.normalizedHub(existing.hubURL)
             if previousHub != hubValue {
-                throw InstallerError.message("При обновлении сохраняется прежний адрес Bez Hands. Для смены адреса измените настройки существующего подключения.")
+                throw InstallerError.message("При обновлении сохраняется прежний адрес BezHands. Для смены адреса измените настройки существующего подключения.")
             }
         }
         var env = ProcessInfo.processInfo.environment
@@ -179,7 +179,7 @@ struct InstallerModel {
         let fm = FileManager.default
         let source = bundledRuntime
         guard fm.isExecutableFile(atPath: source.appendingPathComponent("bin/python3").path) else {
-            throw InstallerError.message("В установщике отсутствует необходимый компонент. Скачайте полный образ Bez Hands с официального сайта.")
+            throw InstallerError.message("В установщике отсутствует необходимый компонент. Скачайте полный образ BezHands с официального сайта.")
         }
         if !fm.isExecutableFile(atPath: runtime.appendingPathComponent("bin/python3").path) {
             let parent = runtime.deletingLastPathComponent()
@@ -209,7 +209,7 @@ struct InstallerModel {
         let staging = command.deletingLastPathComponent().appendingPathComponent("bezhands.new-" + UUID().uuidString)
         try source.write(to: staging, atomically: false, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staging.path)
-        if rename(staging.path, command.path) != 0 { throw InstallerError.message("Не удалось сохранить команду Bez Hands.") }
+        if rename(staging.path, command.path) != 0 { throw InstallerError.message("Не удалось сохранить команду BezHands.") }
     }
 }
 
@@ -225,12 +225,12 @@ final class InstallerApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var process: Process?
     private var detailsWindow: NSWindow?
     private var openURL: URL?
-    private let heading = NSTextField(labelWithString: "Установить Bez Hands")
-    private let subtitle = NSTextField(wrappingLabelWithString: "Выберите, как вы хотите пользоваться Bez Hands на этом Mac.")
+    private let heading = NSTextField(labelWithString: "Установить BezHands")
+    private let subtitle = NSTextField(wrappingLabelWithString: "Выберите, как вы хотите пользоваться BezHands на этом Mac.")
     private let node = NSButton(radioButtonWithTitle: InstallRole.node.title, target: nil, action: nil)
     private let executor = NSButton(radioButtonWithTitle: InstallRole.executor.title, target: nil, action: nil)
     private let hub = NSTextField(string: "")
-    private let indicator = NSButton(checkboxWithTitle: "Показывать Bez Hands в строке меню", target: nil, action: nil)
+    private let indicator = NSButton(checkboxWithTitle: "Показывать BezHands в строке меню", target: nil, action: nil)
     private let hubLabel = NSTextField(labelWithString: "Адрес вашего сервера")
     private let status = NSTextField(wrappingLabelWithString: "")
     private let progress = NSProgressIndicator()
@@ -250,7 +250,7 @@ final class InstallerApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appMenu.addItem(withTitle: "Завершить установщик", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         top.submenu = appMenu; menu.addItem(top); NSApp.mainMenu = menu
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 610), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        window.title = "Bez Hands"; window.center(); window.delegate = self
+        window.title = "BezHands"; window.center(); window.delegate = self
         let content = window.contentView!
         content.wantsLayer = true
         heading.font = .systemFont(ofSize: 27, weight: .semibold)
@@ -262,7 +262,7 @@ final class InstallerApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         node.font = .systemFont(ofSize: 16, weight: .medium); executor.font = node.font
         let firstNote = NSTextField(wrappingLabelWithString: "Создать свой центр управления. Из него ваш ИИ сможет работать с подключёнными компьютерами.")
         firstNote.frame = NSRect(x: 54, y: 386, width: 640, height: 48); firstNote.textColor = .secondaryLabelColor
-        let secondNote = NSTextField(wrappingLabelWithString: "У вас уже есть Bez Hands или администратор дал вам его адрес. Этот Mac появится в существующем центре.")
+        let secondNote = NSTextField(wrappingLabelWithString: "У вас уже есть BezHands или администратор дал вам его адрес. Этот Mac появится в существующем центре.")
         secondNote.frame = NSRect(x: 54, y: 300, width: 640, height: 48); secondNote.textColor = .secondaryLabelColor
         hubLabel.frame = NSRect(x: 54, y: 269, width: 630, height: 22)
         hub.frame = NSRect(x: 54, y: 232, width: 630, height: 30)
@@ -272,7 +272,7 @@ final class InstallerApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         content.addSubview(indicator)
         status.frame = NSRect(x: 32, y: 140, width: 676, height: 60)
         status.font = .systemFont(ofSize: 13)
-        status.stringValue = "Установка для вашего пользователя. Bez Hands будет запускаться при входе в macOS."
+        status.stringValue = "Установка для вашего пользователя. BezHands будет запускаться при входе в macOS."
         progress.frame = NSRect(x: 32, y: 121, width: 676, height: 10)
         progress.style = .bar; progress.isIndeterminate = true; progress.isHidden = true
         primary.frame = NSRect(x: 542, y: 25, width: 166, height: 36)
@@ -308,14 +308,14 @@ final class InstallerApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             secondNote.stringValue = "Заново установить файлы программы, даже если версия уже актуальна."
             hub.stringValue = existing.hubURL; hub.isEditable = false
             hub.isHidden = role != .executor; hubLabel.isHidden = role != .executor
-            heading.stringValue = "Bez Hands уже установлен"; primary.title = "Обновить"; primary.isEnabled = true
+            heading.stringValue = "BezHands уже установлен"; primary.title = "Обновить"; primary.isEnabled = true
             subtitle.stringValue = role.title
             status.stringValue = "Найдена существующая установка. Её назначение, адрес подключения и доступы будут сохранены."
         }
         if existing.managed || (existing.present && existing.role == nil) {
             node.isEnabled = false; executor.isEnabled = false
             primary.isEnabled = false
-            status.stringValue = "Найдена управляемая или более ранняя установка. Этот мастер не заменяет её службы. Используйте штатное обновление существующего Bez Hands."
+            status.stringValue = "Найдена управляемая или более ранняя установка. Этот мастер не заменяет её службы. Используйте штатное обновление существующего BezHands."
         }
         if !isUISmoke { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
         if let index = CommandLine.arguments.firstIndex(of: "--ui-smoke"), CommandLine.arguments.count > index + 1 {
@@ -331,7 +331,7 @@ final class InstallerApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
                 do {
                     let base = URL(fileURLWithPath: output)
-                    guard self.window.title == "Bez Hands", self.heading.stringValue == "Установить Bez Hands",
+                    guard self.window.title == "BezHands", self.heading.stringValue == "Установить BezHands",
                           self.node.title == "Full (Сервер + Клиент)", self.executor.title == "Клиент (подключить этот компьютер)",
                           self.hubLabel.stringValue == "Адрес вашего сервера" else { throw InstallerError.message("Wizard presentation labels do not match") }
                     guard self.selected == nil, !self.primary.isEnabled, self.node.state == .off, self.executor.state == .off else { throw InstallerError.message("New install preselected a role") }
@@ -419,7 +419,7 @@ final class InstallerApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                             DispatchQueue.main.async { self.appendLog(value) }
                         }
                     }
-                    DispatchQueue.main.async { self.process = task; self.status.stringValue = "Скачиваем и устанавливаем Bez Hands. Это может занять несколько минут." }
+                    DispatchQueue.main.async { self.process = task; self.status.stringValue = "Скачиваем и устанавливаем BezHands. Это может занять несколько минут." }
                     try task.run(); task.waitUntilExit()
                     pipe.fileHandleForReading.readabilityHandler = nil
                     let rest = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -440,25 +440,25 @@ final class InstallerApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Hide the role explanatory text, keeping only the final summary and action.
         for view in window.contentView!.subviews where view !== heading && view !== subtitle && view !== status && view !== primary && view !== detailsButton && view !== scroll && view !== password && view !== passwordLabel && view !== copyPassword { view.isHidden = true }
         primary.isEnabled = true
-        let maintenanceTitle = reinstall ? "Bez Hands переустановлен" : "Bez Hands обновлён"
+        let maintenanceTitle = reinstall ? "BezHands переустановлен" : "BezHands обновлён"
         if role == .executor {
             heading.stringValue = updating ? maintenanceTitle : "Этот Mac готов к подключению"
-            subtitle.stringValue = "Bez Hands будет запускаться при входе в macOS."
+            subtitle.stringValue = "BezHands будет запускаться при входе в macOS."
             status.stringValue = updating
                 ? "Настройки подключения сохранены. Статус компьютера можно посмотреть в центре управления."
-                : "Администратор вашего Bez Hands должен подтвердить этот Mac. После подтверждения им можно будет управлять."
+                : "Администратор вашего BezHands должен подтвердить этот Mac. После подтверждения им можно будет управлять."
             primary.title = "Готово"
         } else {
             let env = InstallerModel.readEnvironment(model.configuration)
             let port = Int(env["HUB_PORT"] ?? "9001") ?? 9001
             openURL = URL(string: "http://127.0.0.1:\(port)/admin")
-            heading.stringValue = updating ? maintenanceTitle : "Bez Hands установлен"
+            heading.stringValue = updating ? maintenanceTitle : "BezHands установлен"
             subtitle.stringValue = "Откройте панель и подключите своего ИИ. Компьютер будет доступен, пока вы вошли в macOS."
             if !updating, let value = env["ADMIN_PASSWORD"], !value.isEmpty {
                 password.stringValue = value; password.isHidden = false; passwordLabel.isHidden = false; copyPassword.isHidden = false
             }
-            status.stringValue = updating ? "Настройки и данные для входа сохранены." : "Сохраните пароль для первого входа. Он также остаётся в локальных настройках Bez Hands."
-            primary.title = "Открыть Bez Hands"
+            status.stringValue = updating ? "Настройки и данные для входа сохранены." : "Сохраните пароль для первого входа. Он также остаётся в локальных настройках BezHands."
+            primary.title = "Открыть BezHands"
         }
     }
     private func fail(_ error: Error) {

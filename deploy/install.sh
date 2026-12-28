@@ -190,7 +190,7 @@ PY
 # supported guarded upgrade instead.
 if [ ! -f "$ENV_FILE" ] && [ -x "${GPTADMIN_NODE_BIN:-/opt/gptadmin-node/current/bin/gptadmin-node}" ]; then
   if [ -e "$CONFIG_DIR" ] || [ -e "$INSTALL_DIR" ] || [ -e "$CLI_PATH" ]; then
-    err "mixed layout: split Bez Hands and a managed Full on one host; coordinated upgrade required"
+    err "mixed layout: split BezHands and a managed Full on one host; coordinated upgrade required"
   fi
   [ "$(id -u)" -eq 0 ] || err "managed Full upgrade requires root"
   TMP_DIR="$(mktemp -d)"
@@ -407,7 +407,7 @@ if [ -z "$ACTION" ] && [ "$EXISTING_INSTALL" = "1" ]; then
   ACTION="update"
   if tty_usable && [ -z "${GPTADMIN_INSTALL_SILENT:-}" ] && { [ "${GPTADMIN_INSTALL_ROLE:-}" != executor ] || [ -z "${GPTADMIN_SETUP_HUB_URL:-}" ]; }; then
     echo
-    echo "Найдена существующая установка Bez Hands: $ENV_FILE"
+    echo "Найдена существующая установка BezHands: $ENV_FILE"
     echo "  1) Обновить существующую установку in-place (по умолчанию)"
     echo "  2) Запустить полный setup заново"
     printf "Ваш выбор [1]: " > /dev/tty
@@ -453,7 +453,7 @@ else
 fi
 
 cat <<EOF
-\n✅ Bez Hands CLI установлен: $CLI_PATH
+\n✅ BezHands CLI установлен: $CLI_PATH
 Режим установки: $INSTALL_MODE
 Настройка ролей: bezhands setup --help
 Пакет: ${_verified_package_url:-$PKG_ALL_URL}

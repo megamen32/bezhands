@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bez Hands Full lifecycle manager: install, status, update, rollback, uninstall, grant, join, site-upgrade.
+"""BezHands Full lifecycle manager: install, status, update, rollback, uninstall, grant, join, site-upgrade.
 
 Portable, stdlib-only. Dispatched by the CLI as `bezhands full ...`.
 Layout: /opt/gptadmin-node/versions/<git_commit>-<n>/ + atomic `current` symlink,
@@ -104,7 +104,7 @@ AUTOUPDATE_SERVICE_TIMEOUT_SECS = 2400
 AUTOUPDATE_SERVICE_PATH = Path('/etc/systemd/system') / AUTOUPDATE_SERVICE
 AUTOUPDATE_TIMER_PATH = Path('/etc/systemd/system') / AUTOUPDATE_TIMER
 AUTOUPDATE_SERVICE_TEXT = f'''[Unit]
-Description=Verified public Bez Hands Full package update
+Description=Verified public BezHands Full package update
 After=network-online.target
 Wants=network-online.target
 
@@ -128,7 +128,7 @@ ReadWritePaths=-/etc/systemd/system/gptadmin-hub.service.d
 ProtectSystem=full
 '''
 AUTOUPDATE_TIMER_TEXT = '''[Unit]
-Description=Periodic public Bez Hands Full updates
+Description=Periodic public BezHands Full updates
 
 [Timer]
 OnCalendar=*-*-* *:0/10:00
@@ -3028,7 +3028,7 @@ def build_env_values(*, name: str, layout: Layout, bind_host: str, bind_port: in
 
 def render_unit_template(layout: Layout) -> str:
     return f'''[Unit]
-Description=Bez Hands Full %i
+Description=BezHands Full %i
 After=network-online.target
 Wants=network-online.target
 
@@ -3948,7 +3948,7 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
     if installed:
         preflight_ordered_upgrade(staging, Path(installed.get('GPTADMIN_CONFIG_DIR') or layout.config(args.name)), installed)
     refresh_installed_helpers(staging)
-    if not confirm(args.yes, f'Install Bez Hands Full {args.name!r} (commit {manifest.get("git_commit")})? [y/N] '):
+    if not confirm(args.yes, f'Install BezHands Full {args.name!r} (commit {manifest.get("git_commit")})? [y/N] '):
         shutil.rmtree(staging, ignore_errors=True)
         raise UsageError('install aborted; pass --yes for non-interactive installs')
 
@@ -5839,10 +5839,10 @@ def active_node_names(runner: Runner) -> list[str]:
                             timeout=ACTIVE_NODE_DISCOVERY_TIMEOUT)
     except subprocess.TimeoutExpired as error:
         raise PreflightError(
-            'active Bez Hands Full discovery exceeded its finite deadline; retry later'
+            'active BezHands Full discovery exceeded its finite deadline; retry later'
         ) from error
     if result.returncode:
-        raise RuntimeFailure('could not enumerate active Bez Hands Full instances')
+        raise RuntimeFailure('could not enumerate active BezHands Full instances')
     names = []
     for line in result.stdout.splitlines():
         unit = line.split()[0] if line.split() else ''
@@ -5853,7 +5853,7 @@ def active_node_names(runner: Runner) -> list[str]:
     if primary_unified_node(runner) and 'primary' not in names:
         names.append('primary')
     if not 1 <= len(names) <= 8 or len(names) != len(set(names)):
-        raise PreflightError('automatic updates require 1..8 distinct active Bez Hands Full instances')
+        raise PreflightError('automatic updates require 1..8 distinct active BezHands Full instances')
     return sorted(names)
 
 
