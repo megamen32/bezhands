@@ -35,6 +35,9 @@ func TestDirectWriterRecovery(t *testing.T) {
 	}
 	var changed, foreignKey atomic.Bool
 	var recovered atomic.Int32
+	var candidateURL string
+	var foreignURL string
+	var writerURL string
 	hub := func(source string, first bool) string {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if source != "home" && r.Header.Get("Authorization") != "" {
@@ -44,14 +47,17 @@ func TestDirectWriterRecovery(t *testing.T) {
 			case "/healthz":
 				fmt.Fprintf(w, `{"ok":true,"role":"writer","control_source":%q,"ordered":{"writable":true}}`, source)
 			case "/admin/api/nodes/heartbeat":
-				if first && changed.Swap(true) {
+				if first && changed.Load() {
 					http.Error(w, "demoted", 409)
 					return
+				}
+				if first {
+					changed.Store(true)
 				}
 				if !first && source == "home" && changed.Load() && r.Header.Get("Authorization") == "Bearer fixture" {
 					recovered.Add(1)
 				}
-				fmt.Fprintf(w, `{"writer_id":%q}`, source)
+				fmt.Fprintf(w, `{"writer_id":%q,"writer_url":%q,"writer_candidates":[%q,%q]}`, source, writerURL, foreignURL, candidateURL)
 			default:
 				http.NotFound(w, r)
 			}
@@ -59,10 +65,13 @@ func TestDirectWriterRecovery(t *testing.T) {
 		t.Cleanup(server.Close)
 		return server.URL
 	}
+	candidateURL = hub("home", false)
+	foreignURL = hub("foreign", false)
+	writerURL = hub("home", true)
 	dir := t.TempDir()
 	raw, _ := json.Marshal(map[string]any{
 		"node_id": "client", "node_key": "fixture", "writer_id": "home",
-		"writer_url": hub("home", true), "quorum_hubs": []string{hub("foreign", false), hub("home", false)},
+		"writer_url": writerURL,
 	})
 	if err := os.WriteFile(filepath.Join(dir, "node-identity.json"), raw, 0600); err != nil {
 		t.Fatal(err)

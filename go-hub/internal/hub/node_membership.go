@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -55,13 +56,13 @@ var nodeCapabilities = []string{"ingress", "executor", "replica"}
 // nodeIdentity is created once by the lifecycle manager and never regenerated.
 // node_key authenticates this node against the writer's membership endpoints.
 type nodeIdentity struct {
-	Schema    string    `json:"schema"`
-	NodeID    string    `json:"node_id"`
-	NodeKey   string    `json:"node_key"`
-	Created   time.Time `json:"created"`
-	WriterURL string    `json:"writer_url,omitempty"`
-	WriterID  string    `json:"writer_id,omitempty"`
-	KnownHubs []string  `json:"quorum_hubs,omitempty"`
+	Schema           string    `json:"schema"`
+	NodeID           string    `json:"node_id"`
+	NodeKey          string    `json:"node_key"`
+	Created          time.Time `json:"created"`
+	WriterURL        string    `json:"writer_url,omitempty"`
+	WriterID         string    `json:"writer_id,omitempty"`
+	WriterCandidates []string  `json:"writer_candidates"`
 }
 
 const (
@@ -1344,8 +1345,28 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		s.refreshSearchCatalogHeartbeat(member.Name)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"revision": revision, "changed": revision != request.Revision,
-		"follower": s.orderedVoter() && !s.ordered.coordinator(),
-		"writer_id": s.memberControlSourceID(writerID), "writer_url": writerURL, "audit_recipient": s.authLocalID, "auth_generation": s.writerAuthGeneration(), "executor_catalog_status": request.ExecutorCatalogStatus})
+		"follower":  s.orderedVoter() && !s.ordered.coordinator(),
+		"writer_id": s.memberControlSourceID(writerID), "writer_url": writerURL, "writer_candidates": s.memberWriterCandidates(), "audit_recipient": s.authLocalID, "auth_generation": s.writerAuthGeneration(), "executor_catalog_status": request.ExecutorCatalogStatus})
+}
+
+func (s *Server) memberWriterCandidates() []string {
+	s.membershipMu.Lock()
+	defer s.membershipMu.Unlock()
+	var candidates []string
+	seen := map[string]bool{}
+	for _, member := range s.membership.Nodes {
+		if member == nil || member.State != nodeStateReady || !member.LeaseExpires.After(s.now()) {
+			continue
+		}
+		for _, endpoint := range member.Endpoints {
+			if endpoint != "" && !seen[endpoint] {
+				seen[endpoint] = true
+				candidates = append(candidates, endpoint)
+			}
+		}
+	}
+	sort.Strings(candidates)
+	return candidates
 }
 
 // Members pin the writer_id from enrollment in their reader auth store.
@@ -1605,13 +1626,14 @@ func (s *Server) membershipWriterTick() {
 }
 
 type nodeHeartbeatResponse struct {
-	Follower       bool   `json:"follower"`
-	AuditRecipient string `json:"audit_recipient"`
-	Revision       uint64 `json:"revision"`
-	Changed        bool   `json:"changed"`
-	WriterID       string `json:"writer_id"`
-	WriterURL      string `json:"writer_url"`
-	AuthGeneration uint64 `json:"auth_generation"`
+	Follower         bool     `json:"follower"`
+	AuditRecipient   string   `json:"audit_recipient"`
+	Revision         uint64   `json:"revision"`
+	Changed          bool     `json:"changed"`
+	WriterID         string   `json:"writer_id"`
+	WriterURL        string   `json:"writer_url"`
+	AuthGeneration   uint64   `json:"auth_generation"`
+	WriterCandidates []string `json:"writer_candidates"`
 }
 
 // effectiveMemberWriterOriginLocked selects an explicitly configured physical
@@ -1979,9 +2001,16 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 	s.flushVaultOutbox(client, writer, firstNonEmpty(heartbeatResponse.AuditRecipient, heartbeatResponse.WriterID))
 	if heartbeatResponse.WriterURL != "" {
 		s.mu.Lock()
-		changed := heartbeatResponse.WriterURL != s.nodeIdentity.WriterURL || heartbeatResponse.WriterID != s.nodeIdentity.WriterID
+		changed := heartbeatResponse.WriterURL != s.nodeIdentity.WriterURL || heartbeatResponse.WriterID != s.nodeIdentity.WriterID ||
+			(heartbeatResponse.WriterCandidates != nil && !slices.Equal(heartbeatResponse.WriterCandidates, s.nodeIdentity.WriterCandidates))
+		if heartbeatResponse.WriterURL != s.nodeIdentity.WriterURL {
+			s.memberRoute = ""
+		}
 		s.nodeIdentity.WriterURL = heartbeatResponse.WriterURL
 		s.nodeIdentity.WriterID = heartbeatResponse.WriterID
+		if heartbeatResponse.WriterCandidates != nil {
+			s.nodeIdentity.WriterCandidates = append([]string(nil), heartbeatResponse.WriterCandidates...)
+		}
 		identity := *s.nodeIdentity
 		s.mu.Unlock()
 		if changed {

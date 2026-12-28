@@ -18,14 +18,14 @@ func (s *Server) findMemberWriter(failed, reason string) {
 	s.mu.Lock()
 	identity := *s.nodeIdentity
 	s.mu.Unlock()
-	if identity.WriterID != source || len(identity.KnownHubs) == 0 {
+	if identity.WriterID != source || len(identity.WriterCandidates) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	client := &http.Client{CheckRedirect: refuseNodeRedirect}
 	seen := map[string]bool{failed: true, "": true}
-	for _, raw := range append([]string{identity.WriterURL}, identity.KnownHubs...) {
+	for _, raw := range append([]string{identity.WriterURL}, identity.WriterCandidates...) {
 		origin := validatedPinnedWriterOrigin(raw)
 		if seen[origin] {
 			continue
