@@ -3,7 +3,6 @@ package hub
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -52,8 +51,7 @@ func TestStandbyDelivery(t *testing.T) {
 		}
 		return nil
 	}
-	w := httptest.NewRecorder()
-	writer.adminClientDelete(w, httptest.NewRequest("DELETE", "/admin/api/clients/fixture-oauth", nil))
+	w := membershipHTTP(writer, "DELETE", "/admin/api/clients/fixture-oauth", "fixture-owner", nil)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), standbyWarning) {
 		t.Fatalf("offline: %d %s", w.Code, w.Body.String())
 	}
@@ -89,7 +87,12 @@ func TestStandbyDelivery(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	writer.connectionRights.delivery.reset()
+	writer.mu.Lock()
+	err = writer.takeOverRightsLocked()
+	writer.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if writer.standbyNotice() == "" {
 		t.Fatal("new writer inherited confirmation")
 	}
@@ -140,5 +143,9 @@ func TestStandbyCannotDownloadFullSnapshot(t *testing.T) {
 	got := membershipHTTP(writer, http.MethodGet, "/admin/api/nodes/control-snapshot", key, nil)
 	if got.Code != 403 {
 		t.Fatalf("snapshot status %d", got.Code)
+	}
+	writer.membership.Nodes[member.nodeIdentity.NodeID].OrderedNodeID = "absent"
+	if got := membershipHTTP(writer, http.MethodGet, connectionRightsPath, key, nil); got.Code != 403 {
+		t.Fatalf("unlisted member: %d", got.Code)
 	}
 }

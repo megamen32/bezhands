@@ -47,8 +47,8 @@ func (s *Server) rightsPeer(member *nodeMember) (string, bool, bool) {
 // A revision is an opaque hash. Remember the last offer covering all pending
 // revocations, even if unrelated grants have already changed on the writer.
 type standbyReceipt struct {
-	offered            string
-	confirmed, sending bool
+	offered, confirmed string
+	sending            bool
 }
 type standbyDelivery struct {
 	mu        sync.Mutex
@@ -58,7 +58,11 @@ type standbyDelivery struct {
 	cleaned   bool
 }
 
-func (d *standbyDelivery) reset() { d.mu.Lock(); d.peers = nil; d.mu.Unlock() }
+func (d *standbyDelivery) reset() {
+	d.mu.Lock()
+	d.peers = nil
+	d.mu.Unlock()
+}
 
 func (s *Server) noteStandbyChanges(before, after connectionRecords) {
 	if !s.standbyListed() {
@@ -97,10 +101,10 @@ func (s *Server) offerStandby(id, known string) connectionRightsBundle {
 		d.peers = map[string]standbyReceipt{}
 	}
 	receipt := d.peers[id]
-	if known == "" {
-		receipt.confirmed = false
-	} else if known == receipt.offered || known == bundle.Revision {
-		receipt.confirmed = true
+	if known == receipt.offered || known == bundle.Revision || known == receipt.confirmed {
+		receipt.confirmed = known
+	} else {
+		receipt.confirmed = ""
 	}
 	receipt.offered = bundle.Revision
 	d.peers[id] = receipt
@@ -125,7 +129,7 @@ func (s *Server) standbyNotice() string {
 		return ""
 	}
 	for id, n := range r.nodes {
-		if n.standby() && !d.peers[id].confirmed {
+		if n.standby() && d.peers[id].confirmed == "" {
 			return standbyWarning
 		}
 	}
@@ -139,7 +143,12 @@ func (s *Server) revokeReply(reply map[string]any) map[string]any {
 		d.mu.Lock()
 		d.preparing++
 		d.mu.Unlock()
-		go func() { s.updateConnectionRights(); d.mu.Lock(); d.preparing--; d.mu.Unlock() }()
+		go func() {
+			s.updateConnectionRights()
+			d.mu.Lock()
+			d.preparing--
+			d.mu.Unlock()
+		}()
 	}
 	return reply
 }
@@ -157,7 +166,7 @@ func (s *Server) promptStandbys() {
 	}
 	for id, node := range r.nodes {
 		p := d.peers[id]
-		if !node.standby() || p.confirmed || p.sending {
+		if !node.standby() || p.confirmed != "" || p.sending {
 			continue
 		}
 		p.sending = true
@@ -183,7 +192,7 @@ func (s *Server) promptStandby(id string) {
 			return
 		}
 		d.mu.Lock()
-		done := d.peers[id].confirmed
+		done := d.peers[id].confirmed != ""
 		d.mu.Unlock()
 		if done || len(s.connectionRights.revocations()) == 0 {
 			return
@@ -192,8 +201,8 @@ func (s *Server) promptStandby(id string) {
 		reply, err := s.ordered.sendMesh(ctx, id, standbyPrompt)
 		cancel()
 		if err != nil || string(reply) != "true" {
-			return
-		} // offline: ordinary maintenance retries
+			return // Offline: ordinary maintenance retries.
+		}
 		select {
 		case <-s.membershipStop:
 			return
@@ -245,7 +254,9 @@ func (s *Server) clearStandbyCopies() error {
 	defer s.authMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	empty := authSnapshot{Version: 1, WriterID: s.authState.WriterID, Generation: s.authState.Generation, Tokens: &managedMCPTokenState{Tokens: map[string]managedMCPToken{}}, Clients: &oauthClientsState{Clients: map[string]oauthClientMetadata{}}}
+	empty := authSnapshot{Version: 1, WriterID: s.authState.WriterID, Generation: s.authState.Generation,
+		Tokens:  &managedMCPTokenState{Tokens: map[string]managedMCPToken{}},
+		Clients: &oauthClientsState{Clients: map[string]oauthClientMetadata{}}}
 	dirs := []string{s.cfg.ConfigDir, s.authSlotDir(0), s.authSlotDir(1)}
 	if s.authInitialized {
 		if err := s.writeAuthSnapshotLocked(empty, true); err != nil {
@@ -255,6 +266,13 @@ func (s *Server) clearStandbyCopies() error {
 		s.installAuthMapsLocked(empty)
 	}
 	for _, dir := range dirs {
+		info, err := os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.IsDir() {
+			return errors.New("invalid standby access directory")
+		}
 		for _, name := range []string{"mcp_tokens_state.json", oauthClientsStateFilename, clientAccessJournalFilename, accessProfilesStateFilename} {
 			if s.authInitialized && dir == s.authSlotDir(s.authState.Slot) && (name == "mcp_tokens_state.json" || name == oauthClientsStateFilename) {
 				continue
