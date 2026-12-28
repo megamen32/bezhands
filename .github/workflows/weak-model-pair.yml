@@ -1,0 +1,38 @@
+name: Isolated MCP comparison binaries
+on:
+  push:
+    branches: [bh-42-weak-model-check]
+permissions:
+  contents: read
+jobs:
+  pair:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go-hub/go.mod
+          cache: false
+      - name: Build one client and two nodes from the same base
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -eo pipefail
+          mkdir pair
+          go build -C go-shellmcp -trimpath -o ../pair/shellmcp ./cmd/shellmcp-go
+          go build -C go-hub -trimpath -o ../pair/before ./cmd/gptadmin-node
+          # Apply only the Go changes from PRs 104, 105, 109 and 110.
+          for head in d4ec3abb466103c4ca76cde8078a9ea874ed581c 14652fa650623480ca3a549a9121bc541dd0399d 176e2ad492098cb3b2630a3bafcdbecbb4890ba7 a4ee68ad2a494e2cca30437bcd23a0f69f19885d; do
+            git diff --binary HEAD..."$head" -- go-hub | git apply --3way
+          done
+          go build -C go-hub -trimpath -o ../pair/after ./cmd/gptadmin-node
+          ! cmp -s pair/before pair/after
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-mcp-pair
+          path: pair/
+          if-no-files-found: error
+          retention-days: 3
