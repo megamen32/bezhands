@@ -666,6 +666,7 @@ type managedMCPToken struct {
 	CreatedAt           int64    `json:"created_at,omitempty"`
 	ExpiresAt           int64    `json:"expires_at"`
 	RevokedAt           int64    `json:"revoked_at,omitempty"`
+	BootstrapUsedAt     int64    `json:"bootstrap_used_at,omitempty"`
 }
 
 type managedMCPTokenState struct {

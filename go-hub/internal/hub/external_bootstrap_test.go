@@ -99,7 +99,7 @@ func TestExternalBootstrapLifecycle(t *testing.T) {
 	if int64(link["expires_at"].(float64))-int64(link["created_at"].(float64)) != 7*86400 {
 		t.Fatalf("default TTL: %v", link)
 	}
-	for _, suffix := range []string{"", "/instructions.md", "/config.json"} {
+	for _, suffix := range []string{"", "/instructions.md"} {
 		w := bootstrapRequest(t, s, "GET", path+suffix, "", nil)
 		if w.Code != 200 {
 			t.Fatalf("GET %s: %d %s", suffix, w.Code, w.Body.String())
@@ -117,24 +117,36 @@ func TestExternalBootstrapLifecycle(t *testing.T) {
 			t.Fatalf("missing instruction %q", text)
 		}
 	}
+	head := bootstrapRequest(t, s, "HEAD", path+"/config.json", "", nil)
+	if head.Code != http.StatusOK || head.Body.Len() != 0 {
+		t.Fatalf("HEAD before claim: %d %d", head.Code, head.Body.Len())
+	}
 	configResponse := bootstrapRequest(t, s, "GET", path+"/config.json", "", nil)
+	if configResponse.Code != http.StatusOK {
+		t.Fatalf("first config download: %d %s", configResponse.Code, configResponse.Body.String())
+	}
 	var config map[string]any
 	if err := json.Unmarshal(configResponse.Body.Bytes(), &config); err != nil {
 		t.Fatal(err)
 	}
 	token := config["access_token"].(string)
+	if w := bootstrapRequest(t, s, "GET", path+"/config.json", "", nil); w.Code != http.StatusGone {
+		t.Fatalf("replayed install link: %d %s", w.Code, w.Body.String())
+	}
 	if config["protocol_version"] != "2026-07-28" || config["expires_at"] != link["expires_at"] {
 		t.Fatalf("config: %v", config)
 	}
 	list := bootstrapRequest(t, s, "GET", "/admin/api/bootstrap-links", "ctl", nil)
+	if !strings.Contains(list.Body.String(), `"status":"used"`) {
+		t.Fatalf("used link missing from inventory status: %s", list.Body.String())
+	}
 	for _, secret := range []string{token, created["url"].(string), "bootstrap_digest", "token_digest"} {
 		if strings.Contains(list.Body.String(), secret) {
 			t.Fatal("inventory exposes capability material")
 		}
 	}
-	head := bootstrapRequest(t, s, "HEAD", path+"/config.json", "", nil)
-	if head.Code != 200 || head.Body.Len() != 0 || head.Header().Get("Content-Length") != strconv.Itoa(configResponse.Body.Len()) {
-		t.Fatalf("HEAD: %d %d %v", head.Code, head.Body.Len(), head.Header())
+	if head.Header().Get("Content-Length") != strconv.Itoa(configResponse.Body.Len()) {
+		t.Fatalf("HEAD length differs from config: %v", head.Header())
 	}
 	s.mu.Lock()
 	record := s.managedMCP[id]
@@ -154,8 +166,8 @@ func TestExternalBootstrapLifecycle(t *testing.T) {
 	}
 	// Persisted grant and native bearer remain one record after restart.
 	restarted := New(cfg)
-	if w := bootstrapRequest(t, restarted, "GET", path+"/config.json", "", nil); w.Code != 200 {
-		t.Fatalf("restart: %d", w.Code)
+	if w := bootstrapRequest(t, restarted, "GET", path+"/config.json", "", nil); w.Code != http.StatusGone {
+		t.Fatalf("restart replay: %d", w.Code)
 	}
 	valid := bootstrapRequest(t, restarted, "POST", "/mcp", token, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": map[string]any{}})
 	if valid.Code != 200 {
