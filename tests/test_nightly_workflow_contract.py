@@ -116,6 +116,9 @@ def test_release_download_chooses_latest_stable_v_tag_with_fake_gh(tmp_path):
 
 def test_scheduled_source_is_latest_release_branch_and_falls_back_to_main(tmp_path):
     workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    gate = next(step for step in workflow['jobs']['gate']['steps'] if step.get('id') == 'gate')
+    assert gate['run'] == 'python3 tools/ci_nightly_gate.py'
+    assert 'run' not in gate['env']
     script = next(step['run'] for step in workflow['jobs']['gate']['steps']
                   if step.get('name') == 'Select nightly source branch')
     assert 'target="${target:-main}"' in script

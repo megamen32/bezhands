@@ -55,7 +55,7 @@ jobs:
           GH_REPOSITORY: ${{ github.repository }}
           GH_WORKFLOW: ${{ github.workflow }}
           GH_RUN_ID: ${{ github.run_id }}
-          run: python3 tools/ci_nightly_gate.py
+        run: python3 tools/ci_nightly_gate.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: steps.gate.outputs.run == 'false'
         with:
