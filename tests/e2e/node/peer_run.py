@@ -39,6 +39,7 @@ def main():
 
 def run_canary(binary, protocol, legacy_probe=None, file_share=False, share_bytes=4096, share_copy=False, archive_reconnect=False):
     project = Path(__file__).resolve().parents[3]
+    (project / '.tmp').mkdir(exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix='node-peer-canary-', dir=project / '.tmp'))
     token = secrets.token_urlsafe(32)
     owner_token = token
