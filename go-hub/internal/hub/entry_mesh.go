@@ -92,12 +92,10 @@ func (o *orderedControl) observeEntries(ctx context.Context, w *entryWatch) erro
 		return errors.New("incomplete meshd entry checks")
 	}
 	results := map[string]bool{}
-	slow := map[string]bool{}
 	for _, row := range sample.External {
 		for _, ip := range w.Addresses {
 			if row.Site == w.Site && row.Address == ip+":443" {
 				results[ip] = row.OK && row.Elapsed <= 5000
-				slow[ip] = row.Elapsed > 5000
 			}
 		}
 	}
@@ -117,5 +115,5 @@ func (o *orderedControl) observeEntries(ctx context.Context, w *entryWatch) erro
 			return o.confirmWriteContext(ctx, change)
 		}
 	}
-	return EntryTick(ctx, w.Directory, w.Site, w.Addresses, o.id, time.Now(), results, slow, group.ids, authorize)
+	return EntryTick(ctx, w.Directory, w.Site, w.Addresses, o.id, time.Now(), results, group.ids, authorize)
 }

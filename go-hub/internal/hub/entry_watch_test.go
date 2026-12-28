@@ -45,7 +45,7 @@ else:
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				err := hub.EntryTick(context.Background(), dir, "pool.example.test", ips, id, now, map[string]bool{ips[0]: a, ips[1]: b}, nil, []string{"one", "two"}, func(string) error { return nil })
+				err := hub.EntryTick(context.Background(), dir, "pool.example.test", ips, id, now, map[string]bool{ips[0]: a, ips[1]: b}, []string{"one", "two"}, func(string) error { return nil })
 				if err != nil {
 					t.Error(err)
 				}
@@ -85,5 +85,29 @@ else:
 	data, _ := os.ReadFile(filepath.Join(dir, "writes"))
 	if string(data) != "append_a remove_a append_a remove_a " {
 		t.Fatal(string(data))
+	}
+}
+
+func TestEntryTimeoutDoesNotMoveDNS(t *testing.T) {
+	dir := t.TempDir()
+	pool := filepath.Join(dir, "pool")
+	helper := filepath.Join(dir, "helper")
+	for path, data := range map[string]string{pool: "192.0.2.1", helper: `#!/usr/bin/python3
+import json,sys,pathlib
+p=pathlib.Path(__file__).with_name('pool'); r=json.load(sys.stdin); a=p.read_text().split()
+if r['action']=='read_a_pool': print(json.dumps(dict(ok=True,values=a)))
+else: print(json.dumps(dict(ok=True,value=r['value'])))
+`} {
+		if err := os.WriteFile(path, []byte(data), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for k, v := range map[string]string{"PROVIDER": "exec", "HELPER": helper, "ZONE": "example.test", "NAME": "pool.example.test", "CREDENTIALS_FILE": ""} {
+		t.Setenv("GPTADMIN_FRP_DNS_"+k, v)
+	}
+	for _, id := range []string{"one", "two", "three"} {
+		if err := hub.EntryTick(context.Background(), dir, "pool.example.test", []string{"192.0.2.1", "192.0.2.2"}, id, time.Unix(1800000000, 0), map[string]bool{"192.0.2.1": false, "192.0.2.2": true}, []string{"one", "two", "three"}, func(string) error { t.Fatal("single timeout authorized DNS change"); return nil }); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

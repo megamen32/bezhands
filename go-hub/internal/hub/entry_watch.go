@@ -17,7 +17,6 @@ import (
 type entryHistory struct {
 	Last, Clean int64
 	Results     []bool
-	Slow        bool
 }
 type entryState struct {
 	Site           string
@@ -61,7 +60,7 @@ func chooseEntry(s entryState, now int64) (string, string) {
 					failures++
 				}
 			}
-			if h.Slow || failures >= 4 || n >= 3 && !slices.Contains(h.Results[n-3:], true) {
+			if failures >= 4 || n >= 3 && !slices.Contains(h.Results[n-3:], true) {
 				bad[ip]++
 				continue
 			}
@@ -121,7 +120,7 @@ func readEntryPool(ctx context.Context, site string) ([]string, error) {
 
 // EntryTick serializes observation, durable intent and provider readback on the
 // same cross-host lock. A nil authorize records a follower's observations only.
-func EntryTick(ctx context.Context, dir, site string, order []string, id string, at time.Time, results, slow map[string]bool, voters []string, authorize func(string) error) (err error) {
+func EntryTick(ctx context.Context, dir, site string, order []string, id string, at time.Time, results map[string]bool, voters []string, authorize func(string) error) (err error) {
 	if !slices.Contains(voters, id) {
 		return errors.New("observer outside roster")
 	}
@@ -165,7 +164,6 @@ func EntryTick(ctx context.Context, dir, site string, order []string, id string,
 	for _, ip := range order {
 		if v, ok := results[ip]; ok {
 			h := recordEntry(s.History[id][ip], v, now)
-			h.Slow = slow[ip]
 			s.History[id][ip] = h
 		}
 	}
