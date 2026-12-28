@@ -207,6 +207,7 @@ type QueueJob struct {
 	Timeout           int                      `json:"timeout,omitempty"`
 	Env               map[string]string        `json:"env,omitempty"`
 	RuntimeSettings   map[string]any           `json:"runtime_settings,omitempty"`
+	RootAllowed       bool                     `json:"root_allowed,omitempty"` // the owner stands behind root in this command
 	FilesystemACL     *FilesystemACL           `json:"filesystem_acl,omitempty"`
 }
 

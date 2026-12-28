@@ -585,6 +585,7 @@ type shellJob struct {
 	ApprovalActor             string               `json:"-"`
 	ApprovalProfileID         string               `json:"-"`
 	FilesystemACL             *filesystemACLPolicy `json:"filesystem_acl,omitempty"`
+	RootAllowed               bool                 `json:"root_allowed,omitempty"` // the owner was asked and stands behind root here
 	ParentTaskID              string               `json:"parent_task_id,omitempty"`
 }
 

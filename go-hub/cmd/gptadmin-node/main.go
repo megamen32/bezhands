@@ -18,6 +18,10 @@ import (
 )
 
 func main() {
+	// An agent of an ordinary user runs this program under the name sudo.
+	if shell.SudoMain() {
+		return
+	}
 	// A question about the version must never start a second node.
 	if shell.VersionRequested(os.Args[1:]) {
 		fmt.Printf("gptadmin-node build %s commit %s\n", hub.BuildVersion, hub.GitCommit)

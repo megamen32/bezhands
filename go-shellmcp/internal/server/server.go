@@ -838,6 +838,7 @@ func (s *Server) decodeExec(w http.ResponseWriter, r *http.Request) (shell.Reque
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": err.Error()})
 		return req, false
 	}
+	req.Sudo = s.sudoRule(false)
 	req.TraceID = normalizeTraceID(req.TraceID)
 	return req, true
 }
@@ -1088,6 +1089,7 @@ func (s *Server) execCallback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": err.Error()})
 		return
 	}
+	req.Sudo = s.sudoRule(false)
 	req.TraceID = normalizeTraceID(req.TraceID)
 	jobID := body.JobID
 	if jobID == "" {
@@ -1658,6 +1660,7 @@ func (s *Server) startPolledJob(ctx context.Context, q hub.QueueJob) error {
 	} else {
 		req := shellRequestFromQueueJob(q, s.cfg.SpillDir)
 		s.applyDefaults(&req)
+		req.Sudo = s.sudoRule(q.RootAllowed)
 		run = s.operationShellCallback(q.OperationID, q.ID, req, q.ExecutionOrigin)
 	}
 	if q.Record != nil {

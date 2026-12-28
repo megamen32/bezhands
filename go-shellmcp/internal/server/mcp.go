@@ -887,6 +887,7 @@ func (s *Server) mcpShellExec(ctx context.Context, args map[string]any) (map[str
 	if err := errors.Join(s.directRootError(req), s.sshBackendError(req)); err != nil {
 		return nil, err
 	}
+	req.Sudo = s.sudoRule(false)
 	if req.Background {
 		var err error
 		req, err = s.prepareExecutionAudit(ctx, req)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/osuser"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/shell"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/sudodoor"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/supervisor"
 )
 
@@ -162,6 +163,21 @@ func (s *Server) copiesHome() string {
 		return ordinaryCopiesDir
 	}
 	return copiesDir
+}
+
+// SudoMain handles a start under the name sudo. Every program that embeds this
+// client calls it first.
+func SudoMain() bool { return sudodoor.Main() }
+
+// sudoRule is for the word sudo inside a command.
+func (s *Server) sudoRule(allowed bool) shell.SudoRule {
+	switch {
+	case !s.root.asks.Load():
+		return ""
+	case allowed:
+		return shell.SudoAllowed
+	}
+	return shell.SudoClosed
 }
 
 // directRootError answers a command that did not come through the queue.

@@ -132,12 +132,19 @@ func (s *Server) rootQuestionLocked(r *http.Request, job *shellJob) (*rootReques
 		meta = agent.Meta
 	}
 	ordinary, user := firstString(meta, "default_user"), rootRequestedUser(job, meta)
-	if !needsRoot(job.ToolName, user, ordinary) {
+	needs := needsRoot(job.ToolName, user, ordinary)
+	state, err := s.loadRootState()
+	if err != nil && !needs {
 		return nil, nil
 	}
-	state, err := s.loadRootState()
 	if err != nil {
 		return nil, err
+	}
+	if !state.asks(job.Server) {
+		return nil, nil
+	}
+	if !needs && job.ToolName == "shell_exec" && usesSudo(job.Cmd, job.Arguments["argv"]) {
+		needs, user = true, "root"
 	}
 	actor := ""
 	if r != nil && job.Caller == nil {
@@ -145,6 +152,11 @@ func (s *Server) rootQuestionLocked(r *http.Request, job *shellJob) (*rootReques
 	}
 	now, asker := s.now(), s.rootAskerLocked(job.Caller, actor)
 	if state.allows(job.Server, asker, now) {
+		// Also without the word sudo: a script may hold it.
+		job.RootAllowed = true
+		return nil, nil
+	}
+	if !needs {
 		return nil, nil
 	}
 	return &rootRequest{Job: job.ID, Machine: job.Server, Agent: rootAgentName(executionOriginForCaller(job.Caller), actor),
@@ -282,7 +294,7 @@ func (s *Server) releaseRootLocked(id string) error {
 		return errRootGone
 	}
 	change := s.beginTaskMutationLocked(id)
-	job.Status = "queued"
+	job.Status, job.RootAllowed = "queued", true
 	if err := change.commit(); err != nil {
 		return err
 	}

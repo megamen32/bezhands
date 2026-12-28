@@ -100,6 +100,7 @@ func (s *Server) acceptNativeOffer(ctx context.Context, q hub.QueueJob, stagedVe
 	req := shellRequestFromQueueJob(q, s.cfg.SpillDir)
 	req.Argv = command.Argv()
 	s.applyDefaults(&req)
+	req.Sudo = s.sudoRule(false)
 	if shell.ValidateCommandSpec(req) != nil || shell.ImplicitRootExecutionError(req) != nil {
 		return errOriginalCommandNotAdmitted
 	}

@@ -350,7 +350,7 @@ func TestRootOpensForOneChatWithOnePasskeyAnswer(t *testing.T) {
 	one, two := f.connect("agent-one"), f.connect("agent-two")
 	o := readyOwner(f, "window")
 
-	f.mustRun("ordinary commands never ask", one, "chat-a", map[string]any{"cmd": "sudo -n true"})
+	f.mustRun("ordinary commands never ask", one, "chat-a", map[string]any{"cmd": "grep sudo /etc/group"})
 	for name, args := range map[string]map[string]any{"root": rootCommand("id"), "0": {"cmd": "id", "run_as_user": "0"}, "#0": {"cmd": "id", "user": "#0"}, "another user": {"cmd": "id", "run_as_user": "postgres"}} {
 		id := f.mustWait(name, one, "chat-a", args)
 		if status, _ := o.http(o.browser, http.MethodPost, "/admin/root/deny", "", map[string]any{"request": id}); status != http.StatusOK {

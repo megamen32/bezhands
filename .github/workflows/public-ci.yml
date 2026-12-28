@@ -132,6 +132,9 @@ jobs:
         go test -c -o "$RUNNER_TEMP/client.test" ./internal/server
         sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/osuser.test" -test.v
         sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/client.test" -test.v -test.run '^TestRootDoor'
+        # The ordinary user of the test starts this program too.
+        go test -c -o /tmp/bezhands-shell.test ./internal/shell
+        sudo env BEZHANDS_TEST_AS_ROOT=1 /tmp/bezhands-shell.test -test.v -test.run '^TestSudoDoor'
     - name: Parse Python CLI on Mac
       if: runner.os == 'macOS' && matrix.shard == 0
       run: python3 -c "import ast; ast.parse(open('cli.py').read())"
@@ -235,6 +238,9 @@ jobs:
         go test -c -o "$RUNNER_TEMP/client.test" ./internal/server
         sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/osuser.test" -test.v
         sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/client.test" -test.v -test.run '^TestRootDoor'
+        # The ordinary user of the test starts this program too.
+        go test -c -o /tmp/bezhands-shell.test ./internal/shell
+        sudo env BEZHANDS_TEST_AS_ROOT=1 /tmp/bezhands-shell.test -test.v -test.run '^TestSudoDoor'
     - name: Parse Python CLI on Mac
       if: runner.os == 'macOS' && matrix.shard == 0
       run: python3 -c "import ast; ast.parse(open('cli.py').read())"
