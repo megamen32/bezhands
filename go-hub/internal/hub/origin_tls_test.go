@@ -5,15 +5,85 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestOriginTLSEntry(t *testing.T) {
+	client := originTLSFixture(t)
+	t.Setenv("GPTADMIN_HTTPS_ENTRY", "1")
+	d := t.TempDir()
+	cfg := orderedConfig{MeshSocket: filepath.Join(d, "core.sock"), ObserverConfig: filepath.Join(d, "meshd.toml")}
+	if err := os.WriteFile(cfg.ObserverConfig, []byte("[stream_services]\nother = 'preserved'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := registerMeshStreamService(cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(cfg.ObserverConfig)
+	if err != nil || !strings.Contains(string(data), "preserved") || !strings.Contains(string(data), "bezhands-https = '"+filepath.Join(d, "entry.sock")+"'") {
+		t.Fatalf("registration: %s %v", data, err)
+	}
+	peer := strings.Repeat("a", 64)
+	s := &Server{meshHubSocket: filepath.Join(d, "hub.sock"), ordered: &orderedControl{id: "hub", signedRoster: func() (verifiedRoster, error) {
+		return verifiedRoster{Serial: 1, Issued: time.Now().Unix() - 1, Expires: time.Now().Unix() + 60, MaxStaleness: 60, members: map[string]bool{"hub": true}, nodes: map[string]rosterNode{peer: {ID: peer, Roles: []string{"leaf"}}}}, nil
+	}}}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, h := s.withOriginTLS(t.Context(), l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, r.RemoteAddr) }))
+	srv := &http.Server{Handler: h}
+	defer srv.Close()
+	go srv.Serve(l)
+	open := func(id string, probe bool) net.Conn {
+		c, err := net.Dial("unix", filepath.Join(d, "entry.sock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetDeadline(time.Now().Add(3 * time.Second))
+		fmt.Fprintf(c, "{\"peer\":%q,\"service\":\"bezhands-https\",\"site\":\"example.com\",\"client\":\"192.0.2.10:1234\",\"probe\":%t}\n", id, probe)
+		return c
+	}
+	s.mu.Lock()
+	s.taskRuntimeClosed = true
+	s.mu.Unlock()
+	probe := open(peer, true)
+	defer probe.Close()
+	if reply, err := io.ReadAll(probe); err != nil || len(reply) != 0 {
+		t.Fatalf("unready probe: %q %v", reply, err)
+	}
+	s.mu.Lock()
+	s.taskRuntimeClosed = false
+	s.mu.Unlock()
+	good := open(peer, true)
+	defer good.Close()
+	if reply, err := io.ReadAll(good); err != nil || string(reply) != "OK\n" {
+		t.Fatalf("ready probe: %q %v", reply, err)
+	}
+	bad := open(strings.Repeat("b", 64), false)
+	defer bad.Close()
+	if err := tls.Client(bad, client).Handshake(); err == nil {
+		t.Fatal("unknown peer admitted")
+	}
+	c := tls.Client(open(peer, false), client)
+	defer c.Close()
+	if _, err := io.WriteString(c, "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	data, err = io.ReadAll(c)
+	if err != nil || !strings.HasSuffix(string(data), "192.0.2.10:1234") {
+		t.Fatalf("%s %v", data, err)
+	}
+}
 
 func TestOriginTLSSettingsFailClosed(t *testing.T) {
 	base := map[string]string{"GPTADMIN_ORIGIN_TLS_HOSTS": "Home.example, two.example"}
@@ -47,6 +117,9 @@ func TestOriginTLSSettingsFailClosed(t *testing.T) {
 
 func TestOriginTLSServesOnlyItsNamesAndDropsForwardingClaims(t *testing.T) {
 	handler := originTLSHandler([]string{"home.example"}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("CF-Connecting-IP") != "" {
+			t.Error("trusted client IP claim")
+		}
 		if r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Forwarded-Host") != "" || r.Header.Get("X-Forwarded-Proto") != "https" {
 			t.Errorf("client supplied forwarding headers: %v", r.Header)
 		}
@@ -55,6 +128,7 @@ func TestOriginTLSServesOnlyItsNamesAndDropsForwardingClaims(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.Host, r.TLS = host, &tls.ConnectionState{}
 		r.Header.Set("X-Forwarded-For", "127.0.0.1")
+		r.Header.Set("CF-Connecting-IP", "127.0.0.1")
 		r.Header.Set("X-Forwarded-Host", "localhost")
 		r.Header.Set("X-Forwarded-Proto", "http")
 		w := httptest.NewRecorder()

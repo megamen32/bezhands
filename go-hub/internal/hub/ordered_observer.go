@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 )
 
 type orderedConfig struct {
+	refreshEntry func(string) (bool, error)
 	peerConfig
 	StatusFile     string `json:"status_file"`
 	ObserverConfig string `json:"observer_config,omitempty"`
@@ -265,10 +267,27 @@ func (s *Server) superviseOrdered(ctx context.Context, cfg orderedConfig) {
 			if len(running) > 0 {
 				// Both v2 observers watch the signed file live. Restarting on every
 				// renewal would drop the very connections needed to distribute it.
-				select {
-				case <-ctx.Done():
-				case <-running[0].done:
-					running = running[1:]
+				var changes <-chan time.Time
+				if cfg.refreshEntry != nil {
+					changes = time.Tick(2 * time.Second)
+				}
+			watch:
+				for {
+					select {
+					case <-ctx.Done():
+						break watch
+					case <-running[0].done:
+						running = running[1:]
+						break watch
+					case <-changes:
+						changed, err := cfg.refreshEntry(cfg.ObserverConfig)
+						if err != nil {
+							log.Printf("leaf entry roster: %v", err)
+						}
+						if changed {
+							break watch
+						}
+					}
 				}
 			}
 			stop()
