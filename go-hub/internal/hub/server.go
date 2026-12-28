@@ -5646,6 +5646,7 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
 		}
 		args = markedArgs
+		markNotes = foundMarkNotes(args)
 		if containsSecretPlaceholder(args) {
 			resolvedArgs, resolvedSecrets, err := s.substituteSecretArgsForRequest(r, args)
 			if errors.Is(err, ErrSecretNotFound) {
@@ -5768,6 +5769,13 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 			return response, http.StatusOK
 		}
 		return s.waitRelay(jobID, timeout), http.StatusOK
+	}
+	if toolName != "shell_exec" && len(markNotes) > 0 {
+		call := operation
+		operation = func() (map[string]any, int) {
+			response, status := call()
+			return withSecretMarkNotes(response, markNotes), status
+		}
 	}
 	_, virtual := virtualMCPDefinitions[target]
 	clientOperation := r != nil && !offlineShellMCP(r) && target != "hub" && target != "control:hub" && !virtual

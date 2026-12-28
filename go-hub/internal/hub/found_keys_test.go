@@ -229,6 +229,13 @@ func TestAChildToolGetsTheFoundKeyBack(t *testing.T) {
 	if sent := childCallArguments(t, member, result); sent["text"] != letter {
 		t.Error("a letter that names the mark would carry the key")
 	}
+	if notes, _ := json.Marshal(result["secret_notes"]); !strings.Contains(unescapeMarks(string(notes)), mark+" stayed text") {
+		t.Errorf("nothing says that the mark stayed: %s", notes)
+	}
+	result, _ = member.executeMCPTool(caller, notesTestChild, "open", map[string]any{"token": mark}, true, time.Second, "")
+	if sent := childCallArguments(t, member, result); sent["token"] != key {
+		t.Error("an argument that is only the mark does not get the key")
+	}
 }
 
 // A mark that is in use stays after a restart, however long ago it was made.

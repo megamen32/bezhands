@@ -197,3 +197,16 @@ func mapFileStrings(value any, change func(string) string) any {
 	}
 	return value
 }
+
+// foundMarkNotes tells the caller which marks a tool gets as text, and how to
+// send the key instead.
+func foundMarkNotes(args any) []string {
+	var notes []string
+	mapStrings(args, func(text string) string {
+		for _, mark := range foundMarkPattern.FindAllString(text, -1) {
+			notes = append(notes, mark+" stayed text: a tool gets the key only when the mark is the whole argument, or in an argument beside a file path. In a command it works anywhere, for example in a header of curl.")
+		}
+		return text
+	})
+	return dedupeStrings(notes)
+}
