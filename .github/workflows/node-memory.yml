@@ -4,6 +4,7 @@ on:
     paths:
       - 'go-shellmcp/internal/nodebudget/memory_linux_test.go'
       - 'tests/e2e/node/memory_soak.py'
+      - 'tests/e2e/node/mcp_release_run.py'
       - '.github/workflows/node-memory.yml'
   workflow_dispatch:
 permissions:

@@ -15,7 +15,8 @@ def measure(binary, output):
     with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
         hub = Hub(stack, Path(temp), 'node-100', binary)
         password = secret()
-        hub.env.update(ADMIN_PASSWORD=password, GPTADMIN_NODE_BUDGET='1', GOMAXPROCS='1')
+        hub.env.update(ADMIN_PASSWORD=password, GPTADMIN_NODE_BUDGET='1', GOMAXPROCS='1',
+                       SHELLMCP_DEFAULT_USER='root')
         unit = 'memoryprobe.service'
         subprocess.run(['systemd-run', '--unit=' + unit, '--slice=memoryprobe.slice',
                         '--property=Delegate=cpu memory', '--working-directory=' + str(hub.path),
@@ -29,23 +30,28 @@ def measure(binary, output):
         execute(hub, hub, hub)
         call = connect_mcp(hub, password)
         start = time.monotonic()
-        peak = 0
+        peaks = {'single': 0, 'catalog_200': 0}
+        clients = []
         with output.open('w', buffering=1) as stream:
             rows = csv.writer(stream)
-            rows.writerow(['elapsed_seconds', 'hub_bytes'])
+            rows.writerow(['scenario', 'elapsed_seconds', 'hub_bytes'])
             seq = 10
             while True:
+                elapsed = time.monotonic() - start
+                if elapsed >= 600 and not clients:
+                    clients = [connect_mcp(hub, password) for _ in range(200)]
+                scenario = 'catalog_200' if clients else 'single'
                 assert call(seq, 'ro', f'return {seq}') == seq
                 seq += 2
                 elapsed = time.monotonic() - start
                 current = int((leaf / 'memory.current').read_text())
-                rows.writerow([round(elapsed, 3), current])
-                peak = max(peak, current)
+                rows.writerow([scenario, round(elapsed, 3), current])
+                peaks[scenario] = max(peaks[scenario], current)
                 if elapsed >= 1800:
                     break
                 time.sleep(2)
-        print(f'Peak sampled hub usage: {peak} bytes')
-        assert peak <= 160 << 20
+        print(f'Peak sampled hub usage: {peaks}')
+        assert all(peak <= 160 << 20 for peak in peaks.values()), peaks
 
 
 if __name__ == '__main__':
