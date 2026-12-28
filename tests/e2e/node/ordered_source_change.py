@@ -44,7 +44,7 @@ def exercise(root, *rest):
 
 
 def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
-    from gptadmin_node_manage import http_json, perform_join
+    from gptadmin_node_manage import RuntimeFailure, http_json, perform_join
     home = root / 'm'
     home.mkdir(mode=0o700)
     control = configs[0]['CTL_TOKEN']
@@ -78,7 +78,7 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     sp.run(['nginx', '-c', str(config), '-s', 'reload'], check=True)
     # Like the live location, this one also carries the members' WebSockets.
     inner = root / 'writer.conf'
-    wait('ordered entry', (root / 'writer.pid').exists)
+    wait('ordered entry', lambda: (root / 'writer.pid').read_text().strip())  # nginx makes the file before it writes the number
     inner.write_text(inner.read_text().replace('proxy_next_upstream off;', '''proxy_next_upstream off;
       proxy_http_version 1.1;
       proxy_set_header Host $http_host;
@@ -103,7 +103,20 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
         return grants[-1]
     wait('the entry works', lambda: ask('/admin/api/nodes')[0] == 200)
     wait('the entry grants enrollment', grant)
-    joined = perform_join(ENTRY, grants[-1], home / 'node-identity.json', 'm', ['https://localhost:4999'], None, None)
+    joins = []
+
+    def join():
+        # The voters have just restarted: the entry may refuse one request, without
+        # a body, while they agree on the coordinator. Such a request reached no node.
+        try:
+            joins.append(perform_join(ENTRY, grants[-1], home / 'node-identity.json', 'm', ['https://localhost:4999'], None, None))
+        except RuntimeFailure as error:
+            if not str(error).endswith('HTTP 503 None'):
+                raise
+            print('the entry refused the join for a moment', flush=True)
+        return joins
+    wait('the member joins', join)
+    joined = joins[-1]
     assert joined['writer_id'] == source, joined['writer_id']
     env = {key: value for key, value in configs[1].items() if not key.startswith(('GPTADMIN_LEGACY', 'GPTADMIN_NODE_PEERS', 'GPTADMIN_MESH', 'GPTADMIN_ORDERED'))}
     env.update(HOME=str(home), GPTADMIN_ROOT=str(home), GPTADMIN_CONFIG_DIR=str(home), GPTADMIN_HUB_HOST='127.0.0.1',
