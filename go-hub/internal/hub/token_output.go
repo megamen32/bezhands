@@ -382,7 +382,11 @@ func fullSchemaEffects(payload map[string]any) map[string]any {
 func (s *Server) presentTokenOutput(r *http.Request, name string, args map[string]any, raw any) (presented any) {
 	r = requestWithInstructionContext(r, args)
 	defer func() {
-		presented = s.presentInstructionContext(r, name, args, s.compactTargetDescriptors(name, presented))
+		presented = s.compactTargetDescriptors(name, presented)
+		if name == "discover" && firstString(args, "query") != "" && !s.fullToolOutput(args["detail"]) && (r == nil || r.URL.Path != "/mcp-relay/servers") {
+			shortChildDiscovery(mapValue(presented))
+		}
+		presented = s.presentInstructionContext(r, name, args, presented)
 	}()
 	// Scope a selected schema even in full mode; full means detail, not breadth.
 	if name == "discover" && firstString(args, "query") == "slots" {
@@ -426,6 +430,9 @@ func (s *Server) presentTokenOutput(r *http.Request, name string, args map[strin
 					filteredMaps = append(filteredMaps, mapValue(entry))
 				}
 				filteredMaps = applyNearestMatch(filteredMaps, q, discoveryMatchScore)
+				if name == "discover" && !s.fullToolOutput(args["detail"]) && (r == nil || r.URL.Path != "/mcp-relay/servers") {
+					filteredMaps = exactChildDiscovery(filteredMaps, q)
+				}
 				filtered = make([]any, 0, len(filteredMaps))
 				for _, row := range filteredMaps {
 					filtered = append(filtered, row)
@@ -686,7 +693,7 @@ func utf8Prefix(data []byte, n int) string {
 func hasMediaOrFailure(value any) bool {
 	switch v := value.(type) {
 	case map[string]any:
-		if truthyAny(v["isError"]) || v["error"] != nil || v["status"] == "failed" || v["status"] == "approval_required" || v["status"] == "running" || v["status"] == "queued" || v["status"] == "input_required" || v["status"] == "cancelled" || (v["returncode"] != nil && intFromAny(v["returncode"]) != 0) {
+		if truthyAny(v["isError"]) || v["error"] != nil || v["status"] == "failed" || v["status"] == "approval_required" || v["status"] == "running" || v["status"] == "queued" || v["status"] == "input_required" || v["status"] == taskAwaitingRoot || v["status"] == "cancelled" || (v["returncode"] != nil && intFromAny(v["returncode"]) != 0) {
 			return true
 		}
 		if kind := firstString(v, "type"); kind == "image" || kind == "audio" || kind == "resource" || kind == "resource_link" {
@@ -775,6 +782,72 @@ func discoveryMatchScore(row map[string]any, query string) int {
 		}
 	}
 	return score
+}
+
+func exactChildDiscovery(rows []map[string]any, query string) []map[string]any {
+	var exact []map[string]any
+	for _, row := range rows {
+		if !exactDiscoveryMatch(row, query) {
+			continue
+		}
+		if firstString(row, "parent") == "" {
+			return rows
+		}
+		if strings.EqualFold(firstString(row, "server_id"), query) {
+			return []map[string]any{row}
+		}
+		exact = append(exact, row)
+	}
+	if len(exact) > 0 {
+		return exact
+	}
+	return rows
+}
+
+// Work on the fresh descriptor copies, after resolving callable server IDs.
+func shortChildDiscovery(out map[string]any) {
+	rows := outputRows(out["servers"])
+	var children []map[string]any
+	for _, item := range rows {
+		if row := mapValue(item); firstString(row, "parent") != "" {
+			children = append(children, row)
+		}
+	}
+	if len(children) < 2 {
+		return
+	}
+	common := map[string]any{}
+	for _, key := range []string{"parent", "host", "address", "auth_type", "connect_hint"} {
+		value := firstString(children[0], key)
+		for _, row := range children[1:] {
+			if firstString(row, key) != value {
+				value = ""
+				break
+			}
+		}
+		if value != "" {
+			common[key] = value
+			for _, row := range children {
+				delete(row, key)
+			}
+		}
+	}
+	common["hint"] = "Use server_id for schema and exec. For the endpoint use discover(query=server_id, detail=full)."
+	out["child_defaults"] = common
+	for _, row := range children {
+		for _, key := range []string{"last_seen", "public_mcp_endpoint", "next_action"} {
+			delete(row, key)
+		}
+		if row["ref"] == row["name"] {
+			delete(row, "ref")
+		}
+		if row["protocol"] == "ready" {
+			delete(row, "protocol")
+		}
+		if row["process"] == "running" || row["process"] == "" {
+			delete(row, "process")
+		}
+	}
 }
 
 func discoveryView(raw, args map[string]any, relayREST bool) map[string]any {

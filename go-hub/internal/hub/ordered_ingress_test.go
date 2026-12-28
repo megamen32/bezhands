@@ -59,9 +59,13 @@ type ingressMesh struct {
 }
 
 func (m *ingressMesh) signedView() json.RawMessage {
-	nodes := make([]map[string]string, len(m.roster))
+	nodes := make([]map[string]any, len(m.roster))
 	for i, id := range m.roster {
-		nodes[i] = map[string]string{"node_id": id}
+		role := "candidate"
+		if id == "entry" {
+			role = "leaf"
+		}
+		nodes[i] = map[string]any{"node_id": id, "roles": []string{role}}
 	}
 	return orderedJSON(map[string]any{"domain_id": "qa", "nodes": nodes, "format": "mesh-roster/2", "serial": 1, "issued_at": 1, "expires_at": 4102444800, "max_staleness": 4102444799})
 }
@@ -340,6 +344,18 @@ func TestOrderedIngressSnapshotDeadline(t *testing.T) {
 	}
 }
 
+func TestEntryCannotLead(t *testing.T) {
+	writer := ingressWriter
+	writer.Node, writer.Writer = "entry", "entry"
+	reader := ingressReader
+	reader.Writer = "entry"
+	mesh := &ingressMesh{coordinator: "entry", roster: []string{"a", "b", "c", "entry"}, observations: map[string]orderedObservation{"entry": writer, "a": reader}}
+	s := ingressServer(t, mesh, "c", 7)
+	if admit(s, "/oauth/token").Code == http.StatusNoContent {
+		t.Fatal("accepted leaf as writer")
+	}
+}
+
 func TestOrderedIngressSkipsDeadPeerWithoutShrinkingRoster(t *testing.T) {
 	mesh := &ingressMesh{coordinator: "b", roster: ingressRoster, dead: map[string]bool{"a": true}, observations: map[string]orderedObservation{"b": ingressWriter}}
 	s := ingressServer(t, mesh, "c", 7)
@@ -525,16 +541,17 @@ func TestOrderedIngressIndependentResourceReceipt(t *testing.T) {
 	s.localExecutors = map[string]map[string]string{"shell:c": {"server_id": "id", "public_key": "key", "fingerprint": "pin"}}
 	s.localExecutorTokens = map[string]string{"shell:c": "local"}
 	s.shellJobs = map[string]*shellJob{
-		"sample": {ID: "sample", Server: "c", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:c"},
-		"remote": {ID: "remote", Server: "a", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:a"},
-		"other":  {ID: "other", Server: "c", ToolName: "shell_exec", ReceiptTarget: "shell:c"},
+		"sample":  {ID: "sample", Server: "c", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:c"},
+		"remote":  {ID: "remote", Server: "a", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:a"},
+		"command": {ID: "command", Server: "c", ToolName: "shell_exec", ReceiptTarget: "shell:c"},
+		"other":   {ID: "other", Server: "c", ToolName: "mcp_call", ReceiptTarget: "shell:c"},
 	}
 	local, _ := encodeOwnerHandle("task", "c", "local")
 	foreign, _ := encodeOwnerHandle("task", "a", "foreign")
 	for _, id := range []string{local, foreign} {
 		s.shellJobs[id] = &shellJob{ID: id, Server: "c", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:c"}
 	}
-	for _, suffix := range []string{local, foreign, "sample?detail=full", "sample?ack=1", "remote", "other", "unknown"} {
+	for _, suffix := range []string{local, foreign, "sample?detail=full", "sample?ack=1", "command", "remote", "other", "unknown"} {
 		path := "/mcp-relay/job/" + suffix
 		if admit(s, path).Header().Get("X-GPTAdmin-Writer") != "independent" {
 			t.Fatal("no independent receipt route")
@@ -544,7 +561,7 @@ func TestOrderedIngressIndependentResourceReceipt(t *testing.T) {
 		w := httptest.NewRecorder()
 		s.withLocalIngressReadiness(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })).ServeHTTP(w, r)
 		want := http.StatusServiceUnavailable
-		if suffix == local || suffix == "sample?detail=full" {
+		if suffix == local || suffix == "sample?detail=full" || suffix == "command" {
 			want = http.StatusNoContent
 		}
 		if w.Code != want {

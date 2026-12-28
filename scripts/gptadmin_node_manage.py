@@ -3188,6 +3188,22 @@ def ordered_observer_running(pid, slot, name):
     return False
 
 
+def wait_leaf(config, slot, pid):
+    deadline = time.monotonic() + HEALTH_TIMEOUT_SECS
+    while time.monotonic() < deadline:
+        if ordered_observer_running(pid, slot, 'meshd'):
+            try:
+                for path in (config / 'ordered-mesh/core.sock', config / 'direct-mcp/control.sock'):
+                    with socket.socket(socket.AF_UNIX) as client:
+                        client.settimeout(1)
+                        client.connect(str(path))
+                return
+            except OSError:
+                pass
+        time.sleep(.5)
+    raise RuntimeFailure('leaf did not start meshd and its local executor')
+
+
 def wait_ordered_observer(layout, name, env, slot, origin, pid):
     if env.get('GPTADMIN_MESH_MODE', 'ordered') != 'ordered':
         return
@@ -3595,10 +3611,18 @@ def stage_socket_invitation(layout, name, env, invitation):
 def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoints: list[str],
                  connect_to: str | None, manifest: dict | None,
                  ordered_node_id: str | None = None, *, config: Path | None = None,
-                 pin: str | None = None) -> dict:
+                 pin: str | None = None, ordered_role: str | None = None) -> dict:
     """Join via the hub; on 409 writer redirect retry once against writer_url and persist it."""
     identity = ensure_identity(identity_path)
     body = build_join_body(identity, membership_target(name), endpoints, connect_to, manifest, ordered_node_id)
+    if ordered_role and not ordered_node_id:
+        raise PreflightError('--ordered-role requires an installed ordered node')
+    if ordered_node_id and ordered_role not in ('candidate', 'leaf'):
+        raise PreflightError('choose --ordered-role candidate or --ordered-role leaf')
+    if ordered_role == 'leaf' and urllib.parse.urlsplit(origin).scheme != 'https':
+        raise PreflightError('leaf requires HTTPS preflight with a role-aware writer')
+    if ordered_role == 'leaf':
+        body['ordered_role'] = ordered_role
     final_origin = origin.rstrip('/')
     if ordered_node_id:
         if config is None:
@@ -3615,10 +3639,16 @@ def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoi
                 if urllib.parse.urlsplit(final_origin).scheme != 'https':
                     raise PreflightError('ordered writer redirect requires HTTPS')
             if status != 200 or not isinstance(probe, dict):
+                if ordered_role == 'leaf' and status in (409, 503):
+                    raise PreflightError('leaf requires all candidates online and updated to 1279 or later')
                 raise PreflightError(f'ordered join preflight failed: HTTP {status}')
             if probe.get('ordered') is False and not pin:
+                if ordered_role == 'leaf':
+                    raise PreflightError('leaf requires an ordered writer')
                 body.pop('ordered_node_id')
             elif probe.get('ordered') is True:
+                if ordered_role == 'leaf' and probe.get('ordered_roles') is not True:
+                    raise PreflightError('update the writer to 1279 or later before adding a leaf')
                 remote = ordered_key(probe.get('ordered_domain_pubkey'))
                 if pin and remote != pin:
                     raise PreflightError('writer domain differs from independently pinned root')
@@ -3628,6 +3658,7 @@ def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoi
         elif not pin:
             raise PreflightError('ordered join needs HTTPS preflight or --ordered-domain-pubkey HEX')
         if pin:
+            body['ordered_role'] = ordered_role
             save_ordered_pin(config, pin)
             body['ordered_domain_pubkey'] = pin
     status, payload = http_json('POST', final_origin + JOIN_ENDPOINT, token=grant, body=body,
@@ -3919,6 +3950,8 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
         raise UsageError('--join-url and --join-grant must be given together')
     if getattr(args, 'ordered_domain_pubkey', None) is not None and not args.join_url:
         raise UsageError('--ordered-domain-pubkey requires --join-url')
+    if getattr(args, 'ordered_role', None) and not args.join_url:
+        raise UsageError('--ordered-role requires --join-url')
     if args.join_url:
         validate_origin(args.join_url, '--join-url')
     if args.public_origin:
@@ -3956,7 +3989,8 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
     final = next_version_dir(versions_root, manifest['git_commit'])
     os.rename(staging, final)
     unit = layout.unit_instance(args.name)
-    new_listener = args.name != 'primary' and existing_env is None
+    leaf = getattr(args, 'ordered_role', None) == 'leaf'
+    new_listener = args.name != 'primary' and existing_env is None and not leaf
     listener_installed = False
     pending = pin_pending_switch(layout, prior_target)
     try:
@@ -4010,7 +4044,8 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
             config = Path(values.get('GPTADMIN_CONFIG_DIR') or layout.config(args.name))
             ordered_node_id, pin = ordered_join_keys(final, config, values, getattr(args, 'ordered_domain_pubkey', None))
             joined = perform_join(args.join_url, args.join_grant, layout.identity_file(args.name),
-                                  args.name, endpoints, lan_ip, manifest, ordered_node_id, config=config, pin=pin)
+                                  args.name, endpoints, lan_ip, manifest, ordered_node_id, config=config, pin=pin,
+                                  ordered_role=getattr(args, 'ordered_role', None))
             post_env = read_installed_env(layout, args.name)
             writer_id = str((joined or {}).get('writer_id') or '').strip()
             if writer_id:
@@ -4026,8 +4061,11 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
             listener_installed = True
         systemctl(runner, 'restart' if existing_env else 'start', unit)
         origin = origin_from_env(values)
-        wait_healthy(origin, manifest['git_commit'])
-        wait_ordered_observer(layout, args.name, values, final, origin, service_identity(runner, unit)['pid'])
+        if leaf:
+            wait_leaf(config, final, service_identity(runner, unit)['pid'])
+        else:
+            wait_healthy(origin, manifest['git_commit'])
+            wait_ordered_observer(layout, args.name, values, final, origin, service_identity(runner, unit)['pid'])
         if new_listener:
             verify_inherited_socket_for(runner, args.name, values, origin, token, manifest['git_commit'], final)
         if prior_target:
@@ -5811,7 +5849,8 @@ def join_node(args, layout: Layout) -> None:
     config = Path(env.get('GPTADMIN_CONFIG_DIR') or layout.config(args.name)) if installed_env is not None else None
     ordered_id, pin = ordered_join_keys(current, config, env, supplied_pin) if config else (None, None)
     payload = perform_join(origin, args.grant, identity_path, args.name,
-                           endpoints, connect_to, manifest, ordered_id, config=config, pin=pin)
+                           endpoints, connect_to, manifest, ordered_id, config=config, pin=pin,
+                           ordered_role=getattr(args, 'ordered_role', None))
     identity = json.loads(identity_path.read_text(encoding='utf-8'))
     if installed_env is not None:
         writer_id = str(identity.get('writer_id') or '').strip()
@@ -6472,6 +6511,8 @@ def build_parser() -> argparse.ArgumentParser:
     autoupdate.add_argument('--channel', choices=('stable', 'fleet', 'dev'),
                             help='channel to enable; omit to keep the current one')
     autoupdate.set_defaults(func=cmd_autoupdate)
+    for command in (install, join):
+        command.add_argument('--ordered-role', choices=('candidate', 'leaf'), help='voting candidate or non-voting public entry')
     for command in (install, join, update):
         command.add_argument('--ordered-domain-pubkey', metavar='HEX',
                              help='independently trusted ordered domain public key (64 lowercase hex digits)')

@@ -122,6 +122,7 @@ type shellMarkArgs struct {
 	display     string            // the cmd as the caller wrote it, when a mark was rewritten
 	displayArgs map[string]any    // the caller's shell arguments, nil when nothing was rewritten
 	notes       []string
+	heredoc     []string // keys of marks that stay text in here-documents
 	changed     bool
 }
 

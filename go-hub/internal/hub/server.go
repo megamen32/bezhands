@@ -61,7 +61,6 @@ type Config struct {
 
 	OperationSequenceV1 bool
 	BezHookEnabled      string
-	ApprovalInbox       bool
 	Addr                string
 	ConfigDir           string
 	MeshMode            string
@@ -213,7 +212,6 @@ func FromEnv() Config {
 	}
 	cfg := Config{
 		BezHookEnabled:             os.Getenv("GPTADMIN_BEZHOOK_ENABLED"),
-		ApprovalInbox:              env("GPTADMIN_APPROVAL_INBOX", "") == "1",
 		Addr:                       host + ":" + port,
 		ConfigDir:                  cfgDir,
 		MeshMode:                   env("GPTADMIN_MESH_MODE", "ordered"),
@@ -587,6 +585,11 @@ type shellJob struct {
 	ApprovalActor             string               `json:"-"`
 	ApprovalProfileID         string               `json:"-"`
 	FilesystemACL             *filesystemACLPolicy `json:"filesystem_acl,omitempty"`
+	releasedAt                float64              // when the owner allowed it, zero without a question
+	rootStored                bool                 // it waits for the owner in a file of its own
+	RootAllowed               bool                 `json:"root_allowed,omitempty"` // the owner was asked and stands behind root here
+	rootOnce                  bool                 // they answered for this very command, so a closed permission does not matter
+	rootActor, rootChat       string               // who asked, for a second question; see rootQuestionLocked
 	ParentTaskID              string               `json:"parent_task_id,omitempty"`
 }
 
@@ -597,7 +600,6 @@ type auditEvent struct {
 }
 
 type approvalRequest struct {
-	inboxAction     string
 	ID              string    `json:"approval_id"`
 	ProfileID       string    `json:"profile_id"`
 	Actor           string    `json:"actor"`
@@ -666,6 +668,7 @@ type managedMCPToken struct {
 	CreatedAt           int64    `json:"created_at,omitempty"`
 	ExpiresAt           int64    `json:"expires_at"`
 	RevokedAt           int64    `json:"revoked_at,omitempty"`
+	BootstrapUsedAt     int64    `json:"bootstrap_used_at,omitempty"`
 }
 
 type managedMCPTokenState struct {
@@ -828,7 +831,7 @@ type Server struct {
 	securityPath              string
 	webauthnState             webAuthnState
 	credentialWrite           sync.Mutex
-	push                      inboxPush
+	root                      rootGate
 	webauthnPath              string
 	webauthnSessions          map[string]webAuthnSession
 	telemetry                 telemetryState
@@ -838,6 +841,7 @@ type Server struct {
 	secretStoreErr            error
 	bitwarden                 *bitwardenSync
 	typedSecrets              typedSecrets
+	foundKeys                 foundKeys
 	audit                     []auditEvent
 	authRate                  map[string]authRateWindow
 	failover                  FailoverConfig
@@ -1047,6 +1051,11 @@ func New(cfg Config) *Server {
 		} else if err := s.loadTypedSecrets(); err != nil {
 			s.typedSecrets.unreadable = err
 			log.Printf("SECURITY passwords typed in the browser before this start are not masked in output: %v", err)
+		}
+		if secretStoreErr == nil {
+			if err := s.loadFoundKeys(); err != nil {
+				log.Printf("marks of keys found in output before this start no longer work: %v", err)
+			}
 		}
 	}
 	s.cond = sync.NewCond(&s.mu)
@@ -2017,7 +2026,7 @@ func (s *Server) ServeWithReader(ctx context.Context, listener net.Listener, sta
 		}
 		defer stop()
 	}
-	listener, public := s.withOriginTLS(listener, handler)
+	listener, public := s.withOriginTLS(ctx, listener, handler)
 	active := &activeRequests{}
 	srv := &http.Server{Addr: s.cfg.Addr, Handler: public, ReadHeaderTimeout: 10 * time.Second, ConnState: active.observe}
 	s.setNodeHandoffHTTPServer(srv)
@@ -2228,16 +2237,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/admin/api/operations", s.requireCtl(s.adminOperations))
 	mux.HandleFunc("/admin/api/connection-debug", s.requireCtl(s.connectionDebug))
 	mux.HandleFunc("/admin/api/approvals", s.requireCtl(s.adminApprovals))
-	if s.cfg.ApprovalInbox {
-		mux.HandleFunc("GET /admin/inbox/{$}", func(w http.ResponseWriter, r *http.Request) {
-			if s.cfg.AdminPassword != "" && !s.adminSessionValid(r) {
-				http.Redirect(w, r, "/admin/login?next=%2Fadmin%2Finbox%2F", http.StatusFound)
-				return
-			}
-			s.requireCtl(s.adminInbox)(w, r)
-		})
-		mux.HandleFunc("/admin/inbox/", s.requireCtl(s.adminInbox))
-	}
+	mux.HandleFunc("/admin/root/", s.rootPage)
 	mux.HandleFunc("/admin/api/approvals/", s.requireCtl(s.adminApproval))
 	mux.HandleFunc("/admin/api/client-roles/", s.requireCtl(s.trackAccessOperation(s.adminClientRole)))
 	mux.HandleFunc("/admin/api/clients", s.requireCtl(s.adminClients))
@@ -3529,6 +3529,9 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	localToken := s.localExecutorTokens[agentID]
 	if !s.localExecutorMatchesLocked(agentID, identity) || (localToken != "" && !tokenMatches(r, localToken)) {
+		if localToken != "" && tokenMatches(r, localToken) {
+			s.memberTroubles.note(agentID, troubleShell, refusedIdentity, 0, s.now())
+		}
 		s.mu.Unlock()
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "local executor identity mismatch"})
 		return
@@ -3550,6 +3553,11 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		approved = approved && truthyAny(known.Meta["approved"])
 	}
 	meta["approved"] = approved
+	if approved {
+		s.memberTroubles.clear(agentID, troubleShell)
+	} else if s.pendingShellEnrollmentAllowedLocked(name, r) {
+		s.memberTroubles.note(agentID, troubleShell, refusedAccess, 0, s.now())
+	}
 	status := "online"
 	if !approved {
 		status = "awaiting_approval"
@@ -3580,7 +3588,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if err := s.saveFailoverStateBundleLocked(); err != nil {
 		log.Printf("failover state save failed: %v", err)
 	}
-	runtimeSettings := s.shellRuntimeSettingsLocked()
+	runtimeSettings := s.executorSettingsLocked(name)
 	s.mu.Unlock()
 	s.announceRevocations(runtimeSettings)
 	s.refreshSearchCatalogHeartbeat(agentID)
@@ -3791,7 +3799,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 	if !embedded {
 		localWindow = s.pollWindowLocked(localWindow)
 	}
-	pollStarted, generation := time.Now(), s.pollGeneration
+	pollStarted, generation, rootModes := time.Now(), s.pollGeneration, s.root.modeChanges
 	deadline := pollStarted.Add(localWindow)
 	var fairUntil time.Time
 	if !s.executorOwnsQueueCredentialLocked(r, name) {
@@ -3820,8 +3828,8 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "unauthorized"})
 			return
 		}
-		if (s.stoppingPolls || s.pollGeneration != generation) && !embedded {
-			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+		if (s.stoppingPolls || s.pollGeneration != generation) && !embedded || s.root.modeChanges != rootModes {
+			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 			return
 		}
 		if !s.touchShellPollLocked(name, r) {
@@ -3893,10 +3901,16 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if job.RequestKey != "" && r.URL.Query().Get("durable_accept") != "1" {
 					return nil, false, errDurableAcceptanceCapability
 				}
-				if expired, err := s.expireQueuedRequestLocked(id, job.CreatedAt); err != nil {
+				if expired, err := s.expireQueuedRequestLocked(id, job.waitingSince()); err != nil {
 					readError = err
 					return nil, false, err
 				} else if expired {
+					return nil, false, nil
+				}
+				if stopped, err := s.stopClosedRootLocked(job); err != nil {
+					readError = err
+					return nil, false, err
+				} else if stopped {
 					return nil, false, nil
 				}
 				// Keyed offers can already have been delivered while still
@@ -3930,11 +3944,11 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if choice.NeedsDurableAcceptance {
 					writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "executor requires recoverable acceptance support", "retryable": true, "executed": false})
 				} else if choice.NeedsReceiptRedaction {
-					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r), "required_receipt_redaction": 1})
+					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name), "required_receipt_redaction": 1})
 				} else if choice.Oversized {
 					writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"detail": "queue payload exceeds agent response limit; job remains queued; update agent"})
 				} else {
-					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 				}
 				return
 			}
@@ -3969,7 +3983,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			// A cancelled task or pending work still gets this last second.
 			remaining = min(remaining, time.Until(pollStarted.Add(time.Second)))
 			if remaining <= 0 {
-				writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+				writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 				return
 			}
 		}
@@ -3989,7 +4003,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			if !embedded && s.localExecutors["shell:"+name] == nil {
 				s.markIdleQueueRouteLocked(w, r)
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 			return
 		}
 		waitCond(s.cond, minDuration(remaining, time.Second))
@@ -4025,6 +4039,10 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 	// announcement, including an executor rollback to an older binary.
 	meta["file_transfer_version"] = intFromString(r.URL.Query().Get("file_transfer_version"))
 	meta["slot_choices"] = r.URL.Query().Get("slot_choices")
+	// The same holds for root: a client that no longer keeps its tools away from
+	// root must not go on looking protected.
+	meta[rootDoorMeta] = intFromString(r.URL.Query().Get(rootDoorMeta))
+	meta[rootRunsAsMeta], meta[rootChildrenMeta] = r.URL.Query().Get(rootRunsAsMeta), r.URL.Query().Get(rootChildrenMeta)
 	if s.localExecutors[agentID] != nil && s.fileShareExecutor != nil {
 		meta["file_stream_version"] = 1
 	}
@@ -4296,6 +4314,15 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 		if job.RequestKey == "" || res.Result != nil || res.Error != nil || res.Process != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "invalid acceptance"})
 			return
+		}
+		if job.Status == "queued" {
+			if stopped, err := s.stopClosedRootLocked(job); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task state unavailable; retry"})
+				return
+			} else if stopped && job.Status == taskAwaitingRoot {
+				writeJSON(w, http.StatusConflict, map[string]any{"detail": "root waits for the owner"})
+				return
+			}
 		}
 		if job.Status == "queued" {
 			if !s.commitShellQueueDispatchLocked(w, job) {
@@ -4806,6 +4833,7 @@ func (s *Server) publicServersLockedWithDetail(r *http.Request, detail bool) []m
 		if !detail {
 			server = compactServer(server)
 		}
+		s.memberTroubles.showRefusal(server, a.AgentID, s.now())
 		servers = append(servers, server)
 	}
 	return servers
@@ -5314,6 +5342,10 @@ func (s *Server) mcpRelayTools(w http.ResponseWriter, r *http.Request) {
 	}
 	target = selectedTarget
 	if target == "hub" {
+		if req["children"] == true {
+			writeJSON(w, http.StatusOK, s.childSchemaList(r))
+			return
+		}
 		s.writeTokenSchema(w, r, req, withActionToolHints(s.withSchemaContractMetadata(map[string]any{"server_id": target, "status": "completed", "response": map[string]any{"tools": toolsForRequest(r, target, s.hubToolsForRequest(r))}}), target))
 		return
 	}
@@ -5339,12 +5371,16 @@ func (s *Server) mcpRelayTools(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if isChild && isChildMCPAgent(child) {
 		r = s.personalChildRequest(r, child)
-		result, err := s.agentToolsListForRequest(r, child)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"server_id": target, "status": "failed", "error": err})
+		if !catalogChildAllowed(r, child) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "access denied"})
 			return
 		}
-		s.writeTokenSchema(w, r, req, withActionToolHints(s.withSchemaContractMetadata(map[string]any{"server_id": target, "status": "completed", "response": result}), target))
+		result := s.directChildSchemaForRequest(r, child)
+		if result["status"] != "completed" {
+			writeJSON(w, http.StatusOK, result)
+			return
+		}
+		s.writeTokenSchema(w, r, req, withActionToolHints(s.withSchemaContractMetadata(result), target))
 		return
 	}
 	if requestAccessMode(r) == accessModeReadonly {
@@ -5621,16 +5657,31 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 		if err := validateShellQueueEnvironment(resolvedArgs["env"]); err != nil {
 			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusBadRequest
 		}
-		args = resolvedArgs
-		secretValues = resolvedSecrets
+		filledArgs, foundValues, notes, err := s.fillFoundShellText(r, marked, resolvedArgs)
+		if err != nil {
+			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
+			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
+		}
+		if len(foundValues) > 0 && !marked.changed {
+			r = withShellMarkDisplay(r, shellDisplayArguments(marked.args))
+		}
+		args, markNotes = filledArgs, notes
+		secretValues = append(resolvedSecrets, foundValues...)
 		r = withCallRequest(r, callRequest{Secrets: secretEnvTexts(marked.args["secret_env"])})
 	} else if target != "hub" && target != "control:hub" {
+		filledArgs, foundValues, err := s.fillFoundArgs(r, args, mapFileStrings)
+		if err != nil {
+			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
+			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
+		}
+		args, secretValues = filledArgs, foundValues
 		markedArgs, firstKey, err := s.markToolArgs(r, args)
 		if err != nil {
 			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
 			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
 		}
 		args = markedArgs
+		markNotes = foundMarkNotes(args)
 		if containsSecretPlaceholder(args) {
 			resolvedArgs, resolvedSecrets, err := s.substituteSecretArgsForRequest(r, args)
 			if errors.Is(err, ErrSecretNotFound) {
@@ -5644,7 +5695,7 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 				return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
 			}
 			args = resolvedArgs
-			secretValues = resolvedSecrets
+			secretValues = append(resolvedSecrets, foundValues...)
 		}
 		r = withCallRequest(r, callRequest{Arguments: callArgs})
 	}
@@ -5753,6 +5804,13 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 			return response, http.StatusOK
 		}
 		return s.waitRelay(jobID, timeout), http.StatusOK
+	}
+	if toolName != "shell_exec" && len(markNotes) > 0 {
+		call := operation
+		operation = func() (map[string]any, int) {
+			response, status := call()
+			return withSecretMarkNotes(response, markNotes), status
+		}
 	}
 	_, virtual := virtualMCPDefinitions[target]
 	clientOperation := r != nil && !offlineShellMCP(r) && target != "hub" && target != "control:hub" && !virtual
@@ -5967,29 +6025,12 @@ func (s *Server) approvalGate(r *http.Request, target, toolName string, args map
 		ArgumentsDigest: digest, CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute), Status: "pending",
 	}
 	s.mu.Lock()
-	if s.cfg.ApprovalInbox && s.localShellIdentityLocked(target) != nil {
-		if len(digestBytes) > 16384 {
-			s.mu.Unlock()
-			return map[string]any{"status": "failed", "error": "action too large for approval inbox"}, true
-		}
-		approval.inboxAction = string(digestBytes)
-	}
-	if approval.inboxAction != "" {
-		for id, old := range s.approvals {
-			if old.inboxAction != "" && !now.Before(old.ExpiresAt) {
-				delete(s.approvals, id)
-			}
-		}
-	}
 	if len(s.approvals) >= 256 {
 		s.mu.Unlock()
 		return map[string]any{"status": "failed", "error": "approval queue is full"}, true
 	}
 	s.approvals[approval.ID] = approval
 	s.mu.Unlock()
-	if approval.inboxAction != "" {
-		s.notifyInbox()
-	}
 	return map[string]any{
 		"status": "approval_required", "approval_id": approval.ID,
 		"expires_at": approval.ExpiresAt, "target": target, "tool": toolName,
@@ -6508,6 +6549,9 @@ func shellJobResponse(job *shellJob) map[string]any {
 	}
 	if job.Error != nil {
 		out["error"] = redactSecretValues(job.Error, job.SecretValues)
+	}
+	if job.Status == taskAwaitingRoot {
+		out["message"] = rootWaitMessage
 	}
 	return out
 }
@@ -7094,6 +7138,18 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		failure["executed"] = false
 		return failure
 	}
+	question, rootErr := s.rootQuestionLocked(r, job)
+	if rootErr == nil && question != nil && sequenced {
+		rootErr = errRootInOrder
+	}
+	if rootErr != nil {
+		releaseMember()
+		s.mu.Unlock()
+		return map[string]any{"server_id": target, "status": "failed", "error": rootErr.Error(), "executed": false}
+	}
+	if question != nil {
+		job.Status = taskAwaitingRoot
+	}
 	change := s.beginTaskMutationLocked(job.ID)
 	s.shellJobs[job.ID] = job
 	fields := map[string]any{"server": server, "job_id": job.ID}
@@ -7108,6 +7164,13 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		releaseMember()
 		s.mu.Unlock()
 		return taskEnqueueFailure(err)
+	}
+	if question != nil {
+		s.holdForRootLocked(job, *question)
+		releaseMember()
+		s.recordVaultUsesLocked(r, job.ID)
+		s.mu.Unlock()
+		return rootWaitResponse(target, job)
 	}
 	if mark != nil {
 		if s.commandMarks == nil {
@@ -8156,7 +8219,7 @@ func (s *Server) adminApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	approval, ok := s.approvals[id]
-	if ok && (approval.Status == "pending" || approval.inboxAction != "" && approval.Status == "approved") && !s.now().Before(approval.ExpiresAt) {
+	if ok && approval.Status == "pending" && !s.now().Before(approval.ExpiresAt) {
 		approval.Status = "expired"
 	}
 	if !ok {
@@ -8174,11 +8237,6 @@ func (s *Server) adminApproval(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		w.Header().Set("Allow", "GET, POST")
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"detail": "method not allowed"})
-		return
-	}
-	if approval.inboxAction != "" {
-		s.mu.Unlock()
-		http.Error(w, "request-specific passkey required", http.StatusForbidden)
 		return
 	}
 	var req struct {
@@ -8215,7 +8273,7 @@ func (s *Server) approvalSnapshotLocked() []approvalRequest {
 	items := make([]approvalRequest, 0, len(s.approvals))
 	now := s.now()
 	for _, approval := range s.approvals {
-		if (approval.Status == "pending" || approval.inboxAction != "" && approval.Status == "approved") && !now.Before(approval.ExpiresAt) {
+		if approval.Status == "pending" && !now.Before(approval.ExpiresAt) {
 			approval.Status = "expired"
 		}
 		items = append(items, *approval)
@@ -11792,7 +11850,11 @@ func (s *Server) mcpTaskResultFromPayload(payload any, params map[string]any) ma
 		if updated <= 0 {
 			updated = j.CreatedAt
 		}
-		return mcpCreateTaskResult(j.ID, j.CreatedAt, updated, j.Status)
+		out := mcpCreateTaskResult(j.ID, j.CreatedAt, updated, j.Status)
+		if j.Status == taskAwaitingRoot {
+			out["statusMessage"] = rootWaitMessage
+		}
+		return out
 	}
 	if j := s.relayJobs[jobID]; j != nil {
 		updated := j.StartedAt
@@ -12043,6 +12105,9 @@ func (s *Server) detailedShellTask(j *shellJob) map[string]any {
 	out["statusMessage"] = taskReceiptBrand(s.cfg.BrandedInstructions) + " shell operation " + mcpTaskStatus(j.Status)
 	if text := s.partials.text(j.ID); text != "" && j.Status == "running" {
 		out["statusMessage"] = text
+	}
+	if j.Status == taskAwaitingRoot {
+		out["statusMessage"] = rootWaitMessage
 	}
 	out["launcher"] = launcherSummary(j.Caller)
 	out["executor_node"] = j.Server
@@ -12302,9 +12367,15 @@ func (s *Server) appsSDKCallRawForRequest(r *http.Request, name string, args map
 	}
 	if name == "discover" || name == "list_mcp_servers" || name == "listMcpServers" {
 		exposeAllowed := name == "discover" && s.exposeOffered(r) && exposeDiscoveryQuery(firstString(args, "query")) && s.requestHasAdminRole(r) && profileAllowsTool(r, exposeToolName)
+		_, scoped := AccessProfileFromRequest(r)
+		inventory := r != nil && !scoped && s.canManageMachineInventory(r)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		result := map[string]any{"servers": s.publicServersLockedWithDetail(r, true)}
+		servers := s.publicServersLockedWithDetail(r, true)
+		if inventory {
+			servers = s.memberTroubles.includeUnrouted(servers, s.now())
+		}
+		result := map[string]any{"servers": servers}
 		// Compact and filtered responses discard topology. Don't wait on heartbeat I/O under the Hub lock.
 		full := args["detail"] == "full" || ((args["detail"] == nil || args["detail"] == "") && s.hubSettingBoolLocked("tool_output_verbose"))
 		if full && firstString(args, "query", "status") == "" {

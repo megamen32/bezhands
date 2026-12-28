@@ -181,7 +181,7 @@ func (s *Server) fileCheckpointRoot() string {
 	if home == "" {
 		home = "/var/lib/gptadmin"
 	}
-	return filepath.Join(home, ".gptadmin", "file-checkpoints")
+	return filepath.Join(home, s.copiesHome(), "file-checkpoints")
 }
 
 func (s *Server) checkpointCreate(paths []string, name string, ttlDays *int, kind string, allowMissing bool) (checkpointManifest, error) {

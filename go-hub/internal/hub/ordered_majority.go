@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
@@ -59,16 +60,14 @@ func (o *orderedControl) matchesRoster(group orderedElectorate, r controlstore.R
 
 func electorate(raw json.RawMessage, now int64) (orderedElectorate, error) {
 	var roster struct {
-		Domain    string   `json:"domain_id"`
-		Format    string   `json:"format"`
-		Serial    uint64   `json:"serial"`
-		Issued    int64    `json:"issued_at"`
-		Expires   int64    `json:"expires_at"`
-		Staleness int64    `json:"max_staleness"`
-		Revoked   []string `json:"revoked_nodes"`
-		Nodes     []struct {
-			ID string `json:"node_id"`
-		} `json:"nodes"`
+		Domain    string       `json:"domain_id"`
+		Format    string       `json:"format"`
+		Serial    uint64       `json:"serial"`
+		Issued    int64        `json:"issued_at"`
+		Expires   int64        `json:"expires_at"`
+		Staleness int64        `json:"max_staleness"`
+		Revoked   []string     `json:"revoked_nodes"`
+		Nodes     []rosterNode `json:"nodes"`
 	}
 	var result orderedElectorate
 	if json.Unmarshal(raw, &roster) != nil || len(roster.Nodes) == 0 {
@@ -94,7 +93,9 @@ func electorate(raw json.RawMessage, now int64) (orderedElectorate, error) {
 			return result, errors.New("invalid or revoked ordered member")
 		}
 		seen[node.ID] = true
-		result.ids = append(result.ids, node.ID)
+		if node.candidate() {
+			result.ids = append(result.ids, node.ID)
+		}
 	}
 	digest := sha256.Sum256(raw)
 	result.fingerprint = hex.EncodeToString(digest[:])
@@ -187,6 +188,7 @@ func (o *orderedControl) confirmWriteAs(parent context.Context, change string, a
 	probe, stop := context.WithTimeout(ctx, orderedWitnessTimeout)
 	defer stop()
 	answers := make(chan bool, len(group.ids))
+	var refused atomic.Bool
 	for _, peer := range group.ids {
 		if peer == writer {
 			continue
@@ -199,7 +201,12 @@ func (o *orderedControl) confirmWriteAs(parent context.Context, change string, a
 			request := meshcore.SendRequest{Peer: peer, Service: "gptadmin-control", TaskID: newRequestTraceID(), Body: map[string]any{orderedVoteKey: vote}}
 			reply, err := o.mesh.Send(probe, request)
 			var ack orderedWriteAck
-			answers <- err == nil && json.Unmarshal(reply, &ack) == nil && ack.Node == peer && ack.Vote == vote
+			yes := err == nil && json.Unmarshal(reply, &ack) == nil && ack.Node == peer && ack.Vote == vote
+			if err == nil && !yes {
+				refused.Store(true)
+				o.questioned.Store(true)
+			}
+			answers <- yes
 		}()
 	}
 	// The writer has one vote. Each other roster ID can supply at most one.
@@ -216,6 +223,9 @@ func (o *orderedControl) confirmWriteAs(parent context.Context, change string, a
 	}
 	stop()
 	if needed != 0 {
+		if refused.Load() {
+			o.doubted.Store(true)
+		}
 		return errors.New("ordered majority unavailable")
 	}
 	current, owner, reason := o.liveElection(ctx)
@@ -256,6 +266,9 @@ func (s *Server) witnessOrderedWrite(peer string, vote orderedWriteVote) bool {
 // its own state right now and has no opinion yet.
 func (s *Server) lookAtOrderedWrite(ctx context.Context, peer string, vote orderedWriteVote) (yes, busy bool) {
 	group, writer, reason := s.ordered.liveElection(ctx)
+	if reason == "" && writer == s.ordered.id {
+		s.ordered.doubted.Store(true) // the asking member leads in its own view
+	}
 	if reason != "" || writer != peer || len(group.ids) < 3 || group.fingerprint != vote.Roster {
 		return false, false
 	}

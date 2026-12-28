@@ -14,7 +14,6 @@ import (
 
 func TestStandaloneWorkflowRestart(t *testing.T) {
 	s, cfg := bootstrapTestServer(t)
-	_, path, _ := bootstrapCreate(t, s)
 	cfg.InstructionContextRequired = true
 	cfg.InstructionSessionReceipts = true
 	s.cfg.InstructionContextRequired = true
@@ -53,27 +52,25 @@ func TestStandaloneWorkflowRestart(t *testing.T) {
 		}
 	}
 	check(firstString(fresh, "instructions"))
-	_, newPath, _ := bootstrapCreate(t, s)
-	for _, link := range []string{path, newPath} {
-		for _, suffix := range []string{"", "/instructions.md", "/manifest.json", "/config.json", "/client.py"} {
-			w := bootstrapRequest(t, s, "GET", link+suffix, "", nil)
-			if w.Code != 200 {
-				t.Fatal(suffix, w.Code)
+	for _, suffix := range []string{"", "/instructions.md", "/manifest.json", "/config.json", "/client.py"} {
+		_, link, _ := bootstrapCreate(t, s)
+		w := bootstrapRequest(t, s, "GET", link+suffix, "", nil)
+		if w.Code != 200 {
+			t.Fatal(suffix, w.Code)
+		}
+		if suffix != "/config.json" {
+			check(w.Body.String())
+		}
+		if suffix == "/manifest.json" {
+			var m map[string]any
+			if json.Unmarshal(w.Body.Bytes(), &m) != nil || m["instruction_version"] != fresh["instruction_version"] || m["client_sha256"] == nil {
+				t.Fatal("incorrect standalone manifest")
 			}
-			if suffix != "/config.json" {
-				check(w.Body.String())
-			}
-			if suffix == "/manifest.json" {
-				var m map[string]any
-				if json.Unmarshal(w.Body.Bytes(), &m) != nil || m["instruction_version"] != fresh["instruction_version"] || m["client_sha256"] == nil {
-					t.Fatal("incorrect standalone manifest")
-				}
-			}
-			if suffix == "" || suffix == "/instructions.md" {
-				for _, want := range []string{"Current profile instructions.", "pure functions", "black-box", "expiry marker", "rollback checks", "secret_request"} {
-					if !strings.Contains(w.Body.String(), want) {
-						t.Fatal("missing rule", want)
-					}
+		}
+		if suffix == "" || suffix == "/instructions.md" {
+			for _, want := range []string{"Current profile instructions.", "pure functions", "black-box", "expiry marker", "rollback checks", "secret_request"} {
+				if !strings.Contains(w.Body.String(), want) {
+					t.Fatal("missing rule", want)
 				}
 			}
 		}

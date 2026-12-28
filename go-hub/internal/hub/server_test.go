@@ -403,6 +403,31 @@ func TestMCPAppsCallUsesSameIdempotencyContract(t *testing.T) {
 	}
 }
 
+func TestFileShareUnreachableHint(t *testing.T) {
+	s := New(Config{CtlToken: "test-ctl", ConfigDir: t.TempDir()})
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	req.Header.Set("Authorization", "Bearer test-ctl")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	var reply struct {
+		Result struct {
+			Tools []struct{ Name, Description string }
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range reply.Result.Tools {
+		if tool.Name == "file_share" {
+			if !strings.Contains(tool.Description, "fleet_transfer") || !strings.Contains(tool.Description, "machine with access") {
+				t.Fatal("missing fallback in file_share description")
+			}
+			return
+		}
+	}
+	t.Fatal("missing file_share")
+}
+
 func TestMCPToolsExposeCompactCanonicalNames(t *testing.T) {
 	tools := appsSDKTools()
 	encoded, err := json.Marshal(tools)

@@ -76,6 +76,14 @@ func (s *Server) fileStreamPolicy(spec FileStreamSpec) *fsacl.Policy {
 
 // PrepareFileStream checks owner-local roots and snapshots download metadata.
 func (s *Server) PrepareFileStream(spec FileStreamSpec) (int64, int64, error) {
+	found, err := fileStep(s, func() ([2]int64, error) {
+		size, mtime, err := s.prepareFileStream(spec)
+		return [2]int64{size, mtime}, err
+	})
+	return found[0], found[1], err
+}
+
+func (s *Server) prepareFileStream(spec FileStreamSpec) (int64, int64, error) {
 	policy := s.fileStreamPolicy(spec)
 	if spec.Upload {
 		upload, err := newStreamUpload(policy, spec.Path, spec.MaxSize, spec.Overwrite)
@@ -102,6 +110,10 @@ func (s *Server) PrepareFileStream(spec FileStreamSpec) (int64, int64, error) {
 
 // FileStreamDigest hashes the same source revision that the stream will serve.
 func (s *Server) FileStreamDigest(spec FileStreamSpec) (string, error) {
+	return fileStep(s, func() (string, error) { return s.fileStreamDigest(spec) })
+}
+
+func (s *Server) fileStreamDigest(spec FileStreamSpec) (string, error) {
 	root, rel, err := transferOpen(s.fileStreamPolicy(spec), spec.Path, false)
 	if err != nil {
 		return "", err
@@ -132,7 +144,10 @@ func (s *Server) FileStreamDigest(spec FileStreamSpec) (string, error) {
 func (s *Server) ServeFileStream(w http.ResponseWriter, r *http.Request, spec FileStreamSpec) {
 	if !spec.Upload {
 		w.Header().Set("Content-Type", "application/octet-stream")
-		if err := serveTransferFile(w, r, s.fileStreamPolicy(spec), spec.Path, spec.Size, spec.Mtime); err != nil {
+		_, err := fileStep(s, func() (any, error) {
+			return nil, serveTransferFile(w, r, s.fileStreamPolicy(spec), spec.Path, spec.Size, spec.Mtime)
+		})
+		if err != nil {
 			http.Error(w, "source is no longer available", http.StatusGone)
 		}
 		return
@@ -162,7 +177,7 @@ func (s *Server) ServeFileStream(w http.ResponseWriter, r *http.Request, spec Fi
 		http.Error(w, "Content-Length required", http.StatusLengthRequired)
 		return
 	}
-	digest, err := upload.receive(r.Context(), offset, length, total, r.Body)
+	digest, err := s.receiveFileStream(r.Context(), upload, offset, length, total, r.Body)
 	if err != nil {
 		http.Error(w, "upload failed; query offset with HEAD", http.StatusConflict)
 		return
@@ -185,7 +200,9 @@ func (s *Server) getFileStreamUpload(spec FileStreamSpec) (*streamUpload, error)
 	if upload := s.streamUploads[spec.ID]; upload != nil {
 		return upload, nil
 	}
-	upload, err := newStreamUpload(s.fileStreamPolicy(spec), spec.Path, spec.MaxSize, spec.Overwrite)
+	upload, err := fileStep(s, func() (*streamUpload, error) {
+		return newStreamUpload(s.fileStreamPolicy(spec), spec.Path, spec.MaxSize, spec.Overwrite)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -196,6 +213,10 @@ func (s *Server) getFileStreamUpload(spec FileStreamSpec) (*streamUpload, error)
 	s.streamUploads[spec.ID] = upload
 	time.AfterFunc(time.Until(spec.Expires), func() { s.CloseFileStream(spec.ID) })
 	return upload, nil
+}
+
+func (s *Server) receiveFileStream(ctx context.Context, upload *streamUpload, offset, length, total int64, body io.Reader) (string, error) {
+	return fileStep(s, func() (string, error) { return upload.receive(ctx, offset, length, total, body) })
 }
 
 func (s *Server) CloseFileStream(id string) {
@@ -230,7 +251,7 @@ func (s *Server) PullFileStream(ctx context.Context, spec FileStreamSpec, open f
 		}
 	}
 	defer body.Close()
-	digest, err = upload.receive(ctx, offset, length, spec.Size, body)
+	digest, err = s.receiveFileStream(ctx, upload, offset, length, spec.Size, body)
 	upload.mu.Lock()
 	offset = upload.offset
 	upload.mu.Unlock()
