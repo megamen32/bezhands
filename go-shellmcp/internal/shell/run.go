@@ -229,8 +229,9 @@ func runInternal(ctx context.Context, req Request, limitBytes int64, emit func(E
 	// exec.CommandContext terminates only the immediate process. Watch the
 	// context separately and kill the whole process group immediately so a
 	// child holding stdout/stderr cannot keep Wait blocked or survive cancel.
-	processDone := make(chan struct{})
+	processDone, watcherDone := make(chan struct{}), make(chan struct{})
 	go func() {
+		defer close(watcherDone)
 		select {
 		case <-ctx.Done():
 			killProcessGroup(cmd)
@@ -239,6 +240,9 @@ func runInternal(ctx context.Context, req Request, limitBytes int64, emit func(E
 	}()
 	waitErr := cmd.Wait()
 	close(processDone)
+	// Returning cancels ctx. A watcher that has not run yet would then find both
+	// channels ready and might kill a program the command left in the background.
+	<-watcherDone
 	if err := errors.Join(stdout.flush(), stderr.flush()); err != nil {
 		waitErr = err
 	}

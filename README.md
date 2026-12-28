@@ -12,7 +12,7 @@ BezHands is designed for self-hosting. The Server is operated by the installatio
 
 Review the [public release artifacts](https://github.com/megamen32/bezhands/releases) and [security model](docs/SECURITY_DOCS.md) independently. Self-hosting does not imply that every optional integration or download channel is independent of third-party services. The complete runtime dependency and trust claims require release-specific verification.
 
-## Install Bez Hands Full
+## Install BezHands Full
 
 For Intel and Apple Silicon, download the [macOS DMG](https://became.bezrabotnyi.com/download/macos/bezhands-macos.dmg) and verify its [SHA-256](https://became.bezrabotnyi.com/download/macos/bezhands-macos.dmg.sha256). The ad hoc build has no Developer ID or Apple notarization. If macOS cannot identify the developer, open the trusted app once, then select **System Settings → Privacy & Security → Open Anyway**.
 

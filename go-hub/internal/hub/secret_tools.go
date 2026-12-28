@@ -104,12 +104,12 @@ func secretUseHint(ref string) map[string]any {
 }
 
 var secretRequestArgs = map[string]bool{"label": true, "name": true, "scope": true, "account": true, "remember": true,
-	"env_name": true, "ttl_seconds": true, "single_use": true, "generate": true, "promote": true, "idempotency_key": true}
+	"env_name": true, "ttl_seconds": true, "single_use": true, "generate": true, "promote": true, "idempotency_key": true, "owner_login": true}
 
 func (s *Server) secretRequestForOwner(r *http.Request, owner string, args map[string]any) map[string]any {
 	for key := range args {
 		if !secretRequestArgs[key] {
-			return map[string]any{"status": "failed", "error": "secret_request accepts only label, name, scope, account, remember, env_name, ttl_seconds, single_use, generate, promote and idempotency_key"}
+			return map[string]any{"status": "failed", "error": "secret_request accepts only label, name, scope, account, remember, env_name, ttl_seconds, single_use, generate, promote, idempotency_key and owner_login"}
 		}
 	}
 	mode, generateOpts, err := secretRequestModeOf(args)
@@ -125,6 +125,19 @@ func (s *Server) secretRequestForOwner(r *http.Request, owner string, args map[s
 	}
 	meta := SecretRequestMeta{Name: strings.TrimSpace(firstString(args, "name")), Scope: scope, Account: strings.TrimSpace(firstString(args, "account"))}
 	meta.Remember = meta.Name != "" || len(normalizeSecretScopes(scope)) > 0
+	if meta.OwnerLogin, err = optionalBoolArg(args, "owner_login"); err != nil {
+		return failedSecretResult(errors.New("owner_login must be a boolean"))
+	}
+	if meta.OwnerLogin && s.cfg.BitwardenSecretRef == "" {
+		return failedSecretResult(errOwnerLoginOff)
+	}
+	if meta.OwnerLogin && len(s.lookupBeforeRequest(r, owner, SecretRequestMeta{Name: meta.Name})) == 0 {
+		if err := ownerLoginFieldsError(meta); err != nil {
+			return failedSecretResult(err)
+		}
+	} else if meta.OwnerLogin {
+		mode = requestModeLookup // a repeated call must not make a second password
+	}
 	if mode == requestModeGenerate {
 		return s.generateSecretForOwner(r, owner, args, meta, generateOpts)
 	}
@@ -133,13 +146,21 @@ func (s *Server) secretRequestForOwner(r *http.Request, owner string, args map[s
 		return map[string]any{"status": "failed", "error": "remember must be a boolean"}
 	}
 	if args["remember"] != nil {
-		meta.Remember = remember
+		meta.Remember = remember || meta.OwnerLogin // only a remembered secret reaches Bitwarden
 	}
-	if found := s.lookupBeforeRequest(r, owner, meta); len(found) == 1 {
+	lookup := meta
+	if meta.OwnerLogin {
+		lookup = SecretRequestMeta{Name: meta.Name} // account and scope may be what the record lacks
+	}
+	if found := s.lookupBeforeRequest(r, owner, lookup); len(found) == 1 {
 		mark := secretMarkFor(found[0].Ref, found[0].Name, s.callerSecretNames(r, owner))
-		return map[string]any{"status": "ready", "found": true, "secret_ref": found[0].Ref, "name": found[0].Name,
+		answer := map[string]any{"status": "ready", "found": true, "secret_ref": found[0].Ref, "name": found[0].Name,
 			"account": found[0].Account, "scope": found[0].Scope, "use": secretUseHint(found[0].Ref), "mark": mark,
 			"next_step": "Write " + mark + " as is in a shell command or a password field. The real value is filled in; you never see it."}
+		if meta.OwnerLogin {
+			return s.ownerLoginAnswer(owner, found[0].Ref, meta, answer)
+		}
+		return answer
 	} else if len(found) > 1 {
 		return map[string]any{"status": "choose", "found": true, "candidates": metasWithMarks(found, s.callerSecretNames(r, owner)),
 			"next_step": "Several saved secrets match. Write the mark of the one you need (see mark) as is; or call again with account or name."}
@@ -181,6 +202,9 @@ func (s *Server) secretRequestForOwner(r *http.Request, owner string, args map[s
 	}
 	if meta.Remember {
 		out["remember"] = true
+	}
+	if meta.OwnerLogin {
+		return ownerLoginInput(out)
 	}
 	return s.withSavedForSite(r, owner, out, meta, request.Ref)
 }
@@ -372,6 +396,7 @@ func secretHubTools() []map[string]any {
 				"ttl_seconds":     map[string]any{"type": "integer", "minimum": 60, "maximum": 3600},
 				"generate":        map[string]any{"description": "true or {length 12-128, symbols}: new random password"},
 				"promote":         map[string]any{"type": "boolean", "description": "With name: NAME.new becomes current"},
+				"owner_login":     map[string]any{"type": "boolean", "description": "Login the owner will use: goes to their Bitwarden. Needs name, account, scope"},
 				"idempotency_key": map[string]any{"type": "string", "description": "With generate: repeat the call with the same key after a lost answer to get the same secret"},
 			}, "additionalProperties": false},
 			"annotations": map[string]any{"readOnlyHint": false, "destructiveHint": true, "openWorldHint": false},

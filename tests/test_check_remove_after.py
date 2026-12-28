@@ -31,6 +31,11 @@ def test_findings_report_only_marks_that_need_attention():
     assert check.findings([old, fresh, "c.py:3:nothing"], TODAY, 1279) == [("expired", old)]
 
 
+def test_a_mark_without_a_closing_parenthesis_is_reported():
+    lines = ["a.rs:1:// REMOVE_AFTER(2027-01-01: use New", "b.py:2:# REMOVE_AFTER(2028-01-01", "c.go:3:// REMOVE_AFTER(1290"]
+    assert check.findings(lines, TODAY, 1279) == [("invalid", line) for line in lines]
+
+
 def test_a_warning_alone_does_not_fail():
     assert not check.failed([("soon", "a")])
     assert check.failed([("soon", "a"), ("invalid", "b")])
