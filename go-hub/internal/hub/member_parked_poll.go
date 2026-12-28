@@ -93,7 +93,7 @@ func (s *Server) parkPollLocked(r *http.Request, name, origin string, seconds in
 					log.Printf("member poll at the coordinator failed: %v", failure)
 				}
 				answer = httptest.NewRecorder()
-				writeJSON(answer, http.StatusBadGateway, map[string]any{"detail": "quorum delivery was not confirmed", "outcome": "unknown"})
+				writeJSON(answer, http.StatusBadGateway, map[string]any{"detail": "delivery to the writer was not confirmed", "outcome": "unknown"})
 			}
 			s.mu.Lock()
 			parked.answer = answer

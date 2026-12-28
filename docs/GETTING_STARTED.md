@@ -1,6 +1,6 @@
 # Getting Started
 
-Install Bez Hands, connect your AI, run your first command — in a few minutes.
+Install BezHands, connect your AI, run your first command — in a few minutes.
 
 ## 1. Install the hub
 
@@ -18,7 +18,7 @@ iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 
 The installer creates the Server, starts a tunnel when needed, and prints one
 **Server URL**. Keep that URL: it is the place you will connect from. The managed
-Bez Hands plugin uses the canonical identity `https://mcp.bezrabotnyi.com` and
+BezHands plugin uses the canonical identity `https://mcp.bezrabotnyi.com` and
 endpoint `https://mcp.bezrabotnyi.com/mcp`; a separate installation uses its
 own stable public Server URL.
 
@@ -30,7 +30,7 @@ own stable public Server URL.
 For a fresh Linux or macOS executor, replace `https://hub.example` with your managing Server's HTTPS URL:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh | GPTADMIN_INSTALL_SILENT=1 GPTADMIN_INSTALL_MODE=user GPTADMIN_INSTALL_ROLE=client GPTADMIN_SETUP_HUB_URL=https://hub.example bash
+curl -fsSL https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | GPTADMIN_INSTALL_SILENT=1 GPTADMIN_INSTALL_MODE=user GPTADMIN_INSTALL_ROLE=client GPTADMIN_SETUP_HUB_URL=https://hub.example bash
 ```
 
 The bare interactive command installs Full. For a [managed executor](./SHELLMCP.md#install-a-managed-executor), compare the printed fingerprint with the pending device on your Server before approving it. Ask the connected client to run `pwd` on that device and check the returned directory.

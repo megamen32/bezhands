@@ -13,7 +13,7 @@ import tarfile
 import time
 
 # Installed Nodes compare the channel's own identity: it keeps the original name.
-CHANNEL_REPOSITORY = 'megamen32/gptadmin_opensource'
+CHANNEL_REPOSITORY = 'megamen32/bezhands'
 # A write to a renamed repository is not redirected: use the name of this run.
 REPOSITORY = os.environ.get('GITHUB_REPOSITORY') or 'megamen32/bezhands'
 EXECUTABLES = ('bin/gptadmin-node', 'bin/gptadmin-mcp-bridge')

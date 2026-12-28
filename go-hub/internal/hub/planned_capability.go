@@ -106,16 +106,12 @@ func plannedCapabilityProbe(ctl string, now func() time.Time,
 }
 
 func (s *Server) plannedCapabilityHTTP(w http.ResponseWriter, r *http.Request) {
-	ctl := s.cfg.CtlToken
-	if !s.legacyCtlTokenAllowed() {
-		ctl = ""
-	}
-	plannedCapabilityProbe(ctl, s.now, s.servingPlannedCapability)(w, r)
+	plannedCapabilityProbe(s.cfg.CtlToken, s.now, s.servingPlannedCapability)(w, r)
 }
 
 func (s *Server) servingPlannedCapability(ctx context.Context) (plannedCapabilityIdentity, bool) {
 	id := plannedCapabilityIdentity{PID: os.Getpid(), Invocation: os.Getenv("INVOCATION_ID"), Commit: GitCommit, Build: BuildVersion}
-	if s.ordered == nil || s.ordered.mesh == nil || s.quorumNode != nil || s.cfg.AuthMode != "reader" {
+	if s.ordered == nil || s.ordered.mesh == nil || s.cfg.AuthMode != "reader" {
 		return id, false
 	}
 	// No fallback to a cached file for this proof: the status must come from

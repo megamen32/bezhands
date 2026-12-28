@@ -777,16 +777,6 @@ func discoveryMatchScore(row map[string]any, query string) int {
 	return score
 }
 
-// compactDiscovery lists every target with its state. Offline, stale and
-// failed machines stay visible by default: "the machine is gone" must not
-// really mean "offline and hidden". Rows collapse to machine cards (name,
-// label, address, state, last seen); the status filter narrows. Devices
-// waiting for approval are always named: that is the one actionable state,
-// and approve_pending_server needs their exact server_id.
-func compactDiscovery(raw, args map[string]any) map[string]any {
-	return discoveryView(raw, args, false)
-}
-
 func discoveryView(raw, args map[string]any, relayREST bool) map[string]any {
 	servers := make([]map[string]any, 0)
 	query := strings.ToLower(firstString(args, "query"))
@@ -972,34 +962,6 @@ func outputRows(value any) []any {
 // specialized tools remain callable, with exact schemas under schema(target=hub).
 func compactFacadeTools(r *http.Request, full bool) []map[string]any {
 	return nativeShortCatalogTools(r, appsSDKToolsForRequest(r))
-}
-
-// withProfileFilteredNativeFacades adds the native short-catalog facades that
-// remain callable for this request. For bound profiles these definitions are
-// filtered by exact profile membership; they are separate from appsSDKTools,
-// so filtering only that catalog can hide an allowed search/exec tool.
-func withProfileFilteredNativeFacades(r *http.Request, tools []map[string]any) []map[string]any {
-	if _, bound := AccessProfileFromRequest(r); bound {
-		if profileAllowsTool(r, "search") {
-			tools = withSearchFacadeTool(r, tools)
-		}
-		if requestAccessMode(r) != accessModeReadonly && profileAllowsTool(r, "exec") {
-			hasExec := false
-			for _, tool := range tools {
-				if firstString(tool, "name") == "exec" {
-					hasExec = true
-					break
-				}
-			}
-			if !hasExec {
-				tools = append(tools, codeModeCatalogTool("exec"))
-			}
-		}
-	} else if requestAccessMode(r) == accessModeReadonly {
-		// An unbound read-only identity keeps the existing read-only catalog.
-		tools = withSearchFacadeTool(r, tools)
-	}
-	return withReadOnlyExecTool(r, tools)
 }
 
 func (s *Server) writeTokenSchema(w http.ResponseWriter, r *http.Request, args map[string]any, raw any) {

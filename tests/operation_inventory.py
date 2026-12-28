@@ -112,7 +112,7 @@ def routes(directory):
             else:
                 name = re.findall(r'(?:server|s)\.(\w+)', expr)[-1]
                 location, body = funcs[name]
-            for helper in ('cloudOSReadReq', 'adminProxyRouteWithController', 'serverMCPEndpoint', 'quorumExecutorTarget'):
+            for helper in ('cloudOSReadReq', 'adminProxyRouteWithController', 'serverMCPEndpoint', 'executorTarget'):
                 if helper != name and helper + '(' in body:
                     body += '\n' + funcs[helper][1]
             methods = set()

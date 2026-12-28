@@ -21,9 +21,9 @@ type nativeReceiptProof struct {
 }
 
 func discardNativeInput(job *shellJob) {
-	job.originalCommand, job.quorumPendingSealed = nil, nil
-	job.originalCommandStored, job.quorumPendingDigest = [32]byte{}, [32]byte{}
-	job.quorumPendingUnmaterialized = false
+	job.originalCommand, job.pendingSealed = nil, nil
+	job.originalCommandStored, job.pendingDigest = [32]byte{}, [32]byte{}
+	job.pendingUnmaterialized = false
 }
 
 func nativeDispatchProof(row persistedShellTask, original []byte) (nativeReceiptProof, error) {
@@ -109,13 +109,13 @@ func (s *Server) sealNativeReceipt(row persistedShellTask, job *shellJob) (json.
 			return sealed, nil
 		}
 	} else {
-		if terminal || len(job.originalCommand) == 0 && !job.quorumPendingUnmaterialized {
+		if terminal || len(job.originalCommand) == 0 && !job.pendingUnmaterialized {
 			return nil, nil // Legacy running rows have no authenticated dispatch evidence.
 		}
 		original := job.originalCommand
-		if job.quorumPendingUnmaterialized {
-			plain, err := s.openPendingValue(quorumPendingShellNamespace, row.ID, job.quorumPendingSealed)
-			var input quorumPendingShellInput
+		if job.pendingUnmaterialized {
+			plain, err := s.openPendingValue(pendingShellNamespace, row.ID, job.pendingSealed)
+			var input pendingShellInput
 			if err != nil || json.Unmarshal(plain, &input) != nil {
 				return nil, errNativeReceipt
 			}

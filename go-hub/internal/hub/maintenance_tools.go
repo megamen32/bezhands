@@ -262,7 +262,7 @@ func (s *Server) diagnoseHub() map[string]any {
 		"registry":            map[string]any{"cleanup_candidates": len(candidates), "cleanup_eligible": candidateEligible, "tombstones": tombstoneCount},
 		"shell_observability": map[string]any{"totals": totals, "by_agent": shellObs},
 		"shell_identity":      shellIdentity,
-		"self_repair":         map[string]any{"enabled": selfRepairEnabled, "desired_build": desiredBuild, "release_repo": "megamen32/gptadmin_opensource", "outdated_agents": outdatedAgents, "failed_agents": failedRepairAgents},
+		"self_repair":         map[string]any{"enabled": selfRepairEnabled, "desired_build": desiredBuild, "release_repo": "megamen32/bezhands", "outdated_agents": outdatedAgents, "failed_agents": failedRepairAgents},
 		"warnings":            warnings,
 		"checked_at":          s.now().Format(time.RFC3339),
 	}

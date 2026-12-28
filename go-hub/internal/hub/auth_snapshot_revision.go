@@ -70,6 +70,12 @@ func (s *Server) reviseWriterControlBundle() (authSnapshot, error) {
 	if err := s.authWriteErrorLocked(); err != nil {
 		return authSnapshot{}, err
 	}
+	return s.numberOwnRightsLocked()
+}
+
+// numberOwnRightsLocked returns the rights this node wrote under a generation
+// of their own: a change lands in the files first.
+func (s *Server) numberOwnRightsLocked() (authSnapshot, error) {
 	bundle, err := s.readAuthSlot(s.authState)
 	if err != nil {
 		return authSnapshot{}, accessStateError("snapshot", err)
@@ -82,26 +88,23 @@ func (s *Server) reviseWriterControlBundle() (authSnapshot, error) {
 		if bundle.Generation == math.MaxUint64 {
 			return authSnapshot{}, errors.New("auth generation exhausted")
 		}
-		bundle.Generation++
+		commit := s.startAuthorityChange(false)
+		bundle.Generation = s.ownGenerationLocked(bundle.Generation + 1)
 		next := s.authState
+		next.TakenOver = false
 		next.Generation = bundle.Generation
 		next.Digest = authSnapshotDigest(bundle)
 		next.ToolSwitchDigest = toolSwitchDigest(bundle)
-		// Replicate the same sanitized state before publishing its revision.
-		// In non-quorum mode this is a no-op.
-		replica := bundle
-		replica.Tokens = &managedMCPTokenState{Tokens: cloneAccessRecords(bundle.Tokens.Tokens)}
-		s.excludeSnapshotControlCredentials(&replica)
-		if err := s.validateAuthSnapshot(replica); err != nil {
+		// Validate the sanitized state before publishing its revision.
+		clean := bundle
+		clean.Tokens = &managedMCPTokenState{Tokens: cloneAccessRecords(bundle.Tokens.Tokens)}
+		s.excludeSnapshotControlCredentials(&clean)
+		if err := s.validateAuthSnapshot(clean); err != nil {
 			return authSnapshot{}, accessStateError("snapshot", err)
 		}
-		if err := s.commitQuorumAuthorityState("auth", "bundle", replica); err != nil {
+		if err := s.finishAuthorityChangeLocked(commit, s.authState, next); err != nil {
 			return authSnapshot{}, err
 		}
-		if err := writeAccessStateJSON(s.authStatePath(), next, 4096); err != nil {
-			return authSnapshot{}, err
-		}
-		s.authState = next
 		s.publishAdmissionLocked()
 	}
 	s.excludeSnapshotControlCredentials(&bundle)

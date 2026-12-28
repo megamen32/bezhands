@@ -26,7 +26,7 @@ func (s *Server) nextDurableTaskControlLocked(server string) (string, error) {
 		if err != nil {
 			return err
 		}
-		return t.captureTaskControl(id)
+		return nil
 	})
 	if err != nil {
 		return "", err
@@ -87,7 +87,7 @@ func (s *Server) acknowledgeTaskControlLocked(server, id string) error {
 		if affected, err := result.RowsAffected(); err != nil {
 			return err
 		} else if affected == 1 {
-			return t.captureQuorumRow("task_controls", id, nil, true)
+			return nil
 		}
 		return nil
 	}); err != nil {

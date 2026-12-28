@@ -55,6 +55,9 @@ func (s *Server) generateSecretForOwner(r *http.Request, owner string, args map[
 		return failedSecretResult(err)
 	}
 	answer := generatedSecretAnswer(outcome, s.callerSecretNames(r, owner))
+	if meta.OwnerLogin {
+		return s.ownerLoginAnswer(owner, outcome.Ref, meta, answer)
+	}
 	return s.withSavedForSite(r, owner, answer, meta, outcome.Ref, outcome.CurrentRef)
 }
 

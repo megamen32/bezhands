@@ -55,6 +55,12 @@ type Config struct {
 	// ConnectionRightsSource replaces the pinned key inside a node: it returns
 	// the key that the node's own Hub holds now, or nothing before the first one.
 	ConnectionRightsSource func() string
+	// KnownIdentity returns the name and server_id under which the node's own Hub
+	// knows the key with this fingerprint, or nothing.
+	KnownIdentity func(fingerprint string) (name, serverID string)
+	// identityReadOnly is for a command worker: it uses the node's identity file
+	// and never writes it.
+	identityReadOnly bool
 	// OutputFilter masks what the containing Hub knows as secret, and what it knew
 	// when the command started: OutputSecrets recorded that, in the Hub's own form.
 	OutputFilter       func(jobID string, start ...[]byte) (func(string, bool) (string, int), func(any) (any, error), error) `json:"-"`
@@ -276,23 +282,6 @@ func parseIntEnv(name string, fallback int) int {
 	return n
 }
 
-// firstToken returns the first whitespace-delimited token of s, or s
-// itself when there is no whitespace. Used to redact arbitrary shell
-// command strings to a searchable prefix in audit logs without leaking
-// arguments that may contain secrets.
-func firstToken(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	for i, r := range s {
-		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
-			return s[:i]
-		}
-	}
-	return s
-}
-
 func normalizeTraceID(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" || len(value) > 64 {
@@ -421,9 +410,14 @@ func New(cfg Config) *Server {
 		// a new identity or load private key bytes merely to admit local commands.
 		ident, _ = loadExistingStandaloneIdentity(cfg.IdentityDir)
 	} else if cfg.IdentityDir != "" {
-		if id, err := security.LoadIdentity(cfg.IdentityDir, cfg.Name); err == nil {
-			ident = id
+		var err error
+		if cfg.identityReadOnly {
+			ident, err = security.ReadIdentity(cfg.IdentityDir)
 		} else {
+			ident, err = security.LoadIdentity(cfg.IdentityDir, cfg.Name, cfg.KnownIdentity)
+		}
+		if err != nil {
+			ident = nil
 			log.Printf("identity disabled: %v", err)
 		}
 	}
@@ -444,7 +438,6 @@ func New(cfg Config) *Server {
 		hc = hub.New(cfg.HubURL, ident, cfg.Token, cfg.HubDNSServer, cfg.HubResolveTo)
 		hc.OperationSequenceV1 = cfg.OperationSequenceV1
 		hc.LocalFilter = cfg.OutputFilter != nil && !cfg.sshConfigured()
-		hc.RestoreQuorumRoutes(cfg.IdentityDir)
 	}
 
 	var auditLog *audit.Logger

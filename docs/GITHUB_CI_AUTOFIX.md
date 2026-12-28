@@ -64,7 +64,7 @@ Trusted operator configuration, mode `0600`, belongs at
 {
   "owner": "megamen32",
   "herder_mcp": "http://127.0.0.1:18787/mcp",
-  "workflow_repositories": ["megamen32/gptadmin_opensource"],
+  "workflow_repositories": ["megamen32/bezhands"],
   "repositories": {
     "megamen32/gptadmin": "/home/admin/gptadmin",
     "megamen32/ServersAdministartion": "/home/admin/ServersAdministartion"

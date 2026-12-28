@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -139,11 +138,12 @@ func TestMCPSecretGenerateKeepsCurrentAndSavesNew(t *testing.T) {
 func TestMCPSecretGenerateFailedSaveKeepsCurrent(t *testing.T) {
 	s := newSecretTestServer(t)
 	current := rememberedNamedForTest(t, s, "router-admin", "old-current-value")
-	s.secretStore.commitAuthority = func(any) error { return errors.New("commit refused") }
+	stateFile := s.secretStore.stateFile
+	s.secretStore.stateFile = t.TempDir() // a directory cannot be replaced by the saved file
 	if code, body := generateCall(t, s, `{"name":"router-admin","generate":true}`); !callFailed(code, body) {
 		t.Fatalf("failed save reported success: %s", body)
 	}
-	s.secretStore.commitAuthority = nil
+	s.secretStore.stateFile = stateFile
 	if got := valueOf(t, s, current); got != "old-current-value" {
 		t.Fatalf("current secret lost after failed save: %q", got)
 	}
@@ -211,11 +211,12 @@ func TestMCPSecretPromoteFailedSaveKeepsCurrent(t *testing.T) {
 		t.Fatalf("generate: %d %s", code, body)
 	}
 	replacement := refByName(t, s, "router-admin.new")
-	s.secretStore.commitAuthority = func(any) error { return errors.New("commit refused") }
+	stateFile := s.secretStore.stateFile
+	s.secretStore.stateFile = t.TempDir() // a directory cannot be replaced by the saved file
 	if code, body := promoteCall(t, s, "router-admin"); !callFailed(code, body) {
 		t.Fatalf("failed promote reported success: %s", body)
 	}
-	s.secretStore.commitAuthority = nil
+	s.secretStore.stateFile = stateFile
 	if refByName(t, s, "router-admin") != current || refByName(t, s, "router-admin.new") != replacement {
 		t.Fatal("failed promote changed the names in memory")
 	}

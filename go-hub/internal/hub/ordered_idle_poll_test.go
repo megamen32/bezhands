@@ -10,7 +10,7 @@ import (
 )
 
 func TestOrderedIdlePollUsesCurrentCoordinator(t *testing.T) {
-	for _, scenario := range []string{"promoted", "promoted-legacy-hubs", "promotion-during-poll", "demoted", "wrong-credential"} {
+	for _, scenario := range []string{"promoted", "promotion-during-poll", "demoted", "wrong-credential"} {
 		t.Run(scenario, func(t *testing.T) {
 			var forwarded atomic.Int32
 			former := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -23,9 +23,6 @@ func TestOrderedIdlePollUsesCurrentCoordinator(t *testing.T) {
 			member.nodePeerClient = former.Client()
 			member.nodeIdentity = &nodeIdentity{NodeID: "member-1", NodeKey: strings.Repeat("k", 32), WriterURL: former.URL}
 			setOwner := orderedMemberFixtureView(t, member, "member-mesh")
-			if scenario == "promoted-legacy-hubs" {
-				member.memberQuorumHubs.Set([]string{former.URL})
-			}
 			credential := strings.Repeat("w", 32)
 			identity := map[string]string{"server_id": "local-id", "public_key": "local-key", "fingerprint": "local-fp"}
 			if err := member.RegisterLocalExecutor("local", identity, credential); err != nil {

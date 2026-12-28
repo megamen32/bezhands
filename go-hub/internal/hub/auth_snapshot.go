@@ -45,6 +45,11 @@ type authSnapshotState struct {
 	ClientAccessPresent bool   `json:"client_access_present,omitempty"`
 	ClientAccessDigest  string `json:"client_access_digest,omitempty"`
 	ToolSwitchDigest    string `json:"tool_switch_digest,omitempty"`
+	// ControlSource is the id under which this network's rights are announced,
+	// whichever node leads. Only voters keep it.
+	ControlSource string `json:"control_source,omitempty"`
+	// TakenOver: this node leads by rights it received and has changed none yet.
+	TakenOver bool `json:"taken_over,omitempty"`
 }
 
 func (s *Server) authContinuityEnabled() bool {
@@ -278,7 +283,7 @@ func (s *Server) authWriteErrorLocked() error {
 	if !s.authContinuityEnabled() {
 		return nil
 	}
-	if s.effectiveAuthMode() != "writer" {
+	if s.effectiveAuthMode() != "writer" && !s.confirmOwnRightsLocked() {
 		return errors.New("auth reader cannot mutate authority; use the explicit writer")
 	}
 	if !s.authInitialized || s.authState.Pending {
@@ -364,7 +369,7 @@ func (s *Server) authSnapshotGate(next http.Handler) http.Handler {
 			_ = r.Body.Close()
 			r.Body = io.NopCloser(bytes.NewReader(raw))
 		}
-		if (s.quorumNode != nil && offlineShellMCP(r)) || strings.HasPrefix(r.URL.Path, "/admin/api/auth-snapshot/") {
+		if strings.HasPrefix(r.URL.Path, "/admin/api/auth-snapshot/") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -406,7 +411,7 @@ func (s *Server) acquireAuthSnapshotAdmission(r *http.Request, guard *authAdmiss
 	var slot *authSlot
 	if !initialized || state.Pending || state.Generation == 0 {
 		err = errors.New("auth snapshot is not ready")
-	} else if s.effectiveAuthMode() == "reader" && state.WriterID != s.cfg.AuthSourceID && state.WriterID != s.authLocalID {
+	} else if s.effectiveAuthMode() == "reader" && state.WriterID != s.authSource() && state.WriterID != s.authLocalID {
 		err = errors.New("auth source differs from enrolled writer")
 	} else {
 		slot, err = s.loadAuthSlot(state)
@@ -423,9 +428,6 @@ func (s *Server) acquireAuthSnapshotAdmission(r *http.Request, guard *authAdmiss
 	}
 	if offlineShellMCP(r) {
 		r = r.WithContext(context.WithValue(r.Context(), memberOfflineSnapshotKey{}, memberOfflineSnapshot{state: state, bundle: slot.snapshot()}))
-	}
-	if s.quorumControlOnly() {
-		r = r.WithContext(context.WithValue(r.Context(), localShellAuthStateKey{}, state))
 	}
 	return r, nil
 }
@@ -597,6 +599,9 @@ func excludeSnapshotControlCredentials(bundle *authSnapshot, ctlToken string) {
 // The pending marker is durable before touching the inactive slot. A crash
 // cannot silently fall back to an older, more permissive auth generation.
 func (s *Server) commitAuthSnapshotLocked(bundle authSnapshot, reader bool) error {
+	if !reader {
+		bundle.Generation = s.ownGenerationLocked(bundle.Generation)
+	}
 	if err := s.validateAuthSnapshot(bundle); err != nil {
 		return err
 	}
@@ -605,9 +610,6 @@ func (s *Server) commitAuthSnapshotLocked(bundle authSnapshot, reader bool) erro
 		if err := s.ordered.confirmImage("auth", bundle); err != nil {
 			return err
 		}
-	}
-	if err := s.commitQuorumAuthorityState("auth", "bundle", bundle); err != nil {
-		return fmt.Errorf("commit quorum auth state: %w", err)
 	}
 	return s.writeAuthSnapshotLocked(bundle, reader)
 }
@@ -622,6 +624,7 @@ func (s *Server) writeAuthSnapshotLocked(bundle authSnapshot, reader bool) error
 			return err
 		}
 	}
+	commit, previous := s.startAuthorityChange(reader), s.authState
 	defer s.beginAuthCommitLocked()()
 	if err := writeAccessStateJSON(s.authStatePath(), s.authState, 4096); err != nil {
 		return err
@@ -659,15 +662,14 @@ func (s *Server) writeAuthSnapshotLocked(bundle authSnapshot, reader bool) error
 			return err
 		}
 	}
-	next := authSnapshotState{WriterID: bundle.WriterID, Generation: bundle.Generation, Slot: slot, Digest: authSnapshotDigest(bundle), ReadOnly: reader, ProfilesPresent: bundle.Profiles != nil, ClientAccessPresent: bundle.ClientAccess != nil, ClientAccessDigest: clientAccessJournalDigest(bundle.ClientAccess), ToolSwitchDigest: toolSwitchDigest(bundle)}
+	next := authSnapshotState{WriterID: bundle.WriterID, Generation: bundle.Generation, Slot: slot, Digest: authSnapshotDigest(bundle), ReadOnly: reader, ProfilesPresent: bundle.Profiles != nil, ClientAccessPresent: bundle.ClientAccess != nil, ClientAccessDigest: clientAccessJournalDigest(bundle.ClientAccess), ToolSwitchDigest: toolSwitchDigest(bundle), ControlSource: s.networkSource()}
 	if !reader && s.orderedControlSourceID(bundle.WriterID) != bundle.WriterID {
 		bundle.WriterID = s.orderedControlSourceID(bundle.WriterID)
 		next.Digest = authSnapshotDigest(bundle)
 	}
-	if err := writeAccessStateJSON(s.authStatePath(), next, 4096); err != nil {
+	if err := s.finishAuthorityChangeLocked(commit, previous, next); err != nil {
 		return err
 	}
-	s.authState = next
 	s.installAuthMapsLocked(bundle)
 	s.publishAdmissionLocked()
 	return nil
@@ -723,7 +725,7 @@ func (s *Server) authSnapshotHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		bundle.WriterID = s.authLocalID
-		bundle.Generation++
+		bundle.Generation = s.ownGenerationLocked(bundle.Generation + 1)
 		s.excludeSnapshotControlCredentials(&bundle)
 		if err := s.commitAuthSnapshotLocked(bundle, false); err != nil {
 			respond(409, map[string]any{"detail": err.Error()})
@@ -754,7 +756,7 @@ func (s *Server) authSnapshotHTTP(w http.ResponseWriter, r *http.Request) {
 			respond(400, map[string]any{"detail": "invalid auth snapshot"})
 			return
 		}
-		if bundle.WriterID != s.cfg.AuthSourceID || bundle.Generation <= s.authState.Generation {
+		if bundle.WriterID != s.authSource() || bundle.Generation <= s.authState.Generation {
 			respond(409, map[string]any{"detail": "foreign or stale auth snapshot"})
 			return
 		}

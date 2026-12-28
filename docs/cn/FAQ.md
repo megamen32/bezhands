@@ -1,6 +1,6 @@
 # 常见问题解答
 
-## Bez Hands 是免费的吗？
+## BezHands 是免费的吗？
 
 是的。核心（集线器、shellmcp、所有三个适配器、基本 Web 面板）是免费的
 永远在 AGPL-3.0 下。未来的付费产品（托管云、企业 SSO、
@@ -15,7 +15,7 @@ Yandex Alice、Sber GigaChat，甚至免费版 ChatGPT。参见
 
 ## 允许 AI 访问我的服务器安全吗？
 
-Bez Hands 就是为此而设计的。主要安全特性：
+BezHands 就是为此而设计的。主要安全特性：
 
 - **默认用户模式** — 不需要 root/sudo
 - **命令白名单** — 限制 AI 可以运行的内容

@@ -336,7 +336,7 @@ function Get-FullReleaseFiles {
 }
 
 function Get-WindowsReleaseCandidates {
-    $repo = 'megamen32/gptadmin_opensource'
+    $repo = 'megamen32/bezhands'
     $candidates = @()
     $required = @(Get-FullReleaseFiles)
     try {
@@ -379,7 +379,7 @@ function Get-WindowsReleaseCandidates {
 }
 
 function Resolve-WindowsReleasePackage([string]$Edition, [string]$Arch) {
-    $origin = 'https://github.com/megamen32/gptadmin_opensource/releases'
+    $origin = 'https://github.com/megamen32/bezhands/releases'
     $name = "bezhands-windows-$Arch-$Edition.zip"
     $offlinePins = '{}'
     if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'offline') -PathType Leaf)) {

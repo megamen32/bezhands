@@ -28,31 +28,7 @@ func (s *Server) offlineRemoteRoute(r *http.Request, target string) (nodePeerRou
 	if local {
 		return nodePeerRoute{}, false
 	}
-	if authority, applied := r.Context().Value(offlineShellAuthorityKey{}).(offlineShellAuthority); applied && s.quorumPrivateTLS != nil {
-		var selected nodePeerRoute
-		for id, member := range authority.members {
-			if member == nil || member.Name != target {
-				continue
-			}
-			if member.State == nodeStateDisabled {
-				continue
-			}
-			if member.NodeID != id {
-				return nodePeerRoute{}, false
-			}
-			peer, trusted := s.quorumPrivateTLS.peers[id]
-			agent, registered := authority.registry[target]
-			if !trusted || id == s.localReadbackOwnerID() || (member.State != nodeStateReady && member.State != nodeStateOffline) || !containsString(member.Capabilities, "executor") || member.LocalID == "" || member.LocalFingerprint == "" || !registered || !truthyAny(agent.Meta["approved"]) || agent.Status == "disabled" || agent.Status == "awaiting_approval" || firstString(agent.Meta, "server_id") != member.LocalID || firstString(agent.Meta, "fingerprint") != member.LocalFingerprint || (member.KeyHash != "" && !strings.EqualFold(peer.NodeKeyHash, member.KeyHash)) {
-				return nodePeerRoute{}, false
-			}
-			if selected.NodeID != "" {
-				return nodePeerRoute{}, false
-			}
-			selected = nodePeerRoute{NodeID: id, URL: strings.TrimRight(peer.InternalHubURL, "/"), private: true}
-		}
-		if selected.NodeID != "" {
-			return selected, true
-		}
+	if _, applied := r.Context().Value(offlineShellAuthorityKey{}).(offlineShellAuthority); applied && s.peerTLS != nil {
 		return nodePeerRoute{}, false
 	}
 	u, err := url.Parse(route.URL)
@@ -109,14 +85,7 @@ func (s *Server) offlineRemoteRPC(r *http.Request, route nodePeerRoute, target, 
 	callerHeaders(r, req.Header.Set)
 	req.GetBody = nil
 	client := s.nodePeerClient
-	if route.private {
-		transport, err := s.quorumPrivateTLS.transport(route.NodeID)
-		if err != nil {
-			return nil, err
-		}
-		defer transport.CloseIdleConnections()
-		client = &http.Client{Transport: transport, Timeout: s.nodePeerClient.Timeout, CheckRedirect: refuseNodeRedirect}
-	} else if route.ConnectTo != "" {
+	if route.ConnectTo != "" {
 		client = newPinnedNodePeerClient(s.cfg.DefaultTimeout+10e9, route)
 		defer client.CloseIdleConnections()
 	}
@@ -196,19 +165,6 @@ func (s *Server) offlineRemoteRead(r *http.Request, q ownerRead) ownerReadReply 
 	}
 	var target string
 	var route nodePeerRoute
-	if authority, ok := r.Context().Value(offlineShellAuthorityKey{}).(offlineShellAuthority); ok {
-		for _, member := range authority.members {
-			if member != nil && member.NodeID == q.Hint.OwnerID && (q.Hint.OwnerTarget == "" || q.Hint.OwnerTarget == member.Name) {
-				p, valid := s.offlineRemoteRoute(r, member.Name)
-				if valid && p.private && (q.Hint.OwnerEndpoint == "" || q.Hint.OwnerEndpoint == p.URL) {
-					if target != "" {
-						return ownerReadReply{Failure: &readOffline}
-					}
-					target, route = member.Name, p
-				}
-			}
-		}
-	}
 	s.mu.Lock()
 	for t, p := range s.nodePeers {
 		if p.NodeID == q.Hint.OwnerID && (q.Hint.OwnerTarget == "" || q.Hint.OwnerTarget == t) && (q.Hint.OwnerEndpoint == "" || strings.TrimRight(p.URL, "/") == q.Hint.OwnerEndpoint) {

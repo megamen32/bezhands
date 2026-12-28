@@ -18,16 +18,6 @@ import (
 	shell "github.com/megamen32/gptadmin/go-shellmcp/runtime"
 )
 
-// Run owns listener. The existing durable queue remains the sole execution
-// path, reached over this same listener; no standalone shell service is needed.
-func Run(ctx context.Context, listener net.Listener, cfg hub.Config, executorConfig shell.Config) error {
-	return RunWithDirect(ctx, listener, false, cfg, executorConfig, nil)
-}
-
-func RunActivated(ctx context.Context, listener net.Listener, cfg hub.Config, executorConfig shell.Config) error {
-	return RunWithDirect(ctx, listener, true, cfg, executorConfig, nil)
-}
-
 // RunWithDirect binds an optional local service to the registered executor for its lifetime.
 func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, cfg hub.Config, executorConfig shell.Config, start func(context.Context, *shell.Server) (func(), error)) error {
 	defer listener.Close()
@@ -94,6 +84,7 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 	}
 	executorConfig.ConnectionRightsKey = ""
 	executorConfig.ConnectionRightsSource = router.ConnectionRightsKey
+	executorConfig.KnownIdentity = router.KnownExecutor
 	executorConfig.OutputSecrets = router.LocalOutputSecrets
 	executor := shell.New(executorConfig)
 	if executable, err := os.Executable(); err == nil {

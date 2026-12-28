@@ -55,7 +55,7 @@ REQUESTS=120 WORKERS=20 ./scripts/stress-local.sh
 
 ## Default execution user
 
-When `SHELL_DEFAULT_USER` is set and a request does not explicitly set `run_as_user`/`user`, shellmcp-go runs commands that do not mention `sudo` as that user:
+When `SHELL_DEFAULT_USER` is set and a request does not explicitly set `run_as_user`/`user`, shellmcp-go runs the command as that user:
 
 ```bash
 SHELL_DEFAULT_USER=admin
@@ -63,9 +63,9 @@ SHELL_DEFAULT_HOME=/home/admin
 SHELL_DEFAULT_CWD=/home/admin
 ```
 
-Commands containing a `sudo` token stay in the service/root context, so privileged operations can still be requested explicitly with `sudo ...`.
+The word `sudo` in a command does not change this. The default user runs the command, and `sudo` inside it works as far as the host's sudoers rules allow that user. To run the whole command as root, set `run_as_user: "root"`.
 
-When ShellMCP itself runs as root, `SHELL_DEFAULT_USER` (or `SHELLMCP_DEFAULT_USER`) is required for ordinary commands. Without it, the command is rejected rather than silently running as root. Use `run_as_user: "root"` or an explicit `sudo ...` command only for intentional privileged operations.
+When ShellMCP itself runs as root, `SHELL_DEFAULT_USER` (or `SHELLMCP_DEFAULT_USER`) is required for ordinary commands. Without it, the command is rejected rather than silently running as root. Use `run_as_user: "root"` only for intentional privileged operations.
 
 ## Output size and client budgets
 

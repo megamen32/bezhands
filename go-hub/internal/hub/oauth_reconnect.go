@@ -99,21 +99,6 @@ func oauthReconnectCanCustomize(client oauthClientMetadata) bool {
 	return client.ProfileID == "" || client.ProfileID == client.ConsentProfileID
 }
 
-func oauthReconnectProfileAllowed(client oauthClientMetadata, p AccessProfile, scope string) bool {
-	if p.Version < 1 || (!oauthReconnectCanCustomize(client) && client.ProfileID != p.ID) {
-		return false
-	}
-	if p.AccessMode == accessModeFull && !scopeCanExec(scope) {
-		return false
-	}
-	for _, target := range p.AllowedTargets {
-		if target != "hub" && (p.TargetIdentities[target] == "" || strings.HasPrefix(target, "control:")) {
-			return false
-		}
-	}
-	return p.TargetGroup == nil
-}
-
 func oauthProfileHint(scope string) string {
 	if scopeCanExec(scope) {
 		return `<small>Полный доступ владельца доступен первым</small>`
@@ -520,23 +505,6 @@ func (s *Server) useOAuthReconnectChoiceLocked(choice *oauthReconnectChoice) boo
 	}
 	s.oauthReconnectUsed[choice.ID] = choice.Expires
 	return true
-}
-
-func reconnectTargetName(target string, agents map[string]Agent) string {
-	if agent := agents[target]; agent.Name != "" {
-		return agent.Name + " (" + target + ")"
-	}
-	return target
-}
-
-func oauthReconnectRequest(form url.Values) url.Values {
-	request := url.Values{}
-	for _, key := range []string{"response_type", "client_id", "connection_id", "redirect_uri", "state", "scope", "code_challenge", "code_challenge_method", "resource"} {
-		if value := form.Get(key); value != "" {
-			request.Set(key, value)
-		}
-	}
-	return request
 }
 
 func (s *Server) completeOAuthReconnect(code oauthCode) (result error) {

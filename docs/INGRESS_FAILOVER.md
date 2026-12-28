@@ -206,7 +206,7 @@ For a stable public URL with independent ingress paths and third-party DNS provi
 
 An operator can add an IPv4 address to a first-time node grant with
 `gptadmin node grant issue --name NODE --frp-relay-ipv4 ADDRESS`. The new
-node uses its normal join command. The quorum leader commits the enrollment
+node uses its normal join command. The coordinator commits the enrollment
 and publishes the address supplied by the operator. Ordinary grants and
 heartbeats perform zero DNS writes. Route the grant output directly to the
 joining node under the existing credential-handling procedure.

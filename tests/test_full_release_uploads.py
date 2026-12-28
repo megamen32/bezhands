@@ -341,7 +341,7 @@ def test_historical_node_publisher_uses_same_protocol_without_advancing_fleet(mo
 def test_channel_head_monotonic_and_stale_observation(monkeypatch, tmp_path):
     from tools import release_channel_head
     # Installed Nodes check this name: a repository rename must not change it.
-    assert release_channel_head.REPOSITORY == release.CHANNEL_REPOSITORY == 'megamen32/gptadmin_opensource'
+    assert release_channel_head.REPOSITORY == release.CHANNEL_REPOSITORY == 'megamen32/bezhands'
     repo = release.CHANNEL_REPOSITORY
     store = ChannelStore()
     clock = [100]

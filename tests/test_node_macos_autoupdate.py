@@ -35,6 +35,39 @@ class MacNodeUpdaterTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'published source'):
                     updater.update()
 
+    def test_fleet_mac_that_missed_releases_takes_the_next_one(self):
+        import gptadmin_node_autoupdate as shared
+
+        class PackageSelected(Exception):
+            pass
+
+        def release(version):
+            return {'tag_name': f'v{version}', 'name': f'Bez Hands v{version}', 'draft': False, 'prerelease': False,
+                    'published_at': '2026-12-25T09:34:18Z', 'assets': []}
+
+        # The history is longer than the 100 newest releases.
+        rows = [release(1277), release(1276)] + [
+            {'tag_name': f'node-v{n}-' + 'a' * 12, 'name': f'GPTAdmin Node {n}', 'draft': False, 'prerelease': False,
+             'published_at': '2026-11-01T00:00:00Z', 'assets': []} for n in range(1200, 1050, -1)] + [release(1275)]
+
+        def fetch(url, limit):
+            if url.startswith(updater.API + '&page='):
+                page = int(url.rsplit('=', 1)[1])
+                return json.dumps(rows[(page - 1) * 20:page * 20]).encode()
+            raise PackageSelected(url)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'state.json').write_text(json.dumps({'build_version': 1275, 'git_commit': 'a' * 40}))
+            (root / 'autoupdate.json').write_text('{"enabled":true,"channel":"fleet"}')
+            with patch.object(updater, 'ROOT', root), patch.object(updater, 'arch', return_value='arm64'), \
+                 patch.object(updater, 'ensure_service', return_value=False), patch.object(updater, 'fetch', side_effect=fetch), \
+                 patch.object(shared, 'latest_public_full_release_from_atom', return_value=('v1277', 1277)), \
+                 patch.object(updater, 'full_release_identity', return_value=('b' * 40, 'c' * 64, 1)) as identity:
+                with self.assertRaisesRegex(PackageSelected, '/bezhands/releases/download/v1276/bezhands-full-darwin-arm64'):
+                    updater.update()
+        self.assertEqual(identity.call_args.kwargs, {'platform': 'darwin'})
+
     def test_installed_mac_updater_never_jumps_a_published_successor(self):
         class PackageSelected(Exception):
             pass
@@ -80,7 +113,7 @@ class MacNodeUpdaterTests(unittest.TestCase):
         with patch.object(updater, 'fetch', return_value=json.dumps(rows).encode()) as fetch:
             with self.assertRaisesRegex(ValueError, 'incomplete within its page budget'):
                 updater.select_public_release(installed_version=1249)
-        self.assertEqual(fetch.call_count, updater.MAX_RELEASE_PAGES)
+        self.assertEqual(fetch.call_count, updater.MAX_COMPLETE_RELEASE_PAGES)
 
     def test_bootstrap_race_never_boots_out_a_now_running_service(self):
         with patch.object(manager.subprocess, 'run', return_value=SimpleNamespace(returncode=1, stderr='already loaded')) as run, \
@@ -242,9 +275,9 @@ class MacNodeUpdaterTests(unittest.TestCase):
     def test_rate_limit_fallback_requires_exact_published_asset_checksum(self):
         name = 'bezhands-full-darwin-amd64.tar.gz'
         with patch.object(updater, 'fetch', return_value=(b'a'*64+b'  '+name.encode()+b'\n')):
-            self.assertEqual(updater.release_checksum('https://github.com/megamen32/gptadmin_opensource/releases/download/node-v1084-bbbbbbbbbbbb/'+name, name), 'a'*64)
+            self.assertEqual(updater.release_checksum('https://github.com/megamen32/bezhands/releases/download/node-v1084-bbbbbbbbbbbb/'+name, name), 'a'*64)
         with patch.object(updater, 'fetch', return_value=b'a'*64+b'  other.tar.gz\n'):
-            with self.assertRaises(ValueError): updater.release_checksum('https://github.com/megamen32/gptadmin_opensource/releases/download/node-v1084-bbbbbbbbbbbb/'+name, name)
+            with self.assertRaises(ValueError): updater.release_checksum('https://github.com/megamen32/bezhands/releases/download/node-v1084-bbbbbbbbbbbb/'+name, name)
 
     def test_rate_limit_fallback_rejects_unsafe_feed(self):
         error = urllib.error.HTTPError(updater.API, 403, 'rate limited', {}, BytesIO(b'API rate limit exceeded'))
@@ -541,8 +574,8 @@ class MacNodeUpdaterTests(unittest.TestCase):
 
     def test_only_exact_https_release_hosts_are_allowed(self):
         for url in (
-            'https://api.github.com/repos/megamen32/gptadmin_opensource/releases',
-            'https://github.com/megamen32/gptadmin_opensource/releases/download/tag/file',
+            'https://api.github.com/repos/megamen32/bezhands/releases',
+            'https://github.com/megamen32/bezhands/releases/download/tag/file',
             'https://release-assets.githubusercontent.com/object',
         ):
             with self.subTest(url=url):

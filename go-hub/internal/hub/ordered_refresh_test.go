@@ -3,7 +3,6 @@ package hub
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -14,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	meshcore "github.com/megamen32/mesh-core/bindings/go"
 )
 
@@ -72,7 +71,7 @@ func refreshCoordinator(t *testing.T) (*Server, func() []string) {
 	}
 	s := New(Config{ConfigDir: t.TempDir(), OAuthClientSecret: "fixture", PublicOrigin: "https://qa.test", MCPResource: "https://qa.test/mcp"})
 	t.Cleanup(func() { _ = s.Close() })
-	store, err := quorum.OpenOrderedLwwStore(filepath.Join(s.cfg.ConfigDir, "ordered-control.json"), "mesh-a")
+	store, err := controlstore.OpenOrderedLwwStore(filepath.Join(s.cfg.ConfigDir, "ordered-control.json"), "mesh-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,8 +164,16 @@ func refreshPair(t *testing.T, client string) (writer, temporary *Server, token 
 
 func exchangeRecords(t *testing.T, a, b *Server) {
 	t.Helper()
-	if err := quorum.AntiEntropy(context.Background(), a.ordered.OrderedLwwStore, b.ordered.OrderedLwwStore); err != nil {
-		t.Fatal(err)
+	ctx := context.Background()
+	for _, pair := range [][2]*Server{{a, b}, {b, a}} {
+		to, from := pair[0].ordered.OrderedLwwStore, pair[1].ordered.OrderedLwwStore
+		records, err := from.Pull(ctx, controlstore.MissingDigests(to.KnownDigests(), from.KnownDigests()))
+		if err == nil {
+			err = to.Merge(ctx, records)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -221,112 +228,6 @@ func TestSharedRefreshDoesNotRestoreARevokedConnection(t *testing.T) {
 	exchangeRecords(t, writer, temporary)
 	if _, err := writer.lookupOAuthRefresh(second, client, writer.cfg.MCPResource); err == nil {
 		t.Fatal("a refresh on another Hub brought a revoked connection back")
-	}
-}
-
-// The previous version kept its agreement in files. Two refreshes in one
-// second, read in any order, still end in the last one.
-func TestRefreshAgreedByThePreviousVersionSurvivesTheUpdate(t *testing.T) {
-	const client = "qa"
-	writer, neighbour, first := refreshPair(t, client)
-	record, err := writer.lookupOAuthRefresh(first, client, writer.cfg.MCPResource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	folder := filepath.Join(neighbour.cfg.ConfigDir, "oauth-rotation")
-	if err := os.MkdirAll(folder, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	previous, last := record, ""
-	for range 3 {
-		token, next, err := newOAuthRefreshToken(client, record.Audience, record.Scope, time.Unix(record.IssuedAt, 0))
-		if err != nil {
-			t.Fatal(err)
-		}
-		step := refreshStep{previous.TokenDigest, next.ID, next.TokenDigest, next.IssuedAt, next.ExpiresAt}
-		state := refreshState{Promise: "1", Commit: &refreshCertificate{Proposal: refreshProposal{Step: step}}}
-		if err := os.WriteFile(filepath.Join(folder, step.Previous+".json"), orderedJSON(state), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		previous, last = next, token
-	}
-	if err := neighbour.loadManagedMCPState(); err != nil {
-		t.Fatal(err)
-	}
-	neighbour.importPreviousRefreshFolder()
-	neighbour.importPreviousRefreshFolder() // every start until the folder goes
-	exchangeRecords(t, writer, neighbour)
-	if _, err := writer.lookupOAuthRefresh(last, client, writer.cfg.MCPResource); err != nil {
-		t.Fatalf("the update lost a sign-in: %v", err)
-	}
-}
-
-// A coordinator of the previous version accepts these answers: it checks the
-// proof of each phase and the vote with the shared secret.
-func TestPreviousCoordinatorStillGetsItsAnswers(t *testing.T) {
-	s, _ := refreshCoordinator(t)
-	group, writer, reason := s.ordered.liveElection(context.Background())
-	if reason != "" || writer != "mesh-a" {
-		t.Fatal(writer, reason)
-	}
-	s.ordered = &orderedControl{id: "mesh-b", statusFile: s.ordered.statusFile, mesh: s.ordered.mesh} // a neighbour
-	now := time.Now().Unix()
-	proposal := refreshProposal{Roster: group.fingerprint, Writer: writer, Ballot: "1", Members: group.ids,
-		Step: refreshStep{Previous: sha256Hex([]byte("old")), ID: "next", Digest: sha256Hex([]byte("new")), Issued: now, Expires: now + 100}}
-	for _, phase := range []string{"read", "prepare", "accept"} {
-		q := refreshRequest{Phase: phase, Challenge: "c", Proposal: proposal}
-		reply, ok := s.answerPreviousRefresh(writer, q).(refreshReply)
-		if !ok || !hmac.Equal(reply.Proof, s.refreshMAC("reply", "mesh-b", q, reply.State, reply.Vote)) || reply.State.Commit != nil {
-			t.Fatalf("%s is not proved: %+v", phase, reply)
-		}
-		if voted := hmac.Equal(reply.Vote, s.refreshMAC("accepted", "mesh-b", proposal)); voted != (phase == "accept") {
-			t.Fatalf("%s: vote %t", phase, voted)
-		}
-	}
-	if s.answerPreviousRefresh(writer, refreshRequest{Phase: "commit", Proposal: proposal}) != true {
-		t.Fatal("the commit was refused")
-	}
-	if s.answerPreviousRefresh("mesh-c", refreshRequest{Phase: "accept", Proposal: proposal}) != false {
-		t.Fatal("a Hub that does not lead got a vote")
-	}
-}
-
-// The enrolled writer can still run the previous version when it returns. It
-// learns a refresh only from a certificate, which it checks field by field.
-func TestPreviousWriterLearnsARefreshItMissed(t *testing.T) {
-	const client = "qa"
-	writer, temporary, first := refreshPair(t, client)
-	missed, err := writer.lookupOAuthRefresh(first, client, writer.cfg.MCPResource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	last := refreshOnce(t, temporary, client, refreshOnce(t, temporary, client, first))
-	group, leader, reason := temporary.ordered.liveElection(context.Background())
-	if reason != "" {
-		t.Fatal(reason)
-	}
-	temporary.ordered.id = "mesh-b"
-	read := func(previous string) *refreshCertificate {
-		t.Helper()
-		reply, ok := temporary.answerPreviousRefresh(leader, refreshRequest{Phase: "read", Challenge: "c",
-			Proposal: refreshProposal{Roster: group.fingerprint, Writer: leader, Members: group.ids, Step: refreshStep{Previous: previous}}}).(refreshReply)
-		if !ok {
-			t.Fatal("no answer")
-		}
-		return reply.State.Commit
-	}
-	c := read(missed.TokenDigest)
-	if c == nil || c.Proposal.Step.Previous != missed.TokenDigest || c.Proposal.Step.Digest != sha256Hex([]byte(last)) ||
-		c.Proposal.Step.Expires <= c.Proposal.Step.Issued || c.Proposal.Ballot == "" || c.Proposal.Writer != leader || len(c.Votes) != len(group.ids) {
-		t.Fatalf("the missed refresh is not named: %+v", c)
-	}
-	for id, vote := range c.Votes {
-		if !hmac.Equal(vote, writer.refreshMAC("accepted", id, c.Proposal)) {
-			t.Fatalf("the vote of %s does not hold", id)
-		}
-	}
-	if c := read(sha256Hex([]byte(last))); c != nil {
-		t.Fatalf("the last token has a successor: %+v", c)
 	}
 }
 

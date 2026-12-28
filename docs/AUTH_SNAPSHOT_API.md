@@ -25,13 +25,18 @@ logical issuer/resource. Neither signing secrets nor CTL credentials travel in
 snapshots. Node private identity, jobs, registry, audit and command history are
 also excluded. Profile-referenced instruction sets must already exist locally.
 
-For an ordered standby serving existing members, set
-`GPTADMIN_LEGACY_MEMBER_CONTROL_SOURCE_ID` to the original enrolled source
-after comparing it with the installed identity and applied reader snapshot.
-Only the local identity or configured `GPTADMIN_AUTH_SOURCE_ID` can match.
-The pin keeps membership, bearer proofs and control snapshot digests stable
-on promotion; `/healthz` still identifies the physical coordinator. Without
-the pin, the existing physical source is used.
+An ordered network announces its rights under one source id, that of its first
+coordinator. Members remember it at enrollment and refuse any other id. A
+successor receives the id together with the rights and goes on announcing it, so
+members, bearer proofs and snapshot digests stay valid; `/healthz` still
+identifies the physical coordinator. Nothing has to be configured. A voter keeps
+the id as `control_source` in `auth-continuity/state.json` and follows the
+elected coordinator even when its own `GPTADMIN_AUTH_SOURCE_ID` is older. It
+takes rights under an unknown id only when that coordinator states the same
+generation and digest over the signed mesh.
+
+`GPTADMIN_LEGACY_MEMBER_CONTROL_SOURCE_ID` is read once more by 1.2.7.9, on a
+node that led with it under 1.2.7.8. After that it can be removed.
 
 ## Owner API
 
@@ -121,46 +126,3 @@ while a revocation snapshot applies and the next request is denied within two
 seconds. The canary then stops A, explicitly restarts B as writer, and verifies
 Basic refresh, a new JWT command and rejection of the old refresh credential
 across another restart. CTL credentials are used only for provisioning/control.
-
-## Read-only legacy bootstrap before primary migration
-
-Build `go build ./cmd/auth-snapshot-export` from `go-hub`. The one-shot command
-uses the existing native file locks and JSON parsers without constructing a Hub,
-starting a daemon, or writing to the source configuration directory:
-
-```sh
-# CTL_TOKEN must already be present in the command environment; do not pass it
-# as an argument. writer-id is the primary's existing shell server_id.
-auth-snapshot-export --config-dir /etc/gptadmin \
-  --writer-id EXISTING_PRIMARY_SERVER_ID \
-  --output /secure-staging/bootstrap-auth.json
-```
-
-The output must be a new file outside the source directory; existing files and
-symlinks are rejected. It contains secrets, is created with mode0600, and is
-never printed to stdout. `--max-bytes` defaults to262144 and is capped at10MiB.
-Mandatory token/client stores and their existing `.lock` files must be readable;
-the helper does not create missing locks. An absent optional profile store is
-explicitly represented as null. Referenced instruction sets are validated on the
-receiving node and must be provisioned separately. A source already containing
-`auth-continuity/` is rejected: use its writer API instead of stale legacy files.
-
-This helper emits **generation1 only**, for an unseeded reader configured with
-that source identity. An already seeded reader rejects a second generation1
-apply. It is a bootstrap, not a periodic synchronization mechanism. After the
-old primary is drained and stopped, the unified writer can initialize from its
-unchanged legacy stores with the same existing node identity; its first API
-export is generation2 and advances beyond this bootstrap. Do not run parallel
-production writers. Ordinary clients continue using separately provisioned
-existing signer/keyID/issuer/resource settings.
-
-Native executable/filesystem validation:
-
-```sh
-python3 tests/e2e/node/auth_export_run.py /absolute/path/to/auth-snapshot-export
-```
-
-The canary holds each native file lock to prove the actual CLI waits, verifies
-source contents/modes/mtimes remain unchanged, checks private output, retained
-revocation/token values, CTL exclusion, and refusal to overwrite existing output
-or create missing source locks. All fixtures live under the project's `.tmp/`.

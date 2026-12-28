@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# REMOVE_AFTER(1279): the standby Hub scheme (HAOS add-on, watchdog, promotion
+# controller, admin screen). The ordered mesh moves the role and the entry itself.
 set -euo pipefail
 
 # This installer writes the legacy Hub/standby lifecycle. Inspect the effective

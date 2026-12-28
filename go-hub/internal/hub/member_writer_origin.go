@@ -27,13 +27,6 @@ func pinnedMemberWriterOrigin(authMode, authSourceID, seed, connectTo, writerID 
 	return validatedPinnedWriterOrigin(seed)
 }
 
-// Keep the authenticated quorum roster authoritative when it exists. An
-// installation's physical pin may only accompany that same origin, never an
-// unrelated voter; absent roster is the ordinary ordered-reader case.
-func memberPinnedRouteApplies(pinned, advertised string) bool {
-	return pinned != "" && (advertised == "" || strings.TrimSuffix(pinned, "/") == strings.TrimSuffix(advertised, "/"))
-}
-
 func validatedPinnedWriterOrigin(raw string) string {
 	origin := strings.TrimSpace(raw)
 	u, err := url.Parse(origin)
