@@ -101,8 +101,19 @@ func (s *Server) receiveEntry(ctx context.Context, l *tlsOrPlainListener, sites 
 		check, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 		defer cancel()
 		// Independent commands can use a synchronized reader during an election.
-		if s.stateLocks.stalled(time.Now()) || !s.mu.TryLock() {
+		if s.stateLocks.stalled(time.Now()) {
 			return
+		}
+		locked := s.mu.TryLock()
+		for !locked {
+			timer := time.NewTimer(5 * time.Millisecond)
+			select {
+			case <-check.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			locked = s.mu.TryLock()
 		}
 		ready := s.ingressReadyLocked() && !s.rightsUnconfirmed.Load()
 		s.mu.Unlock()
@@ -114,7 +125,7 @@ func (s *Server) receiveEntry(ctx context.Context, l *tlsOrPlainListener, sites 
 		return
 	}
 	addr, err := netip.ParseAddrPort(h.Client)
-	if err != nil {
+	if err != nil || addr.Addr().Unmap().IsLoopback() || addr.Addr().IsUnspecified() {
 		return
 	}
 	c.SetDeadline(time.Time{})

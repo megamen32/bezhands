@@ -44,15 +44,16 @@ func TestOriginTLSEntry(t *testing.T) {
 	srv := &http.Server{Handler: h}
 	defer srv.Close()
 	go srv.Serve(l)
-	open := func(id string, probe bool) net.Conn {
+	openClient := func(id string, probe bool, address string) net.Conn {
 		c, err := net.Dial("unix", filepath.Join(d, "entry.sock"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		c.SetDeadline(time.Now().Add(3 * time.Second))
-		fmt.Fprintf(c, "{\"peer\":%q,\"service\":\"bezhands-https\",\"site\":\"example.com\",\"client\":\"192.0.2.10:1234\",\"probe\":%t}\n", id, probe)
+		fmt.Fprintf(c, "{\"peer\":%q,\"service\":\"bezhands-https\",\"site\":\"example.com\",\"client\":%q,\"probe\":%t}\n", id, address, probe)
 		return c
 	}
+	open := func(id string, probe bool) net.Conn { return openClient(id, probe, "192.0.2.10:1234") }
 	s.mu.Lock()
 	s.taskRuntimeClosed = true
 	s.mu.Unlock()
@@ -69,6 +70,22 @@ func TestOriginTLSEntry(t *testing.T) {
 	if reply, err := io.ReadAll(good); err != nil || string(reply) != "OK\n" {
 		t.Fatalf("ready probe: %q %v", reply, err)
 	}
+	s.mu.Lock()
+	unlock := time.AfterFunc(300*time.Millisecond, s.mu.Unlock)
+	busyProbe := open(peer, true)
+	if reply, err := io.ReadAll(busyProbe); err != nil || string(reply) != "OK\n" {
+		t.Fatalf("probe during brief lock contention: %q %v", reply, err)
+	}
+	busyProbe.Close()
+	unlock.Stop()
+	s.mu.Lock()
+	unlock = time.AfterFunc(1600*time.Millisecond, s.mu.Unlock)
+	stalledProbe := open(peer, true)
+	if reply, err := io.ReadAll(stalledProbe); err != nil || len(reply) != 0 {
+		t.Fatalf("probe during prolonged lock contention: %q %v", reply, err)
+	}
+	stalledProbe.Close()
+	unlock.Stop()
 	bad := open(strings.Repeat("b", 64), false)
 	defer bad.Close()
 	if err := tls.Client(bad, client).Handshake(); err == nil {
@@ -82,6 +99,14 @@ func TestOriginTLSEntry(t *testing.T) {
 	data, err = io.ReadAll(c)
 	if err != nil || !strings.HasSuffix(string(data), "192.0.2.10:1234") {
 		t.Fatalf("%s %v", data, err)
+	}
+	for _, address := range []string{"127.0.0.1:1234", "[::1]:1234", "[::ffff:127.0.0.1]:1234", "0.0.0.0:1234", ""} {
+		invalid := openClient(peer, false, address)
+		invalid.SetDeadline(time.Now().Add(500 * time.Millisecond))
+		if reply, err := io.ReadAll(invalid); err != nil || len(reply) != 0 {
+			t.Errorf("local client address %q was not closed: %q %v", address, reply, err)
+		}
+		invalid.Close()
 	}
 }
 
