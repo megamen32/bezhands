@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"log"
@@ -11,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
 )
 
@@ -24,6 +24,8 @@ type originTLSConfig struct {
 	// certificate authority; the Hub never agrees on their behalf.
 	ACMETermsAccepted bool
 	ACMEDirectory     string
+	DNSHook           string
+	dnsWriter         func(context.Context) (string, string)
 }
 
 func originTLSFromEnv(get func(string) string) (*originTLSConfig, error) {
@@ -31,6 +33,7 @@ func originTLSFromEnv(get func(string) string) (*originTLSConfig, error) {
 		CertFile: get("GPTADMIN_ORIGIN_TLS_CERT"), KeyFile: get("GPTADMIN_ORIGIN_TLS_KEY"),
 		ACMETermsAccepted: get("GPTADMIN_ORIGIN_TLS_ACME_TERMS") == "accepted",
 		ACMEDirectory:     get("GPTADMIN_ORIGIN_TLS_ACME_DIRECTORY"),
+		DNSHook:           get("GPTADMIN_ORIGIN_TLS_DNS_HOOK"),
 	}
 	for host := range strings.SplitSeq(get("GPTADMIN_ORIGIN_TLS_HOSTS"), ",") {
 		if host = strings.ToLower(strings.TrimSpace(host)); host != "" {
@@ -65,14 +68,16 @@ func (c originTLSConfig) tlsConfig(cache string) (*tls.Config, error) {
 	if err := os.MkdirAll(cache, 0o700); err != nil {
 		return nil, err
 	}
-	manager := &autocert.Manager{Prompt: autocert.AcceptTOS, Cache: autocert.DirCache(cache),
-		HostPolicy: autocert.HostWhitelist(c.Hosts...)}
-	if c.ACMEDirectory != "" {
-		manager.Client = &acme.Client{DirectoryURL: c.ACMEDirectory}
+	if !c.ACMETermsAccepted || !filepath.IsAbs(c.DNSHook) {
+		return nil, errors.New("DNS-01 requires accepted terms and an absolute GPTADMIN_ORIGIN_TLS_DNS_HOOK")
 	}
-	config := manager.TLSConfig()
-	config.MinVersion = tls.VersionTLS12
-	return config, nil
+	return &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		host := strings.ToLower(hello.ServerName)
+		if !slices.Contains(c.Hosts, host) {
+			return nil, errors.New("unknown origin TLS name")
+		}
+		return cachedOrigin(context.Background(), autocert.DirCache(cache), host)
+	}}, nil
 }
 
 // originTLSHandler serves only its own names over TLS and leaves plain requests
@@ -98,14 +103,21 @@ func originTLSHandler(hosts []string, next http.Handler) http.Handler {
 // withOriginTLS adds TLS to the Hub's only public listener, so an update or a
 // rollback hands both protocols over together. A broken setting refuses TLS and
 // leaves plain HTTP untouched; it never turns a TLS route into a plain one.
-func (s *Server) withOriginTLS(listener net.Listener, handler http.Handler) (net.Listener, http.Handler) {
+func (s *Server) withOriginTLS(ctx context.Context, listener net.Listener, handler http.Handler) (net.Listener, http.Handler) {
 	config, err := originTLSFromEnv(os.Getenv)
 	if err == nil && config == nil {
 		return listener, handler
 	}
 	var tlsConfig *tls.Config
 	if err == nil {
-		tlsConfig, err = config.tlsConfig(filepath.Join(s.cfg.ConfigDir, "origin-tls"))
+		cache := filepath.Join(s.cfg.ConfigDir, "origin-tls")
+		tlsConfig, err = config.tlsConfig(cache)
+		if err == nil && config.CertFile == "" {
+			if s.ordered != nil {
+				config.dnsWriter = s.agreedWriter
+			}
+			go config.maintainOrigins(ctx, autocert.DirCache(cache))
+		}
 	}
 	if err != nil {
 		log.Printf("origin TLS unavailable: %v", err)

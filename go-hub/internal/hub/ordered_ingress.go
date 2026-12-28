@@ -315,10 +315,14 @@ const (
 // the witness requests and the live-writer re-check, so the answer stays
 // inside nginx's proxy_read_timeout.
 func (s *Server) rosterIngressDecision(r *http.Request) (string, string) {
+	return s.agreedWriter(r.Context())
+}
+
+func (s *Server) agreedWriter(parent context.Context) (string, string) {
 	if s.ordered == nil || s.ordered.mesh == nil {
 		return "", "observer_unavailable"
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), orderedIngressBudget)
+	ctx, cancel := context.WithTimeout(parent, orderedIngressBudget)
 	defer cancel()
 	for {
 		writer, reason := s.rosterIngressAttempt(ctx)
@@ -561,6 +565,9 @@ func (s *Server) independentRequest(r *http.Request) bool {
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	if r.URL.Path == "/mcp" {
 		switch body["method"] {
+		case "tools/call":
+			name, _ := mapValue(body["params"])["name"].(string)
+			return name == "exec" || name == "ro"
 		case "initialize", "notifications/initialized", "server/discover", "tools/list":
 			return true
 		}
@@ -568,7 +575,14 @@ func (s *Server) independentRequest(r *http.Request) bool {
 	}
 	target, _ := body["target"].(string)
 	args, ok := body["arguments"].(map[string]any)
-	if len(body) != 3 || !ok || len(args) != 0 || body["tool"] != "system_resource_summary" || !strings.HasPrefix(target, "shell:") {
+	if !ok || !strings.HasPrefix(target, "shell:") {
+		return false
+	}
+	if body["tool"] == "shell_exec" && body["ref"] == nil {
+		if _, signed := args["original_b64"]; !signed && (len(args) == 0 || validateShellExecArguments(args) != nil) {
+			return false
+		}
+	} else if len(body) != 3 || len(args) != 0 || body["tool"] != "system_resource_summary" {
 		return false
 	}
 	s.mu.Lock()
