@@ -103,7 +103,7 @@ func originTLSHandler(hosts []string, next http.Handler) http.Handler {
 			writeJSON(w, http.StatusMisdirectedRequest, map[string]any{"detail": "unknown public host"})
 			return
 		}
-		for _, name := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-Ip"} {
+		for _, name := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-Ip", "CF-Connecting-IP", "True-Client-IP"} {
 			r.Header.Del(name)
 		}
 		r.Header.Set("X-Forwarded-Proto", "https")
@@ -135,5 +135,11 @@ func (s *Server) withOriginTLS(ctx context.Context, listener net.Listener, handl
 		return listener, handler
 	}
 	log.Printf("origin TLS ready addr=%s hosts=%s", listener.Addr(), strings.Join(config.Hosts, ","))
-	return newTLSOrPlainListener(listener, tlsConfig), originTLSHandler(config.Hosts, handler)
+	l := newTLSOrPlainListener(listener, tlsConfig)
+	if entryEnabled() && s.meshHubSocket != "" && s.ordered != nil && s.ordered.signedRoster != nil {
+		if err := s.listenEntry(ctx, l, config.Hosts); err != nil {
+			log.Printf("HTTPS entry unavailable: %v", err)
+		}
+	}
+	return l, originTLSHandler(config.Hosts, handler)
 }

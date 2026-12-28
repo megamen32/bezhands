@@ -798,6 +798,8 @@ type Server struct {
 	memberRoute               string // guarded by mu
 	membership                *nodeMembershipState
 	membershipView            *nodeMembershipView
+	standbyVerifiers          sync.Map // executors that polled this standby asking for signed access
+	standbyAccess             standbyAccess
 	membershipRoutes          map[string]nodePeerRoute
 	membershipRouteMeta       map[string]map[string]any
 	authMu                    sync.RWMutex
@@ -2035,7 +2037,7 @@ func (s *Server) ServeWithReader(ctx context.Context, listener net.Listener, sta
 	}
 	listener, public := s.withOriginTLS(ctx, listener, handler)
 	active := &activeRequests{}
-	srv := &http.Server{Addr: s.cfg.Addr, Handler: public, ReadHeaderTimeout: 10 * time.Second, ConnState: active.observe}
+	srv := &http.Server{Addr: s.cfg.Addr, Handler: public, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ConnState: active.observe}
 	s.setNodeHandoffHTTPServer(srv)
 	defer srv.Close()
 	done := make(chan error, 2)
@@ -2273,7 +2275,7 @@ func (s *Server) Handler() http.Handler {
 		operationalErrors = &operationalErrorStore{dir: filepath.Join(s.cfg.ConfigDir, "operational-errors"), segmentBytes: segment, now: s.now}
 	}
 	handler := withRequestTrace(withIngressAudit(withCORS(s.withCloudOSAuth(s.withMemberAdmission(s.authSnapshotGate(mux)))), operationalErrors))
-	return s.withLocalIngressReadiness(s.withExposeIngress(s.trackAnswers(handler)))
+	return s.withLocalIngressReadiness(s.withExposeIngress(s.trackAnswers(s.standbyGate(handler))))
 }
 
 // cloudOSUI serves the locally installed CloudOS UI (cloudos-ui build output
@@ -3621,6 +3623,10 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := url.PathUnescape(parts[0])
+	if checksConnectionRights(r) {
+		// Authenticated by requireShell: a standby may send this executor commands.
+		s.standbyVerifiers.Store(canonicalShellQueueName(name), true)
+	}
 	origin := s.memberPollOriginFallback()
 	if len(parts) == 2 && parts[1] == "durable-capability" && r.Method == http.MethodGet {
 		s.mu.Lock()
@@ -6990,6 +6996,9 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	}
 	if toolName == "" {
 		return map[string]any{"server_id": target, "status": "failed", "error": "missing tool name"}
+	}
+	if refusal := s.standbyShellRefusal(server, len(secretValues) > 0); refusal != "" {
+		return standbyFailure(target, refusal)
 	}
 	if toolName == "shell_exec" {
 		if _, hasStdin := args["stdin"]; hasStdin {
@@ -13008,6 +13017,9 @@ func (s *Server) verifyBearerJWTFromRequest(r *http.Request) (map[string]any, er
 }
 
 func (s *Server) verifyJWTForRequest(r *http.Request, token string) (map[string]any, error) {
+	if s.localStandby() {
+		return s.verifyStandbyBearer(token)
+	}
 	if offlineShellMCP(r) && !strings.HasPrefix(token, "gptk_") && strings.Count(token, ".") != 2 {
 		return nil, errors.New("offline shell requires a durable bearer or signed OAuth JWT")
 	}

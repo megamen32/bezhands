@@ -26,9 +26,14 @@ func (s *Server) deliveryRoster() (verifiedRoster, bool) {
 	return r, err == nil && r.fresh(s.now().Unix())
 }
 
+// localStandby holds also after the signed list expired: a standby keeps
+// serving from the last one while home is lost.
 func (s *Server) localStandby() bool {
-	r, _ := s.deliveryRoster()
-	return s.ordered != nil && r.nodes[s.ordered.id].standby()
+	if s.ordered == nil || s.ordered.signedRoster == nil {
+		return false
+	}
+	r, err := s.ordered.signedRoster()
+	return err == nil && r.nodes[s.ordered.id].standby()
 }
 
 // rightsPeer names the roster entry of a member and tells whether it is a

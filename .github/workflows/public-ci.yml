@@ -530,6 +530,7 @@ jobs:
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario crash --bound 15
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario node --bound 4 --direct
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario crash --bound 15 --direct
+        sudo unshare -n python3 -B tests/e2e/node/ordered_entry.py "$fixture/bin/gptadmin-node" "$fixture/bin"
         # A stopped member must not disturb the writer until it counts as lost.
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario member
         # Members renew the signed list of members twice a day without closing the entrance.
@@ -539,6 +540,16 @@ jobs:
         # refuses a command that does not share its own limits.
         "${mesh[@]}" unshare -m sh -ec 'mount -t tmpfs none /run/systemd; exec "$@"' sh \
           python3 -B tests/e2e/node/ordered_member_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+    - name: Verify a standby serves while all of home is lost
+      if: matrix.suite == 'general'
+      timeout-minutes: 12
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'sudo rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        # Three candidates, the entry, a standby outside home and a machine
+        # outside home. All candidates go away, then return under load.
+        sudo unshare -n python3 -B tests/e2e/node/home_loss.py "$fixture/bin/gptadmin-node" "$fixture/bin"
     - name: Verify ordered task transport isolation
       if: matrix.suite == 'ordered'
       timeout-minutes: 4

@@ -48,7 +48,7 @@ def stop(proc):
         proc.wait()
 
 
-def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False):
+def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False, standby=False):
     try:
         assert os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino
     except PermissionError:
@@ -64,7 +64,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
     run("ip","addr","add","192.0.2.1/24","dev","lan")
     run("ip","link","set","lan","up")
     namespaces = []
-    for i in range(3 if third_member else 2):
+    for i in range((3 if third_member else 2) + standby):
         keeper = sp.Popen(["unshare","-n","sleep","infinity"])
         stack.callback(stop, keeper)
         path = f"/proc/{keeper.pid}/ns/net"
@@ -105,6 +105,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
     domain = keygen(root/"domain.key")
     # A third member is the fleet shape: the writer, a loopback-only member no
     # ingress can route to, and the reader that owns the public ingress.
+    entry = os.environ.get('GPTADMIN_QA_LEAF_ENTRY') == '1'
     names = "abc" if third_member else "ab"
     priorities = (0, 2, 1) if third_member else (0, 1)
     nodes = []
@@ -114,12 +115,25 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         d.mkdir(mode=0o700)
         node_id = keygen(d/"node.key")
         addr = f"192.0.2.{i+2}"
-        nodes.append(dict(name=name,node_id=node_id,priority=priorities[i],roles=["candidate"],addrs_hint=[f"{addr}:{4100+i}"]))
+        nodes.append(dict(name=name,node_id=node_id,priority=i if entry else priorities[i],roles=["candidate"],addrs_hint=[f"{addr}:{4100+i}"]))
         peers.append(dict(id=node_id,server_name=f"{name}.test",internal_hub_url=f"https://{addr}:{4200+i}"))
         run("openssl","req","-newkey","rsa:2048","-nodes","-subj",f"/CN={name}.test","-keyout",d/"tls.key","-out",d/"req")
         extra = f',IP:{addr}' if direct else ''
+        if entry:
+            extra += ',DNS:localhost'
         (d/"ext").write_text(f"subjectAltName=DNS:{name}.test{extra}\nextendedKeyUsage=serverAuth,clientAuth\nauthorityKeyIdentifier=keyid\n")
         run("openssl","x509","-req","-in",d/"req","-CA",ca,"-CAkey",str(ca)+".key","-CAcreateserial","-days","1","-extfile",d/"ext","-out",d/"tls.crt")
+    spare = []
+    if standby:
+        # A standby outside home: in the signed list, started by the scenario.
+        assert entry and direct and third_member
+        d, addr = root/'d', '192.0.2.5'
+        d.mkdir(mode=0o700)
+        spare.append(dict(name='d', node_id=keygen(d/'node.key'), priority=4, roles=['standby'], addrs_hint=[f'{addr}:4104']))
+        run('openssl','req','-newkey','rsa:2048','-nodes','-subj','/CN=d.test','-keyout',d/'tls.key','-out',d/'req')
+        (d/'ext').write_text(f'subjectAltName=DNS:d.test,IP:{addr},DNS:localhost\nextendedKeyUsage=serverAuth,clientAuth\nauthorityKeyIdentifier=keyid\n')
+        run('openssl','x509','-req','-in',d/'req','-CA',ca,'-CAkey',str(ca)+'.key','-CAcreateserial','-days','1','-extfile',d/'ext','-out',d/'tls.crt')
+        (d/'standby.json').write_text(json.dumps(dict(spare[0], domain=domain, peers=peers)))
     relays = []
     relay_binary = os.environ.get("GPTADMIN_QA_MESH_COMMANDS")
     if relay_binary:
@@ -133,6 +147,20 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
     now = int(time.time())
     draft = dict(domain_id="t11", format="mesh-roster/2", serial=1, issued_at=now,
                  expires_at=now+roster_seconds, max_staleness=roster_seconds, revoked_nodes=[], nodes=nodes, relays=relays)
+    if entry:
+        leaf = root/'leaf'
+        leaf.mkdir(mode=0o700)
+        edge = dict(name='edge', node_id=keygen(leaf/'node.key'), roles=['leaf'], priority=3,
+                    addrs_hint=['192.0.2.1:4103'])
+        (root/'draft').write_text(json.dumps(dict(draft, nodes=[nodes[0], edge])))
+        (leaf/'signed').write_bytes(run(signer,'sign',root/'draft','--key',root/'domain.key'))
+        draft.update(serial=2, nodes=nodes+[edge]+spare)
+        (leaf/'ordered.json').write_text(json.dumps(dict(node_id=edge['node_id'], mesh_socket=str(leaf/'core.sock'),
+            observer_config=str(leaf/'meshd.toml'), status_file=str(leaf/'status'))))
+        observer = dict(key_path=str(leaf/'node.key'),domain_pubkey=domain,roster_file=str(leaf/'signed'),
+                        roster_cache=str(leaf/'cache'),status_file=str(leaf/'status'),socket_path=str(leaf/'core.sock'),
+                        bind_addr=edge['addrs_hint'][0],load_interval_secs=2,use_n0_public_relays=False)
+        (leaf/'meshd.toml').write_text('\n'.join(f'{k} = {json.dumps(v)}' for k,v in observer.items()))
     (root/"draft").write_text(json.dumps(draft))
     (root/"signed").write_bytes(run(signer,"sign",root/"draft","--key",root/"domain.key"))
     if node_replacement:
@@ -174,7 +202,10 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
             daemon = dict(cfg, socket_path=str(d/"core.sock"), load_interval_secs=2)
             (d/"meshd.toml").write_text("\n".join(f"{key} = {json.dumps(value)}" for key, value in daemon.items())
                                          + f'\n[services]\ngptadmin-control = "{d}/control.sock"\n')
-            if relay_binary:
+            if entry:
+                with (d/'meshd.toml').open('a') as f:
+                    print(f'\n[stream_services]\ngptadmin-hub = "{d}/hub.sock"\nbezhands-https = "{d}/entry.sock"', file=f)
+            elif relay_binary:
                 with (d/'meshd.toml').open('a') as f:
                     print(f'\n[stream_services]\ngptadmin-hub = "{d}/hub.sock"', file=f)
             if update and i == 1:
@@ -222,6 +253,8 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
             env.update(GPTADMIN_ORIGIN_TLS_HOSTS=addr, GPTADMIN_ORIGIN_TLS_CERT=str(d/'tls.crt'),
                        GPTADMIN_ORIGIN_TLS_KEY=str(d/'tls.key'), GPTADMIN_NODE_PUBLIC_URL=f'https://{addr}:{4300+i}',
                        GPTADMIN_NODE_WRITER_CONNECT_TO='192.0.2.2')
+            if entry:
+                env.update(GPTADMIN_HTTPS_ENTRY='1', GPTADMIN_ORIGIN_TLS_HOSTS=addr+',localhost')
             if i == 1:
                 env['GPTADMIN_NODE_PEERS'] = json.dumps({'shell:a': {'url': writer_url, 'connect_to': '192.0.2.2'}})
         if connection_rights:
