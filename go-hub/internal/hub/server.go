@@ -697,7 +697,7 @@ type idempotencyEntry struct {
 }
 
 type Server struct {
-	vaultListSeen map[string]int64 // sessions whose opening of the secret list is recorded this hour
+	vaultListSeen             map[string]int64 // sessions whose opening of the secret list is recorded this hour
 	originalSenders           map[string]*originalSender
 	durableProbeDiagnostic    durableProbeDiagnostic
 	sequenceAdmissionBindings *sequenceAdmissionSnapshot
@@ -5312,6 +5312,10 @@ func (s *Server) mcpRelayTools(w http.ResponseWriter, r *http.Request) {
 	}
 	target = selectedTarget
 	if target == "hub" {
+		if req["children"] == true {
+			writeJSON(w, http.StatusOK, s.childSchemaList(r))
+			return
+		}
 		s.writeTokenSchema(w, r, req, withActionToolHints(s.withSchemaContractMetadata(map[string]any{"server_id": target, "status": "completed", "response": map[string]any{"tools": toolsForRequest(r, target, s.hubToolsForRequest(r))}}), target))
 		return
 	}
@@ -5337,12 +5341,16 @@ func (s *Server) mcpRelayTools(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if isChild && isChildMCPAgent(child) {
 		r = s.personalChildRequest(r, child)
-		result, err := s.agentToolsListForRequest(r, child)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"server_id": target, "status": "failed", "error": err})
+		if !catalogChildAllowed(r, child) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "access denied"})
 			return
 		}
-		s.writeTokenSchema(w, r, req, withActionToolHints(s.withSchemaContractMetadata(map[string]any{"server_id": target, "status": "completed", "response": result}), target))
+		result := s.directChildSchemaForRequest(r, child)
+		if result["status"] != "completed" {
+			writeJSON(w, http.StatusOK, result)
+			return
+		}
+		s.writeTokenSchema(w, r, req, withActionToolHints(s.withSchemaContractMetadata(result), target))
 		return
 	}
 	if requestAccessMode(r) == accessModeReadonly {
