@@ -1,7 +1,7 @@
 package main_test
 
 // Black-box contract of `bezhook mcp`: the standalone publisher offers the
-// same expose_service as Bez Hands, shares its links with the command line and
+// same expose_service as BezHands, shares its links with the command line and
 // never publishes to everyone unless the caller asked for exactly that.
 
 import (

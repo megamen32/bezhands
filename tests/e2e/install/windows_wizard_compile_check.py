@@ -16,7 +16,7 @@ def test_compiled_windows_wizard_labels(tmp_path):
     assert (tmp_path / "setup.exe").read_bytes()[:2] == b"MZ"
     assert 'Full (Сервер + Клиент)' in result.stdout
     assert 'Клиент (подключить этот компьютер)' in result.stdout
-    assert 'Name: "Bez Hands"' in result.stdout
+    assert 'Name: "BezHands"' in result.stdout
     assert 'Создать свой центр управления.' in result.stdout
     assert 'У вас уже есть центр управления' in result.stdout
 
