@@ -12,6 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         side: [after]
+        attempt: [1, 2, 3, 4]
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
@@ -35,22 +36,4 @@ jobs:
         uv sync && uv run python -m playwright install --with-deps chromium
         wait $a && wait $b && wait $c
     - name: Walk
-      run: uv run python tests/e2e/admin_scenarios/run.py "$RUNNER_TEMP/node" "$RUNNER_TEMP/client" panel/admin-ui/dist --shots "$RUNNER_TEMP/shots" ${{ matrix.side == 'before' && '--shots-only' || '' }}
-    - name: Vault and capabilities
-      if: matrix.side == 'after'
-      env:
-        VAULT_BROWSER_TEST: '1'
-        CAPABILITIES_BROWSER_TEST: '1'
-      run: |
-        mkdir -p "$RUNNER_TEMP/modules"
-        ln -sfn "$(uv run python -c 'import pathlib, playwright; print(pathlib.Path(playwright.__file__).parent / "driver/package")')" "$RUNNER_TEMP/modules/playwright"
-        CHROMIUM="$(uv run python -c 'from playwright.sync_api import sync_playwright as p; print(p().start().chromium.executable_path)')"
-        export CHROMIUM NODE_PATH="$RUNNER_TEMP/modules"
-        (cd panel/go-hub && go test -v ./internal/hub -run '^(TestAdminSecretsBrowser|TestCapabilitiesBrowser)$' -count=5)
-    - name: Keep the pictures on their own branch (test data only)
-      if: always()
-      env:
-        TOKEN: ${{ github.token }}
-      run: |
-        cd "$RUNNER_TEMP/shots" && git init -q -b shots && git add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Pictures of the test stand: ${{ matrix.side }}"
-        git push -qf "https://x-access-token:$TOKEN@github.com/${{ github.repository }}" "shots:tmp/admin-shots-${{ matrix.side }}"
+      run: uv run python tests/e2e/admin_scenarios/run.py "$RUNNER_TEMP/node" "$RUNNER_TEMP/client" panel/admin-ui/dist
