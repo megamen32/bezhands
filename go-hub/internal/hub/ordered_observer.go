@@ -145,7 +145,7 @@ func (s *Server) bootstrapOrdered(ctx context.Context) (orderedConfig, error) {
 // orderedInvitation extends the signed roster through the existing membership
 // join path. The invitation is public signed metadata, so it can be returned
 // with the one-time join response and persisted by the installer.
-func (s *Server) orderedInvitation(ctx context.Context, nodeID, name string) (string, error) {
+func (s *Server) orderedInvitation(ctx context.Context, nodeID, name, role string) (string, error) {
 	if nodeID == "" || name == "" {
 		return "", nil
 	}
@@ -171,8 +171,12 @@ func (s *Server) orderedInvitation(ctx context.Context, nodeID, name string) (st
 	if current.state(cfg.NodeID, time.Now().Unix()).Limited {
 		return "", controlstore.ErrRosterLimited
 	}
-	if !current.members[nodeID] {
-		current, err = o.publishRoster(ctx, current, nodeID, name)
+	if existing, ok := current.nodes[nodeID]; ok {
+		if len(existing.Roles) != 1 || existing.Roles[0] != role {
+			return "", fmt.Errorf("ordered role differs from signed roster")
+		}
+	} else {
+		current, err = o.publishRoster(ctx, current, nodeID, name, role)
 		if err != nil {
 			return "", err
 		}

@@ -59,9 +59,13 @@ type ingressMesh struct {
 }
 
 func (m *ingressMesh) signedView() json.RawMessage {
-	nodes := make([]map[string]string, len(m.roster))
+	nodes := make([]map[string]any, len(m.roster))
 	for i, id := range m.roster {
-		nodes[i] = map[string]string{"node_id": id}
+		role := "candidate"
+		if id == "entry" {
+			role = "leaf"
+		}
+		nodes[i] = map[string]any{"node_id": id, "roles": []string{role}}
 	}
 	return orderedJSON(map[string]any{"domain_id": "qa", "nodes": nodes, "format": "mesh-roster/2", "serial": 1, "issued_at": 1, "expires_at": 4102444800, "max_staleness": 4102444799})
 }
@@ -337,6 +341,18 @@ func TestOrderedIngressSnapshotDeadline(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("snapshot blocked ingress past the request deadline")
+	}
+}
+
+func TestEntryCannotLead(t *testing.T) {
+	writer := ingressWriter
+	writer.Node, writer.Writer = "entry", "entry"
+	reader := ingressReader
+	reader.Writer = "entry"
+	mesh := &ingressMesh{coordinator: "entry", roster: []string{"a", "b", "c", "entry"}, observations: map[string]orderedObservation{"entry": writer, "a": reader}}
+	s := ingressServer(t, mesh, "c", 7)
+	if admit(s, "/oauth/token").Code == http.StatusNoContent {
+		t.Fatal("accepted leaf as writer")
 	}
 }
 

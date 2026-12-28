@@ -82,6 +82,7 @@ type nodeJoinGrant struct {
 }
 
 type nodeMember struct {
+	OrderedRole        string                   `json:"ordered_role,omitempty"`
 	NodeID             string                   `json:"node_id"`
 	KeyHash            string                   `json:"key_hash"`
 	Name               string                   `json:"name"`
@@ -551,7 +552,7 @@ func (s *Server) nodeMemberAuth(r *http.Request) *nodeMember {
 		return nil
 	}
 	for _, member := range s.membership.Nodes {
-		if member != nil && member.KeyHash != "" && member.KeyHash == digest {
+		if member != nil && member.OrderedRole != "leaf" && member.KeyHash != "" && member.KeyHash == digest {
 			clone := *member
 			return &clone
 		}
@@ -848,6 +849,7 @@ type nodeJoinRequest struct {
 	LocalID          string        `json:"local_id"`
 	LocalFingerprint string        `json:"local_fingerprint,omitempty"`
 	OrderedNodeID    string        `json:"ordered_node_id,omitempty"`
+	OrderedRole      string        `json:"ordered_role,omitempty"`
 	OrderedRoot      string        `json:"ordered_domain_pubkey,omitempty"`
 }
 
@@ -962,7 +964,12 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "join grant was issued for a different node name"})
 		return
 	}
-	if request.OrderedNodeID != "" || request.OrderedRoot != "" {
+	if request.OrderedNodeID != "" || request.OrderedRoot != "" || request.OrderedRole != "" {
+		if request.OrderedRole != "candidate" && request.OrderedRole != "leaf" {
+			s.membershipMu.Unlock()
+			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "ordered_role must be explicitly set to candidate or leaf"})
+			return
+		}
 		pin, err := s.orderedJoinRoot()
 		if err != nil || pin == "" || pin != request.OrderedRoot || !orderedJoinKey(request.OrderedNodeID) || staged || grant.FRPRelayIPv4 != "" {
 			s.membershipMu.Unlock()
@@ -1007,7 +1014,7 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 		s.finishOrderedJoin(w, r, request, &saved, writerID, writerURL, revision, bearer)
 		return
 	}
-	member := &nodeMember{NodeID: request.NodeID, KeyHash: keyHash, Name: request.Name,
+	member := &nodeMember{NodeID: request.NodeID, KeyHash: keyHash, Name: request.Name, OrderedRole: request.OrderedRole,
 		Capabilities: normalizeNodeCapabilities(request.Capabilities), Endpoints: endpoints,
 		ConnectTo: connectTo, State: nodeStateJoining, LastSeen: now, LeaseExpires: now.Add(nodeLeaseTTL),
 		Build: strings.TrimSpace(request.Build.GitCommit), LocalID: strings.TrimSpace(request.LocalID)}
@@ -1070,7 +1077,7 @@ func (s *Server) writeNodeJoinResponse(w http.ResponseWriter, member *nodeMember
 	if invitation != "" {
 		response["ordered_invitation"] = invitation
 	}
-	if pool != nil {
+	if pool != nil && member.OrderedRole != "leaf" {
 		response["frp_spaceweb_pool"] = pool
 	}
 	writeJSON(w, http.StatusOK, response)

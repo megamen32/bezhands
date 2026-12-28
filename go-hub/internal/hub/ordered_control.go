@@ -607,6 +607,13 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 	if !s.ordered.rosterPeer(request.Peer) {
 		return
 	}
+	if string(request.Body) == `"ordered-roles-v1"` {
+		r := s.ordered.RosterState()
+		if !r.Limited && r.Allows(request.Peer) && r.Allows(s.ordered.id) {
+			_, _ = conn.Write(orderedJSON(map[string]any{"roles": true, "serial": r.Serial, "node": s.ordered.id}))
+		}
+		return
+	}
 	if len(request.Body) > 0 && request.Body[0] == '{' {
 		var vote struct {
 			Write  *orderedWriteVote     `json:"ordered-write-v1"`

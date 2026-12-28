@@ -104,6 +104,19 @@ func main() {
 	}
 	executor := shell.FromEnv()
 	executor = applyExecutorDefaults(cfg, executor)
+	if socket, err := hub.StartOrderedLeaf(ctx, cfg); err != nil {
+		log.Fatal(err)
+	} else if socket != "" {
+		live := shell.New(executor)
+		defer live.Close()
+		closeDirect, err := startDirect(ctx, live, executor, cfg.ConfigDir, hub.LeafService, socket)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer closeDirect()
+		<-ctx.Done()
+		return
+	}
 	listener, activated, err := hub.AdoptSystemdTCPListener()
 	if err != nil {
 		log.Fatal(err)
