@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
@@ -170,7 +171,10 @@ func (o *orderedControl) confirmWriteAs(parent context.Context, change string, a
 	if o.sequenceVoters != nil && o.sequenceVoters[writer] == "" {
 		return errSequenceProvision
 	}
-	if len(group.ids) < 3 {
+	if strings.HasPrefix(change, "entry:") && len(group.ids) < 2 {
+		return errors.New("entry requires another voter")
+	}
+	if len(group.ids) < 3 && !strings.HasPrefix(change, "entry:") {
 		return nil
 	}
 	vote := orderedWriteVote{Writer: writer, Roster: group.fingerprint, Challenge: rand.Text(), Change: change}
@@ -256,7 +260,7 @@ func (s *Server) witnessOrderedWrite(peer string, vote orderedWriteVote) bool {
 // its own state right now and has no opinion yet.
 func (s *Server) lookAtOrderedWrite(ctx context.Context, peer string, vote orderedWriteVote) (yes, busy bool) {
 	group, writer, reason := s.ordered.liveElection(ctx)
-	if reason != "" || writer != peer || len(group.ids) < 3 || group.fingerprint != vote.Roster {
+	if reason != "" || writer != peer || (len(group.ids) < 3 && !strings.HasPrefix(vote.Change, "entry:")) || group.fingerprint != vote.Roster {
 		return false, false
 	}
 	if !s.authContinuityEnabled() {

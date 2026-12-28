@@ -361,6 +361,10 @@ func (s *Server) startOrdered(ctx context.Context) error {
 		s.ordered.admission = s.admissionState.Load
 	}
 	s.peerTLS = transport
+	watch, err := prepareEntryWatch(&cfg)
+	if err != nil {
+		return err
+	}
 	if cfg.ObserverConfig != "" {
 		s.superviseOrdered(ctx, cfg)
 	}
@@ -411,6 +415,9 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	// One exchange per Hub: MeshD when it runs, the private HTTPS peers otherwise.
 	if s.ordered.mesh != nil {
 		go s.followOrderedRecords(ctx, s.ordered.meshPeers)
+		if watch != nil {
+			go s.runEntryWatch(ctx, watch)
+		}
 	} else if len(private) != 0 {
 		go s.followOrderedRecords(ctx, func(context.Context) map[string]orderedSend {
 			observed := s.ordered.view().Candidates
