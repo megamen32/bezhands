@@ -32,6 +32,26 @@ Pass `idempotency_key` with `generate` and repeat the call with the same key aft
 Internal receipts use a digest of a random reference, not a password hash.
 An ID is resolved again at read time; forgetting a record hides its ID.
 
+## Keys that nobody saved
+
+An answer to a caller also hides text that has the shape of a key although no
+secret with that value is saved: `sk-…`, `ghp_…`, a private key, `Bearer …`. The
+list is `go-hub/internal/hub/found_key_shapes.json`, after git-private2public.
+In its place the caller sees `<secret:found-KIND-ID>`. The ID is random and says
+nothing about the value.
+
+- The mark works like any other in `cmd`, `argv` and `secret_env`, and also
+  inside longer text in `stdin`, `env` and the arguments of child tools. So a
+  file that an agent reads, edits and writes back keeps its key.
+- In a here-document the key would have to stand in the command text. Such a
+  call is refused, with the ways that work.
+- The mark belongs to the connection that saw the key, on the hub that showed
+  it. It is kept, encrypted, until 30 days pass without use. After that, or
+  after another node takes over, the call says to read the place again.
+- In doubt the text stays visible: sample keys, hashes, commit ids, UUIDs and
+  public keys are shown. A caller without an identity sees the text unchanged.
+- The stored output of a command is not changed. Only answers are.
+
 ## Checked paths
 
 - Local stdout and stderr are filtered independently before spill, tail,
