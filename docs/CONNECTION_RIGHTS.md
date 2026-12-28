@@ -47,6 +47,30 @@ standby grants) or the owner switches off the standby.
 A command that has already started is not stopped. When no node can lead for the
 whole lifetime, decisions expire and commands are refused until a leader returns.
 
+## Using a standby outside home
+
+Choose a machine outside the home network and add it to the signed node roster
+with the `standby` role. It must not also be an entry, hold
+`OAUTH_CLIENT_SECRET`, or run on an address used by the entry. The entry tries
+all candidates first and the standby only after them. Every client that may use
+the standby must verify signed connection rights on its executor; otherwise the
+standby refuses to send it commands. After adding or changing the roster, wait
+one full signed-rights signature lifetime before relying on the standby, so all candidates
+and the standby have observed the signed change.
+
+While all home candidates are unavailable, the standby can accept existing
+connections and queue ordinary commands only to outside machines that check
+signed rights. It cannot issue or renew access, revoke access, handle secrets,
+or command home machines. Access and queued commands stop when the signed
+connection rights expire. Commands already started are not stopped. To disable
+the standby, remove its role from the signed roster; it stops being selected
+after the roster update reaches the entry. This does not replace revocation:
+if home disappears before a revocation reaches the standby, the old grant can
+remain usable until its signed expiry (up to seven days). The owner can review
+successful standby sign-ins in the admin Journal's security-only filter and
+replace only those client tokens; BezHands does not revoke or replace them
+automatically.
+
 A revocation has to reach one more node before the leader is lost. If the leader
 dies within that heartbeat, the next leader does not know of it, and access stays
 until the former leader returns or the connection is revoked again.

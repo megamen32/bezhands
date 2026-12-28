@@ -104,6 +104,7 @@ func (s *Server) verifyStandbyBearer(token string) (map[string]any, error) {
 	}
 	s.connectionRights.proofs.Store(subject, digest)
 	id := strings.SplitN(token, "_", 3)[1]
+	s.authAudit("standby_access", nil, map[string]any{"client_id": id})
 	return map[string]any{"sub": "standby", "scope": "gptadmin.read gptadmin.exec", "client_id": id, "jti": id, "connection_id": id}, nil
 }
 
