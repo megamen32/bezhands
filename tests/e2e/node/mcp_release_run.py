@@ -90,6 +90,8 @@ def prove(hub, password, on_registration=lambda _: None):
             args["context"] = detail["context"]
             result = rpc(seq + 1, "tools/call", params)
         assert not result.get("isError"), (tool, "tool call failed")
+        if tool == "exec":
+            return result  # exact_stdout handles both compact and wrapped shell responses.
         return result["structuredContent"]["result"]
 
     local_marker, server_marker = secret(), secret()
