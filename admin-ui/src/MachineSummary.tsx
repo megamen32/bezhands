@@ -39,7 +39,7 @@ export default function MachineSummary({ machine, group, machines, revision, ver
   return <section className="v2-card v2-machine-summary" aria-label="О машине">
     <div className="v2-machine-title">
       <div><h2>{group.name}</h2>
-        <p className={machine.status === "online" ? "is-online" : "v2-muted"}><span className={`v2-machine-dot is-${machine.status === "online" ? "online" : "offline"}`} aria-hidden="true" /> {machineStatusLabel(machine.status)}{machine.status !== "online" && machine.lastSeen ? <>, последний раз отвечала <time title={exactTime(machine.lastSeen * 1000)}>{ago(machine.lastSeen * 1000)}</time></> : null}</p></div>
+        <p className={machine.status === "online" ? "is-online" : "v2-muted"}><span className={`v2-machine-dot is-${machine.status === "online" ? "online" : "offline"}`} aria-hidden="true" /> {machineStatusLabel(machine.status)}{machine.status !== "online" && machine.lastSeen ? <>, последний раз отвечала <time title={exactTime(machine.lastSeen * 1000)}>{ago(machine.lastSeen * 1000)}, {exactTime(machine.lastSeen * 1000)}</time></> : null}</p></div>
       {editable && draft === null && <button type="button" className="v2-button" disabled={busy} onClick={() => { setNotice(""); setDraft(machine.displayAlias ?? ""); }}>Переименовать</button>}
     </div>
     {draft !== null && <form className="v2-inline-form" onSubmit={(event: FormEvent) => { event.preventDefault(); void save({ action: "rename", alias: draft.trim() }, "Название сохранено."); }}>

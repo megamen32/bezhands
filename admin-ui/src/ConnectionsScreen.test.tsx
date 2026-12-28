@@ -123,6 +123,17 @@ beforeEach(() => { localStorage.clear(); window.history.replaceState(null, "", "
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, "", "#overview"); });
 
 describe("ConnectionsScreen atomic access workflows", () => {
+  it("tells that a fresh token waits for nothing and why some levels are closed", async () => {
+    const issued = Math.floor(Date.now() / 1000) - 60;
+    fixture({ selected: { ...token, id: "fresh", client_id: "fresh", display: { name: "Codex", app: "Токен", named: true }, issued_at: issued, created_at: null, last_seen_at: null, access_mode: "readonly", profile_id: readonly.id,
+      capabilities: { ...caps, allowed_levels: ["readonly", "custom"], unavailable_reasons: { owner: "readonly_credential_requires_reconnect", worker: "readonly_credential_requires_reconnect" } } } });
+    window.history.replaceState(null, "", "#clients?client=fresh");
+    render(<ConnectionsScreen />);
+    expect(await screen.findByText(/Подключение готово, подтверждать его не нужно/)).toBeInTheDocument();
+    expect(screen.getByText("ещё не заходил")).toBeInTheDocument();
+    expect(screen.getByText("Доступ выдан только для чтения. Чтобы дать больше, создайте новое подключение.")).toBeInTheDocument();
+  });
+
   it.each([["owner", 1], ["client", 0]])("offers the link publishing switch only to a role that can publish: %s", async (role, count) => {
     fixture({ selected: { role, disabled_tools: ["expose_service"] } });
     await ready();

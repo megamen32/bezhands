@@ -118,6 +118,7 @@ body { background: #F5F5F7; }
 .v2-selected-client > .v2-button { margin-left: auto; }
 .v2-filter { margin: -8px 0 14px; }
 .v2-inline-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; margin-top: 16px; }
+.v2-connection-detail > .v2-success { margin: 0; }
 .v2-connection-detail > .v2-inline-form { margin-top: 0; }
 .v2-inline-form > label { display: grid; flex: 1 1 240px; gap: 6px; font-size: 13px; font-weight: 600; }
 .v2-inline-form :is(input, select) { width: 100%; min-height: 44px; border: 1px solid #D2D2D7; border-radius: 10px; padding: 10px 12px; color: #1D1D1F; background: #fff; font-size: 14px; font-weight: 400; }
