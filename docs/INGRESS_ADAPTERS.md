@@ -17,12 +17,13 @@ Implement an executable in any language. The Hub launches it once per operation,
 | Request | Successful response | Meaning |
 | --- | --- | --- |
 | `{"action":"append_a","name":"mesh.example.net","value":"192.0.2.42"}` | `{"ok":true,"value":"192.0.2.42"}` | Ensure this one approved IPv4 address is present at the exact configured name. Already present is success. |
+| `{"action":"remove_a","name":"mesh.example.net","value":"192.0.2.42"}` | `{"ok":true,"value":"192.0.2.42","changed":true}` | Optional for migration. Remove only this address, refuse the last address, return `changed:false` if already absent. |
 | `{"action":"read_a_pool","name":"mesh.example.net"}` | `{"ok":true,"values":["192.0.2.41","192.0.2.42"]}` | Read all A addresses from the provider for that name. An empty pool returns `[]`. This operation has no side effects. |
 
 The IPs above are documentation examples. Supply routable addresses belonging to your relays for a real publication. The caller accepts successful JSON with exit code zero. On failure return `{"ok":false,"error":"write_unresolved"}` or exit nonzero. Never include credentials or raw provider responses in errors.
 
-- Bind the helper to the locally configured exact hostname below the zone. This version supports subdomains and excludes wildcards and the zone apex. Only append the approved address. Preserve existing entries, other simultaneous additions and unrelated records. A whole-set read/replace without atomic concurrency control can discard the other node's address.
-- If the provider accepted a write but the response was lost, read the exact record. Report success when it is present. Otherwise report the outcome as unresolved. A second blind write can duplicate the first one.
+- Bind the helper to the locally configured exact hostname below the zone. This version supports subdomains and excludes wildcards and the zone apex. Enrollment only appends. Preserve other entries, TTLs, simultaneous additions and unrelated records. A whole-set read/replace without atomic concurrency control can discard the other node's address.
+- `hub.ChangeFRPDNS(ctx, action, address)` serializes local migrations, reads after every attempted write (including lost replies), and returns `done`, `already`, `last_address` or `unknown`. Reconcile unknown outcomes before retrying. The caller must serialize writers across hosts: SpaceWeb deletes by index and has no conditional write. Only the explicit removal path enables `GPTADMIN_FRP_DNS_ALLOW_REMOVE=1` in the helper environment. The built-in PowerDNS publisher requires RRset replacement and therefore rejects migration commands.
 - No DNS write belongs in normal command execution, heartbeat handling or a change of coordinator. New FRP relay enrollment retains its existing owner approval. A repeated join with a consumed grant asks the helper only to read the pool.
 - Provider acceptance and reachability are different observations. The executable reports membership in the DNS pool. The client exercise below tests whether the resulting public route works.
 
