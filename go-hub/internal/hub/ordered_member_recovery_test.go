@@ -37,7 +37,6 @@ func TestOrderedPromotedWriterKeepsEnrolledBearerSource(t *testing.T) {
 	source := member.authState.WriterID
 	orderedMemberFixtureView(t, writer, "member-mesh")
 	writer.cfg.AuthMode, writer.cfg.AuthSourceID = "reader", source
-	writer.cfg.LegacyMemberControlSource = source
 	writer.authLocalID = "replacement-executor"
 	writer.authState.ReadOnly = true
 	if err := writer.reconcileOrderedAuthority(); err != nil {

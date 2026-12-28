@@ -147,7 +147,7 @@ HTTP	go-hub/internal/hub	* /artifacts/shellmcp.json	s.requireArtifact(s.shellmcp
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp.tar.gz	s.requireArtifact(s.shellmcpArtifactDownload))	server.go:shellmcpArtifactDownload	0b98d042245e7416	alias: executor download
 HTTP	go-hub/internal/hub	* /cloudos	s.cloudOSUI)	server.go:cloudOSUI	ca78e234203b68d8	no verified counterpart
 HTTP	go-hub/internal/hub	* /cloudos/	s.cloudOSUI)	server.go:cloudOSUI	ca78e234203b68d8	no verified counterpart
-HTTP	go-hub/internal/hub	* /healthz	s.healthz)	server.go:healthz	7faefbb02f23ea2f	no verified counterpart
+HTTP	go-hub/internal/hub	* /healthz	s.healthz)	server.go:healthz	605af4ec008ca8cd	no verified counterpart
 HTTP	go-hub/internal/hub	* /livez	s.livez)	server.go:livez	e5c12542303c58eb	no verified counterpart
 HTTP	go-hub/internal/hub	* /mcp-relay/agents	s.requireCtl(s.mcpRelayAgents))	server.go:mcpRelayAgents	fde98b5b3c55d3e1	related: relay agents
 HTTP	go-hub/internal/hub	* /mcp-relay/get_mcp_job/	s.requireCtl(s.mcpRelayJob))	server.go:mcpRelayJob	fcff3fd19262e575	related: job receipt
@@ -190,8 +190,8 @@ HTTP	go-hub/internal/hub	GET /admin/api/mcp/tokens/{id}/value	s.requireCtl(s.tra
 HTTP	go-hub/internal/hub	GET /admin/api/mesh-commands	s.requireCtl(s.meshCommandsHTTP))	mesh_commands.go:meshCommandsHTTP	5e3dee8226aaa345	pair: commands over meshd
 HTTP	go-hub/internal/hub	GET /admin/api/node/drain	s.requireCtl(s.nodeDrainHTTP))	node_drain.go:nodeDrainHTTP	6c0b320aad30e56f	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/node/handoff	s.requireCtl(s.nodeHandoffHTTP))	node_handoff.go:nodeHandoffHTTP	320dd432b4bf28bd	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/nodes/executor/queue/{executor}	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/nodes/executor/queue/{executor}/durable-capability	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
+HTTP	go-hub/internal/hub	GET /admin/api/nodes/executor/queue/{executor}	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
+HTTP	go-hub/internal/hub	GET /admin/api/nodes/executor/queue/{executor}/durable-capability	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/oauth/registration-status	s.requireCtl(s.adminOAuthRegistrationStatus))	oauth_registration_status.go:adminOAuthRegistrationStatus	c72fb820f922d104	pair: owner OAuth registration status
 HTTP	go-hub/internal/hub	GET /admin/api/operations	s.requireCtl(s.adminOperations))	access_operations.go:adminOperations	a7437cf753c689d9	pair: operations
 HTTP	go-hub/internal/hub	GET /admin/api/plugins/grepmesh-browser	s.adminBrowserGrepMeshEnrollment)	browser_grepmesh_enrollment.go:adminBrowserGrepMeshEnrollment	8323758a22dfaf50	no verified counterpart
@@ -252,7 +252,7 @@ HTTP	go-hub/internal/hub	OPTIONS /mcp-prompt/prompt	s.mcpPrompt)	server.go:mcpPr
 HTTP	go-hub/internal/hub	OPTIONS /server/	s.serverMCPEndpoint)	server.go:serverMCPEndpoint	0e989aa1a35f71b0	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/access-profile-trees/	s.requireCtl(s.trackAccessOperation(s.adminAccessProfileTree)))	access_profile_tree.go:adminAccessProfileTree	ef85c41d730e5b9b	pair: plan profile tree
 HTTP	go-hub/internal/hub	POST /admin/api/approvals/	s.requireCtl(s.adminApproval))	server.go:adminApproval	628ce65e8d9b0d8f	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/auth-snapshot/	s.authSnapshotHTTP)	auth_snapshot.go:authSnapshotHTTP	f3417f77251a3108	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/auth-snapshot/	s.authSnapshotHTTP)	auth_snapshot.go:authSnapshotHTTP	474da9d0a4e87d79	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/auth/rotate-oauth	s.requireCtl(s.adminRotateOAuth))	server.go:adminRotateOAuth	bcfe97a1d43973aa	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/bootstrap-links	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/bootstrap-links/	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
@@ -271,11 +271,11 @@ HTTP	go-hub/internal/hub	POST /admin/api/node/drain	s.requireCtl(s.nodeDrainHTTP
 HTTP	go-hub/internal/hub	POST /admin/api/node/handoff	s.requireCtl(s.nodeHandoffHTTP))	node_handoff.go:nodeHandoffHTTP	320dd432b4bf28bd	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/nodes	s.nodeMembershipHTTP)	node_membership.go:nodeMembershipHTTP	09e205c5a121d3da	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/nodes/	s.nodeMembershipHTTP)	node_membership.go:nodeMembershipHTTP	09e205c5a121d3da	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/accept	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/acl-check	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/progress	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/reject	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/result	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	d89fa2864d52127c	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/accept	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/acl-check	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/progress	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/reject	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/nodes/executor/queue/{executor}/result	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/oauth/recover-registration	s.requireCtl(s.adminRecoverOAuthRegistration))	oauth_registration_recovery.go:adminRecoverOAuthRegistration	9a7def8387f79b01	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/plugins/grepmesh-browser	s.adminBrowserGrepMeshEnrollment)	browser_grepmesh_enrollment.go:adminBrowserGrepMeshEnrollment	8323758a22dfaf50	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/proxy-route/disable	s.requireCtl(s.adminProxyRoute))	admin_proxy_route.go:adminProxyRoute	a77636c5a827f0d9	no verified counterpart

@@ -222,7 +222,7 @@ func (s *Server) saveManagedMCPStateCheckedLocked(check func(map[string]managedM
 			if err := s.confirmAuthMutation(&candidate, nil); err != nil {
 				return err
 			}
-			if err := writeAccessStateJSON(path, candidate, 8<<20); err != nil {
+			if err := s.writeHeldAuthority(path, candidate, state, 8<<20); err != nil {
 				return err
 			}
 		}
@@ -314,7 +314,7 @@ func (s *Server) saveOAuthClientsStateCheckedLocked(check func(map[string]oauthC
 			if err := s.confirmAuthMutation(nil, &candidate); err != nil {
 				return err
 			}
-			if err := writeAccessStateJSON(path, candidate, oauthClientsStateMaxBytes); err != nil {
+			if err := s.writeHeldAuthority(path, candidate, state, oauthClientsStateMaxBytes); err != nil {
 				return err
 			}
 		}
