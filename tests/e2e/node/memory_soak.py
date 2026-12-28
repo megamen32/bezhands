@@ -1,6 +1,7 @@
 """Run only on a disposable GitHub Linux runner with a dedicated slice."""
 from contextlib import ExitStack
 import csv
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -23,6 +24,7 @@ def measure(binary, output):
                         *[f'--setenv={k}={v}' for k, v in hub.env.items()], str(binary)], check=True)
         stack.callback(subprocess.run, ['systemctl', 'stop', unit], check=True)
         wait(hub.name, lambda: hub.registered(hub.name, 'online'))
+        worker = hub.worker(Path(temp), 'node-200', binary)
         leaf = Path('/sys/fs/cgroup/memoryprobe.slice') / unit / 'hub'
         assert int((leaf.parent.parent / 'memory.max').read_text()) == 1 << 30
         assert int((leaf / 'memory.max').read_text()) == 256 << 20
@@ -39,7 +41,16 @@ def measure(binary, output):
             while True:
                 elapsed = time.monotonic() - start
                 if elapsed >= 600 and not clients:
-                    clients = [connect_mcp(hub, password) for _ in range(200)]
+                    for _ in range(200):
+                        client = connect_mcp(hub, password)
+                        query = json.dumps({'query': 'shell_exec', 'target': worker.target,
+                                            'detail': 'full', 'limit': 1})
+                        assert client(3, 'ro', f"return await mcp.call('hub', 'search', {query})")
+                        clients.append(client)
+                        elapsed = time.monotonic() - start
+                        current = int((leaf / 'memory.current').read_text())
+                        rows.writerow(['catalog_200', round(elapsed, 3), current])
+                        peaks['catalog_200'] = max(peaks['catalog_200'], current)
                 scenario = 'catalog_200' if clients else 'single'
                 assert call(seq, 'ro', f'return {seq}') == seq
                 seq += 2
