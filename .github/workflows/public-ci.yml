@@ -1193,10 +1193,10 @@ jobs:
     - name: Prepare Chromium and the hub
       timeout-minutes: 8
       run: |
-        # The runner image carries a Microsoft package source that at times answers 403; it is not needed here.
-        sudo find /etc/apt/sources.list.d -maxdepth 1 -iname '*microsoft*' -delete 2>/dev/null || true
+        # The runner image already has every library Chromium needs. Asking for them
+        # again adds only fonts, and a slow package mirror takes the whole limit.
         uv sync
-        uv run python -m playwright install --with-deps chromium
+        uv run python -m playwright install chromium
         # Two of the tests build the hub themselves with a two-minute limit.
         # Building it here once leaves them a warm compiler cache.
         (cd go-hub && go build -buildvcs=false -o /dev/null ./cmd/gptadmin-hub)
