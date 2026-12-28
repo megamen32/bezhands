@@ -1,6 +1,6 @@
 # expose_service
 
-Bez Hands embeds BezHook in Server and Full (Server + Client). An authorized caller can publish a loopback HTTP service on a connected host. The top-level `expose_service` tool needs no child-server lookup, separate install, gateway credentials or token. Installation alone does not publish a service.
+BezHands embeds BezHook in Server and Full (Server + Client). An authorized caller can publish a loopback HTTP service on a connected host. The top-level `expose_service` tool needs no child-server lookup, separate install, gateway credentials or token. Installation alone does not publish a service.
 
 The tool is on by default. To turn it off, set `GPTADMIN_BEZHOOK_ENABLED=false` in the Server environment and restart the Server. Catalog, discovery, schema and Code Mode no longer offer it, and direct calls fail. This is not a revoke command: revoke existing grants before disabling the tool if their URLs must stop working.
 

@@ -42,7 +42,7 @@ def test_installed_cli_reports_running_node_version(tmp_path):
         result = subprocess.run(['python3', str(binary), '--user', 'version'],
                                 env={**os.environ, 'HOME': str(home)},
                                 text=True, capture_output=True, check=True)
-        assert 'Bez Hands 1248' in result.stdout
+        assert 'BezHands 1248' in result.stdout
     finally:
         server.shutdown()
         thread.join()
@@ -60,4 +60,4 @@ def test_installed_cli_reports_saved_version_offline(tmp_path):
     result = subprocess.run(['python3', str(binary), '--user', 'version'],
                             env={**os.environ, 'HOME': str(home)},
                             text=True, capture_output=True, check=True)
-    assert 'Bez Hands 1248' in result.stdout
+    assert 'BezHands 1248' in result.stdout

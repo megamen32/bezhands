@@ -154,7 +154,7 @@ func (s *Server) askNodeWriterSecret(r *http.Request, input nodeSecretResolveReq
 	local := s.localExecutors[input.Target] != nil
 	initialized := s.authInitialized
 	s.mu.Unlock()
-	if !local || s.effectiveAuthMode() != "reader" || !initialized || !state.ReadOnly || state.Pending || state.Generation == 0 || identity.NodeKey == "" || identity.WriterID == "" || identity.WriterID != s.cfg.AuthSourceID || identity.WriterID != state.WriterID {
+	if !local || s.effectiveAuthMode() != "reader" || !initialized || !state.ReadOnly || state.Pending || state.Generation == 0 || identity.NodeKey == "" || identity.WriterID == "" || identity.WriterID != s.authSource() || identity.WriterID != state.WriterID {
 		return "", nil, ErrSecretNotFound
 	}
 	u, err := url.Parse(identity.WriterURL)
