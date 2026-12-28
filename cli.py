@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 from contextlib import ExitStack, contextmanager
 import gzip
 import getpass
@@ -3128,6 +3129,154 @@ def ensure_user_linger() -> bool:
         return False
 
 
+# Only what makes the client the same machine for its server. Paths and service
+# names belong to the new place.
+_MOVED_CLIENT_KEYS = ('HUB_URL', 'SHELL_NAME', 'SHELLMCP_NAME', 'SHELLMCP_TOKEN', 'SHELLMCP_TRANSPORT', 'SHELLMCP_URL',
+                      'GPTADMIN_AUTO_UPDATE', 'GREPMESH_ENABLE')
+_MOVED_CLIENT_FILES = ('shellmcp_ed25519', 'shellmcp_ed25519.pub', 'shellmcp_identity.json')
+
+
+class _MovedClient:
+    """The client of an ordinary user that becomes the root client.
+
+    Its server knows the machine by its key, so the key moves and nobody has to
+    approve the machine again. The old client is switched off, not deleted: it
+    comes back by itself when the new one does not start.
+    """
+
+    def __init__(self, account):
+        self.account = account
+        self.home = Path(account.pw_dir)
+        self.etc = self.home / '.config' / 'gptadmin'
+        self.written = []
+        self.stopped = False
+        self.done = False
+        self.env = _env_values(self.read(self.etc / 'gptadmin.env') or '')
+        self.identity_dir = Path(self.env.get('SHELLMCP_IDENTITY_DIR') or self.env.get('SHELL_IDENTITY_DIR') or self.etc)
+
+    def read(self, path):
+        """Read a file of that user as that user would, never through a link."""
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return None
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != self.account.pw_uid or info.st_size > 4 * 1024 * 1024:
+                die(f'Unexpected file of the user client: {path}')
+            return stream.read().decode()
+
+    def settings(self):
+        moved = {key: self.env[key] for key in _MOVED_CLIENT_KEYS if self.env.get(key)}
+        for key, value in moved.items():
+            # The macOS service reads this file with a shell.
+            if not re.fullmatch(r'[\w.:/@%+=,-]+', value):
+                die(f'{key} of the user client has unexpected characters')
+        ensure_https(moved.get('HUB_URL', ''))
+        return moved
+
+    def write(self, path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists():
+            die(f'{path} already exists')
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        self.written.append(path)
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(text)
+
+    def children(self, path):
+        """Child servers keep the rights they had: those of the ordinary user."""
+        value = json.loads(self.read(path) or 'null')
+        servers = value if isinstance(value, list) else list((value or {}).get('mcpServers', {}).values())
+        for server in servers:
+            if server.get('command') and not server.get('user') and not server.get('run_as_user'):
+                server['user'] = self.account.pw_name
+        return value
+
+    def copy(self):
+        atexit.register(self.back)
+        for name in _MOVED_CLIENT_FILES:
+            text = self.read(self.identity_dir / name)
+            if text is None:
+                die(f'The user client has no {name}')
+            self.write(ETC_DIR / name, text)
+        token = self.read(self.etc / MCP_TOKEN_FILE.name)
+        if token is not None:
+            self.write(MCP_TOKEN_FILE, token)
+        for target in (MCP_CONFIG_FILE, MCP_SUPERVISOR_CONFIG):
+            value = self.children(self.etc / target.name)
+            if value is not None:
+                self.write(target, json.dumps(value, indent=2, ensure_ascii=False) + '\n')
+
+    def service(self, action):
+        command = ['env', f'HOME={self.home}', f'XDG_RUNTIME_DIR=/run/user/{self.account.pw_uid}',
+                   str(self.home / '.local' / 'bin' / 'bezhands'), '--user', action]
+        if IS_MACOS:
+            command = ['launchctl', 'asuser', str(self.account.pw_uid), 'sudo', '-u', self.account.pw_name, *command]
+        else:
+            command = ['runuser', '-u', self.account.pw_name, '--', *command]
+        return subprocess.run(command, check=False, cwd='/').returncode == 0
+
+    def stop(self):
+        self.stopped = True
+        if not self.service('disable'):
+            die('The user client did not stop, nothing was changed')
+
+    def verify(self):
+        """The new client has to keep running under the old key."""
+        deadline = time.monotonic() + 20
+        steady = 0
+        while steady < 5:
+            running = _doctor_service_runtime(svc_shellmcp_name())[0] == 'ok'
+            steady = steady + 1 if running else 0
+            if time.monotonic() > deadline:
+                raise RuntimeError('The root client does not keep running')
+            time.sleep(1)
+        old = json.loads(self.read(self.identity_dir / 'shellmcp_identity.json') or '{}')
+        if _normalize_local_shell_identity(_load_local_shellmcp_identity(env_read())) != _normalize_local_shell_identity(old):
+            raise RuntimeError('The root client did not keep the key of this machine')
+        self.done = True
+
+    def back(self):
+        """Undo an unfinished move, whatever ended it."""
+        if self.done:
+            return
+        if self.stopped:
+            print('Возвращаю прежний клиент: новый не запустился.', file=sys.stderr)
+            svc_autoupdate_disable_stop()
+            for name, path in installed_units():
+                svc_disable_stop(name, path)
+                safe_rm(path)
+        for path in (*self.written, ENV_FILE):
+            path.unlink(missing_ok=True)
+        if self.stopped and not self.service('enable'):
+            print(f'Прежний клиент не запустился сам: войди как {self.account.pw_name} и выполни bezhands --user enable', file=sys.stderr)
+
+
+def _user_client_to_move(args, silent):
+    """Find the client of the person who runs sudo and ask once about it."""
+    name = os.environ.get('SUDO_USER', '')
+    if IS_USER_INSTALL or os.name == 'nt' or not name or name == 'root':
+        return None
+    try:
+        client = _MovedClient(pwd.getpwnam(name))
+    except KeyError:
+        return None
+    if client.env.get('INSTALL_SHELLMCP') != 'true' or client.env.get('INSTALL_HUB') == 'true':
+        return None
+    settings = client.settings()
+    asked = getattr(args, 'hub_url', None)
+    if asked and asked.rstrip('/') != settings['HUB_URL'].rstrip('/'):
+        die(f"The client of {name} belongs to {settings['HUB_URL']}. Remove it first or leave out the server address.")
+    print(f"У {name} уже работает клиент без root. Он станет системным: то же имя машины, тот же сервер {settings['HUB_URL']}.")
+    print('Обычные команды агентов и дочерние серверы останутся с правами этого пользователя.')
+    if not silent and ask('Продолжить? (Y/n)', 'y').lower() not in ('y', 'yes', 'д', 'да'):
+        die('Ничего не изменено.')
+    args.hub_url = settings['HUB_URL']
+    args.shell_transport = settings.get('SHELLMCP_TRANSPORT')
+    return client
+
+
 def setup_interactive(args):
     need_root()
     for c in REQUIRED_CMDS:
@@ -3143,6 +3292,11 @@ def setup_interactive(args):
     role = selected_install_role(args, env)
     if args.stage_only and (not fresh_desktop or not IS_USER_INSTALL or os.geteuid() == 0 or role not in ('node', 'executor') or BIN_DIR.exists()):
         die('--stage-only requires a fresh unprivileged user installation')
+    moved = _user_client_to_move(args, silent) if role == 'executor' and fresh_desktop else None
+    if moved:
+        silent = True
+        env.update(moved.settings())
+        moved.copy()
     if role == 'legacy-split':
         print('Migration layout: legacy split Hub + ShellMCP is enabled explicitly.')
         install_hub = True
@@ -3435,6 +3589,8 @@ def setup_interactive(args):
         cloudflared_bin = ensure_cloudflared_installed()
         write_cloudflared_unit(cloudflared_bin, env)
 
+    if moved:
+        moved.stop()
     svc_daemon_reload()
     if install_hub:
         svc_enable_start(svc_hub_name(), UNIT_PATH_HUB)
@@ -3473,6 +3629,8 @@ def setup_interactive(args):
         svc_disable_stop(svc_grepmesh_name(), UNIT_PATH_GREPMESH)
     if install_shellmcp:
         svc_enable_start(svc_shellmcp_name(), UNIT_PATH_SHELLMCP)
+        if moved:
+            moved.verify()
         if not getattr(args, 'json', False):
             maybe_import_and_install_mcp_from_desktop_clients()
     svc_autoupdate_enable_start(env_read())
@@ -3506,7 +3664,10 @@ def setup_interactive(args):
         if not install_hub:
             identity = _normalize_local_shell_identity(_load_local_shellmcp_identity(env_read(), timeout_s=30))
             fingerprint = identity.get('fingerprint') or identity.get('server_id') or 'созданный fingerprint'
-            print(f'Следующий шаг: approve device {fingerprint} on {env.get("HUB_URL", "указанном Hub")}.')
+            if moved:
+                print('Машина уже одобрена на сервере. Прежний клиент выключен, его файлы остались в домашней папке.')
+            else:
+                print(f'Следующий шаг: approve device {fingerprint} on {env.get("HUB_URL", "указанном Hub")}.')
 
     installed = [n for n, p in [
         ('gptadmin-hub' if not IS_MACOS else SVC_HUB_LABEL, UNIT_PATH_HUB),
