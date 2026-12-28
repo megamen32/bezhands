@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Добавлено
 
+- [Сравнение двух версий MCP на GLM 5.3 Flash](docs/FLASH_COMPARISON.md): вызовы и расход токенов по семи задачам.
+
 - Если клиент дольше десяти минут не принимает новые права или не получает команды, в `discover` у его карточки появляется поле `problem` с причиной.
 
 ### Изменено
