@@ -277,7 +277,7 @@ func (s *Server) mcpTools() []map[string]any {
 					"ref":               map[string]any{"type": []string{"string", "null"}, "description": "Child ref. For upsert it is also used when config.ref is empty."},
 					"config":            mcpManageConfigSchema(),
 					"expected_revision": map[string]any{"type": "string", "pattern": "^(absent|[0-9a-f]{64})$", "description": "upsert/remove only: absent requires a missing ref; otherwise use config_revision from list/config/status. Omit for an unconditional legacy write."},
-					"redirect_uri":      map[string]any{"type": "string", "description": "oauth_start only: public HTTPS callback (Bez Hands Server fills it in)."},
+					"redirect_uri":      map[string]any{"type": "string", "description": "oauth_start only: public HTTPS callback (BezHands Server fills it in)."},
 					"state":             map[string]any{"type": "string", "description": "oauth_complete only."},
 					"code":              map[string]any{"type": "string", "description": "oauth_complete only."},
 					"error":             map[string]any{"type": "string", "description": "oauth_complete only: provider error, cancels the flow."},
@@ -660,7 +660,7 @@ func (s *Server) mcpManageContext(ctx context.Context, args map[string]any) (map
 		return mcpText("MCP definition saved", saved), nil
 	}
 	if action == "oauth_complete" {
-		// The browser landed on a public callback (Bez Hands Server), which relays
+		// The browser landed on a public callback (BezHands Server), which relays
 		// the one-time state and code here. The state alone selects the flow.
 		if s.oauthManager == nil {
 			return nil, errors.New("outbound OAuth is unavailable")
@@ -966,7 +966,7 @@ func (s *Server) readMCPResource(uri string) ([]map[string]any, error) {
 }
 
 // ServeMCPStdio runs the real MCP protocol over newline-delimited JSON stdio.
-// The generic Bez Hands relay can select stdio_format=ndjson for this transport;
+// The generic BezHands relay can select stdio_format=ndjson for this transport;
 // HTTP users get the same protocol through POST /mcp plus GET /mcp polling.
 func (s *Server) ServeMCPStdio(ctx context.Context, in io.Reader, out io.Writer) error {
 	if s.cfg.LocalAuthorityConfig != "" {

@@ -1,4 +1,4 @@
-# BezHook is the MCP server that owns `expose_service` in Bez Hands
+# BezHook is the MCP server that owns `expose_service` in BezHands
 
 2026-12-16 · Accepted design. This records the decision, not a rollout in 1.2.4.8.
 
@@ -15,7 +15,7 @@ On 16 December only relay01 answered the three gateway checks; relay02 and the m
 
 ## Decision
 
-**Bez Hands embeds BezHook as an MCP server during installation.** Users install nothing else and configure no separate token or gateway. BezHook supplies `expose_service` **at the root of the Bez Hands tool catalog**, alongside the Server's own tools, without a prefix or a child-server lookup. This is a decision about tool placement, not about source layout.
+**BezHands embeds BezHook as an MCP server during installation.** Users install nothing else and configure no separate token or gateway. BezHook supplies `expose_service` **at the root of the BezHands tool catalog**, alongside the Server's own tools, without a prefix or a child-server lookup. This is a decision about tool placement, not about source layout.
 
 **Setting:** `GPTADMIN_BEZHOOK_ENABLED` defaults to `true` when unset. Set `GPTADMIN_BEZHOOK_ENABLED=false` on the Server to turn off the embedded tool. Omit it from `tools/list`, discovery, schema lookup and Code Mode, and reject direct calls without dispatch. When enabled, offer it once to authorized callers only. Enabling the tool neither grants permission nor publishes a port.
 
@@ -37,7 +37,7 @@ This extends [ADR 0002](0002-executor-first.md#bezhook-standalone-publishing-and
 ## Update, 2026-12-24 (1.2.7.7)
 
 - The standalone program is an MCP server too: `bezhook mcp` offers the same `expose_service` on stdio. The command line and the MCP server call `publisher.Dispatch`, as the Server does, and share one catalog of open links.
-- The transport is a replaceable adapter below that contract: the own gateway, `cloudflared` or `ngrok`. In Bez Hands the machine's `publish` slot selects it, standalone it is a setting. An adapter carries bytes only. It never decides who may open a link, and a private link is refused where nobody can sign visitors in.
+- The transport is a replaceable adapter below that contract: the own gateway, `cloudflared` or `ngrok`. In BezHands the machine's `publish` slot selects it, standalone it is a setting. An adapter carries bytes only. It never decides who may open a link, and a private link is refused where nobody can sign visitors in.
 - An owner may turn the tool off for one connection. The default stays on.
 - Still open from this decision: visitor sign-in for the standalone program, and one owner of names across both gateways.
 
@@ -45,4 +45,4 @@ This extends [ADR 0002](0002-executor-first.md#bezhook-standalone-publishing-and
 
 - Keep both publishers and refine the hostname regex: each new label shape can break routing again, and the two lifecycles still disagree.
 - Put the existing FRP client behind the Server tool unchanged: a tunnel credential cannot enforce visitor login, owner-only revocation or member recovery.
-- Make the CLI a remote Server client only: readers would need a Bez Hands account and a running Server to publish a local port.
+- Make the CLI a remote Server client only: readers would need a BezHands account and a running Server to publish a local port.
