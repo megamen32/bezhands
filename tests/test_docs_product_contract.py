@@ -38,6 +38,33 @@ def test_documentation_map_names_one_canonical_page_per_supported_surface() -> N
         assert required in document, f"documentation map is missing {required!r}"
 
 
+def test_retired_one_off_documents_are_not_published_as_current_docs() -> None:
+    """Release notes must not retain obsolete planning and snapshot artifacts."""
+
+    retired = (
+        "ARCHITECTURE_AUDIT_2026-09.md",
+        "BOOTSTRAP_RECOVERY_20261108.md",
+        "EXECUTE_RELIABILITY_20261018.md",
+        "EXEC_CONTEXT_20261022.md",
+        "GPTADMIN_CODEMODE_BASELINE.md",
+        "GPTADMIN_RESOURCE_BASELINE.md",
+        "INTEGRATION_20261108.md",
+        "NODE_OAUTH_READER_BUDGET_20261011.md",
+        "RELEASE_1251_PLAN.md",
+        "RELEASE_1260_PLAN.md",
+        "RETRO_STATUS.md",
+        "SECRET_CROSS_NODE_20261108.md",
+        "integration-20261108.md",
+        "home-ru.png",
+        "home-ru-after-scroll.png",
+        "prod-home-top.png",
+        "prod-home-current.png",
+    )
+    present = [name for name in retired if (ROOT / "docs" / name).exists() or (ROOT / name).exists()]
+    assert not present, f"retired one-off artifacts remain: {', '.join(present)}"
+    assert not (ROOT / "evidence").exists(), "one-off evidence output directory remains"
+
+
 def test_local_markdown_links_resolve() -> None:
     """Docs CI must catch links that point at files removed from the repository."""
 
