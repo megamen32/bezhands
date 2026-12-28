@@ -204,6 +204,7 @@ func (o *orderedControl) confirmWriteAs(parent context.Context, change string, a
 			yes := err == nil && json.Unmarshal(reply, &ack) == nil && ack.Node == peer && ack.Vote == vote
 			if err == nil && !yes {
 				refused.Store(true)
+				o.questioned.Store(true)
 			}
 			answers <- yes
 		}()
