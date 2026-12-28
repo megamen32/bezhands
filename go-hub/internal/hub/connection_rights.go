@@ -255,8 +255,9 @@ func claimsSubject(claims map[string]any) connectionrights.Subject {
 }
 
 type connectionRightsBundle struct {
-	Schema   int    `json:"schema"`
-	Revision string `json:"revision"`
+	Profiles map[string]AccessProfile `json:"profiles,omitempty"`
+	Schema   int                      `json:"schema"`
+	Revision string                   `json:"revision"`
 	// Generation is the access state these decisions were made from.
 	Generation  uint64                        `json:"generation,omitempty"`
 	Unchanged   bool                          `json:"unchanged,omitempty"`

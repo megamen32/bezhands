@@ -7622,7 +7622,11 @@ func (s *Server) adminClientsRevokeAll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked_count": revoked})
+	reply := map[string]any{"ok": true, "revoked_count": revoked}
+	if revoked > 0 {
+		s.revokeReply(reply)
+	}
+	writeJSON(w, http.StatusOK, reply)
 }
 
 func (s *Server) adminClientDelete(w http.ResponseWriter, r *http.Request) {
@@ -7665,7 +7669,7 @@ func (s *Server) adminClientDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked": true, "token_id": id})
+	writeJSON(w, http.StatusOK, s.revokeReply(map[string]any{"ok": true, "revoked": true, "token_id": id}))
 }
 
 func (s *Server) adminMCPResourcesList(w http.ResponseWriter, r *http.Request) {
@@ -8500,6 +8504,9 @@ func (s *Server) adminClients(w http.ResponseWriter, r *http.Request) {
 	registered := registrationsOnly(s.oauthClients, s.managedMCP)
 	s.mu.Unlock()
 	response := map[string]any{"clients": inventory, "client_count": len(inventory)}
+	if notice := s.standbyNotice(); notice != "" {
+		response["standby_warning"] = notice
+	}
 	// Names are for a person in the panel. An agent reads the same list through
 	// exec, whose answer is limited in size, so it gets them only on request.
 	if r.URL.Query().Get("names") == "1" {

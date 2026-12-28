@@ -46,7 +46,7 @@ type rosterNode struct {
 func (n rosterNode) leaf() bool { return slices.Contains(n.Roles, "leaf") }
 
 func (n rosterNode) candidate() bool {
-	return slices.Contains(n.Roles, "candidate") && !n.leaf()
+	return slices.Contains(n.Roles, "candidate") && !n.leaf() && !n.standby()
 }
 
 func decodeVerifiedRoster(raw []byte) (verifiedRoster, error) {

@@ -102,6 +102,21 @@ export default function ConnectionsScreen() {
   const [requiresRefresh, setRequiresRefresh] = useState(false);
   const [undo, setUndo] = useState<AccessSnapshot | null>(null);
   const [notice, setNotice] = useState("");
+  const [delivery, setDelivery] = useState("");
+  useEffect(() => {
+    if (!delivery) return;
+    const controller = new AbortController();
+    let timer: number;
+    async function check() {
+      try {
+        const page = await getConnectionPage({ limit: 1, signal: controller.signal });
+        if (!controller.signal.aborted) setDelivery(page.standby_warning ?? "");
+      } catch { /* Keep the warning while the writer is unreachable. */ }
+      if (!controller.signal.aborted) timer = window.setTimeout(check, 3000);
+    }
+    timer = window.setTimeout(check, 2000);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [delivery]);
   const [customOpen, setCustomOpen] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
@@ -124,7 +139,7 @@ export default function ConnectionsScreen() {
     setInventory(null); setInventoryError(""); setAudit(null); setAuditError("");
     const until = Date.now();
     const since = until - 86_400_000;
-    void Promise.all([getAllConnections(showInactive ? "all" : "active", controller.signal), getAccessProfiles(controller.signal)]).then(async ([rows, profileRows]) => {
+    void Promise.all([getAllConnections(showInactive ? "all" : "active", controller.signal, setDelivery), getAccessProfiles(controller.signal)]).then(async ([rows, profileRows]) => {
       let next = logicalConnections(rows);
       const focus = selectedFromHash();
       // A direct link and an unresolved operation remain reviewable even if
@@ -267,6 +282,7 @@ export default function ConnectionsScreen() {
     mutationLock.current = true; setBusy(true); setError("");
     try {
       const revoked = await revokeAccessConnection(selected);
+      if (revoked.standby_warning) setDelivery(revoked.standby_warning);
       setClients((items) => items.map((item) => item.id === selected.id ? { ...item, ...revoked } : item));
       setDisconnectOpen(false); setUndo(null); setNotice("Подключение отключено");
     } catch (failure) { setDisconnectOpen(false); recordFailure(failure); }
@@ -321,6 +337,7 @@ export default function ConnectionsScreen() {
       <button className="v2-icon-button" type="button" aria-label="Обновить подключения" title="Обновить" onClick={() => setRevision((value) => value + 1)} disabled={loading || busy || moreAudit}>↻</button>
     </div></header>
     <label className="v2-check v2-muted v2-filter"><input type="checkbox" checked={showInactive} disabled={busy || loading} onChange={(event) => setShowInactive(event.target.checked)} />Показать отключённые{showInactive && !loading ? ` · ${clients.filter(isOff).length || "таких нет"}` : ""}</label>
+    {delivery && <div role="status">{delivery}</div>}
     {loadError && <div className="v2-error" role="alert">{loadError} <button className="v2-text-button" onClick={() => setRevision((value) => value + 1)}>Повторить</button></div>}
     {error && <div className="v2-error" role="alert">{error}{requiresRefresh && <button className="v2-text-button" onClick={() => setRevision((value) => value + 1)}>Обновить состояние</button>}</div>}
     {loading && <div className="v2-card v2-loading" role="status">Загрузка подключений…</div>}

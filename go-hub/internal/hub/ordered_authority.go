@@ -101,6 +101,7 @@ func (s *Server) reconcileOrderedAuthority() error {
 		log.Printf("this node may have been replaced as coordinator, its rights need a new confirmation")
 	}
 	if owner := view.Roles["coordinator"].Owner; owner != s.ordered.id {
+		s.connectionRights.delivery.reset()
 		if owner != "" && s.ordered.mesh != nil {
 			s.rightsUnconfirmed.Store(true)
 		}
@@ -168,6 +169,7 @@ func (s *Server) catchUp() (bool, error) {
 // takeOverRightsLocked makes the rights received here the network's current
 // ones, under the source id they came with.
 func (s *Server) takeOverRightsLocked() error {
+	s.connectionRights.delivery.reset()
 	next := s.authState
 	if next.ControlSource = s.networkSource(); next.ControlSource == "" {
 		next.ControlSource = next.WriterID

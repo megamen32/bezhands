@@ -29,11 +29,12 @@ type clientAccessPageOptions struct {
 	Limit                int
 }
 type clientAccessPage struct {
-	Clients    []clientAccessInventoryRow `json:"clients"`
-	Total      int                        `json:"total"`
-	TotalExact bool                       `json:"total_exact"`
-	Snapshot   string                     `json:"snapshot"`
-	NextCursor string                     `json:"next_cursor,omitempty"`
+	StandbyWarning string                     `json:"standby_warning,omitempty"`
+	Clients        []clientAccessInventoryRow `json:"clients"`
+	Total          int                        `json:"total"`
+	TotalExact     bool                       `json:"total_exact"`
+	Snapshot       string                     `json:"snapshot"`
+	NextCursor     string                     `json:"next_cursor,omitempty"`
 }
 type clientAccessCursor struct {
 	Snapshot string `json:"snapshot"`
@@ -232,6 +233,7 @@ func (s *Server) adminLogicalConnections(w http.ResponseWriter, r *http.Request)
 		writeClientAccessFailure(w, failure, "")
 		return
 	}
+	page.StandbyWarning = s.standbyNotice()
 	writeJSON(w, 200, page)
 }
 
