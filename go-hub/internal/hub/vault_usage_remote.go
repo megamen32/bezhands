@@ -277,7 +277,7 @@ func (s *Server) forwardVaultUseLocked(r *http.Request, j *shellJob) {
 	record.Operation = sha256Hex([]byte(j.ID))
 	record.Started = j.StartedAt
 	record.Outcome = vaultOutcome(j.Status, j.Result)
-	origin := strings.TrimRight(s.nodeIdentity.WriterURL, "/")
+	origin := strings.TrimRight(s.routedIdentityLocked().WriterURL, "/")
 	token := s.nodeIdentity.NodeKey
 	body, err := json.Marshal(record)
 	if err != nil {

@@ -62,7 +62,7 @@ type nodeIdentity struct {
 	Created          time.Time `json:"created"`
 	WriterURL        string    `json:"writer_url,omitempty"`
 	WriterID         string    `json:"writer_id,omitempty"`
-	WriterCandidates []string  `json:"writer_candidates"`
+	WriterCandidates []string  `json:"writer_candidates,omitempty"`
 }
 
 const (
@@ -1347,26 +1347,6 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"revision": revision, "changed": revision != request.Revision,
 		"follower":  s.orderedVoter() && !s.ordered.coordinator(),
 		"writer_id": s.memberControlSourceID(writerID), "writer_url": writerURL, "writer_candidates": s.memberWriterCandidates(), "audit_recipient": s.authLocalID, "auth_generation": s.writerAuthGeneration(), "executor_catalog_status": request.ExecutorCatalogStatus})
-}
-
-func (s *Server) memberWriterCandidates() []string {
-	s.membershipMu.Lock()
-	defer s.membershipMu.Unlock()
-	var candidates []string
-	seen := map[string]bool{}
-	for _, member := range s.membership.Nodes {
-		if member == nil || member.State != nodeStateReady || !member.LeaseExpires.After(s.now()) {
-			continue
-		}
-		for _, endpoint := range member.Endpoints {
-			if endpoint != "" && !seen[endpoint] {
-				seen[endpoint] = true
-				candidates = append(candidates, endpoint)
-			}
-		}
-	}
-	sort.Strings(candidates)
-	return candidates
 }
 
 // Members pin the writer_id from enrollment in their reader auth store.

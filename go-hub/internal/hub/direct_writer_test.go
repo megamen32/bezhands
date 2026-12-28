@@ -8,10 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 func TestDirectWriterRecovery(t *testing.T) {
@@ -81,5 +84,83 @@ func TestDirectWriterRecovery(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err != nil || foreignKey.Load() || recovered.Load() < 2 || !strings.Contains(string(out), `"membership_problem":"candidate control source differs`) || !strings.Contains(string(out), "membership heartbeat failed") {
 		t.Fatalf("%v foreign=%v recovered=%d %.1200s", err, foreignKey.Load(), recovered.Load(), out)
+	}
+}
+
+// A client sends its key to an address from the list, so only a candidate of
+// the signed list gets one in, and only its own.
+func TestOnlySignedCandidatesNameAddressesForClients(t *testing.T) {
+	a, b, c := newExchangeNode(t, "a"), newExchangeNode(t, "b"), newExchangeNode(t, "c")
+	for _, n := range []exchangeNode{a, b, c} {
+		n.cfg.NodePublicURL = "https://" + n.ordered.id + ".example"
+		n.store.BindRoster(func() controlstore.RosterState {
+			return controlstore.RosterState{Serial: 1, Members: map[string]bool{"a": true, "b": true, "c": true}}
+		})
+	}
+	a.membership = &nodeMembershipState{Nodes: map[string]*nodeMember{"mac": {NodeID: "mac", State: nodeStateReady,
+		LeaseExpires: time.Now().Add(time.Hour), Endpoints: []string{"https://mac.example"}}}}
+	var traffic exchangeTraffic
+	meet := func(from exchangeNode, id string, to exchangeNode, name string) {
+		t.Helper()
+		if err := from.exchangeOrdered(t.Context(), id, to.link(name, &traffic)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	meet(a, "b", b, "a")
+	if got := a.memberWriterCandidates(); got != nil {
+		t.Fatalf("c is not heard yet, clients must keep their list: %v", got)
+	}
+	meet(c, "a", a, "c") // the answering side learns the address as well
+	if got := a.memberWriterCandidates(); !slices.Equal(got, []string{"https://a.example", "https://b.example", "https://c.example"}) {
+		t.Fatal(got)
+	}
+	// 1.2.7.8 sends no address. It is heard, and simply absent from the list.
+	b.cfg.NodePublicURL = ""
+	meet(a, "b", b, "a")
+	if got := a.memberWriterCandidates(); !slices.Equal(got, []string{"https://a.example", "https://c.example"}) {
+		t.Fatal(got)
+	}
+	if got := (&Server{}).memberWriterCandidates(); got != nil {
+		t.Fatal(got)
+	}
+}
+
+// The leader may name a new address at any time. It outranks the one the
+// client found by itself, or a planned move would not reach that client.
+func TestAddressFromTheLeaderReplacesTheFoundOne(t *testing.T) {
+	const moved = "https://moved.example"
+	leader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/admin/api/nodes/heartbeat" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintf(w, `{"writer_id":"home","writer_url":%q}`, moved)
+	}))
+	defer leader.Close()
+	cfg := FromEnv()
+	cfg.ConfigDir = t.TempDir()
+	cfg.NodeIdentityFile = filepath.Join(cfg.ConfigDir, "node-identity.json")
+	cfg.AuthMode, cfg.AuthSourceID, cfg.MeshMode = "reader", "home", "standalone"
+	known := []string{"https://a.example", "https://b.example"}
+	if err := os.WriteFile(cfg.NodeIdentityFile, orderedJSON(nodeIdentity{NodeID: "client", NodeKey: "fixture", WriterID: "home",
+		WriterURL: "https://old.example", WriterCandidates: known}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(cfg)
+	defer s.Close()
+	s.memberRoute = leader.URL
+	s.mu.Lock()
+	used := s.routedIdentityLocked().WriterURL
+	s.mu.Unlock()
+	if used != leader.URL || s.memberWriterURL() != leader.URL {
+		t.Fatalf("the found address is not in use: %s", used)
+	}
+	s.membershipMemberTick(leader.Client(), false)
+	if got := s.memberWriterURL(); got != moved {
+		t.Fatalf("client stays at %s", got)
+	}
+	// A leader of the previous release sends no list; the saved one stays.
+	if saved := loadNodeIdentityFile(cfg.NodeIdentityFile); saved.WriterURL != moved || !slices.Equal(saved.WriterCandidates, known) {
+		t.Fatalf("%+v", saved)
 	}
 }
