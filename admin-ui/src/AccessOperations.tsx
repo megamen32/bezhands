@@ -32,7 +32,7 @@ export default function AccessOperations() {
       .finally(() => { if (!controller.signal.aborted && request.current === current) setLoading(false); });
     return () => controller.abort();
   }, [offset, revision]);
-  return <><header className="topbar"><div><span className="eyebrow">ИСТОРИЯ ИЗМЕНЕНИЙ</span><h1>Операции доступа</h1></div><button className="button secondary" onClick={() => setRevision((value) => value + 1)}>Обновить</button></header>
+  return <><header className="topbar"><div><h1>Операции доступа</h1></div><button className="button secondary" onClick={() => setRevision((value) => value + 1)}>Обновить</button></header>
     <div className="content-wrap"><p className="lede">Изменения профилей и подключений через ИИ и вебморду. История сохраняется на сервере. Выполнение команд и их результаты находятся в разделе «Задачи».</p>
       {error && <p role="alert">{error}</p>}
       {loading && <p role="status">Загрузка операций…</p>}

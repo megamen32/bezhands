@@ -68,7 +68,7 @@ export default function ConsoleScreen() {
   }, [filtered, follow]);
 
   return <div className="page-shell console-page">
-    <PageHeader eyebrow="АКТИВНОСТЬ · КОНСОЛЬ" title="Логи приложения"
+    <PageHeader title="Логи приложения"
       description="Технические сообщения самого Bez Hands Server из systemd journal. Это не журнал пользовательских вызовов."
       actions={<StatusBadge state={error ? "error" : "ready"}>{loading ? "Загрузка…" : live ? "Обновляется · 5 с" : "Обновление выключено"}</StatusBadge>} />
     <div className="console-toolbar card">

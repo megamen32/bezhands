@@ -62,8 +62,6 @@
 .ov3-machine-title strong { min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .ov3-machine-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #aeaeb2; }
 .ov3-machine-dot.is-online { background: #34c759; }
-.ov3-cpu-track { height: 6px; overflow: hidden; border-radius: 3px; background: #e8e8ed; }
-.ov3-cpu-track > span { display: block; height: 6px; border-radius: 3px; }
 .ov3-machine-meta { font-size: 11px; line-height: 1.5; color: #6e6e73; }
 .ov3-running-list { display: flex; flex-direction: column; gap: 6px; }
 .ov3-running-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 0; }

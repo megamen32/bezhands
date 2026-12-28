@@ -219,7 +219,7 @@ describe("ConnectionsScreen atomic access workflows", () => {
   it("revokes OAuth only after confirmation through the same revision guard", async () => {
     const { writes } = fixture(); await ready();
     await userEvent.click(screen.getByRole("button", { name: "Отключить подключение" }));
-    expect(screen.getByRole("dialog")).toHaveTextContent(/access.*refresh/i);
+    expect(screen.getByRole("dialog")).toHaveTextContent(/сразу потеряет доступ/);
     await userEvent.click(screen.getByRole("button", { name: "Отмена" }));
     expect(writes).toEqual([]);
     await userEvent.click(screen.getByRole("button", { name: "Отключить подключение" }));
@@ -261,7 +261,7 @@ describe("ConnectionsScreen atomic access workflows", () => {
     const { reads, writes } = fixture(); await ready();
     expect(screen.getByText("давно, в журнале этого уже нет")).toBeInTheDocument();
     expect(reads.some((url) => url.includes("view=credentials"))).toBe(false);
-    await userEvent.click(screen.getByRole("button", { name: /История credentials/ }));
+    await userEvent.click(screen.getByRole("button", { name: /История входов/ }));
     await screen.findByText("refresh-old");
     expect(reads.some((url) => url.includes("view=credentials") && url.includes("client_id=gptadmin-chatgpt"))).toBe(true);
     expect(writes).toEqual([]);
@@ -272,10 +272,10 @@ describe("ConnectionsScreen atomic access workflows", () => {
     window.history.replaceState(null, "", "#clients");
     const { reads, writes } = fixture({ pageSize: 1, selected: { last_seen_at: 1797055500 } }); await ready();
     expect(window.location.hash).toBe("#clients");
-    await userEvent.click(screen.getByRole("button", { name: /История credentials/ }));
+    await userEvent.click(screen.getByRole("button", { name: /История входов/ }));
     await screen.findByText("refresh-new");
     expect(screen.queryByText("refresh-old")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Ещё credentials" }));
+    await userEvent.click(screen.getByRole("button", { name: "Показать ещё" }));
     await screen.findByText("refresh-old");
     expect(reads.some((url) => url.includes("view=credentials") && url.includes("cursor=1"))).toBe(true);
     expect(writes).toEqual([]);

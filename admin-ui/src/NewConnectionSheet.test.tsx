@@ -40,15 +40,15 @@ describe("NewConnectionSheet", () => {
     expect(issueMcpToken).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Выдать токен" })).toBeDisabled();
 
-    await user.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), " workstation ");
+    await user.type(screen.getByRole("textbox", { name: "Название подключения" }), " workstation ");
     await user.click(screen.getByRole("button", { name: "Выдать токен" }));
-    expect(issueMcpToken).toHaveBeenCalledExactlyOnceWith({ client_id: "workstation", ttl_days: 7, profile_id: "preset-readonly", access_mode: "readonly", role: "client" });
+    expect(issueMcpToken).toHaveBeenCalledExactlyOnceWith({ client_id: "workstation", ttl_days: 30, profile_id: "preset-readonly", access_mode: "readonly", role: "client" });
     expect(putAccessProfile).not.toHaveBeenCalled();
     expect(props.onIssued).toHaveBeenCalledExactlyOnceWith(token, readonlyProfile);
     expect(props.onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "Токен подключения" })).toHaveValue(token.access_token);
-    const configField = screen.getByRole("textbox", { name: "Конфигурация mcp.json" }) as HTMLTextAreaElement;
-    expect(JSON.parse(configField.value)).toEqual({ mcpServers: { gptadmin: { type: "http", url: token.mcp_url, headers: { Authorization: `Bearer ${token.access_token}` } } } });
+    const configField = screen.getByRole("textbox", { name: "Настройки для программы (mcp.json)" }) as HTMLTextAreaElement;
+    expect(JSON.parse(configField.value)).toEqual({ mcpServers: { bezhands: { type: "http", url: token.mcp_url, headers: { Authorization: `Bearer ${token.access_token}` } } } });
     expect(copy).not.toHaveBeenCalled();
     expect(persist).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Скопировать mcp.json" }));
@@ -61,7 +61,7 @@ describe("NewConnectionSheet", () => {
 
   it("creates a missing readonly preset with etag * before issuing with its exact mode", async () => {
     renderSheet({ profiles: [profile("owner-superuser")] });
-    await userEvent.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), "workstation");
+    await userEvent.type(screen.getByRole("textbox", { name: "Название подключения" }), "workstation");
     await userEvent.click(screen.getByRole("button", { name: "Выдать токен" }));
     expect(putAccessProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "preset-readonly", allowed_targets: ["*"], allowed_tools: ["*"], access_mode: "readonly" }), "*");
     expect(vi.mocked(putAccessProfile).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(issueMcpToken).mock.invocationCallOrder[0]);
@@ -72,7 +72,7 @@ describe("NewConnectionSheet", () => {
     vi.mocked(putAccessProfile).mockRejectedValueOnce(new ApiError(412, "Профиль уже существует"));
     vi.mocked(getAccessProfile).mockResolvedValueOnce({ value: readonlyProfile, etag: '"1"' });
     renderSheet({ profiles: [] });
-    await userEvent.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), "workstation");
+    await userEvent.type(screen.getByRole("textbox", { name: "Название подключения" }), "workstation");
     await userEvent.click(screen.getByRole("button", { name: "Выдать токен" }));
     expect(getAccessProfile).toHaveBeenCalledExactlyOnceWith("preset-readonly");
     expect(issueMcpToken).toHaveBeenCalledOnce();
@@ -82,7 +82,7 @@ describe("NewConnectionSheet", () => {
     vi.mocked(putAccessProfile).mockRejectedValueOnce(new ApiError(409, "Конфликт"));
     vi.mocked(getAccessProfile).mockResolvedValueOnce({ value: profile("preset-readonly", "full"), etag: '"1"' });
     renderSheet({ profiles: [] });
-    await userEvent.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), "workstation");
+    await userEvent.type(screen.getByRole("textbox", { name: "Название подключения" }), "workstation");
     await userEvent.click(screen.getByRole("button", { name: "Выдать токен" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("неверный режим доступа");
     expect(issueMcpToken).not.toHaveBeenCalled();
@@ -90,17 +90,17 @@ describe("NewConnectionSheet", () => {
 
   it("uses the custom profile mode and requires a profile selection", async () => {
     renderSheet();
-    await userEvent.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), "workstation");
+    await userEvent.type(screen.getByRole("textbox", { name: "Название подключения" }), "workstation");
     await userEvent.click(screen.getByRole("radio", { name: "Свой" }));
     expect(screen.getByRole("button", { name: "Выдать токен" })).toBeDisabled();
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Свой профиль" }), "my-profile");
     await userEvent.click(screen.getByRole("button", { name: "Выдать токен" }));
-    expect(issueMcpToken).toHaveBeenCalledExactlyOnceWith({ client_id: "workstation", ttl_days: 7, profile_id: "my-profile", access_mode: "readonly", role: "client" });
+    expect(issueMcpToken).toHaveBeenCalledExactlyOnceWith({ client_id: "workstation", ttl_days: 30, profile_id: "my-profile", access_mode: "readonly", role: "client" });
   });
 
   it("creates a worker preset from known targets without control targets", async () => {
     renderSheet({ knownTargets: ["hub", "control:registry", "shell:mac", "server:docs"] });
-    await userEvent.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), "workstation");
+    await userEvent.type(screen.getByRole("textbox", { name: "Название подключения" }), "workstation");
     await userEvent.click(screen.getByRole("radio", { name: "Работник" }));
     await userEvent.click(screen.getByRole("button", { name: "Выдать токен" }));
     expect(putAccessProfile).toHaveBeenCalledWith(expect.objectContaining({ id: "preset-worker", allowed_targets: ["hub", "shell:mac", "server:docs"], access_mode: "full" }), "*");
@@ -109,7 +109,7 @@ describe("NewConnectionSheet", () => {
 
   it("does not issue worker access without the target inventory", async () => {
     renderSheet();
-    await userEvent.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), "workstation");
+    await userEvent.type(screen.getByRole("textbox", { name: "Название подключения" }), "workstation");
     await userEvent.click(screen.getByRole("radio", { name: "Работник" }));
     await userEvent.click(screen.getByRole("button", { name: "Выдать токен" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("нужен полный список целей");
@@ -121,7 +121,7 @@ describe("NewConnectionSheet", () => {
     let finish!: (value: TokenResponse) => void;
     vi.mocked(issueMcpToken).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const { props } = renderSheet();
-    await userEvent.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), "workstation");
+    await userEvent.type(screen.getByRole("textbox", { name: "Название подключения" }), "workstation");
     await userEvent.click(screen.getByRole("button", { name: "Выдать токен" }));
     expect(screen.getByRole("button", { name: "Выдаём…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Отмена" })).toBeDisabled();
@@ -135,7 +135,7 @@ describe("NewConnectionSheet", () => {
   it("permits an explicit retry after a definite 403 rejection", async () => {
     vi.mocked(issueMcpToken).mockRejectedValueOnce(new ApiError(403, "Ошибка выпуска"));
     renderSheet();
-    await userEvent.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), "workstation");
+    await userEvent.type(screen.getByRole("textbox", { name: "Название подключения" }), "workstation");
     await userEvent.click(screen.getByRole("button", { name: "Выдать токен" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Ошибка выпуска");
     expect(screen.queryByRole("textbox", { name: "Токен подключения" })).not.toBeInTheDocument();
@@ -153,7 +153,7 @@ describe("NewConnectionSheet", () => {
     vi.mocked(issueMcpToken).mockRejectedValueOnce(failure);
     const onUnknown = vi.fn();
     const { props } = renderSheet({ onUnknown });
-    await userEvent.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), "workstation");
+    await userEvent.type(screen.getByRole("textbox", { name: "Название подключения" }), "workstation");
     await userEvent.click(screen.getByRole("button", { name: "Выдать токен" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Результат выдачи токена неизвестен. Закройте окно и обновите подключения.");
     expect(onUnknown).toHaveBeenCalledOnce();
@@ -171,7 +171,7 @@ describe("NewConnectionSheet", () => {
     vi.mocked(putAccessProfile).mockRejectedValueOnce(new ApiError(503, "Профили недоступны"));
     const onUnknown = vi.fn();
     renderSheet({ profiles: [], onUnknown });
-    await userEvent.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), "workstation");
+    await userEvent.type(screen.getByRole("textbox", { name: "Название подключения" }), "workstation");
     await userEvent.click(screen.getByRole("button", { name: "Выдать токен" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Профили недоступны");
     expect(issueMcpToken).not.toHaveBeenCalled();
@@ -184,7 +184,7 @@ describe("NewConnectionSheet", () => {
 
   it("does not lose an issued token or issue twice when the inventory callback fails", async () => {
     renderSheet({ onIssued: () => { throw new Error("refresh failed"); } });
-    await userEvent.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), "workstation");
+    await userEvent.type(screen.getByRole("textbox", { name: "Название подключения" }), "workstation");
     await userEvent.click(screen.getByRole("button", { name: "Выдать токен" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Токен выдан. Не удалось обновить список подключений.");
     expect(screen.getByRole("textbox", { name: "Токен подключения" })).toHaveValue(token.access_token);
@@ -194,7 +194,7 @@ describe("NewConnectionSheet", () => {
 
   it.each(["0", "1.5", "3651", ""])('rejects invalid TTL "%s" instead of silently coercing it', async (ttl) => {
     renderSheet();
-    await userEvent.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), "workstation");
+    await userEvent.type(screen.getByRole("textbox", { name: "Название подключения" }), "workstation");
     const days = screen.getByRole("spinbutton", { name: "Срок действия, дней" });
     await userEvent.clear(days);
     if (ttl) await userEvent.type(days, ttl);
@@ -207,7 +207,7 @@ describe("NewConnectionSheet", () => {
     const user = userEvent.setup();
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
     renderSheet();
-    await user.type(screen.getByRole("textbox", { name: "Идентификатор клиента" }), "workstation");
+    await user.type(screen.getByRole("textbox", { name: "Название подключения" }), "workstation");
     await user.click(screen.getByRole("button", { name: "Выдать токен" }));
     await user.click(screen.getByRole("button", { name: "Скопировать токен" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось скопировать");

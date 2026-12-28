@@ -433,7 +433,7 @@ type agentTombstone struct {
 func intPtr(v int) *int { return &v }
 
 var hubSettingRegistry = []hubSettingDefinition{
-	{Key: "preferred_slots", Type: "object", Category: "mcp_registry", Title: "Preferred providers", Description: "Global defaults and per-shell overrides. Preferences grant no permissions.", Default: map[string]any{}, Order: 3},
+	{Key: "preferred_slots", Type: "object", Category: "mcp_registry", Title: "Кто выполняет возможности", Description: "Какой инструмент брать для браузера, экрана, секретов и памяти: общий выбор и отдельный для машины. Прав это не даёт.", Default: map[string]any{}, Order: 3},
 	{Key: meshCommandRoutesKey, Type: "object", Category: "transport", Title: "Команды через meshd", Description: "Соответствие shell:<имя> и mesh-идентификатора узла. Команды такому исполнителю идут через meshd (напрямую или через релей); если поток не открылся, используется прежний маршрут WebSocket или HTTPS. Пустой объект выключает маршрут.", Default: map[string]any{}, Advanced: true, Order: 45},
 	{Key: "public_app_bindings", Type: "object", Category: "mcp_registry", Title: "Public app bindings", Description: "Map public slugs to exact child MCP IDs; edit using the native settings_set API with expected_revision.", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 4},
 	{Key: connectionToolListsSetting, Type: "object", Category: "mcp_registry", Title: "Tool list per connection", Description: "Shorten tools/list for one connection: {\"<connection id from access_clients list>\": [\"discover\", \"schema\", \"exec\", \"job\"]}. Presentation only; permissions do not change. Edit with settings_set and expected_revision; {} restores the full list everywhere.", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 5},
@@ -451,20 +451,20 @@ var hubSettingRegistry = []hubSettingDefinition{
 	{Key: "receipt_string_max_bytes", Type: "integer", Category: "transport", Title: "Durable receipt string maximum", Description: "Maximum legacy durable receipt string tail.", Default: persistedStringLimit, Minimum: intPtr(1), Maximum: intPtr(contentMaxSourceBytes), Unit: "bytes", Advanced: true, Order: 60},
 	{Key: "receipt_spill_preview_bytes", Type: "integer", Category: "transport", Title: "Durable spilled preview", Description: "Maximum per-stream spilled output preview in legacy receipts.", Default: persistedSpillPreviewLimit, Minimum: intPtr(1), Maximum: intPtr(contentMaxSourceBytes), Unit: "bytes", Advanced: true, Order: 61},
 	{Key: "context_hints_disabled", Type: "string", Category: "transport", Title: "Отключённые контекстные подсказки", Description: "Список имён plugin через запятую, для которых Hub не доставляет контекстные подсказки.", Default: "", RestartRequired: false, Advanced: true, Order: 52},
-	{Key: "mcp_auto_cleanup_enabled", Type: "boolean", Category: "mcp_registry", Title: "Автоочистка stale MCP", Description: "Автоматически удалять stale non-shell MCP по retention policy.", Default: true, RestartRequired: false, Order: 5},
-	{Key: "stale_mcp_retention_days", Type: "integer", Category: "mcp_registry", Title: "Удаление stale MCP", Description: "Удалять stale non-shell MCP из registry после указанного срока.", Default: defaultStaleMCPRetentionDays, Minimum: intPtr(1), Maximum: intPtr(3650), Unit: "days", RestartRequired: false, Order: 10},
-	{Key: "mcp_offline_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Порог offline", Description: "Считать агент offline, если Hub не видел poll/heartbeat дольше этого времени.", Default: 90, Minimum: intPtr(15), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 10},
-	{Key: "mcp_stale_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Порог stale", Description: "Переводить offline агент в stale после этого возраста last_seen. Должен быть не меньше offline threshold.", Default: 3600, Minimum: intPtr(60), Maximum: intPtr(2592000), Unit: "seconds", RestartRequired: false, Order: 20},
-	{Key: "completed_job_retention_hours", Type: "integer", Category: "jobs", Title: "Хранение завершённых jobs", Description: "Сколько часов сохранять завершённые shell/MCP jobs в persisted task state.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 10},
-	{Key: "orphan_shell_job_min_age_seconds", Type: "integer", Category: "jobs", Title: "Минимальный возраст orphan shell job", Description: "Running shell job переводится в failed только после max(этого порога, requested timeout + 300 секунд).", Default: 900, Minimum: intPtr(300), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 20},
+	{Key: "mcp_auto_cleanup_enabled", Type: "boolean", Category: "mcp_registry", Title: "Убирать неработающие MCP", Description: "Автоматически убирать MCP, которые давно не на связи. Машин это не касается.", Default: true, RestartRequired: false, Order: 5},
+	{Key: "stale_mcp_retention_days", Type: "integer", Category: "mcp_registry", Title: "Через сколько дней убирать MCP", Description: "Сколько дней MCP может не выходить на связь, прежде чем его уберут из списка.", Default: defaultStaleMCPRetentionDays, Minimum: intPtr(1), Maximum: intPtr(3650), Unit: "days", RestartRequired: false, Order: 10},
+	{Key: "mcp_offline_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Когда машина считается не на связи", Description: "Сколько секунд хаб ждёт сигнала от машины, прежде чем показать «Не в сети».", Default: 90, Minimum: intPtr(15), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 10},
+	{Key: "mcp_stale_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Когда связь считается давно потерянной", Description: "Через сколько секунд без сигнала машина считается давно пропавшей. Не меньше предыдущего срока.", Default: 3600, Minimum: intPtr(60), Maximum: intPtr(2592000), Unit: "seconds", RestartRequired: false, Order: 20},
+	{Key: "completed_job_retention_hours", Type: "integer", Category: "jobs", Title: "Хранение завершённых задач", Description: "Сколько часов хранить завершённые задачи.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 10},
+	{Key: "orphan_shell_job_min_age_seconds", Type: "integer", Category: "jobs", Title: "Когда потерянная команда считается сорвавшейся", Description: "Если машина перестала сообщать о команде, хаб отметит её ошибкой не раньше этого срока и не раньше её собственного срока плюс 5 минут.", Default: 900, Minimum: intPtr(300), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 20},
 	{Key: "audit_max_events", Type: "integer", Category: "audit", Title: "Audit events в памяти", Description: "Максимальное число последних audit events, удерживаемых Hub в памяти.", Default: 500, Minimum: intPtr(100), Maximum: intPtr(50000), Unit: "events", RestartRequired: false, Advanced: true, Order: 10},
 	{Key: "audit_security_events", Type: "integer", Category: "audit", Title: "События безопасности в журнале", Description: "Сколько последних входов, открытий секретов и изменений защиты просматривает журнал. Сам файл не обрезается.", Default: 5000, Minimum: intPtr(100), Maximum: intPtr(20000), Unit: "events", RestartRequired: false, Advanced: true, Order: 12},
 	{Key: "vault_outbox_max_events", Type: "integer", Category: "audit", Title: "Secret audit backlog", Description: "Максимум ожидающих операций аудита секретов; при заполнении новые операции не выдаются исполнителю до освобождения места.", Default: 10000, Minimum: intPtr(1), Maximum: intPtr(100000), Unit: "events", RestartRequired: false, Advanced: true, Order: 11},
-	{Key: "shell_queue_long_poll_seconds", Type: "integer", Category: "transport", Title: "Shell queue long-poll", Description: "Long-poll timeout для ShellMCP; явный MCP_RELAY_POLL_MAX_TIMEOUT сохраняется как дополнительный потолок и передаётся исполнителю при конфликте.", Default: 55, Minimum: intPtr(5), Maximum: intPtr(120), Unit: "seconds", RestartRequired: false, Order: 10},
-	{Key: "file_transfer_chunk_bytes", Type: "integer", Category: "transport", Title: "File transfer chunk", Description: "Maximum bytes per transfer chunk for compatible executors.", Default: transferlimits.DefaultChunkBytes, Minimum: intPtr(transferlimits.MinChunkBytes), Maximum: intPtr(transferlimits.MaxChunkBytes), Unit: "bytes", RestartRequired: false, Order: 50},
-	{Key: "file_transfer_concurrency", Type: "integer", Category: "transport", Title: "Concurrent file transfers", Description: "Maximum open file transfers per compatible executor.", Default: transferlimits.DefaultConcurrency, Minimum: intPtr(1), Maximum: intPtr(transferlimits.MaxConcurrency), RestartRequired: false, Order: 60},
-	{Key: "file_transfer_expiry_seconds", Type: "integer", Category: "transport", Title: "File transfer expiry", Description: "Lifetime of newly opened transfers on compatible executors.", Default: transferlimits.DefaultExpirySeconds, Minimum: intPtr(transferlimits.MinExpirySeconds), Maximum: intPtr(transferlimits.MaxExpirySeconds), Unit: "seconds", RestartRequired: false, Order: 70},
-	{Key: "shell_queue_retry_seconds", Type: "integer", Category: "transport", Title: "Retry после ошибки poll", Description: "Пауза ShellMCP после ошибки long-poll до следующей попытки.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(300), Unit: "seconds", RestartRequired: false, Order: 20},
+	{Key: "shell_queue_long_poll_seconds", Type: "integer", Category: "transport", Title: "Ожидание команды на машине", Description: "Сколько секунд клиент держит один запрос за следующей командой. Переменная MCP_RELAY_POLL_MAX_TIMEOUT остаётся верхней границей.", Default: 55, Minimum: intPtr(5), Maximum: intPtr(120), Unit: "seconds", RestartRequired: false, Order: 10},
+	{Key: "file_transfer_chunk_bytes", Type: "integer", Category: "transport", Title: "Размер части файла", Description: "Сколько байт передаётся за один раз.", Default: transferlimits.DefaultChunkBytes, Minimum: intPtr(transferlimits.MinChunkBytes), Maximum: intPtr(transferlimits.MaxChunkBytes), Unit: "bytes", RestartRequired: false, Order: 50},
+	{Key: "file_transfer_concurrency", Type: "integer", Category: "transport", Title: "Одновременных передач файлов", Description: "Сколько передач одна машина ведёт сразу.", Default: transferlimits.DefaultConcurrency, Minimum: intPtr(1), Maximum: intPtr(transferlimits.MaxConcurrency), RestartRequired: false, Order: 60},
+	{Key: "file_transfer_expiry_seconds", Type: "integer", Category: "transport", Title: "Срок передачи файла", Description: "Сколько действует начатая передача.", Default: transferlimits.DefaultExpirySeconds, Minimum: intPtr(transferlimits.MinExpirySeconds), Maximum: intPtr(transferlimits.MaxExpirySeconds), Unit: "seconds", RestartRequired: false, Order: 70},
+	{Key: "shell_queue_retry_seconds", Type: "integer", Category: "transport", Title: "Повтор после потери связи", Description: "Через сколько секунд клиент снова обращается к хабу после ошибки.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(300), Unit: "seconds", RestartRequired: false, Order: 20},
 	{Key: connectionRightsTTLSetting, Type: "integer", Category: "agent_lifecycle", Title: "Отозванный доступ без связи с ведущим", Description: "Сколько часов узел, отрезанный от ведущего, ещё может принимать отозванное за это время подключение. При связи отзыв доходит примерно за минуту. Для OAuth не дольше срока токена (12 часов); для постоянных токенов срок проверяет исполнитель узла. Задаётся на каждом узле, который может стать ведущим.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 30},
 	{Key: "shell_spool_retention_hours", Type: "integer", Category: "storage", Title: "Хранение spool/output", Description: "Срок ответов до 64 KB. Более длинный ответ хранится меньше: 1 MB 18 часов при сроке 72 часа, 50 MB 2,5 часа, но не меньше часа. Отметка о выполненной команде остаётся на весь срок.", Default: 72, Minimum: intPtr(1), Maximum: intPtr(2160), Unit: "hours", RestartRequired: false, Order: 10},
 	{Key: "shell_storage_max_mb", Type: "integer", Category: "storage", Title: "Максимум ShellMCP storage", Description: "Общий лимит spool/outbox/audit/backups. 0 = автоматически min(5% filesystem, 500 MB). Пятая часть всегда остаётся резервным копиям файлов, две пятых истории команд. Журнал вызовов считается отдельно.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(10240), Unit: "MB", RestartRequired: false, Advanced: true, Order: 20},
@@ -472,7 +472,7 @@ var hubSettingRegistry = []hubSettingDefinition{
 	{Key: "call_journal_max_mb", Type: "integer", Category: "storage", Title: "Размер журнала вызовов на машине", Description: "Сжатые файлы сверх этого размера удаляются, начиная со старых. 0 = автоматически 250 MB, на маленьком диске 2,5% его объёма. Своя папка и размер для одной машины: SHELLMCP_CALL_JOURNAL_DIR и SHELLMCP_CALL_JOURNAL_MAX_MB.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(1 << 20), Unit: "MB", RestartRequired: false, Order: 22},
 	{Key: "shell_outbox_backoff_base_seconds", Type: "integer", Category: "transport", Title: "Outbox backoff base", Description: "Базовая задержка экспоненциального retry отправки результатов ShellMCP.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(600), Unit: "seconds", RestartRequired: false, Advanced: true, Order: 30},
 	{Key: "shell_outbox_backoff_cap_seconds", Type: "integer", Category: "transport", Title: "Outbox backoff cap", Description: "Максимальная задержка retry outbox ShellMCP.", Default: 600, Minimum: intPtr(1), Maximum: intPtr(3600), Unit: "seconds", RestartRequired: false, Advanced: true, Order: 40},
-	{Key: "fleet_auto_update_enabled", Type: "boolean", Category: "self_repair", Title: "Fleet self-repair", Description: "Разрешить ShellMCP автоматически выравниваться до desired GitHub release через Hub policy.", Default: true, RestartRequired: false, Order: 10},
+	{Key: "fleet_auto_update_enabled", Type: "boolean", Category: "self_repair", Title: "Обновлять машины вместе с хабом", Description: "Клиенты на машинах сами ставят ту же версию, что и у хаба.", Default: true, RestartRequired: false, Order: 10},
 	{Key: "fleet_desired_build_version", Type: "integer", Category: "self_repair", Title: "Desired fleet build", Description: "Желаемый build_version ShellMCP. 0 = текущая release-версия Hub.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(1000000000), Unit: "build", RestartRequired: false, Advanced: true, Order: 20},
 }
 
@@ -8523,67 +8523,6 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminLogout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: adminSessionCookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: isSecureRequest(r) || strings.HasPrefix(s.origin(r), "https://"), SameSite: http.SameSiteLaxMode})
 	http.Redirect(w, r, "/admin/login", http.StatusFound)
-}
-
-func (s *Server) renderAdminLogin(w http.ResponseWriter, r *http.Request, errMsg string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'")
-	next := safeAdminNext(r.URL.Query().Get("next"))
-	if r.Method == http.MethodPost && strings.HasPrefix(r.PostForm.Get("next"), "/oauth/authorize?") {
-		next = safeAdminNext(r.PostForm.Get("next"))
-	}
-	if next == "/admin/login" || next == "/admin/logout" {
-		next = "/admin/"
-	}
-	errHTML := ""
-	if errMsg != "" {
-		errHTML = `<div class="err">` + html.EscapeString(errMsg) + `</div>`
-	}
-	mfaHTML := ""
-	if s.securityRequiresMFA() {
-		passkeyEnrolled := s.webAuthnEnrolled()
-		mfaRequired := " required"
-		if passkeyEnrolled {
-			mfaRequired = ""
-		}
-		mfaHTML = `<label for="mfa_code">MFA-код</label><input id="mfa_code" name="mfa_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}"` + mfaRequired + `>`
-		if passkeyEnrolled {
-			mfaHTML += `<button id="webauthn-login" type="button">Войти с passkey</button><div id="webauthn-status" class="foot" role="status" aria-live="polite"></div><script>
-(function () {
-  const form = document.getElementById('login-form');
-  const button = document.getElementById('webauthn-login');
-  const status = document.getElementById('webauthn-status');
-  const decode = (value) => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4)), (char) => char.charCodeAt(0));
-  const encode = (value) => { let binary = ''; new Uint8Array(value).forEach((byte) => { binary += String.fromCharCode(byte); }); return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, ''); };
-  const fail = (error) => { status.textContent = error instanceof Error ? error.message : 'Passkey не подтверждён'; button.disabled = false; };
-  button.addEventListener('click', async () => {
-    button.disabled = true;
-    status.textContent = 'Подтвердите passkey в браузере';
-    try {
-      if (!window.PublicKeyCredential || !navigator.credentials) throw new Error('Этот браузер не поддерживает passkey');
-      const begin = await fetch('/admin/api/security/mfa/webauthn/login/begin', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-      if (!begin.ok) throw new Error('Не удалось начать проверку passkey');
-      const options = (await begin.json()).publicKey;
-      options.challenge = decode(options.challenge);
-      if (options.allowCredentials) options.allowCredentials = options.allowCredentials.map((item) => ({ ...item, id: decode(item.id) }));
-      const credential = await navigator.credentials.get({ publicKey: options });
-      if (!credential) throw new Error('Passkey не выбран');
-      const response = credential.response;
-      const finish = await fetch('/admin/api/security/mfa/webauthn/login/finish', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: credential.id, rawId: encode(credential.rawId), response: { clientDataJSON: encode(response.clientDataJSON), authenticatorData: encode(response.authenticatorData), signature: encode(response.signature), userHandle: response.userHandle ? encode(response.userHandle) : null }, type: credential.type }) });
-      if (!finish.ok) throw new Error('Сервер отклонил passkey');
-      document.getElementById('mfa_code').required = false;
-      form.submit();
-    } catch (error) { fail(error); }
-  });
-}());
-</script>`
-		}
-	}
-	page := `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BezHands Login</title><style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at 20% 0,#1d2b64 0,#090d18 36%,#05070c 100%);color:#e5eefc;font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.card{width:min(460px,calc(100vw - 32px));padding:30px;border:1px solid rgba(148,163,184,.24);border-radius:26px;background:rgba(15,23,42,.86);box-shadow:0 24px 80px rgba(0,0,0,.42);backdrop-filter:blur(16px)}h1{margin:0 0 8px;font-size:28px}.muted{margin:0 0 22px;color:#94a3b8;line-height:1.45}.hint{margin:0 0 18px;padding:12px 14px;border-radius:16px;background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.18);color:#cbd5e1;line-height:1.45}.hint code{color:#fff}.err{margin:0 0 14px;padding:10px 12px;border-radius:14px;background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.35);color:#fecaca}label{display:block;margin-bottom:8px;color:#cbd5e1;font-size:14px}input,button{width:100%;padding:14px 15px;border-radius:16px;font-size:16px}input{border:1px solid #334155;background:#0b1220;color:#fff;outline:none}input:focus{border-color:#38bdf8;box-shadow:0 0 0 3px rgba(56,189,248,.16)}button{margin-top:14px;border:0;background:linear-gradient(135deg,#7c3aed,#06b6d4);color:white;font-weight:800;cursor:pointer}.foot{margin-top:16px;color:#64748b;font-size:12px;text-align:center}</style></head><body><main class="card"><h1>BezHands</h1><p class="muted">Введите пароль администратора вашей установки. Если BezHands устанавливали не вы, запросите пароль у администратора. При стандартной установке Linux/macOS пароль хранится в защищённом файле настроек, а Windows-установщик показывает его в конце установки. Пароля по умолчанию нет.</p><div class="hint"><a href="https://became.bezrabotnyi.com/#/docs/CONFIGURATION" target="_blank" rel="noopener">Где найти пароль и как задать его в настройках</a></div>` + errHTML + `<form id="login-form" method="post" action="/admin/login"><input type="hidden" name="next" value="` + html.EscapeString(next) + `"><label for="password">Пароль администратора</label><input id="password" name="password" type="password" autocomplete="current-password" autofocus required>` + mfaHTML + `<button type="submit">Войти</button></form><div class="foot">session cookie · 12h</div></main></body></html>`
-	_, _ = io.WriteString(w, page)
 }
 
 func (s *Server) adminSessionValid(r *http.Request) bool {

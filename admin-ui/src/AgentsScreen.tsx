@@ -60,7 +60,7 @@ function ConnectAgentPanel() {
   };
 
   return <section className="card connect-agent-panel">
-    <div className="card-heading"><div><p className="section-kicker">ОНБОРДИНГ</p><h2>Подключить новый shell MCP</h2></div><button className="text-button" type="button" disabled={loading} onClick={() => void reveal()}>{loading ? "Получаем…" : open ? "Скрыть" : "Показать код подключения"}</button></div>
+    <div className="card-heading"><div><h2>Подключить новый shell MCP</h2></div><button className="text-button" type="button" disabled={loading} onClick={() => void reveal()}>{loading ? "Получаем…" : open ? "Скрыть" : "Показать код подключения"}</button></div>
     {open && info && <>
       <p className="muted-help">Установи агента на новой машине и задай ему переменные окружения ниже. <code>{info.hub_url}</code> — канонический адрес этого хаба.</p>
       <div className="connect-actions"><pre className="connect-code">{info.install_command}</pre><CopyButton value={info.install_command ?? ""} label="Копировать установку" /></div>
@@ -231,7 +231,7 @@ export default function AgentsScreen() {
   }, [selectedShellId, selected?.status]);
 
   return <div className="page-shell native-operation-page">
-    <PageHeader eyebrow="СЕРВЕРЫ" title="Серверы" description="Какие серверы работают, какие недоступны и когда они отвечали в последний раз." actions={<><StatusBadge state={error ? "error" : "ready"}>{loading ? "Обновляем…" : `${filtered.length} узлов`}</StatusBadge><button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>Обновить</button><button className="button" type="button" aria-expanded={attachOpen} aria-controls="attach-mcp" onClick={() => setAttachOpen(!attachOpen)}>Подключить MCP</button></>} />
+    <PageHeader title="Серверы" description="Какие серверы работают, какие недоступны и когда они отвечали в последний раз." actions={<><StatusBadge state={error ? "error" : "ready"}>{loading ? "Обновляем…" : `${filtered.length} узлов`}</StatusBadge><button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>Обновить</button><button className="button" type="button" aria-expanded={attachOpen} aria-controls="attach-mcp" onClick={() => setAttachOpen(!attachOpen)}>Подключить MCP</button></>} />
     <ErrorNotice message={error} />
     {attachOpen && <AttachMcpPanel current={selectedShellId} />}
     <ConnectAgentPanel />
@@ -251,7 +251,7 @@ export default function AgentsScreen() {
         })}</div>}
       </article>
       {selected && <aside className="card agent-detail-pane">
-        <div className="card-heading"><div><p className="section-kicker">ПОДРОБНОСТИ</p><h2>{friendlyServerName(selected.server_id, selected.name)}</h2></div><button className="text-button" type="button" onClick={() => setSelectedId(null)}>Закрыть</button></div>
+        <div className="card-heading"><div><h2>{friendlyServerName(selected.server_id, selected.name)}</h2></div><button className="text-button" type="button" onClick={() => setSelectedId(null)}>Закрыть</button></div>
         <dl className="detail-facts"><div><dt>Технический ID</dt><dd>{selected.server_id || "—"}</dd></div><div><dt>Состояние</dt><dd>{serverStatusLabel(selected.status)}</dd></div><div><dt>Тип узла</dt><dd>{serverRowQualifier(selected.server_id, selected.name, selected.kind, selected.meta) || selected.kind || "—"}</dd></div><div><dt>Тип подключения</dt><dd>{selected.kind || "—"}</dd></div><div><dt>Последний ответ</dt><dd title={hasServerLastSeen(selected.last_seen) ? formatTimestamp(selected.last_seen) : undefined}>{formatServerLastSeen(selected.status, selected.last_seen)}</dd></div></dl>
         {selectedShellId && <section className="detail-section" aria-label="Метрики узла"><div className="card-heading"><div><h3>Ресурсы узла</h3><p className="muted-help">Один снимок для точного узла {selectedShellId}.</p></div><button className="button secondary" type="button" disabled={resourcesLoading} onClick={() => void loadResources(selectedShellId, resources?.status === "pending" ? resources.job_id : undefined)}>{resourcesLoading ? "Получаем…" : resources?.status === "pending" ? "Проверить результат" : "Обновить метрики"}</button></div>
           {resourcesLoading && <p role="status">Запрашиваем актуальные метрики…</p>}

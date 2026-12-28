@@ -1,0 +1,43 @@
+name: Admin panel pictures (temporary)
+on:
+  push:
+    branches: [feat/admin-look-1279]
+permissions:
+  contents: read
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [before, after]
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ matrix.side == 'before' && 'release/1279' || github.sha }}
+        path: panel
+        persist-credentials: false
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      with:
+        go-version: 1.27.2
+        cache: false
+    - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39
+    - name: Build
+      run: |
+        sudo find /etc/apt/sources.list.d -maxdepth 1 -iname '*microsoft*' -delete 2>/dev/null || true
+        (cd panel/admin-ui && npm ci --no-audit --no-fund && npm run build -- --base=/admin/) & a=$!
+        (cd panel/go-hub && go build -buildvcs=false -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node) & b=$!
+        (cd panel/go-shellmcp && go build -buildvcs=false -o "$RUNNER_TEMP/client" ./cmd/shellmcp-go) & c=$!
+        uv sync && uv run python -m playwright install --with-deps chromium
+        wait $a && wait $b && wait $c
+    - name: Walk
+      run: uv run python tests/e2e/admin_scenarios/run.py "$RUNNER_TEMP/node" "$RUNNER_TEMP/client" panel/admin-ui/dist --shots "$RUNNER_TEMP/shots" ${{ matrix.side == 'before' && '--shots-only' || '' }}
+    - if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: shots-${{ matrix.side }}
+        path: ${{ runner.temp }}/shots

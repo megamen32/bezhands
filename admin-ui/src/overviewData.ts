@@ -7,7 +7,7 @@ export type OverviewMetric = { count: number | null; series: number[] | null; pa
 export type OverviewAudit = { events: AccessAuditEvent[]; total: number | null; total_exact?: boolean; since: number; until: number };
 export type OverviewDenials = OverviewMetric & { clientId: string | null; reasons: string[] };
 export type OverviewConnections = { total: number; segments: { id: AccessLevel; label: string; count: number; color: string }[] };
-export type OverviewMachine = { id: string; name: string; status: string; cpu: number | null; mcpCount: number | null };
+export type OverviewMachine = { id: string; name: string; status: string; mcpCount: number | null };
 export type OverviewFleet = { online: number; total: number; unknown: number; machines: OverviewMachine[]; pendingMcpCount: number | null; pendingMcpPartial: boolean };
 export type OverviewRunning = { id: string; tool: string; target: string | null; who: string | null; machineId: string | null; machineName: string | null; durationMs: number | null };
 
@@ -26,12 +26,6 @@ function milliseconds(value: unknown): number | null {
   if (typeof value !== "string") return null;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
-
-/** The supplied API has policy decisions, not a complete executed-call counter.
- * Neither denied/allowed decisions nor a bounded jobs list can replace it. */
-export function unavailableCallMetric(): OverviewMetric {
-  return { count: null, series: null, partial: false };
 }
 
 export function overviewDenials(audit: OverviewAudit | null): OverviewDenials {
@@ -55,7 +49,10 @@ export function overviewDenials(audit: OverviewAudit | null): OverviewDenials {
     const reason = text(event.fields.reason) || text(event.fields.policy_reason) || text(event.fields.denial_reason);
     if (reason) reasons.add(reason);
   }
-  const series = complete ? Array.from({ length: 24 }, () => 0) : null;
+  // A window that holds every matching record can be drawn even when older records are gone.
+  const readable = audit.total !== null && valid.length === audit.events.length;
+  const loaded = readable && audit.total === audit.events.length;
+  const series = loaded ? Array.from({ length: 24 }, () => 0) : null;
   if (series) {
     for (const { time } of denied) {
       const index = Math.min(series.length - 1, Math.floor((time - audit.since) / (audit.until - audit.since) * series.length));
@@ -63,7 +60,7 @@ export function overviewDenials(audit: OverviewAudit | null): OverviewDenials {
     }
   }
   return {
-    count: denied.length > 0 || complete ? denied.length : null,
+    count: denied.length > 0 || readable ? denied.length : null,
     series,
     partial: !complete,
     clientId: [...byClient].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null,
@@ -98,9 +95,6 @@ export function overviewFleet(rawOverview: unknown): OverviewFleet | null {
     unknown: fleet.machines.filter((machine) => !["online", "offline", "stale", "failed"].includes(machine.status)).length,
     machines: fleet.machines.map((machine) => ({
       ...machine,
-      // Sampling resources executes a new measurement. The overview contract
-      // exposes no cached CPU snapshot; do not infer one from arbitrary meta.
-      cpu: null,
       mcpCount: machine.counts ? machine.counts.registered : fleet.registered.filter((mcp) => machineForTarget(mcp.target, fleet.machines, mcp.parentId) === machine.id).length,
     })),
     pendingMcpCount: pending > 0 || !pendingUnknown ? pending : null,

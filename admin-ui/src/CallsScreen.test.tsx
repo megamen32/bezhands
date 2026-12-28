@@ -21,7 +21,7 @@ it("shows the command itself, who ran it and which machine did not answer", asyn
   serve();
   render(<CallsScreen />);
   const row = await screen.findByRole("button", { name: /ls -la \/srv/ });
-  expect(within(row).getByText(/Codex · чат chat-one · shell:alpha/)).toBeInTheDocument();
+  expect(within(row).getByText(/Codex · alpha · чат chat-one/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /make test/ })).toHaveTextContent("код 2");
   expect(screen.getByText(/не на связи/)).toHaveTextContent("gamma");
   expect(screen.getByText(/1.0 МБ из 250.0 МБ/)).toBeInTheDocument();
@@ -32,13 +32,28 @@ it("opens the full request and narrows the list to one connection", async () => 
   const user = userEvent.setup();
   render(<CallsScreen />);
   await user.click(await screen.findByRole("button", { name: /ls -la \/srv/ }));
-  const detail = screen.getByRole("complementary", { name: "Подробности вызова" });
+  const detail = screen.getByRole("complementary", { name: "Подробности команды" });
   expect(await within(detail).findByText(/echo full/)).toBeInTheDocument();
   expect(within(detail).getByText(/текст уже удалён/)).toBeInTheDocument();
   expect(within(detail).getByRole("link", { name: "Codex" })).toHaveAttribute("href", "#clients?client=c1");
   await user.click(within(detail).getByRole("button", { name: "Только его команды" }));
   await waitFor(() => expect(request.mock.calls.some(([url]) => String(url).includes("connection=c1"))).toBe(true));
   expect(window.location.hash).toBe("#calls?connection=c1");
+});
+
+it("says why a command failed in the words of the machine", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input);
+    if (url.startsWith("/admin/api/tasks/")) return new Response(JSON.stringify({ taskId: "t2", resultType: "complete", status: "completed", result: { content: [{ type: "text", text: "{envelope}" }], structuredContent: { response: { structuredContent: { result: { returncode: 2, stdout: "", stderr: "make: no rule\n" } } } } } }), { status: 200 });
+    return new Response(JSON.stringify({ calls: [{ ...broken, answer: "kept", connection: "", connection_name: "", client: "" }], machines: [] }), { status: 200 });
+  });
+  render(<CallsScreen />);
+  const row = await screen.findByRole("button", { name: /make test/ });
+  expect(row).toHaveTextContent("Эта панель или хаб");
+  await userEvent.click(row);
+  const answer = screen.getByRole("region", { name: "Ответ машины" });
+  expect(await within(answer).findByText("make: no rule")).toBeInTheDocument();
+  expect(within(answer).getByRole("heading", { name: "Почему не вышло" })).toBeInTheDocument();
 });
 
 it("loads older calls and filters failures", async () => {

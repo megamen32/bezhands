@@ -213,7 +213,7 @@ export default function AttachMcpPanel({ current, initialSource = "url", onBusyC
       <p>Подключить <strong>{ref}</strong> к: {confirmation.map(machineName).join(", ")}.</p>
       <p className="muted-help">Значения заголовков, токены и аргументы скрыты в подтверждении.</p>
       {/^(http:)/.test(url) && source === "url" && <p className="warning-text">HTTP не шифрует соединение.</p>}
-      <button type="button" className="button" onClick={() => void apply()}>Подтвердить</button>{" "}
+      <button type="button" className="button primary" onClick={() => void apply()}>Подтвердить</button>{" "}
       <button type="button" className="button secondary" onClick={() => setReview(false)}>Назад</button>
     </div> : <form onSubmit={prepare} autoComplete="off">
       <fieldset className="workspace-fieldset" disabled={busy || submitted}>
@@ -255,7 +255,7 @@ export default function AttachMcpPanel({ current, initialSource = "url", onBusyC
       </fieldset>}
       {error && <p role="alert" className="warning-text">{error}</p>}
       <div className="connect-actions">
-        {!submitted || failed.length > 0 ? <button className="button" type="submit" disabled={busy || loading || confirmation.length === 0}>{submitted ? "Повторить только ошибки" : "Проверить и подключить"}</button> : null}
+        {!submitted || failed.length > 0 ? <button className="button primary" type="submit" disabled={busy || loading || confirmation.length === 0}>{submitted ? "Повторить только ошибки" : "Проверить и подключить"}</button> : null}
         <button type="button" className="button secondary" disabled={busy || loading} onClick={() => void refresh()}>Обновить состояние</button>
       </div>
     </form>}

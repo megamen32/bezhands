@@ -105,7 +105,7 @@ export default function ToolsScreen() {
   };
 
   return <div className="page-shell native-operation-page">
-    <PageHeader eyebrow="РАСШИРЕННЫЙ РЕЖИМ" title="Выполнить вручную" description="Вручную запустить действие на выбранном сервере." />
+    <PageHeader title="Выполнить вручную" description="Вручную запустить действие на выбранном сервере." />
     <ErrorNotice message={error} />
     <section className="card tool-native-card">
       <div className="tool-native-controls">

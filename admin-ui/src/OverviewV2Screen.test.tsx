@@ -48,6 +48,7 @@ function responseFor(input: RequestInfo | URL): Response {
   if (url.startsWith("/admin/api/overview?")) return json(overview);
   if (url.startsWith("/admin/api/jobs?")) return json(jobs);
   if (url.startsWith("/admin/api/audit?")) return json(audit);
+  if (url.startsWith("/admin/api/calls?")) return json({ calls: [{ id: "a", state: "completed" }, { id: "b", state: "failed" }], next_cursor: "" });
   if (url === "/admin/api/clients") return json(clients);
   if (url === "/admin/api/access-profiles") return json(profiles);
   throw new Error(`Unexpected overview request: ${url}`);
@@ -121,8 +122,9 @@ describe("Overview v2", () => {
     expect(levels).toHaveTextContent(/Владелец\s*1/);
     expect(levels).toHaveTextContent(/Работник\s*1/);
     expect(levels).toHaveTextContent(/Свой\s*1/);
-    expect(screen.getByLabelText("Вызовы")).toHaveTextContent("нет данных");
-    expect(screen.getByLabelText("Машины")).toHaveTextContent("CPU: нет данных");
+    expect(await screen.findByRole("link", { name: "С ошибкой: 1" })).toHaveAttribute("href", "#calls?failed=1");
+    expect(screen.getByRole("article", { name: "Команды" })).toHaveTextContent(/Команды за сутки\s*2/);
+    expect(screen.getByLabelText("Машины")).not.toHaveTextContent("нет данных");
     expect(screen.getByLabelText("Сейчас выполняется")).toHaveTextContent("git_status");
     expect(screen.getByLabelText("Сейчас выполняется")).toHaveTextContent("ChatGPT");
     expect(screen.getByLabelText("Сейчас выполняется")).not.toHaveTextContent("queued_command");
@@ -139,14 +141,13 @@ describe("Overview v2", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => responseFor(input));
     render(<OverviewV2Screen />);
     await waitFor(() => expect(screen.getByLabelText("Машины в сети")).toHaveTextContent(/2\s*\/\s*3/));
-    for (const [label, href] of [["Отказы доступа", "#clients"], ["MCP ждут одобрения", "#agents"], ["Старые профили", "#profiles"]]) {
+    for (const [label, href] of [["Отказы доступа", "#clients"], ["MCP ждут одобрения", "#agents"]]) {
       const row = screen.getByLabelText(label);
       const actions = within(row).getAllByRole("link");
       expect(actions).toHaveLength(1);
       expect(actions[0]).toHaveAttribute("href", href);
       expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     }
-    expect(screen.getByLabelText("Старые профили")).toHaveTextContent("нет данных");
   });
 
   it("keeps independent panels usable when fleet loading fails", async () => {
@@ -174,7 +175,7 @@ describe("Overview v2", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => String(input).startsWith("/admin/api/audit?") ? json({ ...audit, total: 701 }) : responseFor(input));
     render(<OverviewV2Screen />);
     await waitFor(() => expect(screen.getByLabelText("Отказы в доступе")).toHaveTextContent(/≥\s*2/));
-    expect(screen.getByLabelText("Отказы в доступе")).toHaveTextContent(/выборк|част|загруж/);
+    expect(screen.getByLabelText("Отказы в доступе")).toHaveTextContent("по последним записям журнала");
     expect(within(screen.getByLabelText("Отказы в доступе")).queryByRole("img")).not.toBeInTheDocument();
   });
 

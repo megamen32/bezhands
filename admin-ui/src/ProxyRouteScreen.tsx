@@ -125,12 +125,12 @@ export default function ProxyRouteScreen({ load, save, action }: ProxyRouteScree
 
   const probe = state?.runtime.last_probe;
   return <div className="page-shell native-operation-page">
-    <PageHeader eyebrow="СЕТЕВОЙ МАРШРУТ" title="Прокси через сервер 44" description="Постоянный маршрут для запросов с VUSA через немецкий выход node-44." actions={<StatusBadge state={error ? "error" : state?.runtime.service_state === "active" ? "ready" : "neutral"}>{busy ? "Выполняем…" : state ? serviceLabel(state.runtime.service_state) : "Загружаю…"}</StatusBadge>} />
+    <PageHeader title="Прокси через сервер 44" description="Постоянный маршрут для запросов с VUSA через немецкий выход node-44." actions={<StatusBadge state={error ? "error" : state?.runtime.service_state === "active" ? "ready" : "neutral"}>{busy ? "Выполняем…" : state ? serviceLabel(state.runtime.service_state) : "Загружаю…"}</StatusBadge>} />
     <ErrorNotice message={error} />
     {notice && <div className="state-panel card standalone-state compact-notice" role="status">{notice}</div>}
     {!state ? <section className="card compact-empty"><strong>Состояние маршрута недоступно</strong><span>Обновите страницу или повторите загрузку.</span><button className="button secondary" type="button" disabled={busy} onClick={() => void refresh()}>Загрузить состояние</button></section> : <>
       <section className="card">
-        <div className="card-heading"><div><p className="section-kicker">НАСТРОЙКА</p><h2>Маршрут VUSA → node-44</h2></div><StatusBadge state={state.runtime.listener_state === "listening" ? "ready" : state.runtime.listener_state === "closed" ? "neutral" : "error"}>{listenerLabel(state.runtime.listener_state)}</StatusBadge></div>
+        <div className="card-heading"><div><h2>Маршрут VUSA → node-44</h2></div><StatusBadge state={state.runtime.listener_state === "listening" ? "ready" : state.runtime.listener_state === "closed" ? "neutral" : "error"}>{listenerLabel(state.runtime.listener_state)}</StatusBadge></div>
         <dl className="proxy-route-details">
           <div><dt>Выход</dt><dd>Германия · HTTP proxy · node-44</dd></div>
           <div><dt>Локальный адрес VUSA</dt><dd>127.0.0.1:24836</dd></div>
@@ -149,7 +149,7 @@ export default function ProxyRouteScreen({ load, save, action }: ProxyRouteScree
         <p className="muted-help">Сохранение меняет желаемое состояние, но не запускает соединение. Включение и отключение управляют постоянным системным сервисом; проверка выполняет отдельный ограниченный запрос.</p>
       </section>
       <section className="card proxy-route-probe">
-        <div className="card-heading"><div><p className="section-kicker">ПОСЛЕДНЯЯ ПРОВЕРКА</p><h2>Фактический выход</h2></div><StatusBadge state={probe?.server44_path_verified === true ? "ready" : probe?.server44_path_verified === false ? "error" : "neutral"}>{probe ? pathLabel(probe.server44_path_verified) : "Не проверено"}</StatusBadge></div>
+        <div className="card-heading"><div><h2>Фактический выход</h2></div><StatusBadge state={probe?.server44_path_verified === true ? "ready" : probe?.server44_path_verified === false ? "error" : "neutral"}>{probe ? pathLabel(probe.server44_path_verified) : "Не проверено"}</StatusBadge></div>
         <p className="muted-help">{formatTime(probe?.checked_at ?? null)}</p>
         {probe ? <dl className="proxy-route-details">
           <div><dt>Прямой выход VUSA</dt><dd>{probe.direct_exit_ip ?? "Не получен"}</dd></div>

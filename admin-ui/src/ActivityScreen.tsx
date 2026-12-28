@@ -300,14 +300,14 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
   }, []);
 
   return <div className="page-shell activity-page">
-    <PageHeader eyebrow="АКТИВНОСТЬ" title={mode === "requests" ? "Журнал запросов" : "Таймлайн операций"}
-      description={mode === "requests" ? "Запросы к инструментам Hub: источник, действие, результат и связанные задачи." : "Кто обращается к Hub, какие инструменты вызывает и что происходит. Задачи показывают реальные интервалы, остальные события — момент вызова."}
+    <PageHeader title={mode === "requests" ? "Запросы" : "Таймлайн"}
+      description={mode === "requests" ? "Каждое обращение к хабу: кто, что и куда." : "Когда и какие подключения обращались к хабу. Близкие по времени запросы собраны в группы."}
       actions={<><StatusBadge state={error ? "error" : "ready"}>{loading ? "Синхронизация…" : live ? "Авто · 15 с" : "Авто выключено"}</StatusBadge><button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>Обновить</button></>} />
     <div className="activity-stats" aria-label="Сводка">
-      <div><span>Операций по фильтру</span><strong>{total.toLocaleString("ru-RU")}</strong></div>
+      <div><span>Всего запросов</span><strong>{total.toLocaleString("ru-RU")}</strong></div>
       <div><span>Показано</span><strong>{operations.length.toLocaleString("ru-RU")}</strong></div>
-      <div><span>Ошибок в выборке</span><strong>{errorCount}</strong></div>
-      <div><span>Клиентов выбрано</span><strong>{enabledClients} / {clientChoices.length}</strong></div>
+      <div><span>Отказов и сбоев запроса</span><strong>{errorCount}</strong></div>
+      <div><span>Подключений выбрано</span><strong>{enabledClients} / {clientChoices.length}</strong></div>
     </div>
     <div className="activity-controls card">
       <div className="activity-control-line">
@@ -321,8 +321,8 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
         <button className="button primary" type="submit">Найти</button>
         {(query || search) && <button className="button secondary" type="button" onClick={() => { setQuery(""); setSearch(""); }}>Сбросить</button>}
       </form>
-      <details className="activity-client-selector" open>
-        <summary><strong>Клиенты</strong><span>{enabledClients} из {clientChoices.length} · скрытые не учитываются сервером</span></summary>
+      <details className="activity-client-selector">
+        <summary><strong>Подключения</strong><span>{enabledClients} из {clientChoices.length} · скрытые не учитываются сервером</span></summary>
         <div className="activity-client-actions">
           <button type="button" onClick={() => setHidden([])}>Выбрать всех</button>
           <button type="button" onClick={() => setHidden(clientChoices.map(([name]) => name))}>Снять все</button>
@@ -334,7 +334,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
             } />
             <span title={client}>{labelClient(client)}</span><small>{count}</small>
           </label>
-        )}</div> : <p className="muted-help">За выбранный период клиентов пока нет.</p>}
+        )}</div> : <p className="muted-help">За выбранный период запросов не было.</p>}
       </details>
     </div>
     <ErrorNotice message={error} />
@@ -344,7 +344,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
         <button type="button" className={layout === "timeline" && parallel ? "chosen" : ""} aria-pressed={layout === "timeline" && parallel} onClick={() => { setLayout("timeline"); setParallel(true); setCluster([]); }}>Параллельные</button>
         <button type="button" className={layout === "list" ? "chosen" : ""} onClick={() => setLayout("list")}>Список</button>
       </div>
-      <div className="activity-legend"><span><i className="ok" /> Успешно</span><span><i className="error" /> Ошибка</span><span><i className="running" /> Выполняется</span></div>
+      <div className="activity-legend"><span><i className="ok" /> Принято</span><span><i className="error" /> Отказ или сбой</span><span><i className="running" /> Выполняется</span></div>
     </div>
     {layout === "timeline" && !parallel && <p className="activity-compact-help">Одна компактная полоса на клиента. Близкие вызовы сгруппированы: нажмите на число, чтобы увидеть каждый. Полные длительности доступны в режиме «Параллельные».</p>}
     {cluster.length > 0 && <section className="card activity-cluster-detail" aria-label="Операции группы">
@@ -362,7 +362,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
         </div>}
         {layout === "timeline" ? <div className="activity-scroll" ref={scrollRef} onScroll={(event) => setScrollLeft(event.currentTarget.scrollLeft)} tabIndex={0} aria-label="Прокручиваемый таймлайн операций">
           <div className="activity-board" style={{ width: width + 192 }}>
-            <div className="activity-axis"><div className="activity-axis-client">Источник / клиент</div><div className="activity-axis-ticks" style={{ width }}>
+            <div className="activity-axis"><div className="activity-axis-client">Подключение</div><div className="activity-axis-ticks" style={{ width }}>
               {Array.from({ length: 7 }, (_, i) => <span key={i} style={{ left: (i / 6 * 100) + "%" }}>{timeLabel(start + (now - start) * i / 6).slice(0, 5)}</span>)}
             </div></div>
             {lanes.map((lane) => <div className="activity-lane" key={lane.client} style={{ minHeight: parallel ? 20 + lane.tracks * 32 : 96 }}>
@@ -389,7 +389,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
         </div> :
           <div className="activity-rows activity-request-table">
             <div className="activity-request-head" aria-hidden="true">
-              <span>Время</span><span>Статус</span><span>Клиент</span><span>Инструмент / действие</span><span>Сервер</span><span>Длительность</span>
+              <span>Время</span><span>Статус</span><span>Подключение</span><span>Действие</span><span>Где</span><span>Длительность</span>
             </div>
             {operations.map((item) => <button className={"activity-request-row " + (selected?.id === item.id ? "active" : "")} key={item.id} type="button" onClick={() => void select(item)}>
               <time className="activity-request-time" title={dateLabel(item.time)}>{timeLabel(item.time)}</time>
@@ -406,9 +406,8 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
         </div>
       </section>
       {selected && <aside className="card activity-detail" aria-label="Детали операции">
-        <div className="activity-detail-top"><span className={"activity-pill " + selected.outcome}>{selected.outcome === "ok" ? "Успешно" : selected.outcome === "running" ? "Выполняется" : "Ошибка / отказ"}</span><button type="button" className="text-button" onClick={() => { detailGeneration.current++; setSelected(null); }}>Закрыть ×</button></div>
+        <div className="activity-detail-top"><span className={"activity-pill " + selected.outcome}>{selected.outcome === "ok" ? "Принято" : selected.outcome === "running" ? "Выполняется" : "Ошибка / отказ"}</span><button type="button" className="text-button" onClick={() => { detailGeneration.current++; setSelected(null); }}>Закрыть ×</button></div>
         <h2>{selected.tool}</h2>
-        <p className="muted-help">Данные реальной записи журнала Hub</p>
         <dl className="activity-facts">
           <div><dt>Кто вызывает</dt><dd>{labelClient(selected.client)}</dd></div>
           {field(selected.event,"connection_id") && <div><dt>Подключение</dt><dd><a href={"#clients?client=" + encodeURIComponent(field(selected.event,"connection_id"))}>Открыть: {labelClient(selected.client)}</a></dd></div>}
@@ -438,6 +437,6 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
         {!isJobId(selected.jobId) && <p className="muted-help">Здесь сохранён только отпечаток аргументов. Сами команды смотрите в разделе <a href="#calls">«Команды»</a>.</p>}
       </aside>}
     </div>
-    <p className="activity-note">Выбор клиентов сохраняется в этом браузере. Если источник не передаёт идентификатор клиента, он показывается как «Без установленного клиента». Журнал не является трассировщиком каждого внутреннего шага.</p>
+    <p className="activity-note">Выбор клиентов сохраняется в этом браузере. Здесь видно, что хаб принял запрос. Чем закончилась сама команда, написано в разделе <a href="#calls">«Команды»</a>.</p>
   </div>;
 }

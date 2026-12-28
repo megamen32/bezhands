@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ErrorNotice, PageHeader } from "./ui/Primitives";
-import { callsQuery, callStates, filterFromHash, noFilter, outcomeClass, readCalls, type Call, type CallMachine, type CallsFilter, type CallsPage } from "./calls";
+import { getTaskReceipt } from "./api";
+import { answerText, callerOf, callsQuery, callStates, filterFromHash, noFilter, outcomeClass, readCalls, type Call, type CallMachine, type CallsFilter, type CallsPage } from "./calls";
 import "./ActivityScreen.css";
 import "./CallsScreen.css";
 
@@ -24,7 +25,6 @@ function sizeLabel(bytes?: number): string {
   if (bytes < 1 << 20) return Math.round(bytes / 1024) + " КБ";
   return bytes < 1 << 30 ? (bytes / (1 << 20)).toFixed(1) + " МБ" : (bytes / (1 << 30)).toFixed(1) + " ГБ";
 }
-const callerOf = (call: Call) => call.connection_name || call.client || "Не определён";
 const chatOf = (call: Call) => call.session ? "чат " + call.session.slice(0, 8) : "";
 
 function CallDetail({ call, onFilter, onClose }: { call: Call; onFilter: (next: Partial<CallsFilter>) => void; onClose: () => void }) {
@@ -41,11 +41,12 @@ function CallDetail({ call, onFilter, onClose }: { call: Call; onFilter: (next: 
   }, [call.id, call.machine]);
   const args = (full?.id === call.id ? full.value : call.arguments) as Record<string, unknown> | undefined;
   const command = call.tool === "shell_exec" && typeof args?.cmd === "string" ? args.cmd : JSON.stringify(args ?? {}, null, 2);
-  return <aside className="card activity-detail" aria-label="Подробности вызова">
+  return <aside className="card activity-detail" aria-label="Подробности команды">
     <div className="activity-detail-top"><span className={"activity-pill " + outcomeClass(call)}>{callStates[call.state] ?? call.state}</span><button className="text-button" type="button" onClick={onClose}>Закрыть</button></div>
-    <h2>{call.tool}</h2>
+    <h2>{call.tool === "shell_exec" ? "Команда" : call.tool}</h2>
     <pre className="calls-command">{command}</pre>
-    <button className="button secondary" type="button" onClick={() => { void navigator.clipboard?.writeText(command); }}>Копировать</button>
+    {call.answer === "kept" && <CallAnswer id={call.id} failed={call.state === "failed"} />}
+    <button className="button secondary" type="button" onClick={() => { void navigator.clipboard?.writeText(command); }}>Копировать команду</button>
     {error && <p role="alert" className="muted-help">{error}</p>}
     {!!call.shortened_bytes && <p className="muted-help">Запрос был длиннее: {sizeLabel(call.shortened_bytes)} не сохранено.</p>}
     <dl className="activity-facts">
@@ -56,9 +57,22 @@ function CallDetail({ call, onFilter, onClose }: { call: Call; onFilter: (next: 
       {call.duration_ms !== undefined && <div><dt>Длительность</dt><dd>{durationLabel(call.duration_ms)}</dd></div>}
       {call.exit_code !== undefined && <div><dt>Код завершения</dt><dd>{call.exit_code}</dd></div>}
       {call.error && <div><dt>Ошибка</dt><dd>{call.error}</dd></div>}
-      {call.answer_bytes !== undefined && <div><dt>Ответ</dt><dd>{sizeLabel(call.answer_bytes)}{call.answer === "deleted" ? ", текст уже удалён по сроку" : ""}</dd></div>}
+      {call.answer_bytes !== undefined && <div><dt>Размер ответа</dt><dd>{sizeLabel(call.answer_bytes)}{call.answer === "deleted" ? ", текст уже удалён по сроку" : ""}</dd></div>}
     </dl>
   </aside>;
+}
+
+/** What the machine answered, read from the same record the agent reads. */
+function CallAnswer({ id, failed }: { id: string; failed: boolean }) {
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setText(null);
+    getTaskReceipt(id, controller.signal).then((receipt) => setText(answerText(receipt) || "Пустой ответ"))
+      .catch((caught: Error) => { if (caught.name !== "AbortError") setText("Ответ сейчас недоступен"); });
+    return () => controller.abort();
+  }, [id]);
+  return <section aria-label="Ответ машины"><h3>{failed ? "Почему не вышло" : "Ответ"}</h3><pre className="calls-command">{text ?? "Читаю…"}</pre></section>;
 }
 
 export default function CallsScreen() {
@@ -105,7 +119,7 @@ export default function CallsScreen() {
   const kept = machines.filter((entry) => entry.limit_bytes);
   const filtered = JSON.stringify(filter) !== JSON.stringify(noFilter);
   return <div className="page-shell activity-page">
-    <PageHeader eyebrow="АКТИВНОСТЬ" title="Команды" description="Что именно запускал каждый агент. Записи лежат на той машине, где команда выполнялась."
+    <PageHeader title="Команды" description="Что запускал каждый агент, на какой машине и чем это кончилось."
       actions={<button className="button secondary" type="button" onClick={() => void load("")} disabled={loading}>{loading ? "Читаю…" : "Обновить"}</button>} />
     <div className="activity-controls card">
       <form className="activity-search" onSubmit={(event: FormEvent) => { event.preventDefault(); change({ q: search.trim() }); }}>
@@ -130,9 +144,9 @@ export default function CallsScreen() {
           {calls.map((call) => <button key={call.machine + call.id} type="button" className={"calls-row" + (selected?.id === call.id ? " active" : "")} onClick={() => setSelected(call)}>
             <span className={"activity-dot " + outcomeClass(call)} title={callStates[call.state] ?? call.state} />
             <span className="calls-main"><code>{call.request || call.tool}</code>
-              <small>{[callerOf(call), chatOf(call), call.target, call.tool === "shell_exec" ? "" : call.tool].filter(Boolean).join(" · ")}</small></span>
+              <small>{[callerOf(call), call.machine_title || call.machine, chatOf(call), call.tool === "shell_exec" ? "" : call.tool].filter(Boolean).join(" · ")}</small></span>
             <span className="calls-side"><time>{dateLabel(call.at)}</time>
-              <small>{[call.state === "completed" ? "" : callStates[call.state] ?? call.state, call.exit_code ? "код " + call.exit_code : "", durationLabel(call.duration_ms), sizeLabel(call.answer_bytes)].filter(Boolean).join(" · ")}</small></span>
+              <small>{[call.state === "completed" ? "" : callStates[call.state] ?? call.state, call.exit_code ? "код " + call.exit_code : "", durationLabel(call.duration_ms)].filter(Boolean).join(" · ")}</small></span>
           </button>)}
           {!calls.length && !loading && !error && <div className="activity-empty">Записанных команд по этому фильтру нет.</div>}
         </div>

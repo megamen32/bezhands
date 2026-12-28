@@ -17,7 +17,7 @@ export default function RawScreen() {
   }, []);
   useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [load]);
   return <div className="page-shell native-operation-page">
-    <PageHeader eyebrow="ДИАГНОСТИКА" title="Технические данные" description="Сырой снимок состояния системы для диагностики. Обычно этот экран не нужен." actions={<button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>{loading ? "Обновляем…" : "Обновить"}</button>} />
+    <PageHeader title="Технические данные" description="Сырой снимок состояния системы для диагностики. Обычно этот экран не нужен." actions={<button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>{loading ? "Обновляем…" : "Обновить"}</button>} />
     <ErrorNotice message={error} />
     <pre className="card raw-native-box">{data === null ? "—" : JSON.stringify(data, null, 2)}</pre>
   </div>;

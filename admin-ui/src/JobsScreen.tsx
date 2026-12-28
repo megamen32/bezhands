@@ -16,7 +16,7 @@ function jobViewTarget() {
 }
 export default function JobsScreen() {
   const [deepLink] = useState(jobViewTarget);
-  return <div className="page-shell native-operation-page"><PageHeader eyebrow="ЗАДАЧИ" title="Задачи" description="Очередь, выполнение и история. Результат загружается при открытии задачи." />
+  return <div className="page-shell native-operation-page"><PageHeader title="Задачи" description="Очередь, выполнение и история. Результат загружается при открытии задачи." />
     {deepLink.filters.target && <p className="muted-help">История точной цели: <code>{deepLink.filters.target}</code>.</p>}
     <TaskList initialFilters={deepLink.filters} initialTaskId={deepLink.taskId} />
   </div>;

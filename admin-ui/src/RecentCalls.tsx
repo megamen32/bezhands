@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { callStates, callsQuery, filterFromHash, outcomeClass, readCalls, type Call, type CallsFilter } from "./calls";
+import { callerOf, callStates, callsQuery, filterFromHash, outcomeClass, readCalls, type Call, type CallsFilter } from "./calls";
 import { ago, exactTime } from "./when";
 
 /** What a connection or a machine has been doing lately, with a way to its whole journal. */
@@ -19,6 +19,6 @@ export default function RecentCalls({ filter, all }: { filter: Partial<CallsFilt
     {error ? <p className="v2-muted">Журнал команд не прочитан: {error}</p> : !calls ? <p className="v2-muted">Читаю журнал…</p> : !calls.length ? <p className="v2-muted">Команд пока не было.</p>
       : <ul>{calls.map((call) => <li key={call.machine + call.id}>
         <span className={"activity-dot " + outcomeClass(call)} title={callStates[call.state] ?? call.state} /><code>{call.request || call.tool}</code>
-        <small>{filter.machine ? call.connection_name || "вы" : call.machine_title || call.machine} · <time title={exactTime(call.at)}>{ago(call.at)}</time></small></li>)}</ul>}
+        <small>{filter.machine ? callerOf(call) : call.machine_title || call.machine} · <time title={exactTime(call.at)}>{ago(call.at)}</time></small></li>)}</ul>}
   </div>;
 }

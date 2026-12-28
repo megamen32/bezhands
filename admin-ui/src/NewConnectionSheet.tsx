@@ -17,21 +17,23 @@ export type NewConnectionSheetProps = {
 function connectionConfig(url: string, accessToken: string): string {
   return JSON.stringify({
     mcpServers: {
-      gptadmin: { type: "http", url, headers: { Authorization: `Bearer ${accessToken}` } },
+      bezhands: { type: "http", url, headers: { Authorization: `Bearer ${accessToken}` } },
     },
   }, null, 2);
 }
 
+const lastDay = (at: number) => new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric" }).format(at);
+
 export default function NewConnectionSheet({ profiles, knownTargets, onClose, onIssued, onUnknown }: NewConnectionSheetProps) {
   const [clientId, setClientId] = useState("");
-  const [ttlDays, setTtlDays] = useState("7");
+  const [ttlDays, setTtlDays] = useState("30");
   const [level, setLevel] = useState<AccessLevel>("readonly");
   const [customProfileId, setCustomProfileId] = useState("");
   const [issuing, setIssuing] = useState(false);
   const [outcomeUnknown, setOutcomeUnknown] = useState(false);
   const [error, setError] = useState("");
   const [copyMessage, setCopyMessage] = useState("");
-  const [issued, setIssued] = useState<{ token: TokenResponse; profile: AccessProfile; level: AccessLevel } | null>(null);
+  const [issued, setIssued] = useState<{ token: TokenResponse; profile: AccessProfile; level: AccessLevel; until: number } | null>(null);
   const inFlight = useRef(false);
   const completed = useRef(false);
   const unknownSubmission = useRef(false);
@@ -61,7 +63,7 @@ export default function NewConnectionSheet({ profiles, knownTargets, onClose, on
         role,
       });
       completed.current = true;
-      setIssued({ token, profile, level });
+      setIssued({ token, profile, level, until: Date.now() + requestedDays * 86400000 });
       // The token already exists. A list-refresh failure must not invite a
       // second issuance or erase the only copy currently shown to the user.
       try { onIssued(token, profile); }
@@ -105,26 +107,28 @@ export default function NewConnectionSheet({ profiles, knownTargets, onClose, on
       <div className="new-connection-sheet">
         {error && <p className="new-connection-error" role="alert">{error}</p>}
         {issued ? (
-          <section className="new-connection-result" aria-label="Выданный токен">
-            <div className="new-connection-summary"><strong>{issued.token.client_id || clientId.trim()}</strong><span>{accessLevelLabel(issued.level)}</span></div>
-            <p className="new-connection-hint">Скопируйте токен или конфигурацию для MCP-клиента.</p>
+          <section className="new-connection-result" aria-label="Выданный доступ">
+            <div className="new-connection-summary"><strong>{issued.token.client_id || clientId.trim()}</strong><span>{accessLevelLabel(issued.level)} · до {lastDay(issued.until)}</span></div>
+            <p className="new-connection-hint">Вставьте эти настройки в файл MCP вашей программы: у Claude Code это .mcp.json в папке проекта, у остальных раздел «MCP» в настройках. Потом перезапустите её.</p>
+            <label htmlFor="new-connection-config">Настройки для программы (mcp.json)</label>
+            <textarea id="new-connection-config" className="new-connection-config" value={mcpConfig} readOnly spellCheck={false} rows={10} />
+            <button type="button" className="new-connection-primary" onClick={() => void copy(mcpConfig, "Конфигурация")}>Скопировать mcp.json</button>
+            <details className="new-connection-parts"><summary>Программа просит адрес и токен отдельно</summary>
             <label htmlFor="new-connection-token">Токен подключения</label>
             <textarea id="new-connection-token" className="new-connection-token" value={issued.token.access_token} readOnly spellCheck={false} rows={3} />
             <button type="button" className="new-connection-secondary" onClick={() => void copy(issued.token.access_token, "Токен")}>Скопировать токен</button>
             <label htmlFor="new-connection-url">Адрес MCP</label>
             <input id="new-connection-url" value={mcpUrl} readOnly />
-            <label htmlFor="new-connection-config">Конфигурация mcp.json</label>
-            <textarea id="new-connection-config" className="new-connection-config" value={mcpConfig} readOnly spellCheck={false} rows={10} />
-            <button type="button" className="new-connection-primary" onClick={() => void copy(mcpConfig, "Конфигурация")}>Скопировать mcp.json</button>
+            </details>
             <p className="new-connection-copy-status" role="status">{copyMessage}</p>
             <button type="button" className="new-connection-secondary" onClick={onClose}>Готово</button>
           </section>
         ) : (
           <form onSubmit={(event) => void issue(event)} aria-label="Новое подключение по токену">
-            <p className="new-connection-hint">Подключение по токену</p>
+            <p className="new-connection-hint">Для программы на компьютере: Claude Code, Codex, OpenCode и других. ChatGPT и Claude на сайте подключаются сами, им нужен только адрес <code>{mcpUrl}</code>.</p>
             <div className="new-connection-fields">
-              <label>Идентификатор клиента<input name="client-id" value={clientId} onChange={(event) => setClientId(event.target.value)} placeholder="Например, opencode-mac" autoComplete="off" required disabled={issuing || outcomeUnknown} /></label>
-              <div className="new-connection-field"><label>Срок действия, дней<input name="ttl-days" type="number" min="1" max="3650" step="1" value={ttlDays} onChange={(event) => setTtlDays(event.target.value)} aria-invalid={!validTTL} aria-describedby="new-connection-ttl-hint" required disabled={issuing || outcomeUnknown} /></label><small id="new-connection-ttl-hint">От 1 до 3650</small></div>
+              <label>Название подключения<input name="client-id" value={clientId} onChange={(event) => setClientId(event.target.value)} placeholder="Например, claude-code-noutbuk" autoComplete="off" required disabled={issuing || outcomeUnknown} /></label>
+              <div className="new-connection-field"><label>Срок действия, дней<input name="ttl-days" type="number" min="1" max="3650" step="1" value={ttlDays} onChange={(event) => setTtlDays(event.target.value)} aria-invalid={!validTTL} aria-describedby="new-connection-ttl-hint" required disabled={issuing || outcomeUnknown} /></label><small id="new-connection-ttl-hint">{validTTL ? `Будет работать до ${lastDay(Date.now() + requestedDays * 86400000)}` : "От 1 до 3650 дней"}</small></div>
             </div>
             <div className="new-connection-levels"><h3>Уровень доступа</h3><AccessLevelPicker value={level} onChange={setLevel} disabled={issuing || outcomeUnknown} idPrefix="new-connection-level" /></div>
             {level === "custom" && <label>Свой профиль<select value={customProfileId} onChange={(event) => setCustomProfileId(event.target.value)} disabled={issuing || outcomeUnknown} required><option value="">Выберите профиль</option>{customProfiles.map((profile) => <option value={profile.id} key={profile.id}>{profile.name || profile.id}</option>)}</select>{customProfiles.length === 0 && <small>Своих профилей пока нет.</small>}</label>}

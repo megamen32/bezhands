@@ -174,7 +174,7 @@ describe("Profiles / Instructions", () => {
     for (const [name, target] of [
       ["Обзор", "#overview"], ["Подключения", "#clients"], ["Профили", "#profiles"],
       ["Секреты", "#secrets"],
-      ["Машины и MCP", "#agents"], ["Журнал", "#activity"],
+      ["Машины и MCP", "#agents"], ["Журнал", "#calls"],
     ]) {
       expect(primary.getByRole("link", { name })).toHaveAttribute("href", target);
     }
@@ -495,7 +495,7 @@ describe("Settings / Tokens and Auth", () => {
       throw new Error(`Unexpected request: ${String(input)}`);
     });
     render(<App />);
-    await screen.findByRole("heading", { name: "Клиенты" });
+    await screen.findByRole("heading", { name: "Токены и доступ" });
     await userEvent.selectOptions(screen.getByLabelText("Профиль для выбранного клиента"), "ops");
     expect(screen.getByRole("button", { name: "Привязать профиль" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Снять привязку" })).toBeDisabled();
@@ -511,7 +511,7 @@ describe("Settings / Tokens and Auth", () => {
       throw new Error(`Unexpected request: ${String(input)}`);
     });
     render(<App />);
-    await screen.findByRole("heading", { name: "Клиенты" });
+    await screen.findByRole("heading", { name: "Токены и доступ" });
     await userEvent.selectOptions(screen.getByLabelText("Профиль для выбранного клиента"), "ops");
     await userEvent.click(screen.getByRole("button", { name: "Привязать профиль" }));
     expect(window.confirm).toHaveBeenCalled();
@@ -528,7 +528,7 @@ describe("Settings / Tokens and Auth", () => {
       throw new Error(`Unexpected request: ${path}`);
     });
     render(<App />);
-    await screen.findByRole("heading", { name: "Клиенты" });
+    await screen.findByRole("heading", { name: "Токены и доступ" });
     await userEvent.selectOptions(screen.getByLabelText("Профиль для выбранного клиента"), "ops");
     await userEvent.click(screen.getByRole("button", { name: "Привязать профиль" }));
     expect(await screen.findByText(/Сервер не подтвердил сохранённую привязку/)).toBeInTheDocument();
@@ -574,7 +574,7 @@ describe("Settings / Tokens and Auth", () => {
       throw new Error(`Unexpected request: ${String(input)}`);
     });
     render(<App />);
-    await screen.findByRole("heading", { name: "Клиенты" });
+    await screen.findByRole("heading", { name: "Токены и доступ" });
     await userEvent.selectOptions(screen.getByLabelText("Профиль для выбранного клиента"), "ops");
     expect(screen.getByRole("button", { name: "Привязать профиль" })).toBeDisabled();
     expect(screen.getByText(/Регистрация этого подключения не найдена/)).toBeInTheDocument();
@@ -590,7 +590,7 @@ describe("Settings / Tokens and Auth", () => {
       throw new Error(`Unexpected request: ${path}`);
     });
     render(<App />);
-    await screen.findByRole("heading", { name: "Клиенты" });
+    await screen.findByRole("heading", { name: "Токены и доступ" });
     const profile = screen.getByLabelText("Профиль для выбранного клиента");
     await userEvent.selectOptions(profile, "ops");
     await userEvent.click(screen.getByRole("button", { name: "Сохранить роль" }));
@@ -617,16 +617,16 @@ describe("Settings / Tokens and Auth", () => {
 
     try {
       render(<App />);
-      expect(await screen.findByRole("heading", { name: "Клиенты" })).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "Токены и доступ" })).toBeInTheDocument();
       expect(document.body.textContent).not.toContain(tokenValue);
       expect(screen.getByRole("button", { name: "Показать сохранённый токен" })).toBeEnabled();
 
       await userEvent.click(screen.getByRole("link", { name: "Подключение" }));
-      expect(await screen.findByRole("heading", { name: "Авторизация" })).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "Подключение" })).toBeInTheDocument();
       expect(screen.queryByLabelText("Выданный токен подключения")).not.toBeInTheDocument();
 
       await userEvent.click(screen.getByRole("link", { name: "Токены и доступ" }));
-      await screen.findByRole("heading", { name: "Клиенты" });
+      await screen.findByRole("heading", { name: "Токены и доступ" });
       await userEvent.click(screen.getByRole("button", { name: "Показать сохранённый токен" }));
       expect(await screen.findByRole("alert")).toHaveTextContent(tokenValue);
       await userEvent.click(screen.getByRole("button", { name: "Скопировать bearer" }));
@@ -658,7 +658,7 @@ describe("Settings / Tokens and Auth", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Клиенты" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Токены и доступ" })).toBeInTheDocument();
     expect(screen.getByText("codex")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Выбрать oauth-app" })).toBeInTheDocument();
     expect(screen.getByText("legacy")).toBeInTheDocument();
@@ -671,7 +671,7 @@ describe("Settings / Tokens and Auth", () => {
     expect(fetchMock).toHaveBeenCalledWith("/admin/api/mcp/issue-token", expect.objectContaining({ method: "POST" }));
 
     await userEvent.click(screen.getByRole("link", { name: "Подключение" }));
-    expect(await screen.findByRole("heading", { name: "Авторизация" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Подключение" })).toBeInTheDocument();
     expect(screen.getByDisplayValue("bearer-once")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("link", { name: "Токены и доступ" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("bearer-once");
@@ -695,7 +695,7 @@ describe("Settings / Tokens and Auth", () => {
     });
 
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Клиенты" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Токены и доступ" })).toBeInTheDocument();
     await userEvent.selectOptions(screen.getByLabelText("Профиль для выбранного клиента"), "ops");
     await userEvent.click(screen.getByRole("button", { name: "Привязать профиль" }));
     expect(await screen.findByText("Профиль привязан")).toBeInTheDocument();
