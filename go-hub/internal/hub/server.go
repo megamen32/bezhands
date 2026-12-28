@@ -12335,7 +12335,7 @@ func (s *Server) appsSDKCallRawForRequest(r *http.Request, name string, args map
 	if name == "discover" || name == "list_mcp_servers" || name == "listMcpServers" {
 		exposeAllowed := name == "discover" && s.exposeOffered(r) && exposeDiscoveryQuery(firstString(args, "query")) && s.requestHasAdminRole(r) && profileAllowsTool(r, exposeToolName)
 		_, scoped := AccessProfileFromRequest(r)
-		inventory := !scoped && s.canManageMachineInventory(r)
+		inventory := r != nil && !scoped && s.canManageMachineInventory(r)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		servers := s.publicServersLockedWithDetail(r, true)
