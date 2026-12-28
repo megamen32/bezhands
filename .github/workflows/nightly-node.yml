@@ -1,0 +1,163 @@
+name: BezHands nightly Linux node regression
+'on':
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: nightly-node-release-1279
+  cancel-in-progress: false
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      source: ${{ steps.gate.outputs.source }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'release/1279' }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Skip when release has no new commits
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_WORKFLOW: ${{ github.workflow }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: python3 tools/ci_nightly_gate.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.gate.outputs.run == 'false'
+        with:
+          name: nightly-tested-source
+          path: tested-source.txt
+  measure:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.gate.outputs.source }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: 1.27.2
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin-ui/package-lock.json
+      - name: Prepare package build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools iproute2 iptables socat
+          if [[ '${{ matrix.arch }}' == amd64 ]]; then
+            rustup toolchain install 1.96.1 --profile minimal --target x86_64-unknown-linux-musl
+          fi
+      - name: Build the exact nightly release package
+        if: matrix.arch == 'amd64'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: python3 tools/build_node.py --platform linux --arch "$ARCH"
+      - name: Build native ARM node for the Pi-class memory sample
+        if: matrix.arch == 'arm64'
+        run: go build -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node
+      - name: Download the last stable Linux amd64 package
+        if: matrix.arch == 'amd64'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+        run: |
+          current="$(cat VERSION)"
+          tag="$(gh api "repos/$GH_REPOSITORY/releases?per_page=100" --jq \
+            --argjson current "$current" '[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^node-v[1-9][0-9]*-[0-9a-f]{12}$")) | capture("^node-v(?<version>[0-9]+)-(?<sha>[0-9a-f]{12})$") | select((.version|tonumber) < $current)] | sort_by(.version|tonumber) | last | if . then "node-v" + .version + "-" + .sha else empty end')"
+          test -n "$tag"
+          gh release download "$tag" --repo "$GH_REPOSITORY" --pattern bezhands-full-linux-amd64.tar.gz --dir "$RUNNER_TEMP/previous"
+      - name: Keep a command running during upgrade and rollback
+        if: matrix.arch == 'amd64'
+        run: sudo python3 -B tests/e2e/node/update_continuity.py .tmp/node-packages/bezhands-full-linux-amd64.tar.gz "$RUNNER_TEMP/previous/bezhands-full-linux-amd64.tar.gz" | tee continuity.log
+      - name: Measure two-NAT relay traffic through isolated peers
+        if: matrix.arch == 'amd64'
+        timeout-minutes: 15
+        run: |
+          fixture="$RUNNER_TEMP/relay"
+          package="$RUNNER_TEMP/package"
+          mkdir -p "$fixture"
+          mkdir -p "$package"
+          tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$package"
+          rustup run 1.96.1 cargo install iroh-relay --version '=1.5.0' --locked --features server --debug --root "$fixture"
+          sudo unshare -n env PATH="$PATH" GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$RUNNER_TEMP/go-cache" \
+            python3 -B tests/e2e/node/direct_stdio_mesh.py --node "$package/bin/gptadmin-node" \
+            --mesh "$package/bin" --nat --guest --relay "$fixture/bin/iroh-relay" | tee relay.log
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: 1.27.2
+          cache: false
+      - name: Measure bounded node memory and relay traffic workload
+        run: |
+          set -euo pipefail
+          if [[ '${{ matrix.arch }}' == amd64 ]]; then
+            tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$RUNNER_TEMP"
+            node="$RUNNER_TEMP/bin/gptadmin-node"
+          else
+            node="$RUNNER_TEMP/node"
+          fi
+          printf '[Slice]\nMemoryMax=1G\n' | sudo tee /run/systemd/system/memoryprobe.slice
+          sudo systemctl daemon-reload
+          sudo python3 tests/e2e/node/memory_soak.py "$node" "memory-${{ matrix.arch }}.csv" | tee "memory-${{ matrix.arch }}.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: nightly-node-${{ matrix.arch }}
+          path: |
+            memory-${{ matrix.arch }}.csv
+            memory-${{ matrix.arch }}.log
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && matrix.arch == 'amd64'
+        with:
+          name: nightly-node-continuity
+          path: |
+            continuity.log
+            relay.log
+          if-no-files-found: warn
+  remember:
+    needs: [gate, measure]
+    if: needs.gate.outputs.run == 'true' && needs.measure.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Save tested release commit for the next nightly
+        env:
+          SOURCE: ${{ needs.gate.outputs.source }}
+        run: printf '%s\n' "$SOURCE" > tested-source.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nightly-tested-source
+          path: tested-source.txt
+
+  report:
+    needs: [gate, measure]
+    if: always() && needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: nightly-node-*
+          path: evidence
+          merge-multiple: true
+      - name: Write compact result table
+        run: python3 tools/ci_nightly_summary.py evidence >> "$GITHUB_STEP_SUMMARY"
