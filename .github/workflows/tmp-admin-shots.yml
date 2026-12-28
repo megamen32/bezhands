@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [before, after]
+        side: [after]
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
@@ -46,7 +46,7 @@ jobs:
         ln -sfn "$(uv run python -c 'import pathlib, playwright; print(pathlib.Path(playwright.__file__).parent / "driver/package")')" "$RUNNER_TEMP/modules/playwright"
         CHROMIUM="$(uv run python -c 'from playwright.sync_api import sync_playwright as p; print(p().start().chromium.executable_path)')"
         export CHROMIUM NODE_PATH="$RUNNER_TEMP/modules"
-        (cd panel/go-hub && go test -count=1 -v ./internal/hub -run '^(TestAdminSecretsBrowser|TestCapabilitiesBrowser)$')
+        (cd panel/go-hub && go test -v ./internal/hub -run '^(TestAdminSecretsBrowser|TestCapabilitiesBrowser)$' -count=5)
     - name: Keep the pictures on their own branch (test data only)
       if: always()
       env:
