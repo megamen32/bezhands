@@ -37,6 +37,14 @@ func (s *Server) resolveCallerSecret(r *http.Request, key, owner string, uses *v
 	if uses == nil {
 		uses = &vaultUses{}
 	}
+	if isFoundKeyName(key) {
+		value, ok := s.foundKeyValue(owner, key)
+		if !ok {
+			return "", foundKeyGone(key)
+		}
+		uses.nameEcho(value, key)
+		return value, nil
+	}
 	before := len(uses.decoys)
 	value, err := s.secretStore.resolveVisible(key, secretOwners(r, owner), uses)
 	for _, ref := range uses.decoys[before:] {

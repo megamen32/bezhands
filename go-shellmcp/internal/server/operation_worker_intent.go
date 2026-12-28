@@ -35,6 +35,7 @@ type detachedWorkerIntent struct {
 	Limits               map[string][2]uint64 `json:",omitempty"`
 	// LocalOutput: the Node that started the command masks its output itself.
 	LocalOutput bool            `json:",omitempty"`
+	Sudo        shell.SudoRule  `json:",omitempty"`
 	StartMask   json.RawMessage `json:",omitempty"`
 }
 
@@ -67,7 +68,7 @@ func (s *Server) stageDetachedWorkerIntent(root *os.Root, planned workerRunIdent
 		req.SpillDir = cwd + string(os.PathSeparator) + req.SpillDir
 	}
 	p := detachedWorkerIntent{Request: req, InheritedEnvironment: os.Environ(), DefaultUser: req.DefaultUser, DefaultCwd: req.DefaultCwd, OutputKey: req.OutputKey,
-		SealedStreamLimit: req.SealedStreamLimit, WithholdOutput: req.WithholdOutput, ReceiptRedaction: req.ReceiptRedaction, Origin: origin, Confinement: workerConfinement()}
+		SealedStreamLimit: req.SealedStreamLimit, WithholdOutput: req.WithholdOutput, ReceiptRedaction: req.ReceiptRedaction, Origin: origin, Confinement: workerConfinement(), Sudo: req.Sudo}
 	p.Umask, p.HasUmask = currentUmask()
 	p.Limits = commandResourceLimits()
 	if p.LocalOutput = s.masksLocally(req); p.LocalOutput {
@@ -147,7 +148,7 @@ func (s *Server) executeStagedDetachedWorker(ctx context.Context, root *os.Root,
 	}
 	adoptWorkerEnvironment(p.InheritedEnvironment)
 	req := p.Request
-	req.DefaultUser, req.DefaultCwd = p.DefaultUser, p.DefaultCwd
+	req.DefaultUser, req.DefaultCwd, req.Sudo = p.DefaultUser, p.DefaultCwd, p.Sudo
 	req.OutputKey, req.SealedStreamLimit, req.WithholdOutput = p.OutputKey, p.SealedStreamLimit, p.WithholdOutput
 	req.ReceiptRedaction = p.ReceiptRedaction
 	req.InheritedEnvironment = p.InheritedEnvironment

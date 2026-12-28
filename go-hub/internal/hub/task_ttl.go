@@ -10,6 +10,10 @@ func (s *Server) requestTTLExpiredLocked(created float64) bool {
 	return created > 0 && nowFloat()-created >= float64(ttl)
 }
 
+// waitingSince starts anew when the owner allows root: they have a day to
+// answer, and that time is not the machine's.
+func (j *shellJob) waitingSince() float64 { return max(j.CreatedAt, j.releasedAt) }
+
 // Expiration is cancellation, not deletion or retry. The executor's existing
 // durable cancel control prevents a late result from reviving an expired task.
 func (s *Server) expireRequestLocked(id string) {
@@ -42,7 +46,7 @@ func (s *Server) expireRequestLocked(id string) {
 func (s *Server) expireRequestsLocked() []string {
 	ids := map[string]bool{}
 	for id, j := range s.shellJobs {
-		if j != nil && !taskTerminal(j.Status) && s.requestTTLExpiredLocked(j.CreatedAt) && !s.taskOwnedElsewhereLocked(j.OwnerID) {
+		if j != nil && !taskTerminal(j.Status) && j.Status != taskAwaitingRoot && s.requestTTLExpiredLocked(j.waitingSince()) && !s.taskOwnedElsewhereLocked(j.OwnerID) {
 			ids[id] = true
 		}
 	}

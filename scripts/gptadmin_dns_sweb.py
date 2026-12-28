@@ -31,7 +31,7 @@ def pool_snapshot(relative, zone, rpc):
             address = str(ipaddress.IPv4Address(row.get('value')))
             if address in records:
                 raise ValueError('distinct_a_records_required')
-            records[address] = payload
+            records[address] = (payload, row.get('index'))
         else:
             if exact and rtype in ('CNAME', 'DNAME', 'NS', 'ALIAS', 'ANAME'):
                 raise ValueError('incompatible_exact_record')
@@ -48,42 +48,53 @@ def public_relay_address(value):
     return str(address)
 
 
-def append_a(relative, zone, value, rpc):
-    """Append or create one A record at the configured exact owner."""
-    value = public_relay_address(value)
+def change_a(relative, zone, value, rpc, remove):
+    if not isinstance(value, str):
+        raise ValueError('ipv4_required')
+    value = str(ipaddress.IPv4Address(value)) if remove else public_relay_address(value)
     before, other_records = pool_snapshot(relative, zone, rpc)
-    if value in before:
+    if (value in before) != remove:
         return {'ok': True, 'value': value, 'changed': False}
-
+    if remove:
+        if len(before) == 1:
+            return {'ok': False, 'error': 'last_address'}
+        _, index = before.pop(value)
+        if type(index) not in (int, str) or not str(index).isascii() or not str(index).isdigit():
+            raise ValueError('record_index_missing')
+        params = {'domain': zone, 'action': 'del', 'index': int(index), 'type': 'A'}
+    else:
+        params = {'domain': zone, 'action': 'add', 'name': relative,
+                  'type': 'A', 'value': value, 'prefix': ''}
     try:
-        rpc('editMain', {'domain': zone, 'action': 'add', 'name': relative,
-                         'type': 'A', 'value': value, 'prefix': ''})
+        rpc('editMain', params)
     except Exception:
-        # A lost response can follow a committed add. Observe before returning.
+        # A lost response can follow a committed write.
         pass
     try:
         after, after_others = pool_snapshot(relative, zone, rpc)
     except Exception:
         return {'ok': False, 'error': 'write_unresolved'}
     # Other writers can append to this pool between our two reads.
-    if (value not in after or after_others != other_records
-            or any(after.get(address) != record for address, record in before.items())):
+    if ((value in after) == remove or after_others != other_records
+            or any(address not in after or after[address][0] != record[0] for address, record in before.items())):
         return {'ok': False, 'error': 'write_unresolved'}
     return {'ok': True, 'value': value, 'changed': True}
 
 
-def execute(request, zone, name, rpc, *, allow_append_a=False):
+def execute(request, zone, name, rpc, *, allow_append_a=False, allow_remove_a=False):
     actions = ('read', 'compare_and_set')
     if allow_append_a:
         actions += ('append_a', 'read_a_pool')
+    if allow_remove_a:
+        actions += ('remove_a',)
     if (not isinstance(request, dict) or request.get('name') != name
             or not name.endswith('.' + zone) or request.get('action') not in actions):
         raise ValueError('invalid_request_or_name')
     relative = name[:-(len(zone) + 1)]
     if not relative or '*' in relative:
         raise ValueError('exact_record_required')
-    if request['action'] == 'append_a':
-        return append_a(relative, zone, request.get('value'), rpc)
+    if request['action'] in ('append_a', 'remove_a'):
+        return change_a(relative, zone, request.get('value'), rpc, request['action'] == 'remove_a')
     if request['action'] == 'read_a_pool':
         records, _ = pool_snapshot(relative, zone, rpc)
         return {'ok': True, 'values': sorted(records)}
@@ -157,7 +168,7 @@ def main():
     if len(raw) > 4096:
         raise ValueError('request_oversize')
     request = json.loads(raw)
-    if pool_name and (not isinstance(request, dict) or request.get('action') not in ('append_a', 'read_a_pool')):
+    if pool_name and (not isinstance(request, dict) or request.get('action') not in ('append_a', 'remove_a', 'read_a_pool')):
         raise ValueError('pool_action_required')
 
     def rpc(method, params):
@@ -173,7 +184,8 @@ def main():
         return response
 
     print(json.dumps(execute(request, args.zone.rstrip('.').lower(), args.name.rstrip('.').lower(), rpc,
-                             allow_append_a=args.allow_append_a or bool(pool_name))), flush=True)
+                             allow_append_a=args.allow_append_a or bool(pool_name),
+                             allow_remove_a=os.environ.get('GPTADMIN_FRP_DNS_ALLOW_REMOVE') == '1')), flush=True)
 
 
 if __name__ == '__main__':

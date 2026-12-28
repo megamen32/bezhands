@@ -26,9 +26,8 @@ input is labelled missing, never invented. Light-theme code blocks must retain
 readable text/background contrast.
 
 Regression evidence: backend metadata/sort/pagination tests, frontend duplicate
-refresh grouping and exact-role-target tests, and the real Go Hub browser test
-`tests/e2e/unified_admin_ui.py`. That fixture starts with 107 credential records,
-8 OAuth registrations and 11 historical refresh records for the selected client.
-It checks 1440/1280/1024/390px layouts for overlapping titles/buttons and horizontal
-overflow, plus populated success/error results and saved-token retrieval after
-restart. Those are fixture checks, not claims of production role elevation.
+refresh grouping and exact-role-target tests, and the owner's everyday tasks in a
+real browser: `tests/e2e/admin_scenarios/run.py` walks the list in `SCENARIOS.md`
+beside it against a real Hub with four clients. With `--shots DIR` it also pictures
+every page on a desktop and a phone and fails when one is wider than the screen.
+Those are fixture checks, not claims of production role elevation.

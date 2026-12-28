@@ -129,7 +129,7 @@ func (s *Server) enforceStorage(ctx context.Context) error {
 		return err
 	}
 	if room := use.copiesRoom(limit); use.copies > room {
-		err = s.reclaimCopies(room)
+		_, err = fileStep(s, func() (any, error) { return nil, s.reclaimCopies(room) })
 		again, measureErr := s.measureStorage(ctx)
 		if measureErr != nil {
 			return errors.Join(err, measureErr)

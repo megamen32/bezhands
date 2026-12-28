@@ -146,10 +146,7 @@ func (s *Server) resolveNodeWriterSecret(r *http.Request, target, ref string, ar
 // askNodeWriterSecret sends input with the caller's own token.
 func (s *Server) askNodeWriterSecret(r *http.Request, input nodeSecretResolveRequest) (string, []string, error) {
 	s.mu.Lock()
-	var identity nodeIdentity
-	if s.nodeIdentity != nil {
-		identity = *s.nodeIdentity
-	}
+	identity := s.routedIdentityLocked()
 	state := s.authState
 	local := s.localExecutors[input.Target] != nil
 	initialized := s.authInitialized

@@ -96,16 +96,17 @@ func (s *Server) inspectChildSchemaLocked(r *http.Request, id string, reconcile 
 	} else {
 		response["owner_target"] = parent
 	}
-	failure := func(message string) (map[string]any, bool) {
-		response["status"], response["error"] = "failed", map[string]any{"code": "child_schema_dispatch_failed", "message": message}
+	failure := func(reason, message string) (map[string]any, bool) {
+		response["status"], response["error"] = "failed", childFailure(child, reason, message)
 		return response, true
 	}
 	if !profileAllowsTarget(r, child.AgentID) || !agentOwnerConnectionAllowed(r, child) {
-		return failure("access profile denies the child schema receipt")
+		response = map[string]any{"job_id": id}
+		return failure("access_denied", "access profile denies the child schema receipt")
 	}
 	registration := s.agents[parent]
 	if registration == nil || !truthy(registration.Meta["approved"]) {
-		return failure("child schema parent is not an approved executor")
+		return failure("access_denied", "child schema parent is not an approved executor")
 	}
 	job := s.shellJobs[id]
 	jobUndelivered := job != nil && job.StartedAt == 0 && job.Status == "failed" &&
@@ -119,10 +120,10 @@ func (s *Server) inspectChildSchemaLocked(r *http.Request, id string, reconcile 
 		receipt, job = s.relayJobs[id], s.shellJobs[id]
 	}
 	if receipt.Method != childSchemaMethod {
-		return failure("child schema was already dispatched or has a conflicting task")
+		return failure("unavailable", "child schema was already dispatched or has a conflicting task")
 	}
 	if firstString(receipt.Params, "parent_server_id") != parent || firstString(receipt.Params, "child_ref") != firstString(child.Meta, "child_ref") || job == nil || "shell:"+job.Server != parent || job.ToolName != "mcp_tools" {
-		return failure("child schema owner or descriptor changed")
+		return failure("catalog_stale", "child schema owner or descriptor changed")
 	}
 	response["status"] = job.Status
 	if reconcile && (receipt.Status != job.Status || receipt.StartedAt != job.StartedAt || receipt.DoneAt != job.DoneAt) {
@@ -136,12 +137,11 @@ func (s *Server) inspectChildSchemaLocked(r *http.Request, id string, reconcile 
 		return response, true
 	}
 	if job.Status != "completed" || job.Error != nil {
-		response["error"] = job.Error
-		return response, true
+		return failure(childFailureReason(child, firstString(mapValue(job.Error), "code"), 0), "child tools/list failed")
 	}
 	upstream := childMCPResponse(shellJobResponse(job))
 	if !validChildToolsArray(upstream["tools"]) || truthy(upstream["isError"]) || upstream["error"] != nil {
-		return failure("upstream did not return a successful tools/list response")
+		return failure("invalid_response", "upstream did not return a successful tools/list response")
 	}
 	enumeration := schemaEnumerationMetadata(upstream)
 	enumeration["tools"] = toolsForRequest(r, child.AgentID, childMCPTools(shellJobResponse(job)))
@@ -151,11 +151,22 @@ func (s *Server) inspectChildSchemaLocked(r *http.Request, id string, reconcile 
 
 func (s *Server) childSchemaJobForRequest(r *http.Request, id string) (map[string]any, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err := s.refreshTaskRecordsLocked(id); err != nil {
+		s.mu.Unlock()
 		return taskPersistenceFailure(err), true
 	}
-	return s.childSchemaReceiptLocked(r, id)
+	result, found := s.childSchemaReceiptLocked(r, id)
+	failure := mapValue(result["error"])
+	if failure["reason"] != "catalog_stale" {
+		s.mu.Unlock()
+		return result, found
+	}
+	child, ok := s.exposedAgentByIDLocked(firstString(result, "server_id"))
+	s.mu.Unlock()
+	if ok && catalogChildAllowed(r, child) {
+		failure["last_successful_refresh"] = s.childLastRefresh(r, child, "")
+	}
+	return result, found
 }
 
 // A child-only profile may read its own receipt via the parent's owner hint;

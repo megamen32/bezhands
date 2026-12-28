@@ -19,8 +19,10 @@ import (
 	"path"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
 	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/connectionrights"
@@ -30,9 +32,11 @@ import (
 )
 
 type Client struct {
+	physicalID           atomic.Pointer[string]
 	OperationSequenceV1  bool
 	OriginalCommandReady func() bool
 	ConnectionRights     bool
+	Home                 *Home
 	CallJournal          bool
 	LocalFilter          bool
 	BaseURL              string
@@ -149,6 +153,7 @@ type Beat struct {
 	ServerID             string           `json:"server_id"`
 	PublicKey            string           `json:"public_key"`
 	Fingerprint          string           `json:"fingerprint"`
+	PhysicalMachineID    string           `json:"physical_machine_id,omitempty"`
 	BaseURL              string           `json:"base_url"`
 	Arch                 string           `json:"arch,omitempty"`
 	Cores                int              `json:"cores"`
@@ -163,9 +168,14 @@ type Beat struct {
 	FilesystemACLVersion int              `json:"filesystem_acl_version,omitempty"`
 	GitCommit            string           `json:"git_commit"`
 	DefaultUser          string           `json:"default_user,omitempty"`
+	RootDoor             int              `json:"root_door,omitempty"` // 1: files stay away from root when the Hub asks
+	RunsAs               string           `json:"runs_as,omitempty"`
+	RootChildren         string           `json:"root_children,omitempty"` // child servers with root of their own
 	DefaultHome          string           `json:"default_home,omitempty"`
 	DefaultCwd           string           `json:"default_cwd,omitempty"`
-	MCPAgents            []map[string]any `json:"mcp_agents,omitempty"`
+	// Sent even when empty: an absent list means the machine did not say, and
+	// the hub would never know that it has no MCP servers.
+	MCPAgents            []map[string]any `json:"mcp_agents"`
 	SpoolBytes           int64            `json:"spool_bytes,omitempty"`
 	StorageBytes         int64            `json:"storage_bytes,omitempty"`
 	OutboxDepth          int              `json:"outbox_depth,omitempty"`
@@ -177,10 +187,13 @@ type Beat struct {
 	OutboxDelivered      int64            `json:"outbox_delivered,omitempty"`
 	SelfRepairDesired    int              `json:"self_repair_desired,omitempty"`
 	SelfRepairState      string           `json:"self_repair_state,omitempty"`
+	HomeKeyUnreadable    bool             `json:"home_key_unreadable,omitempty"`
 }
 
 type QueueJob struct {
 	ConnectionRights  json.RawMessage          `json:"connection_rights,omitempty"`
+	ConnectionOffer   string                   `json:"connection_offer,omitempty"`
+	ConnectionProof   string                   `json:"connection_proof,omitempty"`
 	OriginalCommand   []byte                   `json:"original_command,omitempty"`
 	LocalDrain        bool                     `json:"local_drain,omitempty"`
 	History           *HistoryQuery            `json:"history_query,omitempty"`
@@ -204,6 +217,7 @@ type QueueJob struct {
 	Timeout           int                      `json:"timeout,omitempty"`
 	Env               map[string]string        `json:"env,omitempty"`
 	RuntimeSettings   map[string]any           `json:"runtime_settings,omitempty"`
+	RootAllowed       bool                     `json:"root_allowed,omitempty"` // the owner stands behind root in this command
 	FilesystemACL     *FilesystemACL           `json:"filesystem_acl,omitempty"`
 }
 
@@ -250,8 +264,29 @@ type LaunchProcess struct {
 	StartedAt int64 `json:"started_at_ms"`
 }
 
+func (c *Client) physicalMachineID() string {
+	if id := c.physicalID.Load(); id != nil {
+		return *id
+	}
+	return ""
+}
+
+func (c *Client) learnNetwork(resp *http.Response) {
+	if resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		id := machineid.ID(resp.Header.Get(machineid.NetworkHeader))
+		c.physicalID.Store(&id)
+	}
+}
+
 func (c *Client) Heartbeat(ctx context.Context, beat Beat) (*http.Response, []byte, error) {
-	return c.doJSON(ctx, http.MethodPost, "/heartbeat", beat)
+	beat.PhysicalMachineID = c.physicalMachineID()
+	if c.Home != nil {
+		_, err := c.Home.pollKey()
+		beat.HomeKeyUnreadable = err != nil
+	}
+	resp, body, err := c.doJSON(ctx, http.MethodPost, "/heartbeat", beat)
+	c.learnNetwork(resp)
+	return resp, body, err
 }
 func (c *Client) PollQueue(ctx context.Context, beat Beat, timeout int) (QueueJob, bool, error) {
 	return c.pollQueue(ctx, beat, timeout, "", false)
@@ -330,7 +365,23 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 			}
 		}
 	}
-	if c.ConnectionRights {
+	if c.Home != nil {
+		key, err := c.Home.pollKey()
+		if err != nil {
+			// Queue-only executors have no periodic heartbeat to report this.
+			beat.HomeKeyUnreadable = true
+			if resp, _, _ := c.doJSON(ctx, http.MethodPost, "/heartbeat", beat); resp != nil {
+				resp.Body.Close()
+			}
+			return QueueJob{}, false, err
+		}
+		if key != "" {
+			q.Set("home_key", key)
+			q.Set(connectionrights.Capability, "1")
+		} else {
+			q.Set("home_key", "learn")
+		}
+	} else if c.ConnectionRights {
 		q.Set(connectionrights.Capability, "1")
 	}
 	if timeout > 0 {
@@ -341,6 +392,9 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	}
 	if beat.Hostname != "" {
 		q.Set("hostname", beat.Hostname)
+	}
+	if id := c.physicalMachineID(); id != "" {
+		q.Set("physical_machine_id", id)
 	}
 	if beat.PublicKey != "" {
 		q.Set("public_key", beat.PublicKey)
@@ -385,6 +439,15 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	}
 	if beat.DefaultUser != "" {
 		q.Set("default_user", beat.DefaultUser)
+	}
+	if beat.RootDoor > 0 {
+		q.Set("root_door", fmt.Sprintf("%d", beat.RootDoor))
+	}
+	if beat.RunsAs != "" {
+		q.Set("runs_as", beat.RunsAs)
+	}
+	if beat.RootChildren != "" {
+		q.Set("root_children", beat.RootChildren)
 	}
 	if beat.DefaultHome != "" {
 		q.Set("default_home", beat.DefaultHome)
@@ -450,6 +513,17 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return QueueJob{}, false, fmt.Errorf("queue poll HTTP %d: %s", resp.StatusCode, string(body))
+	}
+	c.learnNetwork(resp)
+	if c.Home != nil && resp.Header.Get(connectionrights.HomeHeader) != "" {
+		origin, err := url.Parse(c.BaseURL)
+		if err != nil || origin.Scheme != "https" || resp.TLS == nil || len(resp.TLS.VerifiedChains) == 0 || resp.Request == nil || resp.Request.URL.Host != origin.Host {
+			return QueueJob{}, false, fmt.Errorf("unverified home connection")
+		}
+		if err := c.Home.accept(resp.Header.Get(connectionrights.HomeHeader), resp.Header.Get(connectionrights.RotationHeader)); err != nil {
+			return QueueJob{}, false, err
+		}
+		return QueueJob{}, false, nil
 	}
 	return decodeQueueReply(body)
 }

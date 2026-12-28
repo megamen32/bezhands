@@ -356,10 +356,7 @@ func (s *Server) verifyNodeWriterBearerAttempt(r *http.Request, token string, ma
 		return nil, &nodeBearerAdmissionError{}
 	}
 	s.mu.Lock()
-	var identity nodeIdentity
-	if s.nodeIdentity != nil {
-		identity = *s.nodeIdentity
-	}
+	identity := s.routedIdentityLocked()
 	state := s.authState
 	s.mu.Unlock()
 	if identity.WriterID == "" || identity.WriterID != s.authSource() || state.WriterID != identity.WriterID || state.Pending || state.Generation == 0 {

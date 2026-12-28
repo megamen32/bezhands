@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
-	"net/url"
 	"regexp"
 )
 
@@ -42,27 +41,14 @@ func (o *executionOrigin) setCallerChat(chat callerChat) {
 type launchConnectionKey struct{}
 
 // Only registration metadata supplies labels. Redirect paths and queries can contain capabilities.
-func launchConnection(id, tokenID string, client oauthClientMetadata, registered bool, record managedMCPToken, managed bool) executionOrigin {
+func launchConnection(id, tokenID string, clients map[string]oauthClientMetadata, record managedMCPToken, managed bool) executionOrigin {
 	if managed && tokenID != "" && record.ClientID == id {
-		name := record.BootstrapLabel
-		if name == "" {
-			name = id
-		}
-		return executionOrigin{ConnectionID: tokenID, ConnectionName: redactConsoleMessage(name)}
+		return executionOrigin{ConnectionID: tokenID, ConnectionName: nameManagedConnection(record).Name}
 	}
-	if !registered || tokenID != "" || id == "" {
+	if _, registered := clients[id]; !registered || tokenID != "" || id == "" {
 		return executionOrigin{}
 	}
-	name := "OAuth"
-	if len(client.RedirectURIs) > 0 {
-		if u, err := url.Parse(client.RedirectURIs[0]); err == nil && u.Hostname() != "" {
-			name = "OAuth · " + u.Hostname()
-			if client.Alias != "" {
-				name = redactConsoleMessage(client.Alias) + " · " + u.Hostname()
-			}
-		}
-	}
-	return executionOrigin{ConnectionID: id, ConnectionName: name}
+	return executionOrigin{ConnectionID: id, ConnectionName: nameOAuthConnection(id, clients).Name}
 }
 
 func (s *Server) withLaunchConnection(r *http.Request, claims map[string]any) *http.Request {
@@ -78,10 +64,11 @@ func (s *Server) withLaunchConnection(r *http.Request, claims map[string]any) *h
 	} else if !managed && registered && oauthHasFullOwnerShape(client) && oauthUnrestrictedOwnerProfile(s.accessProfiles["owner-superuser"]) {
 		personal = s.accessProfiles["owner-superuser"]
 	}
+	origin := launchConnection(id, tokenID, s.oauthClients, record, managed)
 	s.mu.Unlock()
 	r = withOwnerChat(r, ownerChat{Is: !managed && registered && oauthHasOwnerRole(client), SecretSet: client.SecretSet})
 	r = r.WithContext(context.WithValue(r.Context(), personalRootKey{}, personal))
-	return r.WithContext(context.WithValue(r.Context(), launchConnectionKey{}, launchConnection(id, tokenID, client, registered, record, managed)))
+	return r.WithContext(context.WithValue(r.Context(), launchConnectionKey{}, origin))
 }
 
 const executionOriginUUID = `[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`

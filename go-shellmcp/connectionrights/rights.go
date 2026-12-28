@@ -9,6 +9,7 @@
 package connectionrights
 
 import (
+	"cmp"
 	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/sha256"
@@ -25,7 +26,10 @@ import (
 
 const (
 	// Capability is the poll parameter of an executor that enforces rights.
-	Capability = "connection_rights"
+	Capability     = "connection_rights"
+	HomeHeader     = "BezHands-Home-Key"
+	RotationHeader = "BezHands-Home-Rotation"
+	RotationDomain = "bezhands-home-key-v1\n"
 	// Field carries one record in a queue offer.
 	Field = "connection_rights"
 	// UpdatesField carries recent revocations in a heartbeat reply, each as
@@ -127,19 +131,25 @@ func machineAction(name string) string {
 }
 
 // permissions is the sorted, duplicate-free form that a record signs.
-func permissions(machines []string) ([]originalenvelope.Permission, error) {
-	allow := make([]originalenvelope.Permission, 0, len(machines))
+func permissions(machines, digests []string) ([]originalenvelope.Permission, error) {
+	if len(machines) == 0 {
+		return []originalenvelope.Permission{}, nil // A revocation needs no proof.
+	}
+	allow := commitments(digests)
+	if slices.Contains(machines, "*") {
+		machines = nil
+		allow = append(allow, originalenvelope.Permission{Tool: machineTool, Action: anyMachine})
+	}
 	for _, name := range machines {
-		if name == "*" {
-			return []originalenvelope.Permission{{Tool: machineTool, Action: anyMachine}}, nil
-		}
 		action := noMachine
 		if name != NoMachine {
 			action = machineAction(name)
 		}
 		allow = append(allow, originalenvelope.Permission{Tool: machineTool, Action: action})
 	}
-	slices.SortFunc(allow, func(a, b originalenvelope.Permission) int { return strings.Compare(a.Action, b.Action) })
+	slices.SortFunc(allow, func(a, b originalenvelope.Permission) int {
+		return cmp.Or(strings.Compare(a.Tool, b.Tool), strings.Compare(a.Action, b.Action))
+	})
 	allow = slices.Compact(allow)
 	if len(allow) > maxMachines {
 		return nil, ErrTooManyMachines
@@ -147,19 +157,21 @@ func permissions(machines []string) ([]originalenvelope.Permission, error) {
 	return allow, nil
 }
 
-// Grants reports whether a record already names exactly these machines.
-func Grants(record Record, machines []string) bool {
-	allow, err := permissions(machines)
+// Grants reports whether a record already names exactly these machines and
+// credentials.
+func Grants(record Record, machines []string, digests ...string) bool {
+	allow, err := permissions(machines, digests)
 	return err == nil && slices.Equal(allow, record.Record.Allow)
 }
 
 // Issue signs a complete decision. No machines means a revocation; "*" means
-// every machine.
-func Issue(key ed25519.PrivateKey, subject Subject, version uint64, machines []string, notAfter time.Time) (Record, error) {
+// every machine. digests are those of the connection's credentials; with any of
+// them the decision admits only a proven delivery.
+func Issue(key ed25519.PrivateKey, subject Subject, version uint64, machines []string, notAfter time.Time, digests ...string) (Record, error) {
 	if len(key) != ed25519.PrivateKeySize || notAfter.IsZero() {
 		return Record{}, ErrInvalid
 	}
-	allow, err := permissions(machines)
+	allow, err := permissions(machines, digests)
 	if err != nil {
 		return Record{}, err
 	}
@@ -172,6 +184,12 @@ func Issue(key ed25519.PrivateKey, subject Subject, version uint64, machines []s
 	}
 	record.Signature = ed25519.Sign(key, raw)
 	return record, nil
+}
+
+// NamesMachines is Grants for a caller that does not know the credentials.
+func NamesMachines(record Record, machines []string) bool {
+	allow, err := permissions(machines, nil)
+	return err == nil && SameMachines(record, Record{Record: originalenvelope.Rights{Allow: allow}})
 }
 
 func Verify(key ed25519.PublicKey, record Record) error {

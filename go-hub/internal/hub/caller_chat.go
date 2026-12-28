@@ -11,7 +11,9 @@ import (
 
 // A chat client may name its conversation and account in the metadata of an MCP
 // call. This is what the client says, not proof of who it is: no permission,
-// task identity or ACL may depend on it. The call log and the Hub's own field
+// task identity or ACL may depend on it alone. A root permission for one chat
+// (root_access.go) needs the authenticated connection too, there the label only
+// makes the permission narrower. The call log and the Hub's own field
 // for a child MCP hold digests of the ids listed in callerChatIDs. The child
 // also receives the metadata itself, see clientMeta below.
 type callerChat struct {

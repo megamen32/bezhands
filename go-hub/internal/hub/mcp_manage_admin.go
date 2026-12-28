@@ -59,18 +59,22 @@ func (s *Server) handleAdminMCPManage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "target must be hub or an enrolled shell:<host>"})
 		return
 	}
-	if action != "list" && action != "status" && action != "oauth_start" && action != "oauth_state" {
+	if action != "list" && action != "status" && action != "tools" && action != "oauth_start" && action != "oauth_state" {
 		writeJSON(w, http.StatusNotImplemented, map[string]any{"detail": "This endpoint supports MCP inventory/status and outbound OAuth authorization"})
 		return
 	}
-	args := map[string]any{"action": action}
-	if action == "status" || action == "oauth_start" || action == "oauth_state" {
+	tool, args := "mcp_manage", map[string]any{"action": action}
+	if action == "status" || action == "tools" || action == "oauth_start" || action == "oauth_state" {
 		ref := strings.TrimSpace(firstString(req, "ref", "name"))
 		if ref == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "ref is required for MCP status or OAuth authorization"})
 			return
 		}
 		args["ref"] = ref
+	}
+	if action == "tools" {
+		tool = "mcp_tools"
+		delete(args, "action")
 	}
 	controlTarget := "control:" + strings.TrimPrefix(target, "shell:")
 	// This is an authenticated operator route. Keep the ordinary target/tool/action
@@ -79,9 +83,18 @@ func (s *Server) handleAdminMCPManage(w http.ResponseWriter, r *http.Request) {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
-	result, status := s.executeMCPTool(nonAgentWorkflow(r), controlTarget, "mcp_manage", args, false, timeout, "")
+	result, status := s.executeMCPTool(nonAgentWorkflow(r), controlTarget, tool, args, false, timeout, "")
 	if status < 200 || status >= 300 {
 		writeJSON(w, status, map[string]any{"detail": mcpManageFailureDetail(result)})
+		return
+	}
+	if action == "tools" {
+		tools, err := mcpToolSummaries(result)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"detail": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "target": target, "action": action, "response": map[string]any{"tools": tools}})
 		return
 	}
 	if action == "status" {
@@ -113,6 +126,26 @@ func (s *Server) handleAdminMCPManage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "target": target, "action": action, "response": map[string]any{"servers": servers, "complete": true, "source": "shellmcp_supervisor"}})
+}
+
+// mcpToolSummaries keeps what a person reads about a tool: its name and what it does.
+func mcpToolSummaries(raw map[string]any) ([]map[string]any, error) {
+	value, err := findMCPManagePayload(raw, "tools", 0)
+	if err != nil {
+		return nil, err
+	}
+	listed, ok := value.([]any)
+	if !ok {
+		return nil, errors.New("the machine did not return the tools of this MCP")
+	}
+	out := make([]map[string]any, 0, len(listed))
+	for _, item := range listed {
+		tool := mapValue(item)
+		if name := firstString(tool, "name"); name != "" {
+			out = append(out, map[string]any{"name": name, "description": shortText(firstNonEmpty(firstString(tool, "description"), firstString(tool, "title")), 400)})
+		}
+	}
+	return out, nil
 }
 
 func extractMCPManageOAuth(raw map[string]any) (map[string]any, error) {

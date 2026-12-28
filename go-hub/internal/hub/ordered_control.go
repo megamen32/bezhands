@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
@@ -47,6 +48,8 @@ type orderedControl struct {
 	signedRoster      func() (verifiedRoster, error)
 	mesh              *meshcore.Client
 	witnesses         singleflight.Group
+	doubted           atomic.Bool // no majority sees this node as the coordinator with the latest rights
+	questioned        atomic.Bool // one member refused a vote, perhaps because it knows newer rights
 	sync              orderedSyncState
 	mirror            orderedMirror
 	// observer names the supervised process that publishes the view:
@@ -364,6 +367,14 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	if cfg.ObserverConfig != "" {
 		s.superviseOrdered(ctx, cfg)
 	}
+	if s.localStandby() {
+		if err := s.clearStandbyCopies(); err != nil {
+			return err
+		}
+		s.serveOrderedMesh(ctx, cfg.ServiceSocket)
+		go s.maintainOrderedRoster(ctx)
+		return nil
+	}
 	if err := s.seedOrderedFromLocal(); err != nil {
 		return err
 	}
@@ -448,6 +459,15 @@ func (s *Server) seedOrderedFromLocal() error {
 	}
 	for id, names := range s.connectionToolListsLocked() {
 		if err := seed(connectionToolListsDomain, id, names, 0); err != nil {
+			return err
+		}
+	}
+	root := emptyRootState()
+	if err := readAccessStateJSON(s.rootAccessPath(), rootAccessBytes, &root); err != nil {
+		return err
+	}
+	for key, value := range root.records() {
+		if err := seed(rootAccessDomain, key, value, 0); err != nil {
 			return err
 		}
 	}
@@ -591,6 +611,10 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 		return
 	}
 	if s.ordered.answerRosterPull(conn, request.Peer, request.Body) {
+		return
+	}
+	if string(request.Body) == `"`+standbyPrompt+`"` {
+		_, _ = conn.Write(orderedJSON(s.requestStandbyPull(request.Peer)))
 		return
 	}
 	if !s.ordered.rosterPeer(request.Peer) {

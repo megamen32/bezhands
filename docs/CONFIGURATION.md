@@ -41,6 +41,7 @@ Full environment-variable reference, auth model, and OAuth setup.
 | `GPTADMIN_PARTIAL_BYTES` | 65536 | Partial answers of one running call that the Hub keeps in memory (at most 8 MiB for all calls). |
 | `HEARTBEAT_TIMEOUT` | 60 | Seconds before an agent is marked offline |
 | `BACKGROUND_TASK_TTL` | 3600 | How long completed background jobs are kept (seconds) |
+| `GPTADMIN_MACHINE_ID_FILE` | — | Linux clients in a container: path to the host's `/etc/machine-id` mounted inside, so that the panel can suggest that two clients are on one computer. For display only, never for access. |
 | `GPTADMIN_STARTUP_INSTRUCTIONS_FILE` | `$GPTADMIN_CONFIG_DIR/startup_instructions.md` | Optional local Markdown startup instructions for MCP clients. |
 | `GPTADMIN_STARTUP_INSTRUCTIONS` | — | Optional environment override for startup instructions; takes precedence over the file. |
 | `GPTADMIN_INSTRUCTION_SETS_STATE_FILE` | `$GPTADMIN_CONFIG_DIR/instruction_sets_state.json` | Restrictive state file for named profile instruction sets. |

@@ -334,7 +334,8 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(client.ClientError):
                 client.bootstrap(url + "/bootstrap/fixture", path)
             self.assertFalse(path.exists())
-            self.assertEqual(len(requests), 2)
+            self.assertEqual(len(requests), 3)
+            self.assertTrue(requests[-1]["path"].endswith("/config.json"))
 
 
     def test_bootstrap_stdin_keeps_capability_out_of_argv(self):

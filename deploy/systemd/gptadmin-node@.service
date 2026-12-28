@@ -7,6 +7,10 @@ After=network-online.target
 Type=simple
 Delegate=cpu memory
 Environment=GPTADMIN_NODE_BUDGET=1
+# The binary sizes the hub leaf and Go at startup. Leave room for work.
+MemoryHigh=3072M
+MemoryMax=6144M
+MemorySwapMax=0
 EnvironmentFile=/etc/gptadmin/nodes/%i.env
 WorkingDirectory=/var/lib/gptadmin/nodes/%i
 ExecStart=/opt/gptadmin/bin/gptadmin-node
