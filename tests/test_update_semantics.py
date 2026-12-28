@@ -83,12 +83,12 @@ def test_legacy_update_resolves_numeric_full_release_before_manifest(monkeypatch
 
 @pytest.mark.parametrize(('entries', 'expected_version'), [
     (((1248, 'Bez Hands v1248'), (1247, 'GPTAdmin v1247')), 1248),
-    (((1249, 'GPTAdmin v1249'), (1248, 'Bez Hands v1248')), 1248),
-    (((1276, 'Bez Hands v1276'),), 1276),
-    (((1248, 'Bez Hands 1248'), (1247, 'Bez Hands v1247')), 1247),
+    (((1280, 'Bez Hands v1280'), (1279, 'Bez Hands v1279')), 1280),
+    (((1280, 'BezHands v1280'), (1279, 'Bez Hands v1279')), 1280),
+    ((('1280-dev.1', 'Bez Hands v1280'), ('01281', 'Bez Hands v1281'), (1279, 'Bez Hands v1279')), 1279),
 ])
-def test_published_full_release_accepts_bez_hands_title(monkeypatch, entries, expected_version):
-    """Select the highest exact Bez Hands title."""
+def test_published_full_release_is_the_highest_version_tag(monkeypatch, entries, expected_version):
+    """The tag names the version; the title is for people."""
     cli._published_full_release.cache_clear()
     feed = '<feed xmlns="http://www.w3.org/2005/Atom">' + ''.join(
         f'<entry><id>tag:github.com,2008:Repository/1/v{version}</id><title>{title}</title></entry>'

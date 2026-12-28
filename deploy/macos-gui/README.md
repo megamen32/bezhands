@@ -1,7 +1,7 @@
 # Native macOS installer
 
 `Bez Hands.app` is a Swift/AppKit installer in a DMG. A fresh install requires an
-explicit choice between creating a Bez Hands centre (`node`) and connecting this
+explicit choice between creating a BezHands centre (`node`) and connecting this
 Mac to an existing centre (`executor`). The latter requires its HTTP(S) URL. A
 recognised user installation keeps its role and connection identity on update.
 Existing system, managed, and unknown legacy installations are left to their

@@ -129,17 +129,17 @@ function Complete-Installation {
     $result.admin_url = $after.hub_url.TrimEnd('/') + '/admin'
     $result.maintenance = $maintenance
     $result.message = if ($maintenance -eq 'reinstall') {
-        'Bez Hands переустановлен. Настройки, данные и подключение сохранены.'
+        'BezHands переустановлен. Настройки, данные и подключение сохранены.'
     } elseif ($role -eq 'node') {
         if ($installed.role) {
-            'Bez Hands обновлён. Откройте панель управления. Настройки, данные и учётные данные сохранены.'
+            'BezHands обновлён. Откройте панель управления. Настройки, данные и учётные данные сохранены.'
         } else {
-            'Bez Hands установлен. Откройте панель управления. Данные для входа сохранены на этом компьютере.'
+            'BezHands установлен. Откройте панель управления. Данные для входа сохранены на этом компьютере.'
         }
     } elseif ($installed.role) {
-        'Bez Hands обновлён. Настройки подключения сохранены. Статус компьютера можно посмотреть в центре управления.'
+        'BezHands обновлён. Настройки подключения сохранены. Статус компьютера можно посмотреть в центре управления.'
     } else {
-        "Bez Hands установлен. Подтвердите компьютер «$($after.name)» в вашем центре управления. До подтверждения удалённый доступ не включён."
+        "BezHands установлен. Подтвердите компьютер «$($after.name)» в вашем центре управления. До подтверждения удалённый доступ не включён."
     }
     $setupDir = Join-Path $directory 'setup'
     New-Item -ItemType Directory -Force -Path $setupDir | Out-Null
@@ -172,7 +172,7 @@ try {
     }
     $role = [string]$request.role
     if ($Action -eq 'uninstall') { $role = $installed.role }
-    if ($role -notin @('node', 'executor')) { throw 'Выберите, как вы хотите использовать Bez Hands.' }
+    if ($role -notin @('node', 'executor')) { throw 'Выберите, как вы хотите использовать BezHands.' }
     if ($installed.role -and $role -ne $installed.role) { throw 'Установленная копия использует другой режим. Обновление должно сохранить её назначение.' }
     $hub = ''
     if ($role -eq 'executor') {
