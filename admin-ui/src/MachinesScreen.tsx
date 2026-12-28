@@ -199,6 +199,7 @@ export default function MachinesScreen() {
       </div>}
     </>}
     {add && <V2Dialog title="Добавить MCP" onClose={closeAdd} busy={attachBusy}><div className="v2-machine-attach">
+      {add.source === "choose" && <p className="v2-muted">MCP даёт агентам новые инструменты. Самого помощника, например Claude Code или Codex, добавляют в <a href="#clients?new=1">Подключениях</a>.</p>}
       {add.source === "choose" ? <div className="v2-machine-add-sources"><button type="button" onClick={() => setAdd({ ...add, source: "url" })}><span aria-hidden="true">↗</span><strong>По адресу</strong><small>Сервис в интернете, есть ссылка вида https://…/mcp</small></button><button type="button" onClick={() => setAdd({ ...add, source: "stdio" })}><span aria-hidden="true">⌘</span><strong>Программа на машине</strong><small>Команда, которую клиент запустит сам, например npx</small></button></div> : <AttachMcpPanel current={add.target} initialSource={add.source} onBusyChange={setAttachBusy} />}
     </div></V2Dialog>}
   </div>;

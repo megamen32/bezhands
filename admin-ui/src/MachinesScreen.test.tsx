@@ -161,6 +161,7 @@ it("opens the form for a service by its address without writing anything", async
   const user = userEvent.setup();
   render(<MachinesScreen />);
   await user.click(await screen.findByRole("button", { name: /Добавить MCP/ }));
+  expect(screen.getByRole("link", { name: "Подключениях" })).toHaveAttribute("href", "#clients?new=1");
   await user.click(screen.getByRole("button", { name: /По адресу/ }));
   expect(await screen.findByLabelText("URL")).toBeVisible();
   expect(screen.getByLabelText("Источник")).toHaveValue("url");

@@ -106,6 +106,12 @@ export default function ConnectionsScreen() {
   const [folderOpen, setFolderOpen] = useState(false);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
+  // The form reads the profiles, so a link to it waits for them once.
+  useEffect(() => {
+    if (loading || loadError || !new URLSearchParams(window.location.hash.split("?")[1] || "").has("new")) return;
+    window.history.replaceState(null, "", "#clients");
+    setNewOpen(true);
+  }, [loading, loadError]);
   const mutationLock = useRef(false);
   const paginationLock = useRef(false);
   const generation = useRef(0);

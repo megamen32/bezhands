@@ -123,6 +123,14 @@ beforeEach(() => { localStorage.clear(); window.history.replaceState(null, "", "
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, "", "#overview"); });
 
 describe("ConnectionsScreen atomic access workflows", () => {
+  it("opens the form of a new connection by a link from another page", async () => {
+    fixture();
+    window.history.replaceState(null, "", "#clients?new=1");
+    render(<ConnectionsScreen />);
+    expect(await screen.findByRole("dialog", { name: "Новое подключение" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#clients");
+  });
+
   it("tells that a fresh token waits for nothing and why some levels are closed", async () => {
     const issued = Math.floor(Date.now() / 1000) - 60;
     fixture({ selected: { ...token, id: "fresh", client_id: "fresh", display: { name: "Codex", app: "Токен", named: true }, issued_at: issued, created_at: null, last_seen_at: null, access_mode: "readonly", profile_id: readonly.id,

@@ -262,6 +262,7 @@ export default function OverviewV2Screen() {
       <div className="ov3-header-controls">
         <div className="ov3-periods" role="group" aria-label="Период">{periods.map((item) => <button key={item.id} type="button" aria-pressed={period === item.id} onClick={() => setPeriod(item.id)}>{item.label}</button>)}</div>
         <button className="v2-text-button ov3-refresh" type="button" disabled={refreshing || mutating} onClick={requestRefresh}>{refreshing ? "Обновляем…" : "Обновить"}</button>
+        <a className="v2-button v2-primary" href="#clients?new=1">+ Подключить программу</a>
       </div>
     </header>
     <div className="ov3-snapshot-status" aria-live="polite">{snapshotTime ? `Обновлено в ${snapshotTime}` : "Загрузка данных…"}{snapshot?.failed.length ? <span className="ov3-source-error" role="alert">Нет данных: {snapshot.failed.join(", ")}</span> : null}</div>
