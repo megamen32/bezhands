@@ -208,3 +208,31 @@ func TestStandbyRefusesToStart(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A renewal may hold the list's lock for as long as a slow disk needs. Every
+// request asks whether this node is a standby, so the question must not wait.
+func TestRequestsDoNotWaitForTheSignedList(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	s := New(Config{ConfigDir: t.TempDir()})
+	s.ordered = &orderedControl{id: "home-a", signedRoster: func() (verifiedRoster, error) {
+		<-release
+		return verifiedRoster{}, nil
+	}}
+	s.ordered.self.Store(&rosterNode{ID: "home-a", Roles: []string{"candidate"}})
+	served := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		s.standbyGate(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })).
+			ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		served <- w.Code
+	}()
+	select {
+	case code := <-served:
+		if code != http.StatusNoContent {
+			t.Fatalf("status = %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a request waits for the signed list")
+	}
+}

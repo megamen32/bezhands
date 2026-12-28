@@ -46,6 +46,7 @@ type orderedControl struct {
 	rosterDomain      string
 	rosterFiles       rosterFiles
 	signedRoster      func() (verifiedRoster, error)
+	self              atomic.Pointer[rosterNode] // this node in the last accepted roster
 	mesh              *meshcore.Client
 	witnesses         singleflight.Group
 	doubted           atomic.Bool // no majority sees this node as the coordinator with the latest rights

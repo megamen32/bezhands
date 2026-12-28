@@ -27,10 +27,14 @@ func (s *Server) deliveryRoster() (verifiedRoster, bool) {
 }
 
 // localStandby holds also after the signed list expired: a standby keeps
-// serving from the last one while home is lost.
+// serving from the last one while home is lost. Every request asks, so it does
+// not wait for the list's lock: a slow disk may hold that during a renewal.
 func (s *Server) localStandby() bool {
 	if s.ordered == nil || s.ordered.signedRoster == nil {
 		return false
+	}
+	if self := s.ordered.self.Load(); self != nil {
+		return self.standby()
 	}
 	r, err := s.ordered.signedRoster()
 	return err == nil && r.nodes[s.ordered.id].standby()
