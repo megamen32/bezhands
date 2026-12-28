@@ -9,6 +9,12 @@ import (
 // A client that the network keeps refusing looks the same in discover as one
 // that is switched off. After ten minutes its card says why.
 const (
+	troubleLogin       = "login"
+	troubleShell       = "shell"
+	refusedIdentity    = "Хаб не подтвердил личность клиента. Проверьте регистрацию и повторите подключение."
+	refusedAccess      = "Хаб отклонил вход. Проверьте права и регистрацию клиента."
+	refusedWriter      = "Ведущий хаб изменился. Проверьте адрес ведущего и подключитесь заново."
+	refusedRights      = "Клиент не получил действующие права. Проверьте связь с ведущим хабом и обновите права."
 	memberTroubleShown = 10 * time.Minute
 	memberTroubleFresh = 2 * time.Minute // a client silent for longer is simply away
 
@@ -47,6 +53,56 @@ func (m *memberTroubles) clear(target, kind string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.rows, [2]string{target, kind})
+}
+
+// Only the authenticated target and fixed messages reach the inventory.
+func (m *memberTroubles) showRefusal(row map[string]any, target string, now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, kind := range []string{troubleLogin, troubleShell, troubleQueue, troubleRights} {
+		issue, ok := m.rows[[2]string{target, kind}]
+		if !ok || issue.Last.Sub(issue.Since) < memberTroubleShown || now.Sub(issue.Last) > memberTroubleFresh {
+			continue
+		}
+		reason := issue.Reason
+		if kind == troubleRights {
+			reason = refusedRights
+		}
+		if kind == troubleQueue {
+			reason = refusedAccess
+		}
+		row["status"] = "отказано"
+		row["status_reason"] = reason
+		row["refused_since"] = issue.Since.UTC().Format(time.RFC3339)
+		return
+	}
+}
+
+// An enrolled node can lose its lease before the warning threshold. Only
+// inventory administrators see this display-only row; never add a route.
+func (m *memberTroubles) includeUnrouted(servers []map[string]any, now time.Time) []map[string]any {
+	m.mu.Lock()
+	var targets []string
+	for key, issue := range m.rows {
+		if key[1] == troubleLogin && key[0] != "" && now.Sub(issue.Last) <= memberTroubleFresh {
+			targets = append(targets, key[0])
+		}
+	}
+	m.mu.Unlock()
+next:
+	for _, target := range targets {
+		for _, server := range servers {
+			if server["server_id"] == target {
+				continue next
+			}
+		}
+		row := map[string]any{"server_id": target, "kind": "virtual_shell", "name": target}
+		m.showRefusal(row, target, now)
+		if row["refused_since"] != nil {
+			servers = append(servers, row)
+		}
+	}
+	return servers
 }
 
 // text is the line for the client's card, empty while there is nothing to say.
