@@ -337,10 +337,11 @@ func (s *Server) hasInstructionReceipt(r *http.Request) bool {
 	if key == "" {
 		return false
 	}
-	_, _, err := s.instructionDocument(r)
+	set, _, err := s.instructionDocument(r)
 	if err != nil {
 		return false
 	}
+	digest := instructionSetDigest(set)
 	now := time.Now()
 	s.instructionReceiptMu.Lock()
 	defer s.instructionReceiptMu.Unlock()
@@ -355,6 +356,13 @@ func (s *Server) hasInstructionReceipt(r *http.Request) bool {
 	if !item.Expires.After(now) {
 		delete(s.instructionReceipts, key)
 		return false
+	}
+	// Work under the current text keeps the receipt alive. A receipt for an
+	// older text only lets calls through until it runs out.
+	if item.DigestHex == hex.EncodeToString(digest[:]) {
+		item.Expires = now.Add(instructionReceiptTTL)
+		s.instructionReceipts[key] = item
+		s.persistInstructionReceiptsLocked()
 	}
 	return true
 }

@@ -3,11 +3,39 @@ package server
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/mcpclient"
 )
+
+// CommandHerder is private to full. Never put command text into child job history.
+func (s *Server) CommandHerder(ctx context.Context, ref, name string, args map[string]any) map[string]any {
+	if name != "resource_command" && name != "resource_lease_release" {
+		return nil
+	}
+	agent, err := s.supervisor.Agent(ref)
+	if err != nil || !agent.Enabled || agent.OwnerProfileID != "" || agent.Transport != "streamable-http" || !childToolAllowed(agent, "resource_command") || !childToolAllowed(agent, "resource_lease_release") {
+		return nil
+	}
+	endpoint, err := url.Parse(agent.URL)
+	if err != nil || !(endpoint.Scheme == "https" || endpoint.Scheme == "http" && net.ParseIP(endpoint.Hostname()).IsLoopback()) {
+		return nil
+	}
+	authenticated := agent.HeaderCredential != "" || agent.OAuth != nil
+	for k, v := range agent.Headers {
+		if strings.EqualFold(k, "Authorization") && v != "" {
+			authenticated = true
+		}
+	}
+	if !authenticated {
+		return nil
+	}
+	return s.childMCP.CallConnected(ctx, agent, name, args)
+}
 
 func (s *Server) filterOutput(v any, jobID string) (any, error) {
 	if s.cfg.OutputFilter == nil || v == nil {

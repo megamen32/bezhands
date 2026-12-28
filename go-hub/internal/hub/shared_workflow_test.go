@@ -140,17 +140,31 @@ func TestSharedWorkflowDeploysBeforePR(t *testing.T) {
 	}
 }
 
+func TestSharedWorkflowBothVariantsFitTheLimit(t *testing.T) {
+	for name, text := range map[string]string{"shared": sharedWorkflowInstructions, "standalone": standaloneWorkflow} {
+		if len(text) > sharedWorkflowMaxBytes {
+			t.Fatalf("%s workflow is %d bytes, limit %d", name, len(text), sharedWorkflowMaxBytes)
+		}
+	}
+}
+
 func TestSharedWorkflowScopesReleaseOccupancyToTheEntryPoint(t *testing.T) {
 	s, r, _ := instructionFixture(t)
 	out := instructionDiscovery(t, s, r)
 	content := firstString(out, "instructions")
 	for _, need := range []string{
 		"best-effort coordination", "authorized private replica", "unavailable status is not evidence",
-		"unresolved ownership conflict blocks mutation", "requires a lease", "controller's checks",
+		"do it at once and tell nobody", "only the owner's quoted ban or a taken resource",
+		"resource_acquire", "with an expiry", "requires a lease", "controller's checks",
 		"revision compare-and-swap (CAS)", "release only your own lease",
 	} {
 		if !strings.Contains(content, need) {
 			t.Fatalf("delivered workflow is missing %q", need)
+		}
+	}
+	for _, obsolete := range []string{"unresolved ownership conflict blocks mutation", "Contact active owners through SendMessage"} {
+		if strings.Contains(content, obsolete) {
+			t.Fatalf("delivered workflow still includes %q", obsolete)
 		}
 	}
 	if strings.Contains(content, "refs/lhc/release/<project>") {

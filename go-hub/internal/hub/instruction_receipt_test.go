@@ -100,22 +100,30 @@ func TestInstructionReceiptSurvivesChangedDocumentAndRestart(t *testing.T) {
 		t.Fatal("receipt missing")
 	}
 	key := instructionReceiptKey(r)
-	s.instructionReceiptMu.Lock()
-	initialExpiry := s.instructionReceipts[key].Expires
-	s.instructionReceiptMu.Unlock()
-	if !s.hasInstructionReceipt(r) {
-		t.Fatal("receipt expired during read")
+	expiry := func(set time.Time) time.Time {
+		s.instructionReceiptMu.Lock()
+		defer s.instructionReceiptMu.Unlock()
+		if !set.IsZero() {
+			item := s.instructionReceipts[key]
+			item.Expires = set
+			s.instructionReceipts[key] = item
+			s.persistInstructionReceiptsLocked()
+		}
+		return s.instructionReceipts[key].Expires
 	}
-	s.instructionReceiptMu.Lock()
-	if !s.instructionReceipts[key].Expires.Equal(initialExpiry) {
-		t.Fatal("using a receipt extended its two-hour delivery expiry")
+	soon := time.Now().Add(time.Minute)
+	if expiry(soon); !s.hasInstructionReceipt(r) || !expiry(time.Time{}).After(soon) {
+		t.Fatal("work under the current text must keep the receipt alive")
 	}
-	s.instructionReceiptMu.Unlock()
 	if err := os.WriteFile(path, []byte("Fixture instructions version two."), 0600); err != nil {
 		t.Fatal(err)
 	}
+	expiry(soon)
 	if !s.hasInstructionReceipt(r) || !s.instructionRefreshRequired(r) {
 		t.Fatal("valid prior delivery must authorize refresh after instruction change")
+	}
+	if !expiry(time.Time{}).Equal(soon) {
+		t.Fatal("a receipt for an older text was extended")
 	}
 	restarted := New(s.cfg)
 	restarted.cfg.InstructionSessionReceipts = true
