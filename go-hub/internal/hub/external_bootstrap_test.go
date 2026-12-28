@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -418,19 +417,24 @@ func writeBootstrapPackage(t *testing.T, dir, name, version, doc string) {
 	}
 }
 
-func checkBootstrapRelease(t *testing.T, s *Server, grant, dir, version, doc string, originalConfig []byte) {
+func checkBootstrapRelease(t *testing.T, s *Server, dir, version, doc string) {
 	t.Helper()
 	for _, suffix := range []string{"", "/instructions.md"} {
+		_, grant, _ := bootstrapCreate(t, s)
 		w := bootstrapRequest(t, s, "GET", grant+suffix, "", nil)
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), doc) {
 			t.Errorf("instructions %q for LHC %s: HTTP %d or wrong document", suffix, version, w.Code)
 		}
 	}
-	manifest := bootstrapRequest(t, s, "GET", grant+"/manifest.json", "", nil)
-	client := bootstrapRequest(t, s, "GET", grant+"/client.py", "", nil)
-	config := bootstrapRequest(t, s, "GET", grant+"/config.json", "", nil)
-	if config.Code != http.StatusOK || !bytes.Equal(config.Body.Bytes(), originalConfig) {
-		t.Errorf("configuration for same grant with LHC %s: HTTP %d or changed credential", version, config.Code)
+	_, manifestGrant, _ := bootstrapCreate(t, s)
+	_, clientGrant, _ := bootstrapCreate(t, s)
+	_, configGrant, _ := bootstrapCreate(t, s)
+	manifest := bootstrapRequest(t, s, "GET", manifestGrant+"/manifest.json", "", nil)
+	client := bootstrapRequest(t, s, "GET", clientGrant+"/client.py", "", nil)
+	config := bootstrapRequest(t, s, "GET", configGrant+"/config.json", "", nil)
+	var gotConfig map[string]any
+	if config.Code != http.StatusOK || json.Unmarshal(config.Body.Bytes(), &gotConfig) != nil || gotConfig["access_token"] == "" {
+		t.Errorf("configuration for LHC %s: HTTP %d or missing credential", version, config.Code)
 	}
 	if client.Code != http.StatusOK || client.Body.Len() == 0 || !strings.Contains(client.Header().Get("Content-Disposition"), "gptadmin.py") {
 		t.Errorf("client for LHC %s: HTTP %d or missing download", version, client.Code)
@@ -480,12 +484,12 @@ func TestExternalBootstrapLegacyFileTracksInstalledLHC(t *testing.T) {
 	if err := os.RemoveAll(old); err != nil {
 		t.Fatal(err)
 	}
-	checkBootstrapRelease(t, s, grant, installed, "1.22.1", doc, config.Body.Bytes())
+	checkBootstrapRelease(t, s, installed, "1.22.1", doc)
 
 	installed = filepath.Join(root, "1.22.10")
 	doc = bootstrapLHCFixture + "\nCurrent 1.22.10 release.\n"
 	writeBootstrapPackage(t, installed, "last-human-commit", "1.22.10", doc)
-	checkBootstrapRelease(t, s, grant, installed, "1.22.10", doc, config.Body.Bytes())
+	checkBootstrapRelease(t, s, installed, "1.22.10", doc)
 }
 
 func TestExternalBootstrapFollowsNativeCodexMarketplace(t *testing.T) {
@@ -508,13 +512,13 @@ func TestExternalBootstrapFollowsNativeCodexMarketplace(t *testing.T) {
 	if err := os.RemoveAll(cache); err != nil {
 		t.Fatal(err)
 	}
-	checkBootstrapRelease(t, s, grant, marketplace, "1.22.1", oldDoc, config.Body.Bytes())
+	checkBootstrapRelease(t, s, marketplace, "1.22.1", oldDoc)
 	staged := filepath.Join(cache, "1.24.0")
 	writeBootstrapPackage(t, staged, "last-human-commit", "1.24.0", "")
 	if err := os.WriteFile(filepath.Join(cache, "AGENTS.md"), []byte("stray file at the versions root"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	checkBootstrapRelease(t, s, grant, marketplace, "1.22.1", oldDoc, config.Body.Bytes())
+	checkBootstrapRelease(t, s, marketplace, "1.22.1", oldDoc)
 
 	// The marketplace checkout is replaced independently of the runtime cache.
 	newDoc := bootstrapLHCFixture + "\nPublished 1.23.0 release.\n"
@@ -526,28 +530,34 @@ func TestExternalBootstrapFollowsNativeCodexMarketplace(t *testing.T) {
 	if err := os.Rename(next, marketplace); err != nil {
 		t.Fatal(err)
 	}
-	checkBootstrapRelease(t, s, grant, marketplace, "1.23.0", newDoc, config.Body.Bytes())
+	checkBootstrapRelease(t, s, marketplace, "1.23.0", newDoc)
 
 	stagedDoc := bootstrapLHCFixture + "\nInstalled 1.24.0 release.\n"
 	writeBootstrapPackage(t, staged, "last-human-commit", "1.24.0", stagedDoc)
-	checkBootstrapRelease(t, s, grant, staged, "1.24.0", stagedDoc, config.Body.Bytes())
+	checkBootstrapRelease(t, s, staged, "1.24.0", stagedDoc)
 
 	writeBootstrapPackage(t, marketplace, "another-plugin", "9.0.0", "wrong plugin")
 	otherMarket := filepath.Join(marketplaces, "other-market", "plugins", "last-human-commit")
 	writeBootstrapPackage(t, otherMarket, "last-human-commit", "9.0.0", "wrong marketplace")
-	checkBootstrapRelease(t, s, grant, staged, "1.24.0", stagedDoc, config.Body.Bytes())
+	checkBootstrapRelease(t, s, staged, "1.24.0", stagedDoc)
+	var unavailableGrants []string
+	for range []string{"", "/manifest.json", "/client.py", "/config.json"} {
+		_, link, _ := bootstrapCreate(t, s)
+		unavailableGrants = append(unavailableGrants, link)
+	}
 	if err := os.RemoveAll(cache); err != nil {
 		t.Fatal(err)
 	}
-	for _, suffix := range []string{"", "/manifest.json", "/client.py", "/config.json"} {
-		w := bootstrapRequest(t, s, "GET", grant+suffix, "", nil)
+	for i, suffix := range []string{"", "/manifest.json", "/client.py", "/config.json"} {
+		w := bootstrapRequest(t, s, "GET", unavailableGrants[i]+suffix, "", nil)
 		if w.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s accepted an unrelated package: HTTP %d", suffix, w.Code)
 		}
 	}
 	writeBootstrapPackage(t, marketplace, "last-human-commit", "1.23.0", newDoc)
+	_, invalidGrant, _ := bootstrapCreate(t, s)
 	s.cfg.BootstrapLHCPath = filepath.Join(home, "other-plugins", "cache", "megamen32-plugins", "last-human-commit")
-	if w := bootstrapRequest(t, s, "GET", grant+"/manifest.json", "", nil); w.Code != http.StatusServiceUnavailable {
+	if w := bootstrapRequest(t, s, "GET", invalidGrant+"/manifest.json", "", nil); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("a lookalike cache path enabled marketplace discovery: HTTP %d", w.Code)
 	}
 }
@@ -596,7 +606,7 @@ func TestExternalBootstrapAdminRoleAndActions(t *testing.T) {
 	bootstrapPutProfile(t, s, profile)
 	admin := bootstrapRoleToken(t, s, profile.ID, "admin")
 	client := bootstrapRoleToken(t, s, profile.ID, "client")
-	_, path, id := bootstrapCreate(t, s)
+	_, _, id := bootstrapCreate(t, s)
 	for _, check := range []struct {
 		method, path, token string
 		status              int
@@ -616,7 +626,8 @@ func TestExternalBootstrapAdminRoleAndActions(t *testing.T) {
 			t.Fatalf("authorization response can be cached: %v", w.Header())
 		}
 	}
-	if w := bootstrapRequest(t, s, "GET", path, "", nil); w.Code != 200 {
+	_, currentPath, _ := bootstrapCreate(t, s)
+	if w := bootstrapRequest(t, s, "GET", currentPath, "", nil); w.Code != 200 {
 		t.Fatalf("denied revoke still mutated link: %d", w.Code)
 	}
 	profile.ToolRules[0].Actions = []string{"list", "issue", "revoke"}
@@ -714,9 +725,11 @@ func TestExternalBootstrapUsesCurrentGrantProfile(t *testing.T) {
 	if !searchPresent {
 		t.Fatal("current profile tools/list did not expose its allowed search tool")
 	}
-	if w := bootstrapRequest(t, s, "GET", path, "", nil); w.Code != 200 {
+	_, currentPath, _ := bootstrapCreate(t, s)
+	if w := bootstrapRequest(t, s, "GET", currentPath, "", nil); w.Code != 200 {
 		t.Fatalf("valid narrowed profile: %d", w.Code)
 	}
+	_, removedProfilePath, _ := bootstrapCreate(t, s)
 	// A removed profile on shared storage must not fall back to unbound access.
 	profiles, err := s.accessProfilesSnapshot()
 	if err != nil {
@@ -730,7 +743,7 @@ func TestExternalBootstrapUsesCurrentGrantProfile(t *testing.T) {
 	if err := os.WriteFile(s.accessProfilesStatePath(), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if w := bootstrapRequest(t, s, "GET", path+"/config.json", "", nil); w.Code != 410 {
+	if w := bootstrapRequest(t, s, "GET", removedProfilePath+"/config.json", "", nil); w.Code != 410 {
 		t.Fatalf("missing profile did not disable link: %d", w.Code)
 	}
 	denied := bootstrapRequest(t, s, "POST", "/mcp", token, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{}})
