@@ -103,6 +103,16 @@ jobs:
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-1-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-0-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
       id: go-cache
+    - name: Fetch the Go modules, again after a network failure
+      shell: bash
+      run: |
+        for module in go-hub go-shellmcp; do
+          for try in 1 2 3 4; do
+            go -C "$module" mod download && break
+            test "$try" -lt 4
+            sleep $((try * 15))
+          done
+        done
     - name: Install and verify bubblewrap
       if: runner.os == 'Linux'
       run: |
@@ -219,6 +229,16 @@ jobs:
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-1-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-0-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
       id: go-cache
+    - name: Fetch the Go modules, again after a network failure
+      shell: bash
+      run: |
+        for module in go-hub go-shellmcp; do
+          for try in 1 2 3 4; do
+            go -C "$module" mod download && break
+            test "$try" -lt 4
+            sleep $((try * 15))
+          done
+        done
     - name: Install and verify bubblewrap
       if: runner.os == 'Linux'
       run: |
