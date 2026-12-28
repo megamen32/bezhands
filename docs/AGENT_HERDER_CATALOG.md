@@ -1,8 +1,10 @@
 # Agent Herder in the GPTAdmin catalog
 
-Command marks are off by default. In full, set `BEZHANDS_COMMAND_HERDER_REF`
-to the exact trusted shared child ref to opt in. This shares raw commands
-(possibly including literal secrets) over its existing authenticated streamable
+Command marks are off by default; turn them on only on the owner's explicit
+word. When on, the full text of every eligible command, including any secrets
+typed into it, goes to the Herder. To avoid that, pass a secret as a
+`<secret:…>` marker, not as its value. In full, set `BEZHANDS_COMMAND_HERDER_REF`
+to the exact trusted shared child ref to opt in. This shares raw commands over its existing authenticated streamable
 HTTP session with HTTPS or loopback HTTP. Both `resource_command` and
 `resource_lease_release` must be allowed. The hub never queues these calls
 as ordinary child jobs. Warnings go to stderr. After a restart or a lost
