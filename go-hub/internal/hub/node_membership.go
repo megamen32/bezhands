@@ -1170,6 +1170,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		s.mu.Unlock()
 	}
 	writerGeneration := s.writerAuthGeneration()
+	s.noteMemberRights(member.Name, request.SnapshotRev, writerGeneration)
 	now := s.now()
 	s.membershipMu.Lock()
 	current := s.membership.Nodes[member.NodeID]
@@ -1352,11 +1353,8 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 // Members pin the writer_id from enrollment in their reader auth store.
 // The physical coordinator remains visible in health and ingress observations.
 func (s *Server) orderedControlSourceID(writerID string) string {
-	// Only an explicit installation pin can name the original source. A
-	// reader's upstream alone may be a different, former coordinator.
-	pin := s.cfg.LegacyMemberControlSource
-	if s.ordered != nil && pin != "" && (pin == s.authLocalID || pin == s.cfg.AuthSourceID) {
-		return pin
+	if id := s.networkSource(); s.ordered != nil && id != "" {
+		return id
 	}
 	return writerID
 }
@@ -1413,11 +1411,7 @@ func (s *Server) nodeMembershipControlSnapshot(w http.ResponseWriter, r *http.Re
 	}
 	bundle.WriterID = s.memberControlSourceID(bundle.WriterID)
 	snapshot := controlSnapshot{Revision: bundle.Generation, Generation: bundle.Generation, Bundle: bundle}
-	s.instructionSetsMu.RLock()
-	if len(s.instructionSets) > 0 {
-		snapshot.InstructionSets = &instructionSetsState{Sets: cloneInstructionSets(s.instructionSets)}
-	}
-	s.instructionSetsMu.RUnlock()
+	snapshot.InstructionSets = s.sharedInstructionSets()
 	snapshot.SHA256 = controlSnapshotChecksum(snapshot)
 	writeJSON(w, http.StatusOK, snapshot)
 }
@@ -1496,18 +1490,27 @@ func (s *Server) stopMembershipLoops() {
 	s.membershipDone.Wait()
 }
 
+// claimWriterMembership registers the network's first coordinator as its own
+// member. A successor finds that entry and leaves it to its owner.
+func (s *Server) claimWriterMembership() {
+	s.membershipMu.Lock()
+	if s.membership != nil && s.membership.WriterID == "" {
+		s.membership.WriterID = s.authLocalID
+		if s.cfg.NodePublicURL != "" && s.membership.WriterURL == "" {
+			s.membership.WriterURL = s.cfg.NodePublicURL
+		}
+	}
+	own := s.membership != nil && s.membership.WriterID == s.authLocalID
+	s.membershipMu.Unlock()
+	if own {
+		s.ensureWriterSelfEntry()
+	}
+}
+
 func (s *Server) membershipWriterLoop() {
 	defer s.membershipDone.Done()
 	if s.ordered == nil || s.effectiveAuthMode() == "writer" {
-		s.membershipMu.Lock()
-		if s.membership != nil && s.membership.WriterID == "" {
-			s.membership.WriterID = s.authLocalID
-			if s.cfg.NodePublicURL != "" && s.membership.WriterURL == "" {
-				s.membership.WriterURL = s.cfg.NodePublicURL
-			}
-		}
-		s.membershipMu.Unlock()
-		s.ensureWriterSelfEntry()
+		s.claimWriterMembership()
 	}
 	ticker := time.NewTicker(nodeHeartbeatInterval)
 	defer ticker.Stop()
@@ -1622,7 +1625,7 @@ func (s *Server) effectiveMemberWriterOriginLocked() string {
 		return ""
 	}
 	mode := s.cfg.AuthMode
-	return effectiveMemberWriterOrigin(mode, s.cfg.AuthSourceID,
+	return effectiveMemberWriterOrigin(mode, s.authSource(),
 		s.cfg.NodeSeedURL, s.cfg.NodeWriterConnectTo, s.nodeIdentity.WriterID, s.nodeIdentity.WriterURL)
 }
 
@@ -1929,7 +1932,12 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		log.Printf("membership heartbeat response malformed writer=%s", writer)
 		return
 	}
-	if s.cfg.AuthSourceID != "" && heartbeatResponse.WriterID != s.cfg.AuthSourceID {
+	if source := s.authSource(); source != "" && heartbeatResponse.WriterID != source {
+		if s.orderedVoter() {
+			// The snapshot itself proves whose it is, see takesControlSource.
+			s.membershipApplyControlSnapshot(client, writer)
+			return
+		}
 		log.Print("membership heartbeat rejected: control source differs from enrolled writer")
 		return
 	}
@@ -2052,22 +2060,22 @@ func (s *Server) membershipApplyControlSnapshotContext(ctx context.Context, clie
 		log.Printf("control snapshot malformed writer=%s", writer)
 		return
 	}
-	// A snapshot is authoritative only from the pinned writer identity.
-	s.mu.Lock()
-	knownWriter := s.nodeIdentity.WriterID
-	s.mu.Unlock()
-	if snapshot.Bundle.WriterID == "" ||
-		(knownWriter != "" && snapshot.Bundle.WriterID != knownWriter) ||
-		(s.cfg.AuthSourceID != "" && snapshot.Bundle.WriterID != s.cfg.AuthSourceID) {
-		log.Printf("control snapshot writer mismatch got=%s want=%s", snapshot.Bundle.WriterID, knownWriter)
-		return
-	}
+	s.applyControlSnapshot(ctx, snapshot, writer, orderedObservation{})
+}
+
+// applyControlSnapshot installs rights received from the writer, or from the
+// voter that stated held about them over the signed mesh.
+func (s *Server) applyControlSnapshot(ctx context.Context, snapshot controlSnapshot, writer string, held orderedObservation) {
 	if snapshot.SHA256 == "" || snapshot.SHA256 != controlSnapshotChecksum(snapshot) {
 		log.Printf("control snapshot checksum mismatch writer=%s", writer)
 		return
 	}
 	if snapshot.Revision != snapshot.Bundle.Generation || snapshot.Generation != snapshot.Revision {
 		log.Printf("control snapshot generation mismatch writer=%s", writer)
+		return
+	}
+	if !s.takesControlSource(ctx, snapshot.Bundle, held) {
+		log.Printf("control snapshot writer mismatch got=%s want=%s", snapshot.Bundle.WriterID, s.authSource())
 		return
 	}
 	if snapshot.Revision < s.writerAuthGeneration() {
@@ -2101,7 +2109,7 @@ func (s *Server) membershipApplyControlSnapshotContext(ctx context.Context, clie
 		s.authMu.Unlock()
 		return
 	}
-	if snapshot.Revision < s.authState.Generation || (snapshot.Revision == s.authState.Generation && s.authState.Generation != 0 && authSnapshotDigest(snapshot.Bundle) != s.authState.Digest) {
+	if snapshot.Revision < s.authState.Generation || (snapshot.Revision == s.authState.Generation && s.authState.Generation != 0 && authSnapshotDigest(snapshot.Bundle) != s.authState.Digest && !s.replacesOwnRightsLocked()) {
 		s.mu.Unlock()
 		s.authMu.Unlock()
 		log.Printf("control snapshot stale or inconsistent writer=%s", writer)
@@ -2123,7 +2131,7 @@ func (s *Server) membershipApplyControlSnapshotContext(ctx context.Context, clie
 	// Persist the fail-closed marker before changing either store. A crash or
 	// write failure leaves admission closed until the writer snapshot retries.
 	committed := s.beginAuthCommitLocked()
-	err = writeAccessStateJSON(s.authStatePath(), s.authState, 4096)
+	err := writeAccessStateJSON(s.authStatePath(), s.authState, 4096)
 	if err == nil {
 		err = writeInstructionSetsStateAtomic(s.instructionSetsStatePath(), sets)
 	}
