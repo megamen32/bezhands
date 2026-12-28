@@ -117,6 +117,9 @@ func (r verifiedRoster) state(self string, now int64) controlstore.RosterState {
 	return controlstore.RosterState{Serial: r.Serial, ConfirmedAt: r.Issued, ExpiresAt: r.Expires, Members: r.members, Limited: limited}
 }
 
+// listed also covers a leaf: it holds no vote, but it follows the signed list.
+func (r verifiedRoster) listed(id string) bool { return r.nodes[id].ID != "" }
+
 func (r verifiedRoster) fresh(now int64) bool {
 	return r.Serial != 0 && now >= r.Issued && now < r.Expires && uint64(now-r.Issued) < r.MaxStaleness
 }
@@ -445,11 +448,14 @@ func bindOrderedRoster(ctx context.Context, control *orderedControl, cfg ordered
 	if _, err := refresh(); err != nil {
 		return err
 	}
-	if current.nodes[cfg.NodeID].leaf() {
-		return errors.New("leaf must run the client executor without a Hub")
-	}
 	control.rosterDomain = current.Domain
 	control.rosterFiles, control.signedRoster = f, refresh
+	if current.nodes[cfg.NodeID].leaf() {
+		if control.OrderedLwwStore != nil {
+			return errors.New("leaf must run the client executor without a Hub")
+		}
+		return nil
+	}
 	control.BindRoster(func() controlstore.RosterState {
 		r, _ := refresh()
 		return r.state(cfg.NodeID, time.Now().Unix())

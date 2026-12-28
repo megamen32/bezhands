@@ -69,3 +69,30 @@ func TestEntryElectorate(t *testing.T) {
 		t.Fatal("leaf received control authority")
 	}
 }
+
+// A leaf has no Hub to renew its list. Without a fresh one it stops accepting
+// connections a day after it joined, and a revoked member stays trusted.
+func TestEntryFollowsTheSignedListOnly(t *testing.T) {
+	roster, err := decodeVerifiedRoster(orderedJSON(map[string]any{"domain_id": "qa", "format": "mesh-roster/2", "serial": 3,
+		"issued_at": 1, "expires_at": 4102444800, "max_staleness": 4102444799, "revoked_nodes": []string{},
+		"nodes": []map[string]any{{"node_id": "a", "roles": []string{"candidate"}}, {"node_id": "entry", "roles": []string{"leaf"}}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roster.envelope = []byte("signed")
+	o := &orderedControl{id: "a", signedRoster: func() (verifiedRoster, error) { return roster, nil }}
+	for peer, want := range map[string]string{"entry": "signed", "stranger": ""} {
+		if got, _ := o.rosterReply(peer, 2); string(got) != want {
+			t.Errorf("%s received %q, want %q", peer, got, want)
+		}
+	}
+	if o.rosterPeer("entry") {
+		t.Error("a leaf must reach nothing but the signed list")
+	}
+	if o.id = "entry"; rosterPollInterval(roster, o.id, time.Now().Unix()) == time.Second {
+		t.Error("a leaf with a fresh list asks every second")
+	}
+	if got, ok := o.rosterReply("a", 2); ok || got != nil {
+		t.Error("a leaf must not hand the list on")
+	}
+}
