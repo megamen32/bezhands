@@ -139,6 +139,14 @@ func TestSharedWorkflowDeploysBeforePR(t *testing.T) {
 	}
 }
 
+func TestSharedWorkflowBothVariantsFitTheLimit(t *testing.T) {
+	for name, text := range map[string]string{"shared": sharedWorkflowInstructions, "standalone": standaloneWorkflow} {
+		if len(text) > sharedWorkflowMaxBytes {
+			t.Fatalf("%s workflow is %d bytes, limit %d", name, len(text), sharedWorkflowMaxBytes)
+		}
+	}
+}
+
 func TestSharedWorkflowScopesReleaseOccupancyToTheEntryPoint(t *testing.T) {
 	s, r, _ := instructionFixture(t)
 	out := instructionDiscovery(t, s, r)
