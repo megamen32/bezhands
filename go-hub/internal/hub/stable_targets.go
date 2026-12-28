@@ -75,7 +75,7 @@ func targetAgentMap(agents []Agent) map[string]Agent {
 func targetTitle(target string, agents map[string]Agent) string {
 	switch target {
 	case "hub":
-		return "Bez Hands Server"
+		return "BezHands Server"
 	case "control:hub":
 		return "Hub control"
 	}

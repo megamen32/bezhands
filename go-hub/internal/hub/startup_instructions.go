@@ -33,7 +33,7 @@ func loadStartupInstructionsWithUpdatedAt(cfg Config) (string, *time.Time) {
 	content, updated := loadStartupInstructionsFileWithUpdatedAt(cfg.StartupInstructionsFile)
 	// Unmarked installations retain the exact shipped document across upgrade and rollback.
 	if updated == nil && cfg.BrandedInstructions {
-		return strings.ReplaceAll(content, "GPTAdmin", "Bez Hands"), nil
+		return strings.ReplaceAll(content, "GPTAdmin", "BezHands"), nil
 	}
 	return content, updated
 }

@@ -39,7 +39,7 @@ func ToolDefinition() map[string]any {
 // Server: it publishes this computer only and cannot sign visitors in.
 func StandaloneToolDefinition() map[string]any {
 	tool := ToolDefinition()
-	tool["description"] = "Get a working public HTTPS URL for a service listening on this computer. create {port:3000, private:false} returns url; anyone with the URL can open it, so ask the user before publishing anything that is not meant for everyone. Links that ask visitors to sign in need Bez Hands. list and revoke {id} manage the links of this computer, including those opened by the bezhook command. A link ends at ttl_seconds (default 3600, max 86400), on revoke, or when this server stops."
+	tool["description"] = "Get a working public HTTPS URL for a service listening on this computer. create {port:3000, private:false} returns url; anyone with the URL can open it, so ask the user before publishing anything that is not meant for everyone. Links that ask visitors to sign in need BezHands. list and revoke {id} manage the links of this computer, including those opened by the bezhook command. A link ends at ttl_seconds (default 3600, max 86400), on revoke, or when this server stops."
 	properties := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
 	delete(properties, "base_domain")
 	describe := func(name, text string) { properties[name].(map[string]any)["description"] = text }

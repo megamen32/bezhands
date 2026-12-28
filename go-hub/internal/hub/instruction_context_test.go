@@ -51,7 +51,7 @@ func TestUpgradePreservesDefaultInstructionContext(t *testing.T) {
 		t.Fatal("previous default context refused after upgrade")
 	}
 	next.cfg.BrandedInstructions = true
-	if !strings.HasPrefix(next.instructionSetSnapshot().Content, "You are Bez Hands,") || next.validInstructionToken(requestWithInstructionContext(request, code)) {
+	if !strings.HasPrefix(next.instructionSetSnapshot().Content, "You are BezHands,") || next.validInstructionToken(requestWithInstructionContext(request, code)) {
 		t.Fatal("new installation must require its own branded instructions")
 	}
 }

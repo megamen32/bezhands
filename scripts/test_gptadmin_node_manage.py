@@ -433,7 +433,7 @@ class TestEnvFile(BaseTempCase):
         text = mgr.render_unit_template(self.layout)
         self.assertIn(f'EnvironmentFile={self.layout.config_root}/%i/gptadmin.env', text)
         self.assertIn(f'ExecStart={self.layout.opt_root}/current/bin/gptadmin-node', text)
-        self.assertIn('Description=Bez Hands Full %i', text)
+        self.assertIn('Description=BezHands Full %i', text)
         self.assertIn('MemoryHigh=3072M', text)
         self.assertIn('MemoryMax=6144M', text)
         self.assertIn('MemorySwapMax=0', text)
