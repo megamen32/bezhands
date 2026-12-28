@@ -27,6 +27,39 @@ func TestLegacyHeartbeatWithoutPhysicalID(t *testing.T) {
 	}
 }
 
+// A Hub that has just made its first rights names its network already: else two
+// programs on one computer look like two computers until its next start.
+func TestFreshHubNamesItsNetwork(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*Server)
+		want  string
+	}{
+		{"alone", func(s *Server) { s.localExecutors = map[string]map[string]string{"shell:one": {"server_id": "own"}} }, "own"},
+		{"first coordinator", func(s *Server) {
+			s.cfg.AuthMode, s.authLocalID = "writer", "own"
+			s.authState = authSnapshotState{WriterID: "own", Generation: 1}
+		}, "own"},
+		{"no rights yet", func(s *Server) { s.cfg.AuthMode, s.authLocalID = "writer", "own" }, ""},
+		{"reader", func(s *Server) {
+			s.cfg.AuthMode, s.authLocalID = "reader", "own"
+			s.authState = authSnapshotState{WriterID: "other", Generation: 1, ReadOnly: true}
+		}, ""},
+	} {
+		s := New(Config{ConfigDir: t.TempDir()})
+		tc.setup(s)
+		w := httptest.NewRecorder()
+		s.announceNetwork(w)
+		if got := w.Header().Get(machineid.NetworkHeader); got != tc.want {
+			t.Errorf("%s: network %q, want %q", tc.name, got, tc.want)
+		}
+		if tc.name == "first coordinator" && recordedNetworkSource(s.authState, "") != tc.want {
+			t.Error("the next start would record another id")
+		}
+		s.Close()
+	}
+}
+
 // Start two real executor runtimes with independent persistent identities on
 // this test host and use the authenticated Machines HTTP projection. A hostname
 // is an observation, not the proof that these installations share a host.

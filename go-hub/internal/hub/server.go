@@ -3784,7 +3784,7 @@ func shellQueueResponseLimit(r *http.Request) int {
 type embeddedQueueKey struct{}
 
 func (s *Server) announceNetwork(w http.ResponseWriter) {
-	if id := s.networkSource(); id != "" {
+	if id := s.machineNetwork(); id != "" {
 		w.Header().Set(machineid.NetworkHeader, id)
 	}
 }
