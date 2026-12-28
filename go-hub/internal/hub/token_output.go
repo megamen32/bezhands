@@ -334,7 +334,7 @@ func (s *Server) appsSDKCallForRequest(r *http.Request, name string, args map[st
 	}
 	if name == "ro" {
 		response, _ := s.callCodeModeToolMode(r, args, true)
-		return response
+		return s.presentInstructionContext(requestWithInstructionContext(r, args), name, args, response)
 	}
 	if name == "expand" {
 		return s.expandOperation(r, args)
