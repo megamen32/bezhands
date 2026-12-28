@@ -382,8 +382,8 @@ func (s *Server) adminSecurityProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) persistSecurity(state securitySettings) error {
-	if err := s.commitQuorumAuthorityState("security", "settings", state); err != nil {
-		return fmt.Errorf("commit quorum security settings: %w", err)
+	if err := s.confirmAuthorityImage("security", state); err != nil {
+		return fmt.Errorf("confirm security settings: %w", err)
 	}
 	return saveSecuritySettings(s.securityPath, state, s.securityKey())
 }

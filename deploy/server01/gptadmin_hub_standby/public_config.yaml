@@ -31,8 +31,6 @@ map:
   - media:rw
 options:
   node_mode: "legacy"
-  quorum_enabled: false
-  quorum_ingress_checks: false
   offline_durable_bearer: false
   offline_shared_signer: false
   hub_host: "0.0.0.0"
@@ -58,8 +56,6 @@ options:
     maintenance_until: ""
 schema:
   node_mode: str
-  quorum_enabled: bool
-  quorum_ingress_checks: bool
   offline_durable_bearer: bool?
   offline_shared_signer: bool
   hub_host: str

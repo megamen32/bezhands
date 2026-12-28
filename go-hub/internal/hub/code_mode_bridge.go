@@ -1026,15 +1026,6 @@ func (b *codeModeBridge) readSchema(this *qjs.This, inspect bool) (*qjs.Value, e
 	return nil, b.fail("unknown_tool", fmt.Sprintf("target %q has no tool %q. Use schema({target:%q}) to list accessible names", target, tool, target), nil)
 }
 
-// call runs exactly one tool through the normal authorized execute path.
-//
-// It never retries. A failed, pending or non-terminal receipt stops the run: a
-// later call is refused and the whole script ends as failed with the original
-// receipt, so a script cannot swallow an error and keep producing effects.
-func (b *codeModeBridge) call(this *qjs.This) (*qjs.Value, error) {
-	return b.runCall(this, codeModeObjectArg(this, 0))
-}
-
 // startCall reserves an authorized nested call synchronously, then runs its
 // ordinary dispatch on a Go worker. JS polls the call ID from its own thread,
 // so no worker accesses a QuickJS value or context.
@@ -1448,10 +1439,6 @@ func codeModeCallHasRunningHandle(response, payload map[string]any, status int) 
 	return firstString(payload, "status") == "nonterminal"
 }
 
-func codeModeUsableValue(response map[string]any) any {
-	return codeModeUsableValueForTool(response, "", "")
-}
-
 func codeModeUsableValueForTool(response map[string]any, target, tool string) any {
 	return withCodeModeSecretNotes(response, codeModeUsableBody(response, target, tool))
 }
@@ -1646,12 +1633,6 @@ func codeModeOperationReceipt(response map[string]any, target, tool string, payl
 		}
 	}
 	return receipt
-}
-
-// dispatch mirrors the ordinary execute path for one nested call, in the same
-// order, so authorization can never be weaker than a direct call.
-func (b *codeModeBridge) dispatch(callRequest *http.Request, target, tool string, callArgs, contract map[string]any, timeout time.Duration, idempotencyKey string) (map[string]any, int) {
-	return b.dispatchMode(callRequest, target, tool, callArgs, contract, timeout, idempotencyKey, false)
 }
 
 func (b *codeModeBridge) dispatchMode(callRequest *http.Request, target, tool string, callArgs, contract map[string]any, timeout time.Duration, idempotencyKey string, background bool) (map[string]any, int) {

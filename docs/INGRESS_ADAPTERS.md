@@ -23,7 +23,7 @@ The IPs above are documentation examples. Supply routable addresses belonging to
 
 - Bind the helper to the locally configured exact hostname below the zone. This version supports subdomains and excludes wildcards and the zone apex. Only append the approved address. Preserve existing entries, other simultaneous additions and unrelated records. A whole-set read/replace without atomic concurrency control can discard the other node's address.
 - If the provider accepted a write but the response was lost, read the exact record. Report success when it is present. Otherwise report the outcome as unresolved. A second blind write can duplicate the first one.
-- No DNS write belongs in normal command execution, heartbeat handling or Raft leader election. New FRP relay enrollment retains its existing owner approval. A repeated join with a consumed grant asks the helper only to read the pool.
+- No DNS write belongs in normal command execution, heartbeat handling or a change of coordinator. New FRP relay enrollment retains its existing owner approval. A repeated join with a consumed grant asks the helper only to read the pool.
 - Provider acceptance and reachability are different observations. The executable reports membership in the DNS pool. The client exercise below tests whether the resulting public route works.
 
 ## Configure a new installation

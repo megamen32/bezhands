@@ -10,7 +10,7 @@ Start with the [Product philosophy](./PHILOSOPHY.md) for the decisions that
 govern setup, resilience, MCP context cost and progressive configuration.
 
 **Website:** https://became.bezrabotnyi.com
-**Install:** `curl -s https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh | bash`
+**Install:** `curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | bash`
 
 ## Table of contents
 
@@ -23,13 +23,13 @@ govern setup, resilience, MCP context cost and progressive configuration.
 | [Adapters](./ADAPTERS.md) | The 3 ways to connect your AI (MCP / extension / Custom GPT) |
 | [Server](./HUB.md) | gptadmin_hub: config, env vars, endpoints, web panel |
 | [Client](./SHELLMCP.md) | The executor that runs on target machines |
-| [Install Paths](./INSTALL_PATHS.md) | Where Bez Hands lives on Linux/macOS/Windows |
+| [Install Paths](./INSTALL_PATHS.md) | Where BezHands lives on Linux/macOS/Windows |
 | [Configuration](./CONFIGURATION.md) | Full env-var reference, auth model, OAuth |
 | [API Reference](./API_REFERENCE.md) | REST + MCP endpoints |
-| [MCP Proxy Relay](./MCP_PROXY_RELAY.md) | Use Bez Hands as a secure per-server MCP and OpenAPI Action proxy |
+| [MCP Proxy Relay](./MCP_PROXY_RELAY.md) | Use BezHands as a secure per-server MCP and OpenAPI Action proxy |
 | [Security](./SECURITY_DOCS.md) | Auth, tokens, OAuth, responsible disclosure |
 | [Tunnels](./TUNNELS_DOCS.md) | FRP and Cloudflare tunnels to expose the hub |
-| [Failover](./FAILOVER.md) | How fallback nodes keep Bez Hands alive in degraded mode and how to recover |
+| [Failover](./FAILOVER.md) | How fallback nodes keep BezHands alive in degraded mode and how to recover |
 | [Roadmap](./ROADMAP.md) | What's built, what's coming, open-core split |
 | [FAQ](./FAQ.md) | Common questions |
 

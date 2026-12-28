@@ -81,7 +81,7 @@ def test_real_entrypoint_writer_branch_validates_and_sets_single_authority(tmp_p
     (identity_dir / "shellmcp_identity.json").chmod(0o600)
     (identity_dir / "shellmcp_ed25519").write_text("test-only")
     opts = tmp_path / "options.json"
-    opts.write_text(json.dumps({"node_mode": "writer", "quorum_enabled": False}))
+    opts.write_text(json.dumps({"node_mode": "writer"}))
     text = (PATH.parent / "run.sh").read_text()
     start = text.index("NODE_MODE=\"$(jqr '.node_mode')\"")
     end = text.index("\nesac\n", start) + len("\nesac\n")
@@ -98,11 +98,6 @@ printf '%s|%s|%s' "$GPTADMIN_AUTH_MODE" "$GPTADMIN_NODE_PUBLIC_URL" "${GPTADMIN_
     process = subprocess.run(["bash", "-c", script, "test", str(opts)], env={**os.environ, **env}, text=True, capture_output=True)
     assert process.returncode == 0, process.stderr
     assert process.stdout == "writer|https://mcp.example|unset"
-    opts.write_text(json.dumps({"node_mode": "writer", "quorum_enabled": True}))
-    conflict = subprocess.run(["bash", "-c", script, "test", str(opts)], env={**os.environ, **env}, text=True, capture_output=True)
-    assert conflict.returncode != 0
-    assert "single writer mode cannot enable quorum" in conflict.stderr
-    opts.write_text(json.dumps({"node_mode": "writer", "quorum_enabled": False}))
     (config / "single-writer-handoff.json").unlink()
     process = subprocess.run(["bash", "-c", script, "test", str(opts)], env={**os.environ, **env}, text=True, capture_output=True)
     assert process.returncode != 0

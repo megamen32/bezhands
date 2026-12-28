@@ -27,8 +27,7 @@ func authContinuityNodeAt(t *testing.T, dir, mode, source, localID string) *Serv
 }
 
 // Regression for the 2026-12-02 node-100 outage: the node was the elected
-// auth writer, then lost its quorum (ordered mesh mode disables the legacy
-// Raft voters) and restarted as a reader whose env still pinned an older
+// auth writer, then restarted as a reader whose env still pinned an older
 // writer. Its last applied snapshot is its own committed authority; refusing
 // every authenticated request with 503 until a new writer appears is a total
 // outage. A reader must keep serving its own last snapshot.

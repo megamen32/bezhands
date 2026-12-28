@@ -15,8 +15,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 DEPLOY = ROOT / "deploy"
-EXPECTED_URL_FRAGMENT = "github.com/megamen32/gptadmin_opensource"
-API_FIRST = 'https://api.github.com/repos/megamen32/gptadmin_opensource/releases?per_page=100&page=1'
+EXPECTED_URL_FRAGMENT = "github.com/megamen32/bezhands"
+API_FIRST = 'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page=1'
 
 # Shared by the isolated curl executables; no imports from the installer.
 FULL_RELEASE = '''#!/usr/bin/env python3
@@ -165,13 +165,13 @@ else: sys.exit(22)
     for name in ('RELEASES_URL', 'CLI_URL', 'PKG_ALL_URL', 'PKG_HUB_URL', 'PKG_SHELLMCP_URL'):
         env.pop(name, None)
     if pinned:
-        env['RELEASES_URL'] = 'https://github.com/megamen32/gptadmin_opensource/releases/download/v1247'
+        env['RELEASES_URL'] = 'https://github.com/megamen32/bezhands/releases/download/v1247'
     if corrupt:
         env['CORRUPT'] = '1'
     if separate_matrix:
         env['SEPARATE'] = '1'
     result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
-    expected = 'https://github.com/megamen32/gptadmin_opensource/releases/download/v1247/bezhands-ubuntu-x64-full.tar.gz'
+    expected = 'https://github.com/megamen32/bezhands/releases/download/v1247/bezhands-ubuntu-x64-full.tar.gz'
     assert expected in (tmp_path / 'requests').read_text().splitlines()
     requests = (tmp_path / 'requests').read_text().splitlines()
     assert ('https://mirror.example/override-matrix' in requests) == pinned
@@ -216,12 +216,12 @@ if url.endswith('/releases.atom'):
     out.write_text('<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>tag:github.com,2008:Repository/1/v1188</id><title>Node v1188</title></entry>' + full + '</feed>')
 elif feed_page(url, 'v1247'):
     out.write_text(feed_page(url, 'v1247'))
-elif url == 'https://api.github.com/repos/megamen32/gptadmin_opensource/releases?per_page=100&page=1':
+elif url == 'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page=1':
     if os.environ.get('RATE_LIMITED'): sys.exit(22)
     incomplete = release(1249)
     incomplete['assets'][0]['state'] = 'starter'
     out.write_text(json.dumps([incomplete] + [{'tag_name':'v%s' % (2000 + i), 'name':'GPTAdmin Node', 'draft':False, 'prerelease':False, 'assets':[]} for i in range(99)]))
-elif url == 'https://api.github.com/repos/megamen32/gptadmin_opensource/releases?per_page=100&page=2':
+elif url == 'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page=2':
     out.write_text(json.dumps([release(1247)]))
 elif url.endswith('/v1247/bezhands-release-matrix.json'):
     data = Path(os.environ['ARCHIVE']).read_bytes()
@@ -252,7 +252,7 @@ else: sys.exit(22)
         env.pop(name, None)
     result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    expected = 'https://github.com/megamen32/gptadmin_opensource/releases/download/v1247/bezhands-ubuntu-x64-full.tar.gz'
+    expected = 'https://github.com/megamen32/bezhands/releases/download/v1247/bezhands-ubuntu-x64-full.tar.gz'
     assert expected in (tmp_path / 'requests').read_text().splitlines()
     assert_cached_package((tmp_path / 'args').read_text().splitlines(), expected)
     assert expected in result.stdout
@@ -304,7 +304,7 @@ if url.endswith('/releases.atom'):
     if os.environ.get('API_FALLBACK'):
         full = '<entry><id>tag:github.com,2008:Repository/1/v1188</id><title>Node v1188</title></entry>'
     out.write_text('<feed xmlns="http://www.w3.org/2005/Atom">' + full + '</feed>')
-elif url == 'https://api.github.com/repos/megamen32/gptadmin_opensource/releases?per_page=100&page=1':
+elif url == 'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page=1':
     if not os.environ.get('API_FALLBACK'): sys.exit(22)
     releases = [release(1247, 'GPTAdmin'), release(1248)]
     out.write_text(json.dumps(releases))
@@ -348,8 +348,8 @@ else: sys.exit(22)
     out = result.stdout + result.stderr
     assert result.returncode == 0, out
     requests = (tmp_path / f'requests-{mode}').read_text().splitlines()
-    v1248_package = 'https://github.com/megamen32/gptadmin_opensource/releases/download/v1248/bezhands-ubuntu-x64-full.tar.gz'
-    v1248_matrix = 'https://github.com/megamen32/gptadmin_opensource/releases/download/v1248/bezhands-release-matrix.json'
+    v1248_package = 'https://github.com/megamen32/bezhands/releases/download/v1248/bezhands-ubuntu-x64-full.tar.gz'
+    v1248_matrix = 'https://github.com/megamen32/bezhands/releases/download/v1248/bezhands-release-matrix.json'
     assert v1248_package in requests, out
     assert v1248_matrix in requests, out
     assert_cached_package((tmp_path / f'args-{mode}').read_text().splitlines(), v1248_package)
@@ -414,7 +414,7 @@ def test_role_install_cannot_bypass_release_verification(tmp_path, monkeypatch):
     archive.write_bytes(b'not a verified release')
     with pytest.raises((SystemExit, ValueError)):
         cli['_verify_role_install_download'](
-            'https://github.com/megamen32/gptadmin_opensource/releases/download/v1246/client.tar.gz', archive)
+            'https://github.com/megamen32/bezhands/releases/download/v1246/client.tar.gz', archive)
 
 
 def test_bootstrap_replaces_file_and_symlink_and_cleans_temp(tmp_path):
@@ -479,7 +479,7 @@ def _managed_node_fixture(tmp_path, manifest_commit='a' * 40, matrix_commit=None
 url = next(x for x in sys.argv[1:] if x.startswith('https://'))
 out = Path(sys.argv[sys.argv.index('-o') + 1])
 with open(os.environ['REQUESTS'], 'a') as handle: handle.write(url + '\\n')
-repository = 'https://github.com/megamen32/gptadmin_opensource'
+repository = 'https://github.com/megamen32/bezhands'
 releases = os.environ.get('RELEASES_URL', repository + '/releases/download/v' + os.environ.get('MANAGED_RELEASE', '1260'))
 matrix = {{'schema': 'gptadmin.release-matrix/v2', 'git_commit': os.environ['MATRIX_COMMIT'],
            'build_version': int(os.environ.get('MANAGED_MATRIX_VERSION', '1260'))}}
@@ -591,7 +591,7 @@ def test_managed_node_default_resolves_full_tag_before_matrix(tmp_path):
     env = _managed_node_fixture(tmp_path)
     del env['RELEASES_URL']
     result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
-    public = 'https://github.com/megamen32/gptadmin_opensource/releases'
+    public = 'https://github.com/megamen32/bezhands/releases'
     pinned = public + '/download/v1260'
     assert (tmp_path / 'requests').read_text().splitlines() == [
         API_FIRST, public + '.atom', public + '/tag/v1260', public + '/expanded_assets/v1260',
@@ -611,7 +611,7 @@ def test_managed_node_default_resolves_full_tag_before_matrix(tmp_path):
 def test_managed_node_moves_one_release_at_a_time(tmp_path, api_down, installed, published, chosen):
     import json
     env = _managed_node_fixture(tmp_path)
-    download = f'https://github.com/megamen32/gptadmin_opensource/releases/download/v{chosen}'
+    download = f'https://github.com/megamen32/bezhands/releases/download/v{chosen}'
     del env['RELEASES_URL']
     # The fake network serves only this release; the installer has to choose it.
     env.update(PUBLISHED=published, MANAGED_RELEASE=str(chosen), MANAGED_MATRIX_VERSION=str(chosen))
@@ -632,7 +632,7 @@ def test_managed_node_default_refuses_wrong_full_matrix_before_package(tmp_path)
     del env['RELEASES_URL']
     env['MANAGED_MATRIX_VERSION'] = '1188'
     result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
-    public = 'https://github.com/megamen32/gptadmin_opensource/releases'
+    public = 'https://github.com/megamen32/bezhands/releases'
     assert result.returncode != 0
     assert 'matrix does not match the selected Full release version' in result.stderr
     assert (tmp_path / 'requests').read_text().splitlines() == [
@@ -725,7 +725,7 @@ def test_android_installer_configures_github_self_repair():
     assert "SHELLMCP_AUTO_UPDATE=0" in content
     assert "SHELLMCP_SELF_REPAIR_DISABLE=0" in content
     assert "SHELLMCP_LEGACY_MANIFEST_UPDATE=0" in content
-    assert "raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install_android.sh" in content
+    assert "raw.githubusercontent.com/megamen32/bezhands/main/deploy/install_android.sh" in content
 
 
 def test_android_installer_reuses_existing_shellmcp_credentials():

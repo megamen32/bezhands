@@ -95,7 +95,7 @@ class ReleaseControllerBehaviorTests(unittest.TestCase):
     def test_canary_environment_is_synthetic_and_scrubbed(self):
         root = pathlib.Path(self.temp.name) / 'canary'
         source = {'CTL_TOKEN': 'prod-token', 'GPTADMIN_NODE_PEERS': '{prod}',
-                  'GPTADMIN_QUORUM_CONFIG': '/prod/quorum',
+                  'GPTADMIN_ORDERED_CONFIG_FILE': '/prod/ordered.json',
                   'USERIO_AGENT_DELIVER_URL': 'https://prod.invalid'}
         env = node.canary_environment(source, root, 19091)
         self.assertNotEqual(env['CTL_TOKEN'], 'prod-token')
@@ -103,7 +103,7 @@ class ReleaseControllerBehaviorTests(unittest.TestCase):
         self.assertEqual(env['GPTADMIN_NODE_PEERS'], '{}')
         self.assertEqual(env['GPTADMIN_HUB_HOST'], '127.0.0.1')
         self.assertEqual(env['GPTADMIN_HUB_PORT'], '19091')
-        self.assertNotIn('GPTADMIN_QUORUM_CONFIG', env)
+        self.assertNotIn('GPTADMIN_ORDERED_CONFIG_FILE', env)
         self.assertNotIn('USERIO_AGENT_DELIVER_URL', env)
         self.assertEqual(env['ROOTD_AUTO_UPDATE'], '0')
 

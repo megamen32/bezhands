@@ -2,8 +2,6 @@ package hub
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"net/http"
 	"strings"
 )
@@ -13,22 +11,11 @@ type offlineShellAuthorityKey struct{}
 type offlineDurableBearerKey struct{}
 
 type offlineShellAuthority struct {
-	index    uint64
-	member   nodeMember
-	registry map[string]Agent
-	members  map[string]*nodeMember
+	member nodeMember
 }
 
 func offlineShellMCP(r *http.Request) bool {
 	return r != nil && r.Context().Value(offlineShellMCPKey{}) == true
-}
-
-// A voter may use an enabled credential against applied quorum authority
-// when there is no known leader, including after it was the writer.
-func (s *Server) offlineShellMCPRoute(r *http.Request) bool {
-	return s.quorumControlOnly() && s.offlineShellBearer(r) != "" && s.cfg.PublicOrigin != "" && r.Method == http.MethodPost &&
-		r.URL.Path == "/mcp" && (r.Header.Get(nodePeerHopHeader) == "" || r.Header.Get(nodePeerHopHeader) == "1") &&
-		r.Header.Get("X-GPTAdmin-Quorum-Forwarded") == "" && s.ownerReceiptStoreIsLocal()
 }
 
 // Credential classes have separate owner opt-ins. Managed digest verification
@@ -94,43 +81,7 @@ func (s *Server) offlineShellRPCAllowed(r *http.Request, body map[string]any) bo
 }
 
 func (s *Server) authenticateOfflineShellMCP(w http.ResponseWriter, r *http.Request) bool {
-	if s.quorumNode == nil {
-		return s.authenticateMemberOfflineShell(w, r)
-	}
-	image, err := s.readQuorumAuthorityImageFor(map[string]string{"auth": "bundle", "security": "settings", "membership": "writer", "registry": "enrollment"})
-	var bundle authSnapshot
-	var security securitySettings
-	var membership nodeMembershipState
-	var registry persistentRegistryState
-	_, applyErr := s.quorumNode.ExternalApplyError()
-	if err != nil || applyErr != nil || image.AppliedIndex == 0 || image.AppliedIndex != s.quorumNode.ExternalAppliedIndex() ||
-		json.Unmarshal(image.Values["auth/bundle"], &bundle) != nil || bundle.Generation == 0 ||
-		bundle.Tokens == nil || bundle.Clients == nil || bundle.Profiles == nil ||
-		json.Unmarshal(image.Values["security/settings"], &security) != nil ||
-		json.Unmarshal(image.Values["membership/writer"], &membership) != nil ||
-		json.Unmarshal(image.Values["registry/enrollment"], &registry) != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "applied quorum MCP authority unavailable"})
-		return false
-	}
-	view := newOfflineShellAuthView(s.cfg, security, bundle)
-	claims, profile, ok := s.authenticateOfflineShellBearer(w, r, view)
-	if !ok {
-		return false
-	}
-	ctx := context.WithValue(r.Context(), ownerReadAuthorityKey{}, view)
-	nodeID := s.localReadbackOwnerID()
-	member := membership.Nodes[nodeID]
-	if member == nil || member.NodeID != nodeID {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "applied local executor enrollment unavailable"})
-		return false
-	}
-	ctx = context.WithValue(ctx, offlineShellAuthorityKey{}, offlineShellAuthority{index: image.AppliedIndex, member: *member, registry: registry.Agents, members: membership.Nodes})
-	*r = *requestWithAccessProfile(requestWithAuthClaims(r.WithContext(ctx), claims), s.resolveAccessProfileTargets(profile))
-	if requestAccessMode(r) != accessModeFull || !s.offlineShellHasTarget(r) {
-		writeJSON(w, http.StatusForbidden, map[string]any{"error": "offline shell requires an explicit shell_exec profile"})
-		return false
-	}
-	return true
+	return s.authenticateMemberOfflineShell(w, r)
 }
 
 // The isolated view verifies an applied snapshot without installing or
@@ -194,13 +145,6 @@ func (s *Server) offlineShellHasTarget(r *http.Request) bool {
 			return true
 		}
 	}
-	if authority, ok := r.Context().Value(offlineShellAuthorityKey{}).(offlineShellAuthority); ok {
-		for _, member := range authority.members {
-			if member != nil && s.offlineRemoteAllowed(r, member.Name) {
-				return true
-			}
-		}
-	}
 	return false
 }
 
@@ -214,63 +158,13 @@ func (s *Server) offlineShellJobAllowedLocked(r *http.Request, job *shellJob) bo
 
 // A reader's ordinary membership projection can lag the control database.
 func (s *Server) offlineShellExecutorAllowedLocked(r *http.Request, target string) bool {
-	authority, offline := r.Context().Value(offlineShellAuthorityKey{}).(offlineShellAuthority)
+	_, offline := r.Context().Value(offlineShellAuthorityKey{}).(offlineShellAuthority)
 	pin := s.localShellIdentityLocked(target)
 	if pin == nil {
 		return false
 	}
-	if offline && s.quorumNode == nil {
+	if offline {
 		return s.memberOfflineShellExecutorAllowedLocked(r, target, pin)
 	}
-	if !offline {
-		return s.localShellEligibleLocked(target)
-	}
-	m := authority.member
-	agent, registered := authority.registry[target]
-	if m.Name != target || m.State == nodeStateDisabled || m.State == nodeStateDraining ||
-		!containsString(m.Capabilities, "executor") || !registered || !truthyAny(agent.Meta["approved"]) ||
-		agent.Status == "disabled" || agent.Status == "awaiting_approval" {
-		return false
-	}
-	return firstString(agent.Meta, "server_id") == pin.ID && firstString(agent.Meta, "fingerprint") == pin.Fingerprint &&
-		(m.LocalID == "" || m.LocalID == pin.ID) && (m.LocalFingerprint == "" || m.LocalFingerprint == pin.Fingerprint)
-}
-
-// A former cluster-wide reservation can be read locally when both Raft and
-// SQLite identify this same physical owner and the same persisted task.
-func (s *Server) replayOfflineSharedShell(r *http.Request, key, fingerprint, target string, background bool) (map[string]any, int) {
-	unknown := map[string]any{"status": "failed", "error": map[string]any{
-		"code": "task_outcome_unknown", "message": "the cluster-wide key has no provable result on this owner; retry the same key after quorum returns",
-	}, "executed": false}
-	if s.quorumNode == nil {
-		return unknown, http.StatusConflict
-	}
-	op, found := s.quorumNode.LocalOperation(sha256Hex([]byte(key)))
-	if !found || op.Owner != s.localReadbackOwnerID() || op.JobID == "" ||
-		(op.Expires != 0 && op.Expires <= s.now().Unix()) {
-		return unknown, http.StatusConflict
-	}
-	var process, storedFingerprint, jobID string
-	var created float64
-	if err := s.withTaskReadDatabase(func(tx *sql.Tx) error {
-		return tx.QueryRow("SELECT owner,created,fingerprint,job_id FROM task_requests WHERE key=?", key).
-			Scan(&process, &created, &storedFingerprint, &jobID)
-	}); err != nil || jobID != op.JobID || op.Witness != ownerRequestWitness(process, created) ||
-		op.Fingerprint != sha256Hex([]byte(storedFingerprint)) {
-		return unknown, http.StatusConflict
-	}
-	if fingerprint != storedFingerprint {
-		return durableRequestConflict().response, http.StatusConflict
-	}
-	if !background {
-		reply := s.lookupOwner(r, ownerRead{Action: "job", ID: jobID})
-		if reply.Failure != nil {
-			return unknown, http.StatusConflict
-		}
-		return mapValue(reply.Value), http.StatusOK
-	}
-	if _, err := s.mcpTaskGetForRequest(r, jobID, target); err != nil {
-		return unknown, http.StatusConflict
-	}
-	return map[string]any{"status": "running", "background": true, "job_id": jobID}, http.StatusOK
+	return s.localShellEligibleLocked(target)
 }

@@ -20,8 +20,8 @@ type nodeSecretResolveRequest struct {
 	Target string         `json:"target"`
 	Ref    string         `json:"ref"`
 	Args   map[string]any `json:"args"`
-	// Child and Tool ask for a password for the browser of the node instead of
-	// a command. An older writer refuses the unknown fields.
+	// Child and Tool ask for a secret for a child MCP of the node instead of a
+	// command. An older writer refuses the unknown fields.
 	Child string `json:"child,omitempty"`
 	Tool  string `json:"tool,omitempty"`
 }
@@ -74,13 +74,13 @@ func (s *Server) nodeSecretResolveHTTP(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusForbidden)
 		return
 	}
-	forBrowser := input.Child != "" || input.Tool != ""
-	if forBrowser && !browserSecretAllowed(input) {
+	forChild := input.Child != "" || input.Tool != ""
+	if forChild && !childSecretAllowed(input) {
 		deny(http.StatusForbidden)
 		return
 	}
 	target, tool := input.Target, "shell_exec"
-	if forBrowser {
+	if forChild {
 		target, tool = input.Child, input.Tool
 	}
 	// Node endpoints bypass the normal snapshot gate. Hold the generation gate
@@ -120,7 +120,7 @@ func (s *Server) nodeSecretResolveHTTP(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusForbidden)
 		return
 	}
-	if forBrowser && len(hostScopes(scopes)) == 0 {
+	if input.Child == browserSecretTarget(input.Target) && len(hostScopes(scopes)) == 0 {
 		deny(http.StatusUnprocessableEntity)
 		return
 	}
@@ -154,7 +154,7 @@ func (s *Server) askNodeWriterSecret(r *http.Request, input nodeSecretResolveReq
 	local := s.localExecutors[input.Target] != nil
 	initialized := s.authInitialized
 	s.mu.Unlock()
-	if !local || s.effectiveAuthMode() != "reader" || !initialized || !state.ReadOnly || state.Pending || state.Generation == 0 || identity.NodeKey == "" || identity.WriterID == "" || identity.WriterID != s.cfg.AuthSourceID || identity.WriterID != state.WriterID {
+	if !local || s.effectiveAuthMode() != "reader" || !initialized || !state.ReadOnly || state.Pending || state.Generation == 0 || identity.NodeKey == "" || identity.WriterID == "" || identity.WriterID != s.authSource() || identity.WriterID != state.WriterID {
 		return "", nil, ErrSecretNotFound
 	}
 	u, err := url.Parse(identity.WriterURL)

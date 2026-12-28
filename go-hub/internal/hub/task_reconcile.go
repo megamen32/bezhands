@@ -40,8 +40,8 @@ func (s *Server) refreshTaskRecordsLocked(ids ...string) error {
 					if p.SequenceAdmissionSelector != "" && p.Status != "queued" {
 						discardNativeInput(j)
 					} else if !ownedHere {
-						j.quorumPendingSealed = append([]byte(nil), p.SealedPending...)
-						j.quorumPendingUnmaterialized = p.Status == "queued" && p.StartedAt == 0 && len(p.SealedPending) > 0
+						j.pendingSealed = append([]byte(nil), p.SealedPending...)
+						j.pendingUnmaterialized = p.Status == "queued" && p.StartedAt == 0 && len(p.SealedPending) > 0
 					}
 					j.RequestKey = p.RequestKey
 					j.sequenceAdmissionSelector = p.SequenceAdmissionSelector
@@ -124,9 +124,9 @@ func (s *Server) recoverOrphanedTaskLocked(id string) error {
 	if group := s.relayJobs[id]; group != nil && group.Method == "task/group" {
 		return nil
 	}
-	if job := s.shellJobs[id]; job != nil && job.Status == "queued" && job.StartedAt == 0 && job.quorumPendingUnmaterialized && len(job.quorumPendingSealed) > 0 {
+	if job := s.shellJobs[id]; job != nil && job.Status == "queued" && job.StartedAt == 0 && job.pendingUnmaterialized && len(job.pendingSealed) > 0 {
 		// Keep encrypted input quarantined until the queue recovery path verifies
-		// quorum leadership or the old local owner lock. Never replay on read.
+		// the old local owner lock. Never replay on read.
 		return nil
 	}
 	if j := s.relayJobs[id]; j != nil && j.Status == "queued" && j.StartedAt == 0 && j.DoneAt == 0 && j.pendingUnmaterialized && len(j.pendingSealed) > 0 {

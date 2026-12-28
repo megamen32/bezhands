@@ -216,12 +216,11 @@ def test_hold_of_an_older_updater_is_left_to_its_own_rules(updater):
     assert (updater.state/'hold.json').exists()
 
 
-def test_renamed_repository_still_owns_its_assets():
+def test_only_this_repository_owns_its_assets():
     name = 'bezhands-full-linux-amd64.tar.gz'
     asset = {'name': name, 'size': 1, 'digest': 'sha256:' + '1' * 64}
     url = 'https://github.com/{}/releases/download/v1277/' + name
-    for repository in update.REPOSITORY_NAMES:
-        found = update.published_asset({**asset, 'browser_download_url': url.format(repository)}, 'v1277', name)
-        assert found['browser_download_url'] == url.format(update.REPOSITORY)
+    own = {**asset, 'browser_download_url': url.format('megamen32/bezhands')}
+    assert update.published_asset(own, 'v1277', name) == own
     with pytest.raises(ValueError):
         update.published_asset({**asset, 'browser_download_url': url.format('megamen32/other')}, 'v1277', name)

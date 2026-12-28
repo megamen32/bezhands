@@ -3056,8 +3056,8 @@ RestartSec=3
 # (~100-250 MiB RSS each) next to the codex app-server reader, so the real
 # working set of the unit grew to ~850 MiB while MemoryHigh was still 768M.
 # The same throttle parked the Node threads in D on mem_cgroup_handle_over_high
-# again: /healthz answered only after ~4s and / never answered, which made the
-# peer endpoint quorum88-node.bezrabotnyi.com fail with curl 28 on every route.
+# again: /healthz answered only after ~4s and / never answered, which made
+# a peer endpoint fail with curl 28 on every route.
 # GOMEMLIMIT must stay clearly below MemoryHigh, otherwise Go keeps growing
 # the heap into the cgroup throttle instead of collecting in time.
 # MemoryHigh is sized for the measured reader fleet (Node + codex app-server +
@@ -3122,18 +3122,13 @@ def read_admin_token(layout: Layout, name: str, env: dict) -> str:
 
 
 def is_ordered_health(health) -> bool:
-    """True for the ordered-mesh /healthz body, which publishes no voter identity.
-
-    An ordered-mesh node has no Raft voter, so it answers {"ok":true} alone.
-    The shape is exact: an owner_local body also carries "ok":true, but beside
-    its identity fields.
-    """
+    """True for the /healthz body of an ordered-mesh node."""
     return (isinstance(health, dict) and health.get('ok') is True and
             (set(health) == {'ok'} or health.get('mesh_mode') == 'ordered'))
 
 
 def wait_healthy(origin: str, expected_commit: str, timeout: float = HEALTH_TIMEOUT_SECS,
-                 *, verify_voter=None) -> dict:
+                 *, verify_service=None) -> dict:
     """Wait for the expected version and the appropriate local readiness."""
     deadline = time.monotonic() + timeout
     detail = 'no response yet'
@@ -3141,28 +3136,14 @@ def wait_healthy(origin: str, expected_commit: str, timeout: float = HEALTH_TIME
         remaining = max(0.5, deadline - time.monotonic())
         try:
             status, health = http_json('GET', origin + '/healthz', timeout=min(3.0, remaining))
-            follower_ready = (
-                status == 503 and verify_voter is not None and bool(expected_commit)
-                and isinstance(health, dict) and health.get('role') == 'follower'
-                and health.get('replica_ready') is True and health.get('baseline_ready') is True
-                and isinstance(health.get('leader_id'), str) and bool(health['leader_id'])
-                and health['leader_id'] != health.get('node_id')
-            )
-            if 200 <= status < 300 or follower_ready:
+            if 200 <= status < 300:
                 vstatus, version = http_json('GET', origin + '/version', timeout=min(3.0, remaining))
                 if 200 <= vstatus < 300 and isinstance(version, dict):
-                    health_mode = health.get('quorum_mode') if isinstance(health, dict) else None
-                    version_mode = version.get('quorum_mode')
-                    # An ordered-mesh node publishes no mode and no identity, so
-                    # its own health body is what says which contract applies.
-                    ordered = is_ordered_health(health)
                     # An empty expectation accepts any healthy build (unknown old manifest).
                     if expected_commit and version.get('git_commit') != expected_commit:
                         detail = f'/version git_commit={version.get("git_commit")!r}, expected {expected_commit!r}'
-                    elif verify_voter is not None and (follower_ready or health_mode or version_mode or ordered) and (
-                        (not health_mode and not ordered) or health_mode != version_mode or not verify_voter(health)
-                    ):
-                        detail = 'quorum identity or service executable did not match the local node'
+                    elif verify_service is not None and is_ordered_health(health) and not verify_service():
+                        detail = 'service executable did not match the expected slot'
                     else:
                         return version
                 else:
@@ -3176,36 +3157,20 @@ def wait_healthy(origin: str, expected_commit: str, timeout: float = HEALTH_TIME
 
 
 def wait_managed_healthy(origin: str, expected_commit: str, runner, unit: str, slot: Path) -> dict:
-    # A legacy installation listening only on a specific interface retains its
-    # existing health contract. Replica readiness is accepted only on loopback.
+    # An installation listening only on a specific interface keeps its plain
+    # health contract; the local service is checked only on loopback.
     if urllib.parse.urlsplit(origin).hostname not in ('127.0.0.1', 'localhost', '::1'):
         return wait_healthy(origin, expected_commit)
 
-    def verify_voter(health):
+    def verify_service():
+        # Health names no executable, so the running one of the expected slot
+        # is the identity to prove.
         identity = service_identity(runner, unit)
-        if (not identity['active'] or not identity['pid']
-                or identity['executable'] != os.path.realpath(slot / 'bin' / 'gptadmin-node')):
-            return False
-        if is_ordered_health(health):
-            # An ordered-mesh node publishes no voter identity, so the running
-            # executable of the expected slot is the identity to prove.
-            return service_identity(runner, unit) == identity
-        proc = Path('/proc') / str(identity['pid'])
-        try:
-            env = dict(item.split(b'=', 1) for item in (proc / 'environ').read_bytes().split(b'\0') if b'=' in item)
-            config_path = Path(os.fsdecode(env[b'GPTADMIN_QUORUM_CONFIG_FILE'].strip()))
-            config = json.loads((proc / 'cwd' / config_path).read_text())
-            if not all(config.get(key) and config[key] == health.get(key) for key in ('node_id', 'cluster_id')):
-                return False
-            if health.get('role') == 'follower' and not any(
-                peer.get('id') == health['leader_id'] for peer in config.get('peers', [])
-            ):
-                return False
-            return service_identity(runner, unit) == identity
-        except (OSError, ValueError, KeyError, AttributeError, TypeError):
-            return False
+        return (identity['active'] and bool(identity['pid'])
+                and identity['executable'] == os.path.realpath(slot / 'bin' / 'gptadmin-node')
+                and service_identity(runner, unit) == identity)
 
-    return wait_healthy(origin, expected_commit, verify_voter=verify_voter)
+    return wait_healthy(origin, expected_commit, verify_service=verify_service)
 
 
 def ordered_observer_running(pid, slot, name):
@@ -3269,46 +3234,8 @@ def drain_begin(origin: str, token: str) -> bool:
     return True
 
 
-LEGACY_FOLLOWER_DRAIN_REVISION = '90f89e96e6fac91dafc267a2b280086cb9c17fc8'
-
-
-def normalize_legacy_follower_drain(payload: object, current_manifest: dict | None) -> dict | None:
-    """Correct only build 1145's known synthetic follower count in one fenced snapshot.
-
-    This exact unified-node revision wires the local executor counters before
-    serving. Its empty begin reason can produce this fallback reason only when
-    NodeDrainStatus adds one synthetic unfinished execution after counting real
-    local work. Retain the original response as the compatibility receipt.
-    """
-    if (not isinstance(current_manifest, dict)
-            or current_manifest.get('schema') != PACKAGE_SCHEMA
-            or current_manifest.get('platform') != 'linux'
-            or current_manifest.get('build_version') != 1145
-            or current_manifest.get('git_commit') != LEGACY_FOLLOWER_DRAIN_REVISION):
-        return None
-    if (not isinstance(payload, dict) or payload.get('draining') is not True
-            or payload.get('ready_to_stop') is not False
-            or payload.get('reason') != 'quorum follower in-flight task verification unavailable'):
-        return None
-    expected = {'active_submissions': 0, 'active_callbacks': 0,
-                'unfinished_executions': 1, 'outbox_pending': 0}
-    counters = payload.get('counters')
-    if (not isinstance(counters, dict) or set(counters) != set(expected)
-            or any(type(counters[key]) is not int or counters[key] != value
-                   for key, value in expected.items())):
-        return None
-    return {
-        'normalized_ready_to_stop': True,
-        'normalization': 'build_1145_synthetic_follower_execution',
-        'git_commit': LEGACY_FOLLOWER_DRAIN_REVISION,
-        'build_version': 1145,
-        'raw_status': payload,
-    }
-
-
 def drain_wait_ready(origin: str, token: str, wait_secs: float,
-                     poll_interval: float = DRAIN_POLL_INTERVAL_SECS, *,
-                     current_manifest: dict | None = None) -> dict:
+                     poll_interval: float = DRAIN_POLL_INTERVAL_SECS) -> dict:
     """Poll drain status until ready_to_stop or timeout (caller must then cancel + abort)."""
     deadline = time.monotonic() + wait_secs
     while True:
@@ -3330,13 +3257,6 @@ def drain_wait_ready(origin: str, token: str, wait_secs: float,
             raise RuntimeFailure(f'drain status failed: HTTP {status}')
         if isinstance(payload, dict) and payload.get('ready_to_stop') is True:
             return payload
-        normalized = normalize_legacy_follower_drain(payload, current_manifest)
-        if normalized is not None:
-            # Emit before switching current so a later update failure still
-            # retains the original drain evidence in the manager's receipt.
-            print(json.dumps({'event': 'node_drain_legacy_normalized', **normalized},
-                             sort_keys=True), file=sys.stderr)
-            return normalized
         time.sleep(max(0.01, min(poll_interval, deadline - time.monotonic())))
     raise RuntimeFailure(f'drain did not reach ready_to_stop within {wait_secs:.0f}s')
 
@@ -3356,7 +3276,7 @@ def drain_cancel(origin: str, token: str) -> bool:
 
 
 def prepare_update_drain(origin: str, token: str, wait_secs: float, require_drain: bool, budget: UpdateBudget, *,
-                         current_manifest: dict | None = None, receipt: dict | None = None) -> bool:
+                         receipt: dict | None = None) -> bool:
     """Enter a verified drain, cancelling it if an admission response is lost."""
     active = False
     try:
@@ -3364,7 +3284,7 @@ def prepare_update_drain(origin: str, token: str, wait_secs: float, require_drai
         if not active and require_drain:
             raise RuntimeFailure('automatic update requires the supported drain endpoint')
         if active:
-            disposition = drain_wait_ready(origin, token, wait_secs, current_manifest=current_manifest)
+            disposition = drain_wait_ready(origin, token, wait_secs)
             if disposition.get('skipped') and require_drain:
                 raise RuntimeFailure('drain readiness unavailable; automatic update refused')
             if receipt is not None:
@@ -5141,10 +5061,9 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     drain_receipt: dict = {}
     # The compatibility correction is limited to the exact installed unified
     # node revision pinned by the existing compare-and-swap contract.
-    drain_manifest = previous_manifest if expected_revision == LEGACY_FOLLOWER_DRAIN_REVISION else None
     drain_active = prepare_update_drain(origin, token, args.wait_secs,
                                         getattr(args, 'require_drain', False), budget,
-                                        current_manifest=drain_manifest, receipt=drain_receipt)
+                                        receipt=drain_receipt)
 
     final = None
     env_updated = False
@@ -5692,8 +5611,9 @@ def full_user_join_build(install: Path, home: Path, env: dict) -> dict:
             or not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit)
             or not re.fullmatch(r'[0-9a-f]{64}', str(marker.get('sha256', '')))
             or pkg.scheme != 'https' or pkg.netloc != 'github.com' or pkg.query or pkg.fragment
+            # REMOVE_AFTER(2027-03-31): the name before the rename, written by an install of 1278 or older.
             or not re.fullmatch(
-                r'/megamen32/gptadmin_opensource/releases/download/v' + version
+                r'/megamen32/(?:bezhands|gptadmin_opensource)/releases/download/v' + version
                 + r'/bezhands-[a-z0-9]+-[a-z0-9]+-full[.]tar[.]gz', pkg.path)
             or not 1 <= port <= 65535):
         raise PreflightError('user join requires an official installed Full release marker')
@@ -6398,7 +6318,7 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument('--bind', default=None, metavar='HOST:PORT', help=f'default {DEFAULT_BIND_TEXT}')
     install.add_argument('--public-origin', default=None, metavar='URL')
     install.add_argument('--node-public-url', default=None, metavar='HTTPS-URL',
-                         help='public HTTPS URL used by quorum peers; separate from PUBLIC_ORIGIN')
+                         help='public HTTPS URL used by mesh peers; separate from PUBLIC_ORIGIN')
     install.add_argument('--join-url', default=None, metavar='ORIGIN')
     install.add_argument('--join-grant', default=None, metavar='GRANT')
     install.add_argument('--join-grant-stdin', action='store_true',

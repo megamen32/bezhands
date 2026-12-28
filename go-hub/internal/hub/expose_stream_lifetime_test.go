@@ -43,7 +43,8 @@ func TestExposeActiveStreamClosesOnRevokeAndExpiry(t *testing.T) {
 			}
 			args := map[string]any{"action": "create", "target": "edge", "port": stand.port, "private": false}
 			if mode == "local-expiry" || mode == "remote-expiry" {
-				args["ttl_seconds"] = 1
+				// The expiry is a whole second: one second could be over at once.
+				args["ttl_seconds"] = 2
 			}
 			out, status := stand.writer.exposeForRequest(exposeCaller("owner"), args)
 			if status != http.StatusOK {

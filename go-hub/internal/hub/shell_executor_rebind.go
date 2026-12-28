@@ -56,7 +56,7 @@ func (s *Server) adminShellExecutorRebind(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusConflict, map[string]any{"detail": "target is not the expected approved standalone executor"})
 		return
 	}
-	if digest == pin.credentialHash || !s.uniqueReceiptCredentialLocked(target, "", digest) {
+	if digest == pin.credentialHash || !s.uniqueExecutorCredentialLocked(target, "", digest) {
 		writeJSON(w, http.StatusConflict, map[string]any{"detail": "replacement credential must be fresh and device scoped"})
 		return
 	}
@@ -79,8 +79,7 @@ func (s *Server) standaloneExecutorRebindAllowedLocked(target string, agent *Age
 	name, ok := strings.CutPrefix(target, "shell:")
 	if !ok || name == "" || name != canonicalShellQueueName(name) || strings.ContainsAny(name, "/\\") ||
 		agent == nil || agent.Kind != "virtual_shell" || agent.Status == "disabled" || agent.Status == "awaiting_approval" ||
-		!truthyAny(agent.Meta["approved"]) || agent.Transport != "long_poll" || s.localExecutors[target] != nil ||
-		s.quorumNode != nil || (s.ordered != nil && s.ordered.writable() != nil) ||
+		!truthyAny(agent.Meta["approved"]) || agent.Transport != "long_poll" || s.localExecutors[target] != nil || (s.ordered != nil && s.ordered.writable() != nil) ||
 		(s.authContinuityEnabled() && s.effectiveAuthMode() != "writer") {
 		return false
 	}
@@ -100,7 +99,10 @@ func (s *Server) standaloneExecutorRebindAllowedLocked(target string, agent *Age
 	return true
 }
 
-func (s *Server) handleShellExecutorRebindLocked(w http.ResponseWriter, r *http.Request, target string) bool {
+// A client asks for the durable capability before every poll. For the staged
+// credential the probe says yes and changes nothing, so that the client goes on
+// to the poll that carries the challenge.
+func (s *Server) handleShellExecutorRebindLocked(w http.ResponseWriter, r *http.Request, target string, probe bool) bool {
 	pending, ok := s.shellExecutorRebinds[target]
 	if !ok {
 		return false
@@ -121,13 +123,17 @@ func (s *Server) handleShellExecutorRebindLocked(w http.ResponseWriter, r *http.
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "executor identity did not match the approved enrollment"})
 		return true
 	}
+	if probe {
+		writeJSON(w, http.StatusOK, map[string]any{"durable_accept": 1})
+		return true
+	}
 	if q.Get("identity_refresh") == "1" && !q.Has("identity_reply") {
 		writeJSON(w, http.StatusOK, map[string]any{"identity_challenge": pending.challenge})
 		return true
 	}
 	key, err := base64.RawURLEncoding.Strict().DecodeString(credential)
 	if err != nil || len(key) != 32 || q.Get("identity_reply") != pending.challenge || !verifyShellIdentitySignature(r, pending.previous.key) ||
-		!s.uniqueReceiptCredentialLocked(target, "", pending.digest) {
+		!s.uniqueExecutorCredentialLocked(target, "", pending.digest) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "invalid executor rebind proof"})
 		return true
 	}
@@ -165,4 +171,27 @@ func (s *Server) orderedExecutorRebindCommitted(target, digest string) bool {
 	var enrollment orderedEnrollment
 	return err == nil && ok && json.Unmarshal(record.Value, &enrollment) == nil &&
 		pendingShellPin(&enrollment.Agent).credentialHash == digest
+}
+
+// Under the Hub lock, rule out credentials shared across physical executors.
+// Re-evaluate at callback admission so credential rotations take effect.
+func (s *Server) uniqueExecutorCredentialLocked(target, memberID, hash string) bool {
+	if hash == "" || hash == shellTokenHash(s.cfg.ShellToken) || hash == shellTokenHash(s.cfg.CtlToken) {
+		return false
+	}
+	for name, a := range s.agents {
+		if a != nil && name != target && firstString(a.Meta, shellTokenHashMetaKey) == hash {
+			return false
+		}
+	}
+	s.membershipMu.Lock()
+	defer s.membershipMu.Unlock()
+	if s.membership != nil {
+		for id, m := range s.membership.Nodes {
+			if m != nil && id != memberID && m.KeyHash == hash {
+				return false
+			}
+		}
+	}
+	return true
 }

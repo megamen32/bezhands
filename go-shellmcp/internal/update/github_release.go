@@ -23,7 +23,7 @@ import (
 	"unicode/utf16"
 )
 
-const DefaultGitHubReleaseRepo = "megamen32/gptadmin_opensource"
+const DefaultGitHubReleaseRepo = "megamen32/bezhands"
 
 type GitHubReleaseConfig struct {
 	Repo           string

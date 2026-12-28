@@ -120,7 +120,7 @@ func vaultOutcome(status string, result any) string {
 	return "unresolved"
 }
 func (s *Server) vaultHistory(w http.ResponseWriter, ref string) {
-	if s.secretStore.visibleOwner(ref, []string{"", "owner"}) == "" {
+	if s.secretStore.adminOwner(ref) == "" {
 		writeJSON(w, 404, map[string]any{"detail": "not found"})
 		return
 	}

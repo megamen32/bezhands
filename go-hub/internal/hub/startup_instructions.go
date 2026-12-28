@@ -61,16 +61,3 @@ func loadStartupInstructionsFileWithUpdatedAt(path string) (string, *time.Time) 
 	}
 	return defaultStartupInstructions, nil
 }
-
-func loadStartupInstructions(cfg Config) string {
-	instructions, _ := loadStartupInstructionsWithUpdatedAt(cfg)
-	return instructions
-}
-
-func (s *Server) startupInstructionsText() string {
-	content := s.instructionSetSnapshot().Content
-	if strings.TrimSpace(content) == "" {
-		return defaultStartupInstructions
-	}
-	return content
-}

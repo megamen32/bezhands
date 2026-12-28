@@ -29,7 +29,7 @@ func TestOrderedSDKHandoff(t *testing.T) {
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	id, err := security.LoadIdentity(dir, "fixture-executor")
+	id, err := security.LoadIdentity(dir, "fixture-executor", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

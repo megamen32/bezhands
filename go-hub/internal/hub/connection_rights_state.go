@@ -376,9 +376,7 @@ func (s *Server) pullConnectionRights(client *http.Client, writer string, sync b
 			if !sync {
 				return // The next heartbeat brings both.
 			}
-			if s.quorumNode == nil {
-				s.membershipApplyControlSnapshot(client, writer)
-			}
+			s.membershipApplyControlSnapshot(client, writer)
 		}
 		err = s.acceptConnectionRights(bundle, true)
 	}

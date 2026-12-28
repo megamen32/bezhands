@@ -201,7 +201,7 @@ GPTAdmin Node объединяет Hub и локальный клиент-исп
 
 For an addressed command the executor alone owns admission, execution state and the durable outcome. A Hub may relay and cache a receipt but cannot infer completion from a disconnect. During an executor update, close admission locally and account for accepted polls, callbacks and pending results there. No remote writer approval or cluster-wide pause is required for this decision. Ordered changes to shared state remain separate.
 
-- GPTAdmin node-100 production authority is Order It ID (ordered mesh), not Raft. Verify `mesh_mode` and `ordered` at the live `/healthz`, the supervised `meshd` process, and the affected real consumer flow; `/version` capability flags or `quorum` package names do not establish active authority. See [Ordered mesh](ORDERED_MESH.md). Do not merge or deploy the paused Raft transient-auth experiment, switch the production authority mode, or route around it to certify recovery.
+- GPTAdmin node-100 production authority is Order It ID (ordered mesh). Verify `mesh_mode` and `ordered` at the live `/healthz`, the supervised `meshd` process, and the affected real consumer flow; `/version` capability flags do not establish active authority. See [Ordered mesh](ORDERED_MESH.md). Do not switch the production authority mode or route around it to certify recovery.
 - Architecture decisions are recorded in [docs/adr/](adr/README.md).
 - GPTAdmin Node is the unified control plane, router and embedded executor.
   Its role is selected by configuration.
@@ -225,7 +225,7 @@ For an addressed command the executor alone owns admission, execution state and 
 - Install the unified `gptadmin-node` for a host that accepts clients or routes requests. Use standalone ShellMCP for a managed executor. Both use the existing Go executor, task queue and receipt format.
 - Keep the installation role, membership topology and operator permissions independent. A peer link or a queue credential grants no authority to publish shared instructions or to change another operator's access. Enrollment must use device-scoped credentials. Updates retain the role and identity selected at installation.
 - A self-hosting agent should discover the supported choices through MCP, map the operator's intent to the installed version and OS, apply it through authorized interfaces, and verify the effective access using the caller's credential.
-- For each proposed Raft dependency, identify the shared record and the invariant it protects. Local execution and result retrieval belong to their owner. Check allowed operations during a control-plane outage, including how authorization freshness, revocation and uncertain delivery are handled.
+- For each proposed shared-state dependency, identify the shared record and the invariant it protects. Local execution and result retrieval belong to their owner. Check allowed operations during a control-plane outage, including how authorization freshness, revocation and uncertain delivery are handled.
 - Test organizational hierarchies with a parent, at least two sibling groups and an executor. Changes to delegated authority must stay within the parent's scope. Check effective permissions after removing or moving a group.
 
 See the [deployment roadmap and acceptance criteria](TOPOLOGY_ROADMAP.md).
@@ -258,7 +258,7 @@ destructive, and keep that test explicitly below the acceptance/release layer.
 
 ## Public CI
 
-- `megamen32/gptadmin_opensource` is the only development repository. CI and
+- `megamen32/bezhands` is the only development repository. CI and
   release builds run here. Follow [the release workflow](RELEASE_WORKFLOW.md).
 - Public `main` moves only to a commit made by `tools/release_commit.py`.
 

@@ -70,7 +70,7 @@ class FullUserJoinStage(unittest.TestCase):
             **BUILD,
             "sha256": "b" * 64,
             "package_url": (
-                "https://github.com/megamen32/gptadmin_opensource/releases/download/"
+                "https://github.com/megamen32/bezhands/releases/download/"
                 "v1260/bezhands-ubuntu-x64-full.tar.gz"
             ),
         }

@@ -655,37 +655,11 @@ func TestLegacyCTLAppearsInClientInventoryWithoutBeingRevocableAsJWT(t *testing.
 	}
 }
 
-func TestLegacyCTLHasSunsetMetadataDuringMigrationWindow(t *testing.T) {
+func TestCTLTokenOpensAdminAndMCP(t *testing.T) {
 	s := New(Config{
-		CtlToken:               "legacy-ctl",
-		LegacyCtlTokenDeadline: legacyCtlTokenDeadline,
-		Now:                    func() time.Time { return time.Date(2026, 7, 26, 12, 0, 0, 0, time.UTC) },
-		DefaultTimeout:         time.Second,
-		PollMaxTimeout:         time.Second,
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil)
-	req.Header.Set("Authorization", "Bearer legacy-ctl")
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	if got := rec.Header().Get("Deprecation"); got != "true" {
-		t.Fatalf("Deprecation=%q, want true", got)
-	}
-	if got := rec.Header().Get("Sunset"); got != legacyCtlTokenDeadline.UTC().Format(http.TimeFormat) {
-		t.Fatalf("Sunset=%q, want %q", got, legacyCtlTokenDeadline.UTC().Format(http.TimeFormat))
-	}
-}
-
-func TestLegacyCTLRemainsValidAfterMigrationDeadline(t *testing.T) {
-	s := New(Config{
-		CtlToken:               "legacy-ctl",
-		LegacyCtlTokenDeadline: legacyCtlTokenDeadline,
-		Now:                    func() time.Time { return time.Date(2026, 7, 27, 0, 0, 1, 0, time.UTC) },
-		DefaultTimeout:         time.Second,
-		PollMaxTimeout:         time.Second,
+		CtlToken:       "legacy-ctl",
+		DefaultTimeout: time.Second,
+		PollMaxTimeout: time.Second,
 	})
 
 	adminReq := httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil)
@@ -705,15 +679,13 @@ func TestLegacyCTLRemainsValidAfterMigrationDeadline(t *testing.T) {
 	}
 }
 
-func TestShellTokenCanDownloadArtifactAfterLegacyDeadline(t *testing.T) {
+func TestShellTokenCanDownloadArtifact(t *testing.T) {
 	artifactDir := t.TempDir()
 	writeShellMCPArtifactFixture(t, artifactDir, []byte("artifact"), 141, "artifact-commit")
 	s := New(Config{
-		CtlToken:               "legacy-ctl",
-		ShellToken:             "shell-agent",
-		ArtifactDir:            artifactDir,
-		LegacyCtlTokenDeadline: legacyCtlTokenDeadline,
-		Now:                    func() time.Time { return time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC) },
+		CtlToken:    "legacy-ctl",
+		ShellToken:  "shell-agent",
+		ArtifactDir: artifactDir,
 	})
 	req := httptest.NewRequest(http.MethodGet, "/artifacts/shellmcp.json", nil)
 	req.Header.Set("Authorization", "Bearer shell-agent")
@@ -1850,8 +1822,8 @@ func TestActionsOpenAPIAdvertisesRequestHost(t *testing.T) {
 
 	for host, wantURL := range map[string]string{
 		"your-subdomain.t.became.bezrabotnyi.com": "https://your-subdomain.t.became.bezrabotnyi.com",
-		"became.bezrabotnyi.com":              "https://became.bezrabotnyi.com",
-		"127.0.0.1:9001":                        "https://became.bezrabotnyi.com",
+		"became.bezrabotnyi.com":                  "https://became.bezrabotnyi.com",
+		"127.0.0.1:9001":                          "https://became.bezrabotnyi.com",
 	} {
 		if body := fetch(host); !strings.Contains(body, `url: "`+wantURL+`"`) {
 			t.Fatalf("host %q: servers url %q not advertised in %s", host, wantURL, body)
@@ -3878,7 +3850,7 @@ func TestShellRuntimeSettingsAdvertiseGitHubSelfRepair(t *testing.T) {
 	if settings["self_repair_enabled"] != true {
 		t.Fatalf("self_repair_enabled=%v", settings["self_repair_enabled"])
 	}
-	if got := firstString(settings, "release_repo"); got != "megamen32/gptadmin_opensource" {
+	if got := firstString(settings, "release_repo"); got != "megamen32/bezhands" {
 		t.Fatalf("release_repo=%q", got)
 	}
 	if _, ok := settings["desired_build_version"]; !ok {

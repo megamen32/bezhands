@@ -13,7 +13,7 @@ from ordered_ws_recovery import wait_event
 
 
 def exercise(root, stack, recovery, processes, configs, nodes, candidate, previous,
-             launch, stop, owner, reader_ready, reader_rejects, namespaces, retained, commit_bin=None):
+             launch, stop, owner, reader_ready, reader_rejects, namespaces, retained):
     start_ingress(root, namespaces[1][0], nodes, stack, stop)
     serial = 5000
     ledger = root / 'writer-crash-ledger'
@@ -51,8 +51,6 @@ def exercise(root, stack, recovery, processes, configs, nodes, candidate, previo
         if outcome == 'ok':
             from live_canary_native import exact_stdout
             assert exact_stdout(result) == marker, (phase, 'wrong receipt')
-        elif commit_bin and outcome == 'denied':
-            assert result['code'] == 'failed' and 'no active queue poller' in result['message'], phase
         attempted.append((marker, outcome))
         persisted = ledger.read_text().splitlines() if ledger.exists() else []
         assert persisted == [item for item, status in attempted if status == 'ok'], (phase, 'ledger mismatch')
@@ -65,10 +63,6 @@ def exercise(root, stack, recovery, processes, configs, nodes, candidate, previo
     staged = 'http://192.0.2.3:4447/mcp'
     assert write(public, 'before-public') == 'ok'
     assert write(fixed, 'before-fixed') == 'ok'
-    if commit_bin:
-        reader_baseline = write(direct_reader, 'before-reader')
-        assert reader_baseline in ('ok', 'denied')
-        assert write(staged, 'before-staged') == 'ok'
     local_nonce = 'writer-outstanding-' + secrets.token_hex(8)
     local_marker = root / 'a' / 'writer-outstanding.invocations'
     local_release = root / 'a' / 'writer-outstanding.release'
@@ -76,20 +70,11 @@ def exercise(root, stack, recovery, processes, configs, nodes, candidate, previo
     local_cmd = ("printf '%s\\n' " + shlex.quote(local_nonce) + ' >> ' + shlex.quote(str(local_marker)) +
                  '; while [ ! -f ' + shlex.quote(str(local_release)) + ' ]; do sleep 0.1; done; printf %s ' +
                  shlex.quote(local_nonce) + '; : > ' + shlex.quote(str(local_finish)))
-    options = ', ' + json.dumps({'idempotency_key': local_nonce}) if commit_bin else ''
-    local_code = 'return await mcp.tasks.start("shell:a", "shell_exec", ' + json.dumps({'cmd': local_cmd, 'timeout': 90}) + options + ');'
+    local_code = 'return await mcp.tasks.start("shell:a", "shell_exec", ' + json.dumps({'cmd': local_cmd, 'timeout': 90}) + ');'
     local_outcome, local_reply = call(public, 'tools/call', {'name': 'exec', 'arguments': {'code': local_code}})
     assert local_outcome == 'ok'
     local_task = local_reply['structuredContent']['result']['taskId']
     wait_event('outstanding writer-side task executing', local_marker.exists, 30)
-    if commit_bin:
-        from ordered_commit_handoff import transition
-        transition(root/'a', commit_bin, recovery, write, [public, fixed, direct_reader, staged],
-                   local_task, local_nonce, local_marker, local_release, local_finish, reader_baseline)
-        print('LEDGER', len(attempted), 'attempts,', len(ledger.read_text().splitlines()), 'effects', flush=True)
-        assert reader_ready() and all(owner(i) == nodes[0]['node_id'] for i in (0, 1))
-        recovery.receipt(retained, 'retained-after-rollback')
-        return
     outstanding = recovery.start('writer-crash-outstanding', gated=True)
     _, nonce, marker, release, finished = outstanding
     wait_event('outstanding task executing', marker.exists, 30)

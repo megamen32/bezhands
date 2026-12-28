@@ -32,7 +32,7 @@ func TestV06OfflineRightsLifecycle(t *testing.T) {
 		t.Fatalf("build: %v: %s", err, out)
 	}
 	dir := filepath.Join(root, "executor")
-	id, err := security.LoadIdentity(dir, "offline")
+	id, err := security.LoadIdentity(dir, "offline", nil)
 	check(err)
 	owner, key, err := ed25519.GenerateKey(nil)
 	check(err)
@@ -101,7 +101,7 @@ func TestV06OfflineRightsLifecycle(t *testing.T) {
 		other := sign("issue-v06-rights", "2", "--previous", first, "--allow", "file/write", "--effect-class", "idempotent")
 		check(os.Rename(other, filepath.Join(root, "conflict.json")))
 		check(os.WriteFile(update, raw, 0600))
-		remoteID, err := security.LoadIdentity(filepath.Join(root, "source"), "source")
+		remoteID, err := security.LoadIdentity(filepath.Join(root, "source"), "source", nil)
 		check(err)
 		revoke := sign("revoke-v06-rights", "3", "--previous", update)
 		probe := exec.Command("python3", "-B", "../../../tests/e2e/node/rights_mesh.py", mesh, bin, dir, remoteID.ServerID, a.Executor, b64(owner), revoke)

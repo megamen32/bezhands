@@ -74,10 +74,9 @@ func TestAdminSecretsScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	refs["legacy"] = legacy.Ref
-	if got := call(`{"action":"list"}`, 200); len(got) != 2 {
-		t.Fatal("legacy record appeared in managed inventory")
+	if got := call(`{"action":"list"}`, 200); len(got) != 3 {
+		t.Fatal("the record saved by a chat is missing from the list")
 	}
-	call(`{"action":"delete","ref":"`+legacy.Ref+`","confirm":true}`, 409)
 	call(`{"action":"update","ref":"`+legacy.Ref+`","name":"changed","visibility":"shared","confirm":true}`, 409)
 	call(`{"action":"update","ref":"`+refs["private"]+`","name":"changed","visibility":"shared","confirm":true}`, 409)
 	call(`{"action":"update","ref":"`+refs["common"]+`","name":"changed","visibility":"shared"}`, 400)

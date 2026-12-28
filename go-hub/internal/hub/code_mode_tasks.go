@@ -181,7 +181,17 @@ func (b *codeModeBridge) task(this *qjs.This) (*qjs.Value, error) {
 		// Reuse native mutation logic only after the native receipt authorization
 		// above; knowing a task ID never grants control of another caller's task.
 		var result, rpcErr any
-		if waiting, child, tool, ok := waitingChildTask(task); ok && action == "update" {
+		waiting, child, tool, ok := waitingChildTask(task)
+		if !ok && action == "cancel" {
+			if result, rpcErr = b.server.mcpTaskCancelForRequest(request, id, "", nil); rpcErr == nil {
+				// The node may have handed the child's work over just now, see agentTaskCancel.
+				if task, readErr = read(0); readErr != nil {
+					return nil, readErr
+				}
+				waiting, child, tool, ok = waitingChildTask(task)
+			}
+		}
+		if ok && action == "update" {
 			// A script is shown the questions with one complete call that
 			// answers them, not the native keys that tasks/update takes.
 			rpcErr = map[string]any{"message": "answer the questions of this task with result.next_call from mcp.tasks.get"}
@@ -191,9 +201,7 @@ func (b *codeModeBridge) task(this *qjs.This) (*qjs.Value, error) {
 			if _, failure := b.continueChildTask(request, child, tool, waiting.ID, "cancel", b.server.cfg.DefaultTimeout); failure != "" {
 				rpcErr = map[string]any{"message": failure}
 			}
-		} else if action == "cancel" {
-			result, rpcErr = b.server.mcpTaskCancelForRequest(request, id, "", nil)
-		} else {
+		} else if action == "update" {
 			result, rpcErr = b.server.mcpTaskUpdate(request, id, mapValue(args["inputResponses"]), "")
 		}
 		if rpcErr != nil {

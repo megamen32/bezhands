@@ -13,6 +13,7 @@ function displayField(value: unknown): string {
 export default function AuditScreen() {
   const [query, setQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
+  const [security, setSecurity] = useState(false);
   const [dimensions, setDimensions] = useState({ host: "", endpoint: "", server: "", consumer: "" });
   const [appliedDimensions, setAppliedDimensions] = useState(dimensions);
   const [events, setEvents] = useState<AuditEvent[]>([]);
@@ -29,6 +30,7 @@ export default function AuditScreen() {
     try {
       const params = new URLSearchParams({ limit: "500", offset: "0" });
       if (appliedQuery.trim()) params.set("q", appliedQuery.trim());
+      if (security) params.set("security", "1");
       const response = await fetch(`/admin/api/audit?${params}`, { credentials: "same-origin", signal, headers: { Accept: "application/json" } });
       if (!response.ok) throw new Error(`Hub вернул HTTP ${response.status}`);
       const data = await response.json() as AuditResponse;
@@ -40,6 +42,7 @@ export default function AuditScreen() {
         latestOffset = Math.max(0, eventTotal - 500);
         const latestParams = new URLSearchParams({ limit: "500", offset: String(latestOffset) });
         if (appliedQuery.trim()) latestParams.set("q", appliedQuery.trim());
+        if (security) latestParams.set("security", "1");
         const latestResponse = await fetch(`/admin/api/audit?${latestParams}`, { credentials: "same-origin", signal, headers: { Accept: "application/json" } });
         if (!latestResponse.ok) throw new Error(`Hub вернул HTTP ${latestResponse.status}`);
         const latestData = await latestResponse.json() as AuditResponse;
@@ -56,7 +59,7 @@ export default function AuditScreen() {
     } finally {
       if (!signal?.aborted && generation === requestGeneration.current) setLoading(false);
     }
-  }, [appliedQuery]);
+  }, [appliedQuery, security]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -80,6 +83,7 @@ export default function AuditScreen() {
     try {
       const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
       if (appliedQuery.trim()) params.set("q", appliedQuery.trim());
+      if (security) params.set("security", "1");
       const response = await fetch(`/admin/api/audit?${params}`, { credentials: "same-origin", headers: { Accept: "application/json" } });
       if (!response.ok) throw new Error(`Hub вернул HTTP ${response.status}`);
       const data = await response.json() as AuditResponse;
@@ -91,7 +95,7 @@ export default function AuditScreen() {
     } finally {
       if (generation === requestGeneration.current) setLoading(false);
     }
-  }, [olderOffset, appliedQuery]);
+  }, [olderOffset, appliedQuery, security]);
 
   const filteredEvents = useMemo(() => {
     const valueFor = (fields: Record<string, unknown>, keys: string[]) => keys.map((key) => fields[key]).filter((value) => value !== null && value !== undefined && value !== "").map(displayField).join(" ").toLocaleLowerCase();
@@ -109,21 +113,22 @@ export default function AuditScreen() {
   const shownFields = useMemo(() => filteredEvents.map((event) => {
     const fields = event.fields ?? {};
     const entries = Object.entries(fields);
-    const preferred = ["host", "path", "endpoint", "target", "server_id", "agent_id", "client_id", "actor", "method", "status"];
+    const preferred = security ? ["actor", "x_forwarded_for", "remote_addr", "user_agent", "decoy", "reason"] : ["host", "path", "endpoint", "target", "server_id", "agent_id", "client_id", "actor", "method", "status"];
     const result = preferred.flatMap((key) => entries.filter(([field]) => field === key)).slice(0, 6);
     for (const entry of entries) {
       if (result.length === 6) break;
       if (!result.some(([key]) => key === entry[0])) result.push(entry);
     }
     return result;
-  }), [filteredEvents]);
+  }), [filteredEvents, security]);
 
   return <div className="page-shell native-operation-page">
     <PageHeader eyebrow="ЖУРНАЛ" title="Журнал" description="События доступа, политик и операций без сырого шума интерфейса." actions={<StatusBadge state={error ? "error" : "ready"}>{loading ? "Загрузка…" : `${filteredEvents.length} / ${events.length}${total > events.length ? ` из ${total} всего` : ""}`}</StatusBadge>} />
     <form className="audit-toolbar card" onSubmit={submit}>
       <label><span>Поиск</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="событие, actor, target…" /></label>
       <button className="button primary" type="submit">Найти</button>
-      <button className="button secondary" type="button" onClick={() => { const empty = { host: "", endpoint: "", server: "", consumer: "" }; setQuery(""); setAppliedQuery(""); setDimensions(empty); setAppliedDimensions(empty); }}>Сбросить</button>
+      <button className="button secondary" type="button" onClick={() => { const empty = { host: "", endpoint: "", server: "", consumer: "" }; setQuery(""); setAppliedQuery(""); setSecurity(false); setDimensions(empty); setAppliedDimensions(empty); }}>Сбросить</button>
+      <label style={{ gridColumn: "1 / -1", display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" style={{ width: "auto" }} checked={security} onChange={(event) => setSecurity(event.target.checked)} />Только входы и секреты</label>
       <details className="audit-dimension-filters" open style={{ gridColumn: "1 / -1" }}>
         <summary>Фильтры по полям · все заполненные условия обязательны</summary>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 10, marginTop: 10 }}>

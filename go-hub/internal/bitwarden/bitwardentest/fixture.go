@@ -25,6 +25,7 @@ import (
 // under test. Every value here is a made-up test value.
 
 const (
+	FakeFolderID       = "22222222-2222-4333-8444-555555555555"
 	FakeOrgID          = "11111111-2222-4333-8444-555555555555"
 	FakeDeviceID       = "00000000-0000-4000-8000-000000000001"
 	FakeModified       = "2026-12-01T10:00:00.000Z"
@@ -45,6 +46,7 @@ type Account struct {
 	ClientID, ClientSecret string
 	profile                map[string]any
 	userDecryption         map[string]any // top level of the sync body, as the live server sends it
+	collections            []map[string]any
 	ciphers                []map[string]any
 	userRef                keyRef
 	orgRef                 keyRef
@@ -268,6 +270,7 @@ func Build(t *testing.T, cfg Config) *Account {
 		}
 	}
 
+	acc.collections = []map[string]any{{"id": FakeFolderID, "organizationId": FakeOrgID, "name": Field(t, acc.orgRef, bitwarden.AgentsFolder), "readOnly": false}}
 	acc.addCiphers(t)
 	return acc
 }

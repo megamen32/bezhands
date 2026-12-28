@@ -1,6 +1,6 @@
 # FAQ
 
-## Is Bez Hands free?
+## Is BezHands free?
 
 Yes. The core (hub, shellmcp, all three adapters, basic web panel) is free
 forever under AGPL-3.0. Future paid offerings (hosted cloud, enterprise SSO,
@@ -15,7 +15,7 @@ Yandex Alice, Sber GigaChat, even free-tier ChatGPT. See
 
 ## Is it safe to give an AI access to my servers?
 
-Bez Hands is designed for this. Key safety features:
+BezHands is designed for this. Key safety features:
 
 - **User-mode by default** — no root/sudo needed
 - **Command allowlist** — restrict what the AI can run

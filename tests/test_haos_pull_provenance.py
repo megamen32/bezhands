@@ -174,7 +174,7 @@ def test_isolated_public_pull_and_partial_retry(tmp_path, monkeypatch, registry)
     work = tmp_path / 'checkout'
     git('clone', str(remote), str(work))
     git('init', str(work / pull.SOURCE))
-    git('remote', 'add', 'origin', 'https://github.com/megamen32/gptadmin_opensource.git', cwd=work / pull.SOURCE)
+    git('remote', 'add', 'origin', 'https://github.com/megamen32/bezhands.git', cwd=work / pull.SOURCE)
     git('fetch', '--no-tags', '--depth=1', 'origin', sha, cwd=work / pull.SOURCE)
     git('checkout', '--detach', 'FETCH_HEAD', cwd=work / pull.SOURCE)
     monkeypatch.chdir(work)
@@ -232,7 +232,7 @@ def test_restart_from_persisted_receipt(tmp_path, monkeypatch, registry):
     assert receipt['digest'] == digest
     head = pull.git('rev-parse', 'HEAD')
     version = receipt['source']['app_version']
-    pull.git('clone', '--depth=1', '--no-tags', 'https://github.com/megamen32/gptadmin_opensource.git', str(pull.SOURCE))
+    pull.git('clone', '--depth=1', '--no-tags', 'https://github.com/megamen32/bezhands.git', str(pull.SOURCE))
     assert pull.git('rev-parse', 'HEAD', cwd=pull.SOURCE) == receipt['source']['source_ref']
     monkeypatch.setattr(pull, 'IMAGE', image)
     pull.promote(version, digest)

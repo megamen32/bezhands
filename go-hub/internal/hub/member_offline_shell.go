@@ -16,8 +16,7 @@ type memberOfflineSnapshot struct {
 // Make a fallback available only for a qualified route. The proxy invokes it
 // only when no connection was obtained and the action body was never read.
 func (s *Server) memberOfflineShellFallback(r *http.Request, next http.Handler) http.HandlerFunc {
-	if s.cfg.AuthMode != "reader" || s.cfg.PublicOrigin == "" || r.Method != http.MethodPost || r.URL.Path != "/mcp" ||
-		r.Header.Get("X-GPTAdmin-Quorum-Forwarded") != "" {
+	if s.cfg.AuthMode != "reader" || s.cfg.PublicOrigin == "" || r.Method != http.MethodPost || r.URL.Path != "/mcp" {
 		return nil
 	}
 	token := s.offlineShellBearer(r)

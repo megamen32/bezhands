@@ -121,8 +121,7 @@ HTTPS-origin: обновление через менеджер принимае�
 2. Дождаться завершения текущих заданий и доставки их результатов в Hub;
    проверить сохранённые receipts и пустой outbox. При SQLite task store
    проверять `tasks_state.sqlite` в одной read-only транзакции: nonterminal
-   `task_records` и pending `task_controls`. `tasks_state.json` после импорта
-   может быть устаревшим и не доказывает отсутствие текущих заданий.
+   `task_records` и pending `task_controls`.
 3. Остановить старый Shell, затем старый Hub.
 4. Запустить Node на прежнем порту с теми же `GPTADMIN_CONFIG_DIR`,
    `SHELL_NAME`, `SHELL_IDENTITY_DIR`, `SHELL_SPOOL_DIR` и `SHELL_OUTBOX_DIR`.

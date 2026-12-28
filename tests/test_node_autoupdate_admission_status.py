@@ -1,4 +1,4 @@
-"""Public status output with captured native quorum service receipts."""
+"""Public status output with captured update service receipts."""
 from contextlib import redirect_stdout
 import io
 import json

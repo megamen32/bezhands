@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git init -q gptadmin-source
-          git -C gptadmin-source remote add origin https://github.com/megamen32/gptadmin_opensource.git
+          git -C gptadmin-source remote add origin https://github.com/megamen32/bezhands.git
           SOURCE_REF=$(git -C gptadmin-source ls-remote origin refs/heads/main | cut -f1)
           [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]
           git -C gptadmin-source fetch --depth=1 origin "$SOURCE_REF"
@@ -126,7 +126,6 @@ jobs:
             gptadmin_hub_standby/gptadmin_failover_proxy.py \
             gptadmin_hub_standby/gptadmin_failover_runtime.py \
             gptadmin_hub_standby/gptadmin_failover_config.py \
-            gptadmin_hub_standby/gptadmin_quorum_config.py \
             gptadmin_hub_standby/gptadmin_single_writer.py \
             gptadmin_hub_standby/gptadmin_frpc_processes.py "$context/"
           cp gptadmin-source/deploy/server01/gptadmin_hub_standby/public_standby_index.html "$context/public/index.html"

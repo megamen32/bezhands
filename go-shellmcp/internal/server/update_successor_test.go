@@ -59,11 +59,11 @@ func TestHubDesiredBuildCannotSkipAnInterveningRelease(t *testing.T) {
 				http.DefaultTransport = successorTransport(func(r *http.Request) (*http.Response, error) {
 					status, body := 200, ""
 					switch r.URL.Path {
-					case "/repos/owner/repo/releases", "/repos/megamen32/gptadmin_opensource/releases":
+					case "/repos/owner/repo/releases", "/repos/megamen32/bezhands/releases":
 						body = `[{"tag_name":"v1251","name":"Bez Hands v1251","published_at":"2026-12-18T19:00:00Z","draft":false,"prerelease":false},
 						         {"tag_name":"v1249","name":"Bez Hands v1249","published_at":"2026-12-18T19:00:00Z","draft":false,"prerelease":false},
 						         {"tag_name":"v1250","name":"Bez Hands v1250","published_at":"2026-12-18T19:00:00Z","draft":false,"prerelease":false}]`
-					case "/owner/repo/releases/download/v1250/gptadmin-checksums.txt", "/megamen32/gptadmin_opensource/releases/download/v1250/gptadmin-checksums.txt":
+					case "/owner/repo/releases/download/v1250/gptadmin-checksums.txt", "/megamen32/bezhands/releases/download/v1250/gptadmin-checksums.txt":
 						// The catalog and manifest are reachable, but the selected
 						// release has no standalone package for this platform.
 						requested <- r.URL.Path
@@ -79,7 +79,7 @@ func TestHubDesiredBuildCannotSkipAnInterveningRelease(t *testing.T) {
 				defer cancel()
 				repo := "owner/repo"
 				if route == "timer" {
-					repo = "megamen32/gptadmin_opensource"
+					repo = "megamen32/bezhands"
 					s.startUpdateLoop(ctx)
 				} else {
 					s.applyHubRuntimeSettings(map[string]any{"self_repair_enabled": true, "desired_build_version": 1251, "release_repo": repo})

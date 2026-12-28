@@ -181,6 +181,16 @@ func (s *Server) stopServing(active *activeRequests, stopExecutor func(), server
 	}
 }
 
+// pollWindowLocked is how long an idle poll may wait. The signal of a planned
+// stop reaches only the polls that already wait; one that was accepted before
+// the stop and begins to wait after it would hold the stop for a whole long poll.
+func (s *Server) pollWindowLocked(window time.Duration) time.Duration {
+	if s.pollGeneration > 0 {
+		return min(window, stopQuiet)
+	}
+	return window
+}
+
 // reopenHandoffListener accepts again after a planned handoff paused it: the
 // stop takes longer than new connections can wait.
 func (s *Server) reopenHandoffListener() {

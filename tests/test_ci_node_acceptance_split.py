@@ -61,7 +61,7 @@ class NodeAcceptanceSplit(unittest.TestCase):
             limit=job.get('strategy',{}).get('max-parallel',count)
             if isinstance(limit,str): limit=int(re.search(r'\|\| (\d+) \}\}',limit).group(1))
             return min(count,limit)
-        self.assertEqual(sum(expanded(job) for job in initial.values()),19)
+        self.assertEqual(sum(expanded(job) for job in initial.values()),16)
         self.assertEqual(self.jobs['node-runtime-acceptance']['if'],self.jobs['node-artifact']['if'])
         self.assertEqual(self.jobs['desktop-installers']['if'],self.jobs['node-artifact']['if'])
         script=self.jobs['ci-gate']['steps'][0]['run']

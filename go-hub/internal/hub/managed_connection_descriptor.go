@@ -60,19 +60,11 @@ func (s *Server) managedConnectionBinding(r *http.Request, target string) ([]byt
 		return nil, false
 	}
 	fields := []any{"managed-connection-v1", principal, profile, target, instance, credential}
-	if local := s.localExecutors[parentID]; local != nil {
-		if s.localExecutorTokens[parentID] == "" {
-			return nil, false
-		}
-		fields = append(fields, local, s.localExecutorTokens[parentID])
-	} else {
-		owner := s.managedVoterLocked(parentID, child)
-		if owner == nil {
-			return nil, false
-		}
-		peer := s.quorumPrivateTLS.peers[owner.NodeID]
-		fields = append(fields, "voter", owner.NodeID, peer.NodeKeyHash, owner.LocalID, owner.LocalFingerprint)
+	local := s.localExecutors[parentID]
+	if local == nil || s.localExecutorTokens[parentID] == "" {
+		return nil, false
 	}
+	fields = append(fields, local, s.localExecutorTokens[parentID])
 	data, err := json.Marshal(fields)
 	if err != nil {
 		return nil, false

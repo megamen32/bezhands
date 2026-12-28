@@ -29,7 +29,7 @@ func (s *Server) bitwardenSnapshot() bitwardenSnapshot {
 	snap := bitwardenSnapshot{requests: make(map[string]persistedSecretRequest, len(st.requests)), values: map[string]string{}}
 	for ref, r := range st.requests {
 		snap.requests[ref] = r
-		if r.OwnerFingerprint == sharedVault && readyRemembered(r) {
+		if r.OwnerFingerprint == sharedVault && readyRemembered(r) || waitsForBitwarden(r) {
 			if v, err := st.decryptRecord(ref); err == nil {
 				snap.values[ref] = v
 			}
@@ -71,7 +71,7 @@ func (s *Server) bitwardenRoundOnce(ctx context.Context, now time.Time) (map[str
 		LastFull:       b.lastFull,
 		LastRevision:   b.lastRevision,
 		Revision:       rev,
-		LocalChanged:   localValuesChanged(key, snap.requests, snap.values),
+		LocalChanged:   localValuesChanged(key, snap.requests, snap.values) || ownerLoginsPending(snap.requests),
 		MissingPending: len(b.missing) > 0,
 	}
 	if !needFullSync(state) {
@@ -115,7 +115,8 @@ func (s *Server) bitwardenFullRound(ctx context.Context, c bitwarden.Client, acc
 		return nil, err
 	}
 	pushes := s.pushPlanned(ctx, c, acc, vault, actions, last, key, now)
-	changes, err := s.commitBitwardenRound(key, adopt, actions, linked, pushes, now)
+	created := s.createOwnerLogins(ctx, c, acc, vault, snap, planOwnerLogins(linked, snap.values, remote))
+	changes, err := s.commitBitwardenRound(key, adopt, actions, linked, pushes, created, ownerLoginHashes(key, created, snap.values), now)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +189,8 @@ func (s *Server) pushOne(ctx context.Context, c bitwarden.Client, acc bitwardenA
 // commitBitwardenRound applies the plan under the store lock. Records that
 // changed since the plan are left for the next round.
 func (s *Server) commitBitwardenRound(key []byte, adopt []adoption, actions []bitwarden.Action,
-	planned map[string]persistedSecretRequest, pushes map[string]pushResult, now time.Time) (map[string]int, error) {
+	planned map[string]persistedSecretRequest, pushes map[string]pushResult,
+	created []ownerLoginStep, createdHashes map[string]string, now time.Time) (map[string]int, error) {
 	var freshErr error
 	fresh := func() string {
 		v, err := randomSecretString(18)
@@ -203,6 +205,11 @@ func (s *Server) commitBitwardenRound(key []byte, adopt []adoption, actions []bi
 	current, adopted := applyAdoptions(st.requests, adopt)
 	kept := stillPlanned(current, actions, planned, pushes)
 	res := applyPlan(current, kept, applyInput{Key: key, Now: now.UnixNano(), Fresh: fresh, Pushed: pushes})
+	createdState, createdCounts := applyOwnerLogins(res.Requests, created, createdHashes)
+	res.Requests = createdState
+	for kind, n := range createdCounts {
+		res.Counts[kind] = n
+	}
 	if freshErr != nil {
 		return nil, freshErr
 	}
