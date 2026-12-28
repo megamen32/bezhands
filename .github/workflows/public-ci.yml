@@ -463,6 +463,7 @@ jobs:
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario crash --bound 15
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario node --bound 4 --direct
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario crash --bound 15 --direct
+        sudo unshare -n python3 -B tests/e2e/node/ordered_entry.py "$fixture/bin/gptadmin-node" "$fixture/bin"
         # A stopped member must not disturb the writer until it counts as lost.
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario member
         # Members renew the signed list of members twice a day without closing the entrance.

@@ -83,7 +83,16 @@ func registerMeshStreamService(cfg orderedConfig) error {
 	if err != nil {
 		return err
 	}
-	if updated, changed := withMeshStreamService(current, socket); changed {
+	updated, changed := withMeshStreamService(current, socket)
+	if entryEnabled() {
+		var err error
+		updated, err = registerEntry(updated, entryPath(socket))
+		if err != nil {
+			return err
+		}
+		changed = !slices.Equal(current, updated)
+	}
+	if changed {
 		return writeSecretFileAtomic(cfg.ObserverConfig, updated)
 	}
 	return nil
