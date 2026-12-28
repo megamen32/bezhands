@@ -27,7 +27,7 @@ func (r verifiedRoster) renewalDue(self string, now int64) bool {
 
 // Use the verified payload, not MeshD's runtime projection or the bootstrap
 // members file. The CLI's publish command rebuilds roles and priorities.
-func nextRosterPayload(r verifiedRoster, now int64, nodeID, name string) ([]byte, error) {
+func nextRosterPayload(r verifiedRoster, now int64, nodeID, name, role string) ([]byte, error) {
 	ttl := r.Expires - r.Issued
 	if r.Serial == 0 || r.Serial == math.MaxUint64 || now < r.Issued || now > math.MaxInt64-ttl {
 		return nil, errors.New("cannot advance roster serial or validity")
@@ -40,7 +40,10 @@ func nextRosterPayload(r verifiedRoster, now int64, nodeID, name string) ([]byte
 	fields["issued_at"] = orderedJSON(now)
 	fields["expires_at"] = orderedJSON(now + ttl)
 	if nodeID != "" {
-		if name == "" || r.members[nodeID] || slices.Contains(r.Revoked, nodeID) {
+		if role != "candidate" && role != "leaf" {
+			return nil, errors.New("ordered_role must be candidate or leaf")
+		}
+		if name == "" || r.nodes[nodeID].ID != "" || slices.Contains(r.Revoked, nodeID) {
 			return nil, errors.New("invalid, existing or revoked ordered node")
 		}
 		var priority uint64
@@ -53,7 +56,7 @@ func nextRosterPayload(r verifiedRoster, now int64, nodeID, name string) ([]byte
 			}
 			priority = max(priority, uint64(row.Priority)+1)
 		}
-		node := orderedJSON(map[string]any{"name": name, "node_id": nodeID, "priority": priority, "roles": []string{"candidate"}})
+		node := orderedJSON(map[string]any{"name": name, "node_id": nodeID, "priority": priority, "roles": []string{role}})
 		fields["nodes"] = orderedJSON(append(slices.Clone(r.Nodes), node))
 	}
 	return json.Marshal(fields)
@@ -67,7 +70,32 @@ func (f rosterFiles) signingKey(r verifiedRoster) string {
 	return filepath.Join(filepath.Dir(f.Path), name)
 }
 
-func (o *orderedControl) publishRoster(ctx context.Context, base verifiedRoster, nodeID, name string) (verifiedRoster, error) {
+var errRoleSupport = errors.New("cannot add leaf: update all candidates to 1279 or later and ensure they are online and confirm roster role support")
+
+func (o *orderedControl) requireRoleSupport(parent context.Context, base verifiedRoster) error {
+	ctx, cancel := context.WithTimeout(parent, orderedIngressBudget)
+	defer cancel()
+	for peer := range base.members {
+		if peer == o.id {
+			continue
+		}
+		if o.mesh == nil {
+			return errRoleSupport
+		}
+		reply, err := o.sendMesh(ctx, peer, "ordered-roles-v1")
+		var ack struct {
+			Roles  bool
+			Serial uint64
+			Node   string
+		}
+		if err != nil || json.Unmarshal(reply, &ack) != nil || !ack.Roles || ack.Serial != base.Serial || ack.Node != peer {
+			return errRoleSupport
+		}
+	}
+	return nil
+}
+
+func (o *orderedControl) publishRoster(ctx context.Context, base verifiedRoster, nodeID, name, role string) (verifiedRoster, error) {
 	now := time.Now().Unix()
 	if base.state(o.id, now).Limited || (nodeID == "" && !base.renewalDue(o.id, now)) {
 		return verifiedRoster{}, controlstore.ErrRosterLimited
@@ -77,13 +105,18 @@ func (o *orderedControl) publishRoster(ctx context.Context, base verifiedRoster,
 			return verifiedRoster{}, err
 		}
 	}
-	payload, err := nextRosterPayload(base, now, nodeID, name)
+	payload, err := nextRosterPayload(base, now, nodeID, name, role)
 	if err != nil {
 		return verifiedRoster{}, err
 	}
 	// Never hold the file or snapshot locks while confirming: witnesses and
 	// liveElection both read the current roster. Fence that vote below.
 	if nodeID != "" {
+		if role == "leaf" {
+			if err := o.requireRoleSupport(ctx, base); err != nil {
+				return verifiedRoster{}, err
+			}
+		}
 		err = o.confirmImage(rosterPullKey, json.RawMessage(payload))
 	} else if len(base.members) >= 3 {
 		if o.mesh == nil {
@@ -162,7 +195,7 @@ func (o *orderedControl) witnessRenewal(peer string, proposal renewalProposal) b
 	if err != nil || len(r.members) < 3 || r.Serial != proposal.Serial || proposal.Issued > now || !r.renewalDue(o.id, proposal.Issued) {
 		return false
 	}
-	payload, err := nextRosterPayload(r, proposal.Issued, "", "")
+	payload, err := nextRosterPayload(r, proposal.Issued, "", "", "")
 	return err == nil && sha256.Sum256(payload) == proposal.Digest && o.confirmImage(rosterPullKey, json.RawMessage(payload)) == nil
 }
 
@@ -179,7 +212,7 @@ func (s *Server) maintainOrderedRoster(ctx context.Context) {
 		if err == nil && r.renewalDue(o.id, time.Now().Unix()) {
 			if _, err = os.Stat(o.rosterFiles.signingKey(r)); err == nil {
 				attempt, cancel := context.WithTimeout(ctx, 2*orderedIngressBudget)
-				_, err = o.publishRoster(attempt, r, "", "")
+				_, err = o.publishRoster(attempt, r, "", "", "")
 				cancel()
 			} else if errors.Is(err, os.ErrNotExist) {
 				err = nil // A reader never generates a new key.

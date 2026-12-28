@@ -59,16 +59,14 @@ func (o *orderedControl) matchesRoster(group orderedElectorate, r controlstore.R
 
 func electorate(raw json.RawMessage, now int64) (orderedElectorate, error) {
 	var roster struct {
-		Domain    string   `json:"domain_id"`
-		Format    string   `json:"format"`
-		Serial    uint64   `json:"serial"`
-		Issued    int64    `json:"issued_at"`
-		Expires   int64    `json:"expires_at"`
-		Staleness int64    `json:"max_staleness"`
-		Revoked   []string `json:"revoked_nodes"`
-		Nodes     []struct {
-			ID string `json:"node_id"`
-		} `json:"nodes"`
+		Domain    string       `json:"domain_id"`
+		Format    string       `json:"format"`
+		Serial    uint64       `json:"serial"`
+		Issued    int64        `json:"issued_at"`
+		Expires   int64        `json:"expires_at"`
+		Staleness int64        `json:"max_staleness"`
+		Revoked   []string     `json:"revoked_nodes"`
+		Nodes     []rosterNode `json:"nodes"`
 	}
 	var result orderedElectorate
 	if json.Unmarshal(raw, &roster) != nil || len(roster.Nodes) == 0 {
@@ -94,7 +92,9 @@ func electorate(raw json.RawMessage, now int64) (orderedElectorate, error) {
 			return result, errors.New("invalid or revoked ordered member")
 		}
 		seen[node.ID] = true
-		result.ids = append(result.ids, node.ID)
+		if node.candidate() {
+			result.ids = append(result.ids, node.ID)
+		}
 	}
 	digest := sha256.Sum256(raw)
 	result.fingerprint = hex.EncodeToString(digest[:])
