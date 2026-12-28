@@ -1,0 +1,61 @@
+name: Standby home loss stand
+# A focused manual check of tests/e2e/node/home_loss.py: it builds the Linux
+# Node package once and runs the stand three times in a row. It publishes
+# nothing; the full CI runs the same stand once before a release.
+'on':
+  workflow_dispatch: {}
+  push:
+    branches:
+    - bh-83-standby-home-loss
+permissions:
+  contents: read
+concurrency:
+  group: home-loss-focused-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  GOMAXPROCS: '2'
+  GOFLAGS: -p=2
+  GOMEMLIMIT: 6GiB
+  CARGO_BUILD_JOBS: '2'
+  GOTOOLCHAIN: local
+jobs:
+  stand:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      with:
+        go-version: 1.27.2
+        cache: false
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: admin-ui/package-lock.json
+    - name: Restore MeshD build
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: ~/.cargo/registry
+        key: home-loss-cargo-${{ hashFiles('tools/mesh_core_commit.txt') }}
+    - name: Install tools
+      run: |
+        sudo find /etc/apt/sources.list.d -maxdepth 1 -iname '*microsoft*' -delete 2>/dev/null || true
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends musl-tools nginx-light iproute2 iptables socat
+        rustup toolchain install 1.96.1 --profile minimal --target x86_64-unknown-linux-musl
+    - name: Build the Linux Node package
+      run: python3 tools/build_node.py --platform linux --arch amd64
+    - name: Run the stand three times in a row
+      timeout-minutes: 20
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'sudo rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        for round in 1 2 3; do
+          echo "::group::round $round"
+          start=$(date +%s)
+          sudo env -u HTTP_PROXY -u HTTPS_PROXY unshare -n timeout 360 python3 -B tests/e2e/node/home_loss.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+          echo "round $round passed in $(( $(date +%s) - start ))s"
+          echo "::endgroup::"
+        done
