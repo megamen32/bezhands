@@ -33,7 +33,16 @@ func newRootDoorFixture(t *testing.T) *rootDoorFixture {
 		}
 		t.Skip("needs root")
 	}
-	base := t.TempDir()
+	// On macOS the temporary folder is behind a link, and file tools want the
+	// real path.
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	top, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	home, identity := filepath.Join(base, "home"), filepath.Join(base, "identity")
 	for dir, mode := range map[string]os.FileMode{home: 0o777, identity: 0o700} {
 		if err := os.Mkdir(dir, mode); err != nil {
@@ -41,7 +50,7 @@ func newRootDoorFixture(t *testing.T) *rootDoorFixture {
 		}
 		_ = os.Chmod(dir, mode)
 	}
-	for at := base; at != "/" && at != os.TempDir(); at = filepath.Dir(at) {
+	for at := base; at != "/" && at != top; at = filepath.Dir(at) {
 		_ = os.Chmod(at, 0o755)
 	}
 	f := &rootDoorFixture{t: t, home: home, secret: filepath.Join(home, "secret")}
