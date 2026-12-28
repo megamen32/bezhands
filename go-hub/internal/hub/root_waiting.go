@@ -78,6 +78,10 @@ func (s *Server) readRootRequest(name string) (*shellJob, rootRequest, error) {
 	job.ClientKey, job.ClientOperation, job.ClientMeta = stored.ClientKey, stored.ClientOperation, stored.ClientMeta
 	job.SecretValues, job.echoLabels, job.callRequest = stored.SecretValues, stored.EchoLabels, stored.CallRequest
 	job.VaultUse, job.ChildTaskPollOnly, job.rootStored = stored.VaultUse, stored.PollOnly, true
+	job.rootChat = stored.Request.Chat
+	if job.Caller == nil {
+		job.rootActor = stored.Request.Asker.Connection
+	}
 	return &job, stored.Request, nil
 }
 

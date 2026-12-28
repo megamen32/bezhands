@@ -347,7 +347,7 @@ func (s *Server) applyRootDecision(d rootDecision) error {
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if err := s.releaseRootLocked(d.Request); err != nil && !(d.Answer != "once" && errors.Is(err, errRootGone)) {
+		if err := s.releaseRootLocked(d.Request, d.Answer == "once"); err != nil && !(d.Answer != "once" && errors.Is(err, errRootGone)) {
 			return err
 		}
 		fields := rootAuditFields(request)

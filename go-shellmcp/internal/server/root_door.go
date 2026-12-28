@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -33,6 +34,8 @@ const (
 )
 
 var errRootNeedsOwner = errors.New("root on this machine is given by the owner: send shell_exec with run_as_user through the Hub, it asks them and starts the command itself")
+
+var errChildNeedsOwner = errors.New("this child server would run as root or another user, and the owner was not asked: send mcp_manage through the Hub with lowercase names in config, or name the ordinary user in config.user")
 
 type rootDoor struct {
 	asks  atomic.Bool
@@ -192,6 +195,29 @@ func (s *Server) directRootError(req shell.Request) error {
 // directToolNeedsOwner: a new or a switched on child server may run as root.
 func (s *Server) directToolNeedsOwner(name string, args map[string]any) bool {
 	return s.root.asks.Load() && name == "mcp_manage" && (args["action"] == "upsert" || args["action"] == "enable")
+}
+
+// rootAllowedKey carries the answer of the owner from a job of the Hub.
+type rootAllowedKey struct{}
+
+// childNeedsOwner looks at the server that would really start, after the config
+// is read. The Hub asks by the text of the call, this is the last word.
+func (s *Server) childNeedsOwner(ctx context.Context, agent supervisor.Agent) error {
+	allowed, _ := ctx.Value(rootAllowedKey{}).(bool)
+	if allowed || !s.root.asks.Load() || strings.TrimSpace(agent.Command) == "" {
+		return nil
+	}
+	owner := strings.TrimSpace(agent.User)
+	if owner == "" {
+		owner = "root"
+		if runner, err := user.Current(); err == nil {
+			owner = runner.Username
+		}
+	}
+	if owner == s.cfg.DefaultUser && owner != "root" {
+		return nil
+	}
+	return errChildNeedsOwner
 }
 
 // fileTool names the tools that open files of the caller's choice.

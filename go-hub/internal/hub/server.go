@@ -588,6 +588,8 @@ type shellJob struct {
 	releasedAt                float64              // when the owner allowed it, zero without a question
 	rootStored                bool                 // it waits for the owner in a file of its own
 	RootAllowed               bool                 `json:"root_allowed,omitempty"` // the owner was asked and stands behind root here
+	rootOnce                  bool                 // they answered for this very command, so a closed permission does not matter
+	rootActor, rootChat       string               // who asked, for a second question; see rootQuestionLocked
 	ParentTaskID              string               `json:"parent_task_id,omitempty"`
 }
 
@@ -3902,6 +3904,12 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				} else if expired {
 					return nil, false, nil
 				}
+				if stopped, err := s.stopClosedRootLocked(job); err != nil {
+					readError = err
+					return nil, false, err
+				} else if stopped {
+					return nil, false, nil
+				}
 				// Keyed offers can already have been delivered while still
 				// queued. Only the authenticated executor's reject endpoint
 				// confirms a malformed durable offer before acceptance.
@@ -4303,6 +4311,15 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 		if job.RequestKey == "" || res.Result != nil || res.Error != nil || res.Process != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "invalid acceptance"})
 			return
+		}
+		if job.Status == "queued" {
+			if stopped, err := s.stopClosedRootLocked(job); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task state unavailable; retry"})
+				return
+			} else if stopped && job.Status == taskAwaitingRoot {
+				writeJSON(w, http.StatusConflict, map[string]any{"detail": "root waits for the owner"})
+				return
+			}
 		}
 		if job.Status == "queued" {
 			if !s.commitShellQueueDispatchLocked(w, job) {
@@ -7111,7 +7128,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	}
 	question, rootErr := s.rootQuestionLocked(r, job)
 	if rootErr == nil && question != nil && sequenced {
-		rootErr = errors.New("an ordered command cannot wait for the owner; send the root command on its own")
+		rootErr = errRootInOrder
 	}
 	if rootErr != nil {
 		releaseMember()

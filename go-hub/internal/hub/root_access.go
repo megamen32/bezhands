@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
@@ -111,6 +112,20 @@ func childServerUser(arguments map[string]any, runsAs string) string {
 		return firstNonEmpty(firstString(config, "user"), runsAs, "root")
 	}
 	return ""
+}
+
+var errAmbiguousChildServer = errors.New("names in config must be lowercase, as in the schema: otherwise the machine may start something else than the owner sees")
+
+// childServerConfigIsAmbiguous: the client reads the config with rules of Go,
+// where "Command" and "command" are one field. The Hub looks at exact names, so
+// a second spelling would hide a program from the question and from the owner.
+func childServerConfigIsAmbiguous(arguments map[string]any) bool {
+	for name := range mapValue(arguments["config"]) {
+		if strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (g rootGrant) covers(machine string, asker rootAsker, now time.Time) bool {
