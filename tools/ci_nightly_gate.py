@@ -49,7 +49,7 @@ def previous_source(api: str, token: str, workflow_path: str, current_run: str) 
 def main() -> None:
     source = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     api = os.environ.get('GH_API_URL', 'https://api.github.com') + '/repos/' + os.environ['GH_REPOSITORY']
-    old = previous_source(api, os.environ['GH_TOKEN'], '.github/workflows/nightly-node.yml',
+    old = previous_source(api, os.environ['GH_TOKEN'], 'nightly-node.yml',
                           os.environ['GH_RUN_ID'])
     should_run = old != source
     Path('tested-source.txt').write_text(source + '\n')

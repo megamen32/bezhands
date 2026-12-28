@@ -2,6 +2,11 @@ name: BezHands nightly Linux node regression
 'on':
   schedule:
     - cron: '17 3 * * *'
+  pull_request:
+    paths:
+      - '.github/workflows/nightly-node.yml'
+      - 'tools/ci_nightly_gate.py'
+      - 'tests/test_nightly_workflow_contract.py'
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -24,10 +29,16 @@ jobs:
       - name: Select nightly source branch
         id: select
         env:
+          GH_EVENT: ${{ github.event_name }}
+          GH_PR_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          target="$(git ls-remote --heads origin 'refs/heads/release/*' | cut -f2 | sed 's#refs/heads/##' | sort -V | tail -n1)"
-          target="${target:-main}"
+          if [[ "$GH_EVENT" == pull_request ]]; then
+            target="$GH_PR_SHA"
+          else
+            target="$(git ls-remote --heads origin 'refs/heads/release/*' | cut -f2 | sed 's#refs/heads/##' | sort -V | tail -n1)"
+            target="${target:-main}"
+          fi
           printf 'target=%s\n' "$target" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
