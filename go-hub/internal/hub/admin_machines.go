@@ -523,6 +523,7 @@ func (s *Server) adminMachines(w http.ResponseWriter, r *http.Request) {
 	verified, completeCatalogs := 0, 0
 	for _, row := range rows {
 		row["target_build_version"] = targetBuild
+		s.memberTroubles.showRefusal(row, firstString(row, "primary_target"), s.now())
 		if row["identity_verified"] == true {
 			verified++
 		}

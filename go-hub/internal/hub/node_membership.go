@@ -1166,12 +1166,13 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		s.mu.Unlock()
 	}
 	writerGeneration := s.writerAuthGeneration()
-	s.noteMemberRights(member.Name, request.SnapshotRev, writerGeneration)
 	now := s.now()
+	refuse := func(reason string) { s.memberTroubles.note(member.Name, troubleLogin, reason, 0, now) }
 	s.membershipMu.Lock()
 	current := s.membership.Nodes[member.NodeID]
 	if current == nil || current.State == nodeStateDisabled || current.KeyHash != member.KeyHash || current.Name != member.Name {
 		s.membershipMu.Unlock()
+		refuse(refusedAccess)
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "node is disabled"})
 		return
 	}
@@ -1179,6 +1180,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		if len(request.LocalID) > 128 || request.LocalName != current.Name ||
 			(current.LocalID != "" && current.LocalID != request.LocalID) {
 			s.membershipMu.Unlock()
+			refuse(refusedIdentity)
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "node local executor identity not approved"})
 			return
 		}
@@ -1192,6 +1194,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 	// for older members and never clear an established pin.
 	if request.LocalFingerprint != "" && current.LocalFingerprint != "" && current.LocalFingerprint != request.LocalFingerprint {
 		s.membershipMu.Unlock()
+		refuse(refusedIdentity)
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "node local executor fingerprint not approved"})
 		return
 	}
@@ -1200,6 +1203,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		if len(fp) > 128 || strings.TrimSpace(fp) != fp || strings.ContainsAny(fp, "\x00\r\n") ||
 			(legacyFingerprint != "" && legacyFingerprint != fp) {
 			s.membershipMu.Unlock()
+			refuse(refusedIdentity)
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "node local executor fingerprint not approved"})
 			return
 		}
@@ -1210,6 +1214,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		// only accept the transition when the writer can verify it.
 		if writerGeneration == 0 || request.SnapshotRev < writerGeneration {
 			s.membershipMu.Unlock()
+			refuse(refusedRights)
 			writeJSON(w, http.StatusConflict, map[string]any{"detail": "control snapshot not applied locally yet"})
 			return
 		}
@@ -1237,6 +1242,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		}
 		if len(current.Endpoints) != 1 {
 			s.membershipMu.Unlock()
+			refuse(refusedAccess)
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member endpoint change requires a pinned origin"})
 			return
 		}
@@ -1245,6 +1251,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		if oldErr != nil || newErr != nil || oldURL.Scheme != newURL.Scheme ||
 			!strings.EqualFold(oldURL.Hostname(), newURL.Hostname()) {
 			s.membershipMu.Unlock()
+			refuse(refusedAccess)
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member origin change requires owner enrollment"})
 			return
 		}
@@ -1314,16 +1321,20 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		var err error
 		catalogChanged, err = s.applyNodeExecutorCatalog(member, catalog)
 		if err != nil {
+			refuse(refusedIdentity)
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": err.Error()})
 			return
 		}
 	}
 	if executorMeta != nil {
 		if _, err := s.applyNodeExecutorMeta(member, executorMeta, fingerprintAuthorized); err != nil {
+			refuse(refusedIdentity)
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": err.Error()})
 			return
 		}
 	}
+	s.memberTroubles.clear(member.Name, troubleLogin)
+	s.noteMemberRights(member.Name, request.SnapshotRev, writerGeneration)
 	// Freshness is private, in-process evidence of the current heartbeat.
 	// Missing catalog metadata never revives an old child descriptor.
 	catalogFresh := request.ExecutorCatalogStatus == "complete" && request.ExecutorCatalog != nil
@@ -1891,6 +1902,9 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		"Bearer "+s.memberNodeKey(), body, nodeMembershipStateLimit)
 	if err != nil {
 		var remote *nodeHTTPError
+		if errors.As(err, &remote) && (remote.status == http.StatusUnauthorized || remote.status == http.StatusForbidden) {
+			s.memberTroubles.note(localName, troubleLogin, refusedAccess, 0, s.now())
+		}
 		if errors.As(err, &remote) && remote.status == http.StatusConflict {
 			// A TCP ingress can keep this HTTP connection on a demoted writer.
 			// Reconnect on the next maintenance attempt; do not replay this POST
@@ -1900,10 +1914,13 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 				Detail string `json:"detail"`
 			}
 			if json.Unmarshal([]byte(remote.detail), &detail) == nil && detail.Detail == "control snapshot not applied locally yet" {
+				s.memberTroubles.note(localName, troubleLogin, refusedRights, 0, s.now())
 				// The writer requires a newer snapshot before accepting this
 				// heartbeat. Fetch it over the authenticated member channel;
 				// the next heartbeat can then complete the transition.
 				s.membershipApplyControlSnapshot(client, writer)
+			} else {
+				s.memberTroubles.note(localName, troubleLogin, refusedWriter, 0, s.now())
 			}
 		}
 		log.Printf("membership heartbeat failed writer=%s err=%v", writer, err)
@@ -1915,6 +1932,7 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		return
 	}
 	if source := s.authSource(); source != "" && heartbeatResponse.WriterID != source {
+		s.memberTroubles.note(localName, troubleLogin, refusedWriter, 0, s.now())
 		if s.orderedVoter() {
 			// The snapshot itself proves whose it is, see takesControlSource.
 			s.membershipApplyControlSnapshot(client, writer)
@@ -1923,6 +1941,7 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		log.Print("membership heartbeat rejected: control source differs from enrolled writer")
 		return
 	}
+	s.memberTroubles.clear(localName, troubleLogin)
 	s.flushVaultOutbox(client, writer, firstNonEmpty(heartbeatResponse.AuditRecipient, heartbeatResponse.WriterID))
 	if heartbeatResponse.WriterURL != "" {
 		s.mu.Lock()

@@ -3527,6 +3527,9 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	localToken := s.localExecutorTokens[agentID]
 	if !s.localExecutorMatchesLocked(agentID, identity) || (localToken != "" && !tokenMatches(r, localToken)) {
+		if localToken != "" && tokenMatches(r, localToken) {
+			s.memberTroubles.note(agentID, troubleShell, refusedIdentity, 0, s.now())
+		}
 		s.mu.Unlock()
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "local executor identity mismatch"})
 		return
@@ -3548,6 +3551,11 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		approved = approved && truthyAny(known.Meta["approved"])
 	}
 	meta["approved"] = approved
+	if approved {
+		s.memberTroubles.clear(agentID, troubleShell)
+	} else if s.pendingShellEnrollmentAllowedLocked(name, r) {
+		s.memberTroubles.note(agentID, troubleShell, refusedAccess, 0, s.now())
+	}
 	status := "online"
 	if !approved {
 		status = "awaiting_approval"
@@ -4804,6 +4812,7 @@ func (s *Server) publicServersLockedWithDetail(r *http.Request, detail bool) []m
 		if !detail {
 			server = compactServer(server)
 		}
+		s.memberTroubles.showRefusal(server, a.AgentID, s.now())
 		servers = append(servers, server)
 	}
 	return servers
@@ -12325,9 +12334,15 @@ func (s *Server) appsSDKCallRawForRequest(r *http.Request, name string, args map
 	}
 	if name == "discover" || name == "list_mcp_servers" || name == "listMcpServers" {
 		exposeAllowed := name == "discover" && s.exposeOffered(r) && exposeDiscoveryQuery(firstString(args, "query")) && s.requestHasAdminRole(r) && profileAllowsTool(r, exposeToolName)
+		_, scoped := AccessProfileFromRequest(r)
+		inventory := !scoped && s.canManageMachineInventory(r)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		result := map[string]any{"servers": s.publicServersLockedWithDetail(r, true)}
+		servers := s.publicServersLockedWithDetail(r, true)
+		if inventory {
+			servers = s.memberTroubles.includeUnrouted(servers, s.now())
+		}
+		result := map[string]any{"servers": servers}
 		// Compact and filtered responses discard topology. Don't wait on heartbeat I/O under the Hub lock.
 		full := args["detail"] == "full" || ((args["detail"] == nil || args["detail"] == "") && s.hubSettingBoolLocked("tool_output_verbose"))
 		if full && firstString(args, "query", "status") == "" {
