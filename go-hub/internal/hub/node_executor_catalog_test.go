@@ -215,7 +215,8 @@ func TestLocalExecutorCatalogSanitizedAndUnchanged(t *testing.T) {
 		"url": "https://secret", "headers": map[string]any{"Authorization": "secret"}, "env": map[string]any{"SECRET": "secret"},
 		"catalog_digest": "digest", "health": map[string]any{"protocol": map[string]any{"state": "ready", "tools_count": 84, "error": "secret"}},
 	}}
-	raw, counts, err := s.localNodeExecutorCatalog()
+	probes := make(map[string]string)
+	raw, counts, err := s.localNodeExecutorCatalog(probes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +226,7 @@ func TestLocalExecutorCatalogSanitizedAndUnchanged(t *testing.T) {
 	if strings.Contains(string(raw), "tools_count") {
 		t.Fatal("legacy heartbeat contains new descriptor field")
 	}
-	items, err := decodeNodeExecutorCatalog(raw, counts)
+	items, err := decodeNodeExecutorCatalog(raw, counts, probes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,6 +276,53 @@ func TestMembershipExecutorCatalogRoundTrip(t *testing.T) {
 	if len(descriptors) != 1 || firstString(mapValue(descriptors[0]), "catalog_digest") != "v1" {
 		t.Fatalf("member catalog not received: %v", descriptors)
 	}
+	fixture, request := codeModeFixture(t)
+	defer fixture.Close()
+	for _, state := range []string{"ready", "stopped"} {
+		children := []any{}
+		for ref, probe := range map[string]string{"bezbrowser": "browser_status", "agent-desktop": "desktop_status"} {
+			protocol := map[string]any{"state": state, "tools_count": 1, "slot_probe": probe}
+			process := "running"
+			if state == "stopped" {
+				process = "stopped"
+				protocol = map[string]any{"state": "unknown"}
+			}
+			children = append(children, map[string]any{"ref": ref, "enabled": true, "transport": "stdio", "health": map[string]any{"protocol": protocol, "process": map[string]any{"state": process}}})
+		}
+		member.mu.Lock()
+		member.agents["shell:peer"].Meta["mcp_agents"] = children
+		member.mu.Unlock()
+		// Strict subset of the v1278 descriptor for this fixture. Any extra
+		// key would make a legacy reader reject the complete catalog.
+		raw, _, err := member.localNodeExecutorCatalog(make(map[string]string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var legacy []struct {
+			Ref       string `json:"ref"`
+			Enabled   bool   `json:"enabled"`
+			Transport string `json:"transport"`
+			Protocol  string `json:"protocol_state"`
+			Process   string `json:"process_state"`
+		}
+		decoder := json.NewDecoder(strings.NewReader(string(raw)))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&legacy); err != nil || len(legacy) != 2 {
+			t.Fatalf("legacy catalog: %v %s", err, raw)
+		}
+		member.membershipMemberTick(client, true)
+		got := compactJSON(writer.appsSDKCallForRequest(request, "discover", map[string]any{"query": "slots"}))
+		if state == "ready" && (strings.Count(got, "protocol_ready") != 2 || !strings.Contains(got, "browser_status") || !strings.Contains(got, "desktop_status")) {
+			t.Fatal(got)
+		}
+		if state == "stopped" && (strings.Count(got, `"reason":"process_stopped","state":"unavailable"`) != 2 || strings.Contains(got, "protocol_ready")) {
+			t.Fatal(got)
+		}
+	}
+	member.mu.Lock()
+	member.agents["shell:peer"].Meta["mcp_agents"] = descriptors
+	member.mu.Unlock()
+	member.membershipMemberTick(client, true)
 	member.mu.Lock()
 	oversized := make([]any, nodeExecutorCatalogLimit+1)
 	for i := range oversized {
