@@ -11,7 +11,7 @@ require (
 	github.com/gofrs/flock v0.13.0
 	github.com/megamen32/gptadmin/bezhook v0.0.0
 	github.com/megamen32/gptadmin/go-shellmcp v0.0.0
-	github.com/megamen32/mesh-core/bindings/go v0.0.0-20261227190705-9b19e3acbdda
+	github.com/megamen32/mesh-core/bindings/go v0.0.0-20261228082641-5a02ab178c5d
 	github.com/tetratelabs/wazero v1.9.0 // indirect
 	golang.org/x/crypto v0.56.0
 	golang.org/x/sync v0.22.0

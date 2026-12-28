@@ -2029,7 +2029,7 @@ func (s *Server) ServeWithReader(ctx context.Context, listener net.Listener, sta
 	}
 	listener, public := s.withOriginTLS(ctx, listener, handler)
 	active := &activeRequests{}
-	srv := &http.Server{Addr: s.cfg.Addr, Handler: public, ReadHeaderTimeout: 10 * time.Second, ConnState: active.observe}
+	srv := &http.Server{Addr: s.cfg.Addr, Handler: public, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ConnState: active.observe}
 	s.setNodeHandoffHTTPServer(srv)
 	defer srv.Close()
 	done := make(chan error, 2)
