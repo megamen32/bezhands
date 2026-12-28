@@ -836,6 +836,7 @@ type Server struct {
 	secretStoreErr            error
 	bitwarden                 *bitwardenSync
 	typedSecrets              typedSecrets
+	foundKeys                 foundKeys
 	audit                     []auditEvent
 	authRate                  map[string]authRateWindow
 	failover                  FailoverConfig
@@ -1045,6 +1046,11 @@ func New(cfg Config) *Server {
 		} else if err := s.loadTypedSecrets(); err != nil {
 			s.typedSecrets.unreadable = err
 			log.Printf("SECURITY passwords typed in the browser before this start are not masked in output: %v", err)
+		}
+		if secretStoreErr == nil {
+			if err := s.loadFoundKeys(); err != nil {
+				log.Printf("marks of keys found in output before this start no longer work: %v", err)
+			}
 		}
 	}
 	s.cond = sync.NewCond(&s.mu)
@@ -5619,16 +5625,31 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 		if err := validateShellQueueEnvironment(resolvedArgs["env"]); err != nil {
 			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusBadRequest
 		}
-		args = resolvedArgs
-		secretValues = resolvedSecrets
+		filledArgs, foundValues, notes, err := s.fillFoundShellText(r, marked, resolvedArgs)
+		if err != nil {
+			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
+			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
+		}
+		if len(foundValues) > 0 && !marked.changed {
+			r = withShellMarkDisplay(r, shellDisplayArguments(marked.args))
+		}
+		args, markNotes = filledArgs, notes
+		secretValues = append(resolvedSecrets, foundValues...)
 		r = withCallRequest(r, callRequest{Secrets: secretEnvTexts(marked.args["secret_env"])})
 	} else if target != "hub" && target != "control:hub" {
+		filledArgs, foundValues, err := s.fillFoundArgs(r, args, mapFileStrings)
+		if err != nil {
+			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
+			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
+		}
+		args, secretValues = filledArgs, foundValues
 		markedArgs, firstKey, err := s.markToolArgs(r, args)
 		if err != nil {
 			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
 			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
 		}
 		args = markedArgs
+		markNotes = foundMarkNotes(args)
 		if containsSecretPlaceholder(args) {
 			resolvedArgs, resolvedSecrets, err := s.substituteSecretArgsForRequest(r, args)
 			if errors.Is(err, ErrSecretNotFound) {
@@ -5642,7 +5663,7 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 				return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
 			}
 			args = resolvedArgs
-			secretValues = resolvedSecrets
+			secretValues = append(resolvedSecrets, foundValues...)
 		}
 		r = withCallRequest(r, callRequest{Arguments: callArgs})
 	}
@@ -5751,6 +5772,13 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 			return response, http.StatusOK
 		}
 		return s.waitRelay(jobID, timeout), http.StatusOK
+	}
+	if toolName != "shell_exec" && len(markNotes) > 0 {
+		call := operation
+		operation = func() (map[string]any, int) {
+			response, status := call()
+			return withSecretMarkNotes(response, markNotes), status
+		}
 	}
 	_, virtual := virtualMCPDefinitions[target]
 	clientOperation := r != nil && !offlineShellMCP(r) && target != "hub" && target != "control:hub" && !virtual
