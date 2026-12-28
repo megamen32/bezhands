@@ -98,6 +98,7 @@ def prove(hub, password, on_registration=lambda _: None):
     output = call(5, "exec", f"return await mcp.call('shell:node-100', 'shell_exec', {command});")
     assert exact_stdout(output) == server_marker, "fresh node-100 stdout was not returned"
     print("Packaged Node: OAuth authorization + PKCE, MCP initialize/list, local result and node-100 command stdout verified")
+    return call
 
 
 def deadline(*_):

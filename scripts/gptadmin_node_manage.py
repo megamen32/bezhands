@@ -103,7 +103,16 @@ AUTOUPDATE_TIMER = 'gptadmin-node-autoupdate.timer'
 AUTOUPDATE_SERVICE_TIMEOUT_SECS = 2400
 AUTOUPDATE_SERVICE_PATH = Path('/etc/systemd/system') / AUTOUPDATE_SERVICE
 AUTOUPDATE_TIMER_PATH = Path('/etc/systemd/system') / AUTOUPDATE_TIMER
-AUTOUPDATE_SERVICE_TEXT = f'''[Unit]
+
+
+def machine_mib():
+    if not sys.platform.startswith('linux'):
+        return 8192
+    return os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE') // (1 << 20)
+
+
+def render_autoupdate_service(ram):
+    return f'''[Unit]
 Description=Verified public BezHands Full package update
 After=network-online.target
 Wants=network-online.target
@@ -112,8 +121,8 @@ Wants=network-online.target
 Type=oneshot
 ExecStart=/usr/bin/python3 /usr/local/lib/gptadmin/gptadmin_node_autoupdate.py
 TimeoutStartSec={AUTOUPDATE_SERVICE_TIMEOUT_SECS}
-MemoryHigh=512M
-MemoryMax=768M
+MemoryHigh={min(ram // 4, 512)}M
+MemoryMax={min(ram * 3 // 8, 768)}M
 MemorySwapMax=0
 CPUQuota=100%
 TasksMax=64
@@ -127,6 +136,8 @@ ReadWritePaths=/usr/local/lib/gptadmin
 ReadWritePaths=-/etc/systemd/system/gptadmin-hub.service.d
 ProtectSystem=full
 '''
+
+
 AUTOUPDATE_TIMER_TEXT = '''[Unit]
 Description=Periodic public BezHands Full updates
 
@@ -3027,6 +3038,7 @@ def build_env_values(*, name: str, layout: Layout, bind_host: str, bind_port: in
 
 
 def render_unit_template(layout: Layout) -> str:
+    ram = machine_mib()
     return f'''[Unit]
 Description=BezHands Full %i
 After=network-online.target
@@ -3063,16 +3075,14 @@ RestartSec=3
 # MemoryHigh is sized for the measured reader fleet (Node + codex app-server +
 # Chrome bridge sessions) with headroom for growth; MemoryMax remains the
 # hard limit for the entire service.
-MemoryHigh=3072M
-MemoryMax=6144M
+MemoryHigh={min(ram * 3 // 4, 3072)}M
+MemoryMax={min(ram * 7 // 8, 6144)}M
 MemorySwapMax=0
 # Node sets independent one-core quotas on hub and work.
 TasksMax=1024
 IOWeight=10
 Environment=GOMAXPROCS=1
-# Go's soft target leaves room below the cgroup soft limit for non-Go memory
-# and children. MemoryMax remains the hard limit for the entire service.
-Environment=GOMEMLIMIT=640MiB
+# The binary sizes Go and hub separately at each start, including rollback.
 TimeoutStartSec=30s
 # SIGTERM stops active groups and preserves receipts (binary contract)
 TimeoutStopSec=120
@@ -6255,7 +6265,7 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
                 atomic_write(destination, data, mode)
         raise PreflightError('public Full package verification failed; existing timer state was preserved')
     prepare_primary_node(layout, runner)
-    service = AUTOUPDATE_SERVICE_TEXT
+    service = render_autoupdate_service(machine_mib())
     for name in names:
         validate_name(name)
         installed = read_installed_env(layout, name)
