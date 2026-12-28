@@ -61,6 +61,12 @@ func (s *Server) handleAdminMCPAttach(w http.ResponseWriter, r *http.Request, ac
 			}
 		}
 		s.mu.Unlock()
+		titles := s.machineTitles()
+		for _, machine := range machines {
+			if title := titles[strings.TrimPrefix(firstString(machine, "target"), "shell:")]; title != "" {
+				machine["name"] = title
+			}
+		}
 		sort.Slice(machines, func(i, j int) bool { return firstString(machines[i], "target") < firstString(machines[j], "target") })
 		writeJSON(w, http.StatusOK, map[string]any{"machines": machines})
 		return
@@ -127,9 +133,8 @@ func (s *Server) handleAdminMCPAttach(w http.ResponseWriter, r *http.Request, ac
 	}
 	if req.Auth != "oauth" {
 		probe, status := s.executeMCPTool(r, control, "mcp_tools", map[string]any{"ref": req.Ref}, false, 8*time.Second, "")
-		tools, err := findMCPManagePayload(probe, "tools", 0)
-		if _, ok := tools.([]any); status == http.StatusOK && err == nil && ok {
-			response["protocol_health"] = "ready"
+		if tools, err := mcpToolSummaries(probe); status == http.StatusOK && err == nil {
+			response["protocol_health"], response["tools"] = "ready", tools
 		} else {
 			response["protocol_health"] = "failed"
 		}

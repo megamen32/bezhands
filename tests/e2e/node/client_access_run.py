@@ -96,7 +96,7 @@ def main(node, executor, *, include_jobs=True):
         def open_connection(id):
             page.goto(hub.origin + "/admin/index.html#clients?client=" + id)
             expect(page.get_by_role("heading", name="Подключения", exact=True)).to_be_visible()
-            expect(page.locator(".v2-selected-client code")).to_have_text(id)
+            expect(page.locator(".v2-connection-detail .v2-facts code")).to_have_text(id)
 
         def expect_atomic(action, method="PUT", id=cid, status=200):
             path = "/admin/api/clients/" + id if method == "DELETE" else "/admin/api/client-access/" + id
@@ -366,9 +366,9 @@ def main(node, executor, *, include_jobs=True):
         assert identity(parent_tokens["access_token"]).get("admin") is True
         open_connection(first)
         with page.expect_response(lambda r: "view=credentials" in r.url) as history:
-            page.get_by_role("button", name="История credentials", exact=False).click()
+            page.get_by_role("button", name="История входов", exact=False).click()
         assert history.value.status == 200 and history.value.json()["total"] >= 1
-        expect(page.get_by_text("История доступна только для просмотра.", exact=False)).to_be_visible()
+        expect(page.get_by_text("Здесь видно, сколько раз приложение входило заново.", exact=False)).to_be_visible()
         page.get_by_role("button", name="Отключить подключение", exact=True).click()
         revoked = expect_atomic(lambda: page.get_by_role("button", name="Подтвердить отключение", exact=True).click(), "DELETE", first)
         assert revoked["access"]["state"] == "revoked"

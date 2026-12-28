@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
 )
 
 const machineDisplayLimit = 1024 * 1024
@@ -58,10 +60,31 @@ func applyMachineDisplay(rows []map[string]any, state machineDisplayState) {
 			row["physical_machine_id"] = group
 			row["physical_machine_source"] = "owner_confirmed"
 		}
-		if alias := state.Aliases[machineDisplayKey(row, state)]; alias != "" {
+		// A name given to the row stays until its computer gets one: a row learns
+		// its computer only once the client there is new enough to tell it.
+		if alias := firstNonEmpty(state.Aliases[machineDisplayKey(row, state)], state.Aliases[id]); alias != "" {
 			row["display_alias"] = alias
 		}
 	}
+}
+
+// machineTitles are the names the owner gave, by the name each client reports.
+func (s *Server) machineTitles() map[string]string {
+	var state machineDisplayState
+	path := s.machineDisplayPath()
+	if path == "" || readAccessStateJSON(path, machineDisplayLimit, &state) != nil || len(state.Aliases) == 0 {
+		return nil
+	}
+	observations, registered := s.machineObservationsWithPhysicalID(machineid.ID())
+	rows, _ := projectAdminMachines(observations, registered, nowFloat())
+	applyMachineDisplay(rows, state)
+	titles := map[string]string{}
+	for _, row := range rows {
+		if title := firstString(row, "display_alias"); title != "" {
+			titles[strings.TrimPrefix(firstString(row, "primary_target"), "shell:")] = title
+		}
+	}
+	return titles
 }
 
 func machineDisplayEligible(rows map[string]map[string]any, id string) bool {
@@ -88,6 +111,7 @@ func nextMachineDisplayState(prev machineDisplayState, rows map[string]map[strin
 			return prev, errors.New("machine name must be at most 80 characters without control characters")
 		}
 		key := machineDisplayKey(row, prev)
+		delete(next.Aliases, req.MachineID)
 		if name == "" {
 			delete(next.Aliases, key)
 		} else {
@@ -97,13 +121,21 @@ func nextMachineDisplayState(prev machineDisplayState, rows map[string]map[strin
 		if !req.Confirmed || req.PeerMachineID == req.MachineID || !machineDisplayEligible(rows, req.PeerMachineID) {
 			return prev, errors.New("explicit confirmation and two verified distinct machines are required")
 		}
-		// An existing group is never silently absorbed or split. Local groups are
-		// a separate proof and must not be reinterpreted as remote observations.
-		if firstString(row, "physical_machine_id") != "" || firstString(rows[req.PeerMachineID], "physical_machine_id") != "" {
-			return prev, errors.New("locally proven instances cannot be reassigned")
+		// An existing group is never silently absorbed or split. A proven
+		// computer takes the other row in, two proven computers stay two.
+		target, peer := req.MachineID, req.PeerMachineID
+		if firstString(row, "physical_machine_id") == "" && firstString(rows[peer], "physical_machine_id") != "" {
+			target, peer = peer, target
 		}
-		if prev.Groups[req.PeerMachineID] != "" {
+		if firstString(rows[peer], "physical_machine_id") != "" {
+			return prev, errors.New("these are two different computers")
+		}
+		if prev.Groups[peer] != "" {
 			return prev, errors.New("undo the existing peer association before regrouping")
+		}
+		if proven := firstString(rows[target], "physical_machine_id"); proven != "" && prev.Groups[target] == "" {
+			next.Groups[peer] = proven
+			return next, nil
 		}
 		group := prev.Groups[req.MachineID]
 		if group == "" {
@@ -166,7 +198,7 @@ func (s *Server) adminMachineDisplay(w http.ResponseWriter, r *http.Request) {
 		}
 		group = "p" + hex.EncodeToString(key[:])
 	}
-	obs, registered := s.machineObservationsWithPhysicalID(localPhysicalMachineID())
+	obs, registered := s.machineObservationsWithPhysicalID(machineid.ID())
 	rows, _ := projectAdminMachines(obs, registered, nowFloat())
 	byID := map[string]map[string]any{}
 	for _, row := range rows {

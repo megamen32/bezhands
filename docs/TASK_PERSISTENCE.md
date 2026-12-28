@@ -122,7 +122,7 @@ reads**, checking rollback of task state, group children, cancellation controls
 and consumed approvals. Other tests cover WAL recovery, migration, stale writes,
 configured retention, long-running request TTL, lost cancellation delivery,
 maintenance retry and preserved timeouts. The existing browser acceptance is
-`python tests/e2e/unified_admin_ui.py` from the repository root.
+`tests/e2e/admin_scenarios/run.py`, which the full check runs.
 
 ### Retry after a known storage failure
 

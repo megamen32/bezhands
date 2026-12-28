@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
 )
 
 // Machine identity is an observation of the existing enrolled physical pin.
@@ -37,6 +39,25 @@ func machineIdentityForTarget(target string, agents map[string]Agent) string {
 }
 func (s *Server) taskMachineIdentityLocked(target string) string {
 	return machineIdentityForTarget(target, targetAgentMap(s.publicAgentsLocked(nil)))
+}
+
+// reportedPhysicalID is the computer that an approved program says it runs on.
+// proven is true where that ID is burned into the hardware. A copy of a Linux
+// or Windows disk carries the ID of the original, so there it is only a hint
+// for the owner, who alone may put the two rows together.
+func reportedPhysicalID(a Agent) (id string, proven bool) {
+	id = firstString(a.Meta, "physical_machine_id")
+	if !truthyAny(a.Meta["approved"]) || !machineid.Valid(id) {
+		return "", false
+	}
+	return id, strings.HasPrefix(firstString(a.Meta, "os"), "darwin")
+}
+
+func provenPhysicalID(a Agent) string {
+	if id, proven := reportedPhysicalID(a); proven {
+		return id
+	}
+	return ""
 }
 
 type machineObservation struct {
@@ -136,7 +157,7 @@ func machineCatalogKnown(meta map[string]any) bool {
 func machineAgentCopy(a Agent) Agent {
 	out := a
 	out.Meta = map[string]any{}
-	for _, key := range []string{"approved", "server_id", "fingerprint", "hostname", "parent_server_id", "child_ref", "enabled", "membership_catalog_status", "build_version"} {
+	for _, key := range []string{"approved", "server_id", "fingerprint", "hostname", "parent_server_id", "child_ref", "enabled", "membership_catalog_status", "build_version", "physical_machine_id", "os"} {
 		if value, present := a.Meta[key]; present {
 			out.Meta[key] = value
 		}
@@ -236,7 +257,7 @@ func (s *Server) machineObservationsWithPhysicalID(physicalID string) ([]machine
 		complete := known && catalogStatus != "incomplete"
 		// A remote registration can claim arbitrary metadata; only an exact
 		// match with an in-process executor pin is proof of locality.
-		localPhysicalID := ""
+		localPhysicalID := provenPhysicalID(copy)
 		hubBuild := 0
 		pin := s.localExecutors[copy.AgentID]
 		if localMachinePinMatches(a, pin) {
@@ -250,6 +271,7 @@ func (s *Server) machineObservationsWithPhysicalID(physicalID string) ([]machine
 		if !strings.HasPrefix(m.Name, "shell:") {
 			continue
 		}
+		local := false
 		meta := cloneMap(m.ExecutorMeta)
 		if meta == nil {
 			meta = map[string]any{}
@@ -262,9 +284,14 @@ func (s *Server) machineObservationsWithPhysicalID(physicalID string) ([]machine
 			(m.LocalFingerprint == pin["fingerprint"] || m.LocalFingerprint == "" && m.NodeID == s.authLocalID) {
 			m.HubBuildVersion = machineBuild(BuildVersion)
 			meta["build_version"] = localMachineShellBuild(s.agents[m.Name], pin)
+			// This process is that member: it needs no heartbeat to know who and
+			// how alive it is, and its row must join the one of its own executor.
+			m.LocalID, m.LocalFingerprint = pin["server_id"], pin["fingerprint"]
+			m.LastSeen = now
+			local = true
 		}
 		meta["server_id"], meta["fingerprint"] = m.LocalID, m.LocalFingerprint
-		meta["approved"] = m.KeyHash != "" && m.State != nodeStateJoining && m.LocalID != "" && m.LocalFingerprint != ""
+		meta["approved"] = (local || m.KeyHash != "") && m.State != nodeStateJoining && m.LocalID != "" && m.LocalFingerprint != ""
 		if m.ExecutorCatalogSet {
 			meta["mcp_agents"] = nodeExecutorCatalogMaps(m.ExecutorCatalog)
 		}
@@ -274,7 +301,7 @@ func (s *Server) machineObservationsWithPhysicalID(physicalID string) ([]machine
 			seen = float64(m.LastSeen.UnixNano()) / 1e9
 		}
 		a := machineAgentCopy(Agent{AgentID: m.Name, Name: strings.TrimPrefix(m.Name, "shell:"), Kind: "virtual_shell", Transport: "node", Status: status, LastSeen: seen, Meta: meta})
-		observations = append(observations, machineObservation{Agent: a, Source: "authenticated_membership", Lifecycle: m.State, NodeID: m.NodeID, HubBuild: m.HubBuildVersion, CatalogObserved: m.ExecutorCatalogSet, CatalogComplete: complete, CatalogFresh: fresh})
+		observations = append(observations, machineObservation{Agent: a, Source: "authenticated_membership", Lifecycle: m.State, NodeID: m.NodeID, PhysicalID: provenPhysicalID(a), HubBuild: m.HubBuildVersion, CatalogObserved: m.ExecutorCatalogSet, CatalogComplete: complete, CatalogFresh: fresh})
 	}
 	return observations, registered
 }
@@ -492,8 +519,14 @@ func projectAdminMachines(observations []machineObservation, registered map[stri
 		}
 		if verified[id] {
 			for _, o := range candidates {
-				if o.Agent.AgentID == host.AgentID && o.PhysicalID != "" {
-					row["physical_machine_id"] = o.PhysicalID
+				if o.Agent.AgentID != host.AgentID {
+					continue
+				}
+				if hint, _ := reportedPhysicalID(o.Agent); hint != "" {
+					row["computer_hint"] = hint
+				}
+				if o.PhysicalID != "" {
+					row["physical_machine_id"], row["computer_hint"] = o.PhysicalID, o.PhysicalID
 					break
 				}
 			}
@@ -514,7 +547,7 @@ func (s *Server) adminMachines(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "machine inventory requires unscoped administrator access"})
 		return
 	}
-	observations, registered := s.machineObservationsWithPhysicalID(localPhysicalMachineID())
+	observations, registered := s.machineObservationsWithPhysicalID(machineid.ID())
 	now := nowFloat()
 	rows, targets := projectAdminMachines(observations, registered, now)
 	s.mu.Lock()

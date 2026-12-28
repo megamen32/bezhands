@@ -62,8 +62,8 @@ export default function FailoverScreen() {
     finally { setBusy(false); }
   };
 
-  return <div className="page-shell native-operation-page">
-    <PageHeader eyebrow="РАСШИРЕННЫЙ РЕЖИМ" title="Резервирование" description="Автоматическое переключение на резервный сервер при сбое." actions={<><button className="button secondary" type="button" disabled={busy} onClick={() => void load()}>Обновить</button><button className="button primary" type="button" disabled={busy} onClick={() => void save()}>Сохранить</button></>} />
+  return <div className="page-shell">
+    <PageHeader title="Резервирование" description="Автоматическое переключение на резервный сервер при сбое." actions={<><button className="button secondary" type="button" disabled={busy} onClick={() => void load()}>Обновить</button><button className="button primary" type="button" disabled={busy} onClick={() => void save()}>Сохранить</button></>} />
     <ErrorNotice message={error} />
     <section className="card failover-main-card">
       <div className="failover-main-settings"><label className="switch-line"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /><span><strong>Автоматическое резервирование</strong><small>Разрешить переход на резервный сервер при сбое</small></span></label><label><span>Основной адрес системы</span><input value={primary} onChange={(event) => setPrimary(event.target.value)} placeholder="https://..." /></label><label><span>Ошибок до переключения</span><input type="number" min={1} value={base} onChange={(event) => setBase(Number(event.target.value) || 3)} /></label></div>

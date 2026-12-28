@@ -136,8 +136,16 @@ func (f *rightsFixture) record(version uint64, until time.Duration, machines ...
 // run sends one marker command and reports its error code and whether it ran.
 func (f *rightsFixture) run(id string, durable bool, record any) (string, bool) {
 	f.t.Helper()
+	return f.runWith(id, durable, record, nil)
+}
+
+func (f *rightsFixture) runWith(id string, durable bool, record any, extra map[string]any) (string, bool) {
+	f.t.Helper()
 	marker := filepath.Join(f.dir, id)
 	fields := map[string]any{"cmd": "echo run >> " + marker}
+	for key, value := range extra {
+		fields[key] = value
+	}
 	if record != nil {
 		fields[connectionrights.Field] = record
 	}

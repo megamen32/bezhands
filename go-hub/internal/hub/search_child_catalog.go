@@ -49,11 +49,14 @@ type childSearchSchemaEntry struct {
 	fingerprint   string
 	loadedAt      time.Time
 	attemptedAt   time.Time
-	tools         []map[string]any
-	localFailure  bool
-	err           string
-	refreshing    bool
-	done          chan struct{}
+	// Entries of different connections share one immutable list. Replace it
+	// through keepTools and clone it before handing it out.
+	tools        []map[string]any
+	toolsDigest  string
+	localFailure bool
+	err          string
+	refreshing   bool
+	done         chan struct{}
 }
 
 type childSearchSchemaCache struct {
@@ -171,7 +174,7 @@ func (c *registeredRootSchemaCache) refresh(s *Server, r *http.Request, agent Ag
 				entry.attemptedAt, entry.err = time.Now(), failure
 				if failure == "" {
 					entry.loadedAt = entry.attemptedAt
-					entry.tools = cloneChildSearchTools(tools)
+					entry.keepTools(c.entries, tools)
 				}
 				if persist {
 					s.saveSearchSnapshot("root", c.entries)
@@ -387,6 +390,23 @@ func (c *childSearchSchemaCache) recentFailureLocked(s *Server, key, fingerprint
 	return nil
 }
 
+// keepTools stores a private copy of a fresh list, or the equal list that
+// another entry already holds. Hundreds of connections see the same few
+// catalogs. What a caller may see is decided on every read, so a shared list
+// carries no permission. The caller holds the lock of entries.
+func (e *childSearchSchemaEntry) keepTools(entries map[string]*childSearchSchemaEntry, tools []map[string]any) {
+	copied := cloneChildSearchTools(tools)
+	encoded, _ := json.Marshal(copied)
+	digest := sha256Hex(encoded)
+	for _, other := range entries {
+		if other.toolsDigest == digest && other.tools != nil {
+			copied = other.tools
+			break
+		}
+	}
+	e.tools, e.toolsDigest = copied, digest
+}
+
 func cloneChildSearchTools(tools []map[string]any) []map[string]any {
 	b, _ := json.Marshal(tools)
 	var out []map[string]any
@@ -536,7 +556,7 @@ func (c *childSearchSchemaCache) startChildSearchRefresh(s *Server, r *http.Requ
 					// Preserve when this successful read began as well as when it
 					// completed, so an in-flight failure is not later erased.
 					current.attemptedAt = startedAt
-					current.tools = cloneChildSearchTools(tools)
+					current.keepTools(c.entries, tools)
 					if failure == "" {
 						s.recoverChildProtocolHealth(child, startedAt, current.loadedAt, observedHealth)
 					}
@@ -583,7 +603,7 @@ func (s *Server) repairFailedChildSearch(r *http.Request, child Agent, started t
 	if rootKey != key && c.entries[rootKey] == e {
 		delete(c.entries, rootKey)
 	}
-	e.tools = boundedSearchChildTools(searchChildToolMaps(raw))
+	e.keepTools(c.entries, boundedSearchChildTools(searchChildToolMaps(raw)))
 	e.err, e.localFailure, e.attemptedAt, e.loadedAt = "", false, started, time.Now()
 	c.entries[key] = e
 	c.mu.Unlock()

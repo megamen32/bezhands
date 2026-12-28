@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type compactTaskQuery struct {
@@ -209,9 +210,9 @@ func (s *Server) compactTaskPage(r *http.Request, q compactTaskQuery) ([]compact
 	}
 	rows := s.compactRoutes(q.ID)
 	if s.cfg.ConfigDir != "" && (q.ID == "" || clientHistoryID(q.ID) && rows[q.ID].ID == "" && len(result) == 0) {
-		for _, name := range s.historySources(r, q.ID) {
-			jobs, ok := s.requestHistory(r, name, q.ID, q.Cursor, 200)
-			if !ok || len(jobs) == 200 || q.Cursor != nil {
+		for _, answer := range s.compactHistories(r, q) {
+			name, jobs := answer.machine, answer.jobs
+			if !answer.ok || len(jobs) == 200 || q.Cursor != nil {
 				complete = false
 			}
 			for _, j := range jobs {
@@ -247,6 +248,39 @@ func (s *Server) compactTaskPage(r *http.Request, q compactTaskQuery) ([]compact
 		result = result[:q.Limit+1]
 	}
 	return result, counts, unknownMachine, complete, nil
+}
+
+type machineHistory struct {
+	machine string
+	jobs    []shellJob
+	ok      bool
+}
+
+// compactHistories asks all machines at once. A list skips a machine that is
+// switched off, so that it does not hold back the tasks of the others.
+func (s *Server) compactHistories(r *http.Request, q compactTaskQuery) []machineHistory {
+	names := s.historySources(r, q.ID)
+	answers := make([]machineHistory, len(names))
+	releaseAuthAdmission(r)
+	ctx, cancel := context.WithTimeout(r.Context(), callsReadTimeout)
+	defer cancel()
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, callsFanOut)
+	for i, name := range names {
+		answers[i].machine = name
+		if q.ID == "" && s.machineOffline(name) {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			answers[i].jobs, answers[i].ok = s.requestHistory(r.WithContext(ctx), name, q.ID, q.Cursor, 200)
+		}()
+	}
+	wg.Wait()
+	return answers
 }
 
 func (s *Server) compactLegacyPage(ctx context.Context, q compactTaskQuery) ([]compactTaskMetadata, map[string]int, int, error) {

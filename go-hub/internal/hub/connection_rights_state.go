@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -221,6 +220,13 @@ func (s *Server) refreshConnectionRights(dry bool) (bool, error) {
 	}
 	now := s.now()
 	grants := connectionGrants(clients, tokens, profiles, s.resolveAccessProfileTargets, lifecycle, now)
+	if s.standbyListed() {
+		hub, err := connectionrights.HubDigest(s.cfg.OAuthClientSecret)
+		if err != nil {
+			return false, err
+		}
+		grants = provenGrants(grants, connectionDigests(tokens, now), hub)
+	}
 	key := signer.Public().(ed25519.PublicKey)
 	bundle := connectionRightsBundle{Key: connectionrights.EncodeKey(key), TokenKID: s.jwtKeyID(), Generation: generation,
 		Issuers: s.acceptedPublicURLs(s.cfg.PublicOrigin),
@@ -233,7 +239,7 @@ func (s *Server) refreshConnectionRights(dry bool) (bool, error) {
 	records, partial := signConnectionGrants(signer, prior, grants, connectionRightsClock{generation: generation, now: now, ttl: ttl})
 	if dry {
 		return !maps.EqualFunc(prior, records, func(a, b connectionrights.Record) bool {
-			return a.Record.Version == b.Record.Version || connectionrights.Revoked(a) == connectionrights.Revoked(b) && sameMachines(a, b)
+			return a.Record.Version == b.Record.Version || connectionrights.Revoked(a) == connectionrights.Revoked(b) && connectionrights.SameMachines(a, b)
 		}), partial
 	}
 	if bundle = bundle.withRecords(records); bundle.Revision == before.Revision {
@@ -402,9 +408,4 @@ func (s *Server) connectionRightsHealth() map[string]any {
 		return nil
 	}
 	return map[string]any{"key": bundle.Key, "key_id": connectionrights.KeyID(key), "records": len(records), "signer": s.signsConnectionRights()}
-}
-
-// sameMachines compares two decisions apart from their version and end.
-func sameMachines(a, b connectionrights.Record) bool {
-	return slices.Equal(a.Record.Allow, b.Record.Allow)
 }
