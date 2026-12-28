@@ -184,6 +184,9 @@ func machineCardFromRow(row map[string]any, match string) map[string]any {
 	if label != "" {
 		card["label"] = label
 	}
+	if problem := firstString(mapValue(row["meta"]), "connection_problem"); problem != "" {
+		card["problem"] = problem
+	}
 	if aliases := machineAliases(mapValue(row["meta"]), fleetShortShellNameFromRow(row)); len(aliases) > 0 {
 		card["aliases"] = aliases
 	}
