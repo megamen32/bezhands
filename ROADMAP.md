@@ -1,6 +1,6 @@
 # Roadmap
 
-## Next release — Bez Hands Client (23 Dec 2026)
+## Next release — BezHands Client (23 Dec 2026)
 
 - [ ] Let the Server owner generate a personal `curl … | sudo bash` link for a new Client. A valid single-use enrollment token authorizes exactly one Client on that network without a second approval. Without a token, keep the request pending until the owner approves it on the Server. An expired, revoked or replayed token must never auto-approve a device. Verify both paths on a fresh Mac.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-user Bez Hands Full lifecycle for macOS (launchd)."""
+"""Per-user BezHands Full lifecycle for macOS (launchd)."""
 from __future__ import annotations
 
 import argparse

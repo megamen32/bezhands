@@ -289,8 +289,8 @@ else: sys.exit(22)
 
 
 @pytest.mark.parametrize('mode', ['atom', 'api'])
-def test_install_sh_accepts_bez_hands_release_title(tmp_path, mode):
-    """A release titled "Bez Hands v<N>" must win over an obsolete title."""
+def test_install_sh_selects_the_release_by_its_tag(tmp_path, mode):
+    """The highest version tag wins whatever the release is titled."""
     tools = tmp_path / 'tools'
     tools.mkdir()
     curl = tools / 'curl'
@@ -300,13 +300,13 @@ out = Path(sys.argv[sys.argv.index('-o') + 1])
 with open(os.environ['REQUESTS'], 'a') as f: f.write(url + '\\n')
 if 'raw.githubusercontent.com' in url: sys.exit(22)
 if url.endswith('/releases.atom'):
-    full = '<entry><id>tag:github.com,2008:Repository/1/v1248</id><title>Bez Hands v1248</title></entry><entry><id>tag:github.com,2008:Repository/1/v1247</id><title>GPTAdmin v1247</title></entry>'
+    full = '<entry><id>tag:github.com,2008:Repository/1/v1248</id><title>BezHands v1248</title></entry><entry><id>tag:github.com,2008:Repository/1/v1247</id><title>GPTAdmin v1247</title></entry>'
     if os.environ.get('API_FALLBACK'):
         full = '<entry><id>tag:github.com,2008:Repository/1/v1188</id><title>Node v1188</title></entry>'
     out.write_text('<feed xmlns="http://www.w3.org/2005/Atom">' + full + '</feed>')
 elif url == 'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page=1':
     if not os.environ.get('API_FALLBACK'): sys.exit(22)
-    releases = [release(1247, 'GPTAdmin'), release(1248)]
+    releases = [release(1247, 'GPTAdmin'), release(1248, 'BezHands')]
     out.write_text(json.dumps(releases))
 elif feed_page(url, 'v1248'):
     out.write_text(feed_page(url, 'v1248'))

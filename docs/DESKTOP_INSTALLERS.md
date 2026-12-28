@@ -21,7 +21,7 @@ reachable” does not assert that a device has been approved. The setting is
 per user. A second launch reuses the active indicator.
 
 - Windows: the fresh interactive wizard checks **Показывать значок** by default.
-  Use **Показать значок** or **Скрыть значок** in the Bez Hands Start Menu
+  Use **Показать значок** or **Скрыть значок** in the BezHands Start Menu
   folder at any time. Silent setup does not opt a new user in. Installed Apps
   removes the helper and shortcuts while preserving settings.
 - macOS: select the menu bar checkbox in the graphical installer. To restore

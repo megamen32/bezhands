@@ -22,7 +22,6 @@ var releaseRepository = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
 type publishedRelease struct {
 	Tag         string `json:"tag_name"`
-	Name        string `json:"name"`
 	PublishedAt string `json:"published_at"`
 	Draft       *bool  `json:"draft"`
 	Prerelease  *bool  `json:"prerelease"`
@@ -61,9 +60,6 @@ func parsePublishedBuilds(rows []publishedRelease) ([]int, error) {
 		}
 		build, err := ParseTagBuild(row.Tag)
 		if err != nil || row.Tag != GitHubDesiredTag(build) {
-			continue
-		}
-		if row.Name != "Bez Hands "+row.Tag && row.Name != "GPTAdmin "+row.Tag {
 			continue
 		}
 		if _, err := time.Parse(time.RFC3339, row.PublishedAt); err != nil || row.Draft == nil || row.Prerelease == nil {
