@@ -217,11 +217,37 @@ func TestAChildToolGetsTheFoundKeyBack(t *testing.T) {
 	if mark == "" || strings.Contains(string(shown), key) {
 		t.Fatalf("not hidden: %s", shown)
 	}
-	result, _ := member.executeMCPTool(caller, notesTestChild, "open", map[string]any{"content": "token: " + mark + "\nuser: me\n"}, true, time.Second, "")
+	result, _ := member.executeMCPTool(caller, notesTestChild, "open", map[string]any{"path": "config.yml", "content": "token: " + mark + "\nuser: me\n"}, true, time.Second, "")
 	if sent := childCallArguments(t, member, result); sent["content"] != "token: "+key+"\nuser: me\n" {
 		t.Error("the file would lose its key")
 	}
 	if answer, _ := json.Marshal(result); strings.Contains(string(answer), key) {
 		t.Error("the answer shows the key")
+	}
+	letter := "the config still has " + mark
+	result, _ = member.executeMCPTool(caller, notesTestChild, "open", map[string]any{"to": "all", "text": letter}, true, time.Second, "")
+	if sent := childCallArguments(t, member, result); sent["text"] != letter {
+		t.Error("a letter that names the mark would carry the key")
+	}
+}
+
+// A mark that is in use stays after a restart, however long ago it was made.
+func TestUseOfAFoundKeyIsKept(t *testing.T) {
+	s := newSecretTestServer(t)
+	name := foundMarkPattern.FindStringSubmatch(s.foundKeyMark("me", "api-key", realShapes["api-key"]))[1]
+	old := time.Now().Add(-29 * 24 * time.Hour).Unix()
+	s.foundKeys.items[0].Used = old
+	if err := s.saveFoundKeys(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.foundKeyValue("me", name); !ok {
+		t.Fatal("gone before its time")
+	}
+	s.foundKeys.items = nil
+	if err := s.loadFoundKeys(); err != nil {
+		t.Fatal(err)
+	}
+	if s.foundKeys.items[0].Used == old {
+		t.Error("the file does not know that the key was used")
 	}
 }

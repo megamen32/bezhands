@@ -168,3 +168,32 @@ func mapStrings(value any, change func(string) string) any {
 	}
 	return value
 }
+
+// filePathNames are the arguments by which tools name the file they work on.
+var filePathNames = []string{"path", "file_path", "filepath", "file", "filename", "notebook_path"}
+
+// mapFileStrings changes only the text that goes with a file path. Anywhere
+// else a mark may be a word in a letter or a comment, which must not become
+// the key.
+func mapFileStrings(value any, change func(string) string) any {
+	switch x := value.(type) {
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = mapFileStrings(item, change)
+		}
+		return out
+	case map[string]any:
+		for _, name := range filePathNames {
+			if path, _ := x[name].(string); path != "" {
+				return mapStrings(x, change)
+			}
+		}
+		out := make(map[string]any, len(x))
+		for key, item := range x {
+			out[key] = mapFileStrings(item, change)
+		}
+		return out
+	}
+	return value
+}

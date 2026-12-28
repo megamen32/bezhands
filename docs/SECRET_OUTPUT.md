@@ -41,8 +41,9 @@ In its place the caller sees `<secret:found-KIND-ID>`. The ID is random and says
 nothing about the value.
 
 - The mark works like any other in `cmd`, `argv` and `secret_env`, and also
-  inside longer text in `stdin`, `env` and the arguments of child tools. So a
-  file that an agent reads, edits and writes back keeps its key.
+  inside longer text in `stdin`, `env` and the arguments that a child tool gets
+  together with a file path. So a file that an agent reads, edits and writes
+  back keeps its key. In a letter or a comment the mark stays a mark.
 - In a here-document the key would have to stand in the command text. Such a
   call is refused, with the ways that work.
 - The mark belongs to the connection that saw the key, on the hub that showed

@@ -90,11 +90,23 @@ func (s *Server) foundKeyMark(owner, kind, value string) string {
 
 func (s *Server) foundKeyValue(owner, name string) (string, bool) {
 	s.foundKeys.mu.Lock()
-	defer s.foundKeys.mu.Unlock()
-	for i := range s.foundKeys.items {
-		if k := &s.foundKeys.items[i]; k.Owner == owner && k.Name == name {
-			k.Used = s.now().Unix()
-			return k.Value, true
+	value, save := useFoundKey(s.foundKeys.items, owner, name, s.now())
+	s.foundKeys.mu.Unlock()
+	if save {
+		if err := s.saveFoundKeys(); err != nil {
+			log.Printf("the use of a key found in output is not saved: %v", err)
+		}
+	}
+	return value, value != ""
+}
+
+// useFoundKey notes the use of a key. Once an hour is often enough for the file.
+func useFoundKey(items []foundKey, owner, name string, now time.Time) (value string, save bool) {
+	for i := range items {
+		if k := &items[i]; k.Owner == owner && k.Name == name {
+			save = now.Unix()-k.Used > int64(time.Hour/time.Second)
+			k.Used = now.Unix()
+			return k.Value, save
 		}
 	}
 	return "", false
@@ -172,13 +184,14 @@ func (s *Server) foundKeyLookup(r *http.Request) func(string) (string, bool) {
 	}
 }
 
-// fillFoundArgs puts found keys back anywhere in the arguments of a tool, so
-// that a file an agent read and writes back keeps its key.
-func (s *Server) fillFoundArgs(r *http.Request, args map[string]any) (map[string]any, []string, error) {
+// fillFoundArgs puts found keys back into the arguments that within visits:
+// mapFileStrings for a tool, so that a file an agent read and writes back keeps
+// its key, or mapStrings for the stdin and env of a command.
+func (s *Server) fillFoundArgs(r *http.Request, args map[string]any, within func(any, func(string) string) any) (map[string]any, []string, error) {
 	var values []string
 	var gone string
 	lookup := s.foundKeyLookup(r)
-	out := mapStrings(args, func(text string) string {
+	out := within(args, func(text string) string {
 		filled, used, unknown := fillFoundMarks(text, lookup)
 		values = append(values, used...)
 		if gone == "" {
@@ -214,7 +227,7 @@ func (s *Server) fillFoundShellText(r *http.Request, marked shellMarkArgs, args 
 			part[name] = args[name]
 		}
 	}
-	filled, values, err := s.fillFoundArgs(r, part)
+	filled, values, err := s.fillFoundArgs(r, part, mapStrings)
 	if err != nil || len(values) == 0 {
 		return args, nil, marked.notes, err
 	}

@@ -5634,7 +5634,7 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 		secretValues = append(resolvedSecrets, foundValues...)
 		r = withCallRequest(r, callRequest{Secrets: secretEnvTexts(marked.args["secret_env"])})
 	} else if target != "hub" && target != "control:hub" {
-		filledArgs, foundValues, err := s.fillFoundArgs(r, args)
+		filledArgs, foundValues, err := s.fillFoundArgs(r, args, mapFileStrings)
 		if err != nil {
 			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
 			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
