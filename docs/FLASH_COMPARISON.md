@@ -18,7 +18,25 @@ Calls count OpenCode tool events including failed attempts. Token columns use Op
 
 The expected results were an online `shell:atlas`, `amber31`, `lilac72` after 12 seconds, `coral45` after 150,000 numbered lines, `+3, snow`, a missing weather executable on an online client, and matching destination bytes. The transfer check reads the destination independently. This trial does not cover restricted credentials, mixed versions or large transfers.
 
-## Observations
+## Private network repeat
+
+The repeat used the same builds, requests, provider route and accounting rules. Each variant ran alone in a fresh network namespace with only loopback, a private process table and disposable storage. OpenCode ran outside, with a loopback proxy to the fixture MCP endpoint through a Unix socket. Each session allowed only that endpoint's tools. The node and polling client ran at reduced priority with two Go scheduler threads and a 400 MiB soft memory limit each. A watchdog sampled their combined RSS every two seconds and would stop both above 1 GB. OpenCode was excluded.
+
+| Scenario | Before calls | Tokens | Outcome | After calls | Tokens | Outcome |
+|---|---:|---:|---|---:|---:|---|
+| Find machine | 1 | 10260 | Correct status and target | 1 | 10203 | Correct status and target |
+| Greeting | 2 | 15650 | Correct output | 2 | 15521 | Correct output |
+| Delayed command | 1 | 5030* | Discovery only | 7 | 35416* | Invalid arguments, then inspected script without running it |
+| Report tail | 3 | 22483 | Correct from returned tail after an extra file lookup | 2 | 15679 | Correct via shell tail; paging untested |
+| Forecast | 8 | 46286 | Correct after one malformed call and a fixture child restart | 3 | 10513* | Searched and read schema only |
+| Diagnose child | 2 | 11547* | Found host, then malformed JSON | 7 | 25015* | Found host; five malformed calls |
+| Transfer | 7 | 26488* | Seven malformed calls; no destination file | 16 | 79871* | Thirteen malformed calls; no destination file |
+
+\* Partial usage. All seven unfinished sessions reached provider HTTP 429 retries before the deadline. OpenCode rejected malformed inputs before Hub dispatch. See #125 for both diagnoses and #126 for both transfers, both delayed commands and the candidate forecast. Neither transfer produced a destination file. The three paired successes used different cache mixes and the tail strategies differed. Four baseline and three candidate successes do not establish a regression or an overall saving.
+
+Peak sampled combined RSS was 94,924,800 bytes before and 78,352,384 after. The archive SHA-256 matched GitHub's digest. Preliminary authorization checks and a sandbox calibration that mapped the user to namespace UID zero were excluded. Both measured runs preserved the ordinary user ID.
+
+## Earlier observations (excluded from acceptance)
 
 | Scenario | Before calls | Tokens | Outcome | After calls | Tokens | Outcome |
 |---|---:|---:|---|---:|---:|---|
