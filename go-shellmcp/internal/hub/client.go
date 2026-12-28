@@ -185,6 +185,8 @@ type Beat struct {
 
 type QueueJob struct {
 	ConnectionRights  json.RawMessage          `json:"connection_rights,omitempty"`
+	ConnectionOffer   string                   `json:"connection_offer,omitempty"`
+	ConnectionProof   string                   `json:"connection_proof,omitempty"`
 	OriginalCommand   []byte                   `json:"original_command,omitempty"`
 	LocalDrain        bool                     `json:"local_drain,omitempty"`
 	History           *HistoryQuery            `json:"history_query,omitempty"`
