@@ -90,6 +90,8 @@ body { background: #F5F5F7; }
 .v2-facts code { font-size: 12px; }
 .v2-card-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
 .v2-card-heading a, .v2-card a { color: #0066CC; font-size: 13px; text-decoration: none; }
+.v2-recent-calls .v2-card-heading { margin-bottom: 14px; }
+.v2-recent-calls .v2-card-heading h3 { margin-bottom: 0; }
 .v2-recent-calls ul { display: grid; gap: 10px; list-style: none; margin: 0; padding: 0; }
 .v2-recent-calls li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: baseline; gap: 10px; }
 .v2-recent-calls code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
@@ -153,7 +155,7 @@ body { background: #F5F5F7; }
   .v2-page { padding: 24px 16px 40px; }
   .v2-page h1 { font-size: 30px; }
   .v2-header-actions { width: 100%; }
-  .v2-search { flex: 1 1 120px; width: auto; }
+  .v2-header-actions > .v2-search { flex: 1 1 100%; width: auto; }
   .v2-header-actions > .v2-button { font-size: 13px; padding: 10px 14px; }
   .v2-scope-grid { grid-template-columns: 1fr; }
   .v2-card { padding: 20px; }
@@ -174,6 +176,7 @@ body { background: #F5F5F7; }
 .v2-form { display: grid; gap: 16px; }
 .v2-form > label:not(.v2-check), .secrets-new-set label { display: grid; gap: 6px; color: #1D1D1F; font-size: 13px; font-weight: 600; }
 .v2-form :is(input:not([type=checkbox]):not([type=radio]), select, textarea), .secrets-new-set input { width: 100%; box-sizing: border-box; min-height: 44px; border: 1px solid #D2D2D7; border-radius: 10px; padding: 10px 12px; color: #1D1D1F; background: #fff; font-size: 14px; font-weight: 400; }
+.v2-form > .v2-button { justify-self: start; }
 .v2-form textarea { min-height: 44px; resize: vertical; font-family: ui-monospace, Menlo, monospace; }
 .v2-form fieldset { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .v2-form legend { padding: 0 0 8px; font-size: 13px; font-weight: 600; }

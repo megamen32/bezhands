@@ -41,16 +41,16 @@ async function main() {
       await page.locator('.v2-connection-row').filter({hasText:label}).click();
       const chooser = page.locator('select[name=secret_set]');
       await chooser.selectOption({label:selection});
-      await page.getByLabel('Профиль инструкций').selectOption(instruction);
+      await page.getByLabel('Инструкции для агента').selectOption(instruction);
       page.once('dialog',d=>d.accept());
       const saved = page.waitForResponse(r=>r.url()===endpoint && r.request().postDataJSON().action==='bind');
-      await button('Сохранить профили').click();
+      await button('Сохранить секреты и инструкции').click();
       assert.equal((await saved).status(),200);
       await Promise.all(checks);
       await page.reload();
       await chooser.waitFor();
       assert.equal(await chooser.locator('option:checked').innerText(),selection);
-      assert.equal(await page.getByLabel('Профиль инструкций').inputValue(),instruction);
+      assert.equal(await page.getByLabel('Инструкции для агента').inputValue(),instruction);
       await page.getByRole('link',{name:'Секреты',exact:true}).click();
     };
     await change('QA-Alice','Red + общие','qa-rules');
@@ -140,7 +140,7 @@ async function main() {
         await choose(['Red']);
         await save();
         await page.getByRole('heading', { name: 'QA-demo', exact: true }).waitFor();
-        await change('QA-Bob','Owner — все текущие и будущие управляемые секреты','default');
+        await change('QA-Bob','Все секреты, и нынешние, и будущие','default');
         assert.ok((await rpc(process.env.QA_OTHER,'secret_status',{name:'QA-demo'})).includes('QA-demo'));
         assert.match(await rpc(process.env.QA_OTHER,'settings_get',{}),/denies|denied/);
         await change('QA-Bob','Без доступа','default');

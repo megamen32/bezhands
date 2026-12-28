@@ -322,15 +322,14 @@ delegated issuance, revocation and isolation; a screenshot alone is not proof.
 `access_management_test.go` checks owner MCP creation, connection binding,
 restart, operation history, interrupted operations and denial for ordinary MCP
 clients. `access_effective_mode_test.go` proves the read-only profile rule.
-Frontend contract tests use actual Go fields. `tests/e2e/unified_admin_ui.py`
-creates/edits a profile in a real browser, issues a bound connection, restarts
-its isolated real Hub, and verifies restored fields and visible history.
+Frontend contract tests use actual Go fields. `tests/e2e/admin_scenarios/run.py`
+issues, renames, limits and disconnects a connection in a real browser against an
+isolated real Hub.
 
 Shared-access regressions are `access_shared_state_test.go` and
 `access_shared_http_test.go`: concurrent issuance, same-record conflicts,
 immediate revocation/binding/role edits, atomic rotation failure, stored values,
-ordinary-client denial, and independent HTTP Hub processes. The real browser
-script also reads the same stored token and role after restarting its fixture.
+ordinary-client denial, and independent HTTP Hub processes.
 
 ## Deployment checkpoint — 2026-09-05
 

@@ -270,7 +270,7 @@ export default function OverviewV2Screen() {
       <CommandsStat key={`${period}:${revision}`} duration={selectedPeriod.duration} caption={selectedPeriod.caption} />
       <article className="ov3-stat" aria-label="Отказы в доступе">
         <span className="ov3-stat-label">Отказы в доступе <span className="ov3-stat-period">{selectedPeriod.caption}</span></span>
-        <strong className={`ov3-stat-number is-denials ${denials.count === null ? "is-empty" : ""}`}>{denials.count === null ? missing : metricValue(denials)}</strong>
+        <strong className={`ov3-stat-number ${denials.count ? "is-denials" : ""} ${denials.count === null ? "is-empty" : ""}`}>{denials.count === null ? missing : metricValue(denials)}</strong>
         {denials.partial && denials.count !== null && <span className="ov3-stat-context">по последним записям журнала</span>}
         {snapshot && <Series values={denials.series} bars label={`Отказы по интервалам ${selectedPeriod.caption}`} />}
       </article>

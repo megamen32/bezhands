@@ -68,6 +68,6 @@ func (s *Server) renderAdminLogin(w http.ResponseWriter, r *http.Request, errMsg
 	}
 	page := `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Вход в BezHands</title><style>` + adminLoginStyle + `</style></head><body><main class="card"><h1>BezHands</h1>` + errHTML +
 		`<form id="login-form" method="post" action="/admin/login"><input type="hidden" name="next" value="` + html.EscapeString(next) + `"><label for="password">Пароль администратора</label><input id="password" name="password" type="password" autocomplete="current-password" autofocus required>` + mfaHTML +
-		`<button type="submit">Войти</button></form><p class="foot">Пароль задан при установке. Пароля по умолчанию нет. <a href="https://became.bezrabotnyi.com/#/docs/CONFIGURATION" target="_blank" rel="noopener">Где его найти</a></p></main></body></html>`
+		`<button type="submit">Войти</button></form><p class="foot">Пароль задан при установке. Если BezHands устанавливали не вы, спросите того, кто это делал. Пароля по умолчанию нет. <a href="https://became.bezrabotnyi.com/#/docs/CONFIGURATION" target="_blank" rel="noopener">Где его найти</a></p></main></body></html>`
 	_, _ = io.WriteString(w, page)
 }

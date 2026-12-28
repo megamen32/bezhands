@@ -19,7 +19,7 @@ export default function ConnectionProfiles({ id, disabled, onSaved }: { id: stri
 
   return <section className="v2-card"><h3>Секреты и инструкции</h3>
     {error && <p className="v2-error">{error}</p>}
-    {binding && <form onSubmit={async event => {
+    {binding && <form className="v2-form" onSubmit={async event => {
       event.preventDefault();
       const form = event.currentTarget;
       const secret = form.querySelector<HTMLSelectElement>("[name=secret_set]")!;

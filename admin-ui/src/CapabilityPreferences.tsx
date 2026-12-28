@@ -25,6 +25,7 @@ export default function CapabilityPreferences({ value, onChange, disabled }: { v
   const group = settings[scope] || {};
   const update = (key: string, choice: string) => onChange({ ...settings, [scope]: { ...group, [key]: choice } });
   const status = (ref: string) => {
+    if (ref === "builtin") return "Встроено в хаб";
     const matches = registered.filter(item => item.ref === ref && (scope === "defaults" || item.parentId === scope));
     if (!matches.length) return "На машинах не найдена";
     if (matches.some(item => item.registered && item.status === "online")) return "Подключена и на связи";
