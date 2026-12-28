@@ -2,6 +2,8 @@ package bitwarden
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -71,6 +73,13 @@ type NewLogin struct {
 	Hosts                    []string
 }
 
+// uriChecksum is what the official apps compare an address with. They hide an
+// address without it, and then do not offer the login on its site.
+func uriChecksum(uri string) string {
+	sum := sha256.Sum256([]byte(uri))
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
 // NewLoginBody encrypts the login with the key of the folder's organisation
 // and returns the body that CreateCipher sends.
 func (v Vault) NewLoginBody(folder Folder, l NewLogin, rand io.Reader) ([]byte, error) {
@@ -91,7 +100,8 @@ func (v Vault) NewLoginBody(folder Folder, l NewLogin, rand io.Reader) ([]byte, 
 	}
 	uris := []map[string]any{}
 	for _, host := range l.Hosts {
-		uris = append(uris, map[string]any{"uri": enc("https://" + host), "match": nil})
+		uri := "https://" + host
+		uris = append(uris, map[string]any{"uri": enc(uri), "uriChecksum": enc(uriChecksum(uri)), "match": nil})
 	}
 	body := map[string]any{
 		"collectionIds": []string{folder.ID},
