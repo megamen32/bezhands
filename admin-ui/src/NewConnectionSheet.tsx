@@ -103,6 +103,7 @@ export default function NewConnectionSheet({ profiles, knownTargets, onClose, on
         {issued ? (
           <section className="new-connection-result" aria-label="Выданный доступ">
             <div className="new-connection-summary"><strong>{issued.token.client_id || clientId.trim()}</strong><span>{accessLevelLabel(issued.level)} · до {lastDay(issued.until)}</span></div>
+            <p className="v2-success">Осталось вставить текст ниже в программу на её компьютере. В панели больше ничего делать не нужно.</p>
             <label>Какую программу подключаете<select value={program} onChange={(event) => setProgram(event.target.value as SetupProgram)}>{setupPrograms.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
             <p className="new-connection-hint">{setupPrograms.find((item) => item.id === program)!.hint}</p>
             <label htmlFor="new-connection-config">{program === "claude-code" ? "Команда" : "Настройки для программы"}</label>

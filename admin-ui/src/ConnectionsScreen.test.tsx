@@ -129,8 +129,10 @@ describe("ConnectionsScreen atomic access workflows", () => {
       capabilities: { ...caps, allowed_levels: ["readonly", "custom"], unavailable_reasons: { owner: "readonly_credential_requires_reconnect", worker: "readonly_credential_requires_reconnect" } } } });
     window.history.replaceState(null, "", "#clients?client=fresh");
     render(<ConnectionsScreen />);
-    expect(await screen.findByText(/Подключение готово, подтверждать его не нужно/)).toBeInTheDocument();
+    expect(await screen.findByText(/В панели всё сделано/)).toBeInTheDocument();
     expect(screen.getByText("ещё не заходил")).toBeInTheDocument();
+    expect(screen.getByText("Создано")).toBeInTheDocument();
+    expect(screen.queryByText("Подключён")).not.toBeInTheDocument();
     expect(screen.getByText("Доступ выдан только для чтения. Чтобы дать больше, создайте новое подключение.")).toBeInTheDocument();
   });
 

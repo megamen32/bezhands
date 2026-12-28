@@ -46,6 +46,7 @@ describe("NewConnectionSheet", () => {
     expect(putAccessProfile).not.toHaveBeenCalled();
     expect(props.onIssued).toHaveBeenCalledExactlyOnceWith(token, readonlyProfile);
     expect(props.onClose).not.toHaveBeenCalled();
+    expect(screen.getByText(/В панели больше ничего делать не нужно/)).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Токен подключения" })).toHaveValue(token.access_token);
     expect(screen.getByRole("textbox", { name: "Команда" })).toHaveValue(`claude mcp add --transport http bezhands ${token.mcp_url} --header "Authorization: Bearer ${token.access_token}"`);
     await user.selectOptions(screen.getByRole("combobox", { name: "Какую программу подключаете" }), "Codex");
