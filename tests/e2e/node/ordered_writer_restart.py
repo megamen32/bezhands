@@ -9,6 +9,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import ssl
 import subprocess as sp
 from tempfile import TemporaryDirectory
 import threading
@@ -26,7 +27,9 @@ STEP = .25
 
 def request(url, timeout, headers=None, body=None):
     try:
-        with urlopen(Request(url, body, headers or {}), timeout=timeout) as response:
+        # The stand names its own authority in SSL_CERT_FILE after the first plain request.
+        context = ssl.create_default_context() if url.startswith('https:') else None
+        with urlopen(Request(url, body, headers or {}), timeout=timeout, context=context) as response:
             return response.status, response.read(), response.headers
     except HTTPError as error:
         return error.code, error.read(), error.headers

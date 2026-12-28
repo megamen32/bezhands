@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	meshcore "github.com/megamen32/mesh-core/bindings/go"
 )
 
 const LeafService = "bezhands-executor"
@@ -57,6 +59,10 @@ func StartOrderedLeaf(ctx context.Context, cfg Config) (string, error) {
 	if !r.nodes[c.NodeID].leaf() {
 		return "", nil
 	}
+	control := &orderedControl{id: c.NodeID}
+	if err = bindOrderedRoster(ctx, control, c); err != nil {
+		return "", err
+	}
 	if c.MeshSocket == "" {
 		return "", errors.New("leaf requires meshd")
 	}
@@ -85,6 +91,12 @@ func StartOrderedLeaf(ctx context.Context, cfg Config) (string, error) {
 	if err = writeSecretFileAtomic(c.ObserverConfig, raw); err != nil {
 		return "", err
 	}
+	if control.mesh, err = meshcore.New(c.MeshSocket); err != nil {
+		return "", err
+	}
+	s.ordered = control
 	s.superviseOrdered(ctx, c)
+	// Candidates renew the signed list twice a day and revoke members in it.
+	go s.followRosterMesh(ctx)
 	return c.MeshSocket, nil
 }

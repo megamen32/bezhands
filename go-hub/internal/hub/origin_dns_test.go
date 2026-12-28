@@ -34,6 +34,7 @@ func TestCandidateDuringElection(t *testing.T) {
 		want       int
 	}{
 		{"/mcp", `{"method":"tools/call","params":{"name":"exec","arguments":{}}}`, 204},
+		{"/mcp", `{"method":"tools/call","params":{"name":"job","arguments":{"id":"x"}}}`, 204},
 		{"/mcp-relay/call", `{"target":"shell:c","tool":"shell_exec","arguments":{"argv":["true"]}}`, 204},
 		{"/mcp-relay/call", `{"target":"shell:c","tool":"shell_exec","arguments":{}}`, 503},
 		{"/mcp", `{"method":"tools/call","params":{"name":"approve_pending_server"}}`, 503},

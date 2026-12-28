@@ -92,12 +92,13 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
     token = secrets.token_hex(24)
     browser_password = secrets.token_hex(24)
     ca = root / "ca"
-    run("openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=T11","-keyout",str(ca)+".key","-out",str(ca))
+    run("openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=T11","-addext","keyUsage=critical,keyCertSign,cRLSign","-keyout",str(ca)+".key","-out",str(ca))
     signer = mesh / "mesh-roster"
     if direct:
         common['SSL_CERT_FILE'] = str(ca)
     writer_url = 'https://192.0.2.2:4300' if direct else 'https://localhost:4444'
     reader_url = 'https://192.0.2.3:4301' if direct else 'https://localhost:4445'
+    entry_url = writer_url if direct else 'https://localhost:4443'
     def keygen(path):
         run(signer,"keygen","--key",path)
         return Path(str(path)+".pub").read_text().strip()
@@ -117,7 +118,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         peers.append(dict(id=node_id,server_name=f"{name}.test",internal_hub_url=f"https://{addr}:{4200+i}"))
         run("openssl","req","-newkey","rsa:2048","-nodes","-subj",f"/CN={name}.test","-keyout",d/"tls.key","-out",d/"req")
         extra = f',IP:{addr}' if direct else ''
-        (d/"ext").write_text(f"subjectAltName=DNS:{name}.test{extra}\nextendedKeyUsage=serverAuth,clientAuth\n")
+        (d/"ext").write_text(f"subjectAltName=DNS:{name}.test{extra}\nextendedKeyUsage=serverAuth,clientAuth\nauthorityKeyIdentifier=keyid\n")
         run("openssl","x509","-req","-in",d/"req","-CA",ca,"-CAkey",str(ca)+".key","-CAcreateserial","-days","1","-extfile",d/"ext","-out",d/"tls.crt")
     relays = []
     relay_binary = os.environ.get("GPTADMIN_QA_MESH_COMMANDS")
@@ -417,9 +418,9 @@ http {{
         state=json.loads((root/"sync-status").read_text())
         assert state["writer_id"] == source and state["generation"] > 0 and state["last_success"]
         print("Native authenticated sync acknowledged and read back",flush=True)
-    context=ssl.create_default_context(cafile=str(root/"nginx.crt"))
+    context=ssl.create_default_context(cafile=common['SSL_CERT_FILE'])
     def ingress(args, target="hub", tool="expose_service"):
-        req=Request("https://localhost:4443/mcp-relay/call",json.dumps(dict(target=target,tool=tool,arguments=args)).encode(),headers={"Authorization":"Bearer "+admins[0],"Content-Type":"application/json"})
+        req=Request(entry_url+"/mcp-relay/call",json.dumps(dict(target=target,tool=tool,arguments=args)).encode(),headers={"Authorization":"Bearer "+admins[0],"Content-Type":"application/json"})
         try:
             with urlopen(req,context=context,timeout=10) as response:
                 data=json.load(response)
@@ -440,7 +441,7 @@ http {{
         return data
     def initialize():
         body=dict(jsonrpc="2.0",id=1,method="initialize",params=dict(protocolVersion="2025-03-26",capabilities={},clientInfo=dict(name="isolated-qa",version="1")))
-        req=Request("https://localhost:4443/mcp",json.dumps(body).encode(),headers={"Authorization":"Bearer "+admins[0],"Content-Type":"application/json","Accept":"application/json, text/event-stream"})
+        req=Request(entry_url+"/mcp",json.dumps(body).encode(),headers={"Authorization":"Bearer "+admins[0],"Content-Type":"application/json","Accept":"application/json, text/event-stream"})
         with urlopen(req,context=context,timeout=10) as response:
             result=json.load(response)
         assert "result" in result, "MCP initialize failed"
