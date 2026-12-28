@@ -1655,6 +1655,7 @@ func (s *Server) startPolledJob(ctx context.Context, q hub.QueueJob) error {
 	if q.ToolName != "" && q.ToolName != "shell_exec" {
 		run = func(ctx context.Context) {
 			ctx = withExecutionTask(ctx, q.ID, q.TraceID, q.ExecutionOrigin)
+			ctx = context.WithValue(ctx, rootAllowedKey{}, q.RootAllowed)
 			s.runCallbackTool(ctx, q.ID, q.TraceID, q.TraceParent, q.ToolName, q.Arguments, q.FilesystemACL, q.OperationID)
 		}
 	} else {

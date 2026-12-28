@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
 )
 
 const (
@@ -21,6 +24,8 @@ const (
 	rootShownText    = 8 << 10
 	rootSilentReason = "the owner did not answer within a day"
 )
+
+var errRootInOrder = errors.New("an ordered command cannot wait for the owner; send the root command on its own")
 
 type rootGate struct {
 	mu      sync.Mutex // memory
@@ -130,6 +135,19 @@ func rootRequestedUser(job *shellJob, meta map[string]any) string {
 // request when the owner has to be asked, and an error when the rule cannot be
 // read: then nothing runs as root.
 func (s *Server) rootQuestionLocked(r *http.Request, job *shellJob) (*rootRequest, error) {
+	if r != nil && job.Caller == nil {
+		job.rootActor = s.rootActor(r)
+	}
+	job.rootChat = wakeAddress(clientMetaFromRequest(r))
+	return s.askRootLocked(job)
+}
+
+func (s *Server) askRootLocked(job *shellJob) (*rootRequest, error) {
+	if job.ToolName == "mcp_manage" && childServerConfigIsAmbiguous(job.Arguments) {
+		if state, err := s.loadRootState(); err != nil || state.asks(job.Server) {
+			return nil, errAmbiguousChildServer
+		}
+	}
 	var meta map[string]any
 	if agent := s.agents["shell:"+job.Server]; agent != nil {
 		meta = agent.Meta
@@ -149,11 +167,7 @@ func (s *Server) rootQuestionLocked(r *http.Request, job *shellJob) (*rootReques
 	if !needs && job.ToolName == "shell_exec" && usesSudo(job.Cmd, job.Arguments["argv"]) {
 		needs, user = true, "root"
 	}
-	actor := ""
-	if r != nil && job.Caller == nil {
-		actor = s.rootActor(r)
-	}
-	now, asker := s.now(), s.rootAskerLocked(job.Caller, actor)
+	now, asker := s.now(), s.rootAskerLocked(job.Caller, job.rootActor)
 	if state.allows(job.Server, asker, now) {
 		// Also without the word sudo: a script may hold it.
 		job.RootAllowed = true
@@ -162,8 +176,39 @@ func (s *Server) rootQuestionLocked(r *http.Request, job *shellJob) (*rootReques
 	if !needs {
 		return nil, nil
 	}
-	return &rootRequest{Job: job.ID, Machine: job.Server, Agent: rootAgentName(executionOriginForCaller(job.Caller), actor),
-		User: firstNonEmpty(user, ordinary), Asker: asker, Chat: wakeAddress(clientMetaFromRequest(r)), CreatedAt: now, ExpiresAt: now.Add(rootRequestTTL)}, nil
+	return &rootRequest{Job: job.ID, Machine: job.Server, Agent: rootAgentName(executionOriginForCaller(job.Caller), job.rootActor),
+		User: firstNonEmpty(user, ordinary), Asker: asker, Chat: job.rootChat, CreatedAt: now, ExpiresAt: now.Add(rootRequestTTL)}, nil
+}
+
+// stopClosedRootLocked asks the rule again right before a machine gets a job:
+// the owner may have closed the permission, or begun to be asked, while the
+// job waited for its machine. Such a job waits for the owner once more. It is
+// true when the job left the queue.
+func (s *Server) stopClosedRootLocked(job *shellJob) (bool, error) {
+	if job.Status != "queued" || job.rootOnce {
+		return false, nil
+	}
+	job.RootAllowed = false
+	question, err := s.askRootLocked(job)
+	if err == nil && question == nil {
+		return false, nil
+	}
+	if err == nil && strings.HasPrefix(job.RequestKey, operationwire.Prefix) {
+		err = errRootInOrder
+	}
+	change := s.beginTaskMutationLocked(job.ID)
+	if job.Status = taskAwaitingRoot; err != nil {
+		job.Status, job.DoneAt = "failed", nowFloat()
+		job.Error = map[string]any{"code": "root_closed", "message": err.Error() + "; the command did not run"}
+	}
+	if saveErr := change.commit(); saveErr != nil {
+		return false, saveErr
+	}
+	if err == nil {
+		s.holdForRootLocked(job, *question)
+	}
+	s.cond.Broadcast()
+	return true, nil
 }
 
 // rootActor names a caller without a connection of its own.
@@ -300,7 +345,9 @@ func (s *Server) waitingRootLocked() []rootRequest {
 
 // releaseRootLocked queues one waiting job. The Hub starts it itself: the
 // agent does not have to come back.
-func (s *Server) releaseRootLocked(id string) error {
+// once means that the owner answered for this very command, not for a permission
+// that they may close again.
+func (s *Server) releaseRootLocked(id string, once bool) error {
 	job := s.shellJobs[id]
 	if job == nil || job.Status != taskAwaitingRoot {
 		return errRootGone
@@ -311,7 +358,7 @@ func (s *Server) releaseRootLocked(id string) error {
 		return errRootGone
 	}
 	change := s.beginTaskMutationLocked(id)
-	job.Status, job.RootAllowed, job.releasedAt = "queued", true, nowFloat()
+	job.Status, job.RootAllowed, job.rootOnce, job.releasedAt = "queued", true, once, nowFloat()
 	if err := change.commit(); err != nil {
 		s.root.requests[id] = request
 		return err
@@ -348,7 +395,7 @@ func (s *Server) releaseCoveredLocked(state rootState) error {
 		if !state.allows(request.Machine, request.Asker, now) {
 			continue
 		}
-		if err := s.releaseRootLocked(request.Job); err != nil {
+		if err := s.releaseRootLocked(request.Job, false); err != nil {
 			return err
 		}
 	}

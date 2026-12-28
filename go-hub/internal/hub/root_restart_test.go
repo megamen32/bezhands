@@ -95,7 +95,7 @@ func TestRootAnswerStartsACommandOnce(t *testing.T) {
 	twin := newRootFixture(t, f.hub.cfg.ConfigDir)
 	o.mustConfirm(o.allow(id, "once"))
 	twin.hub.mu.Lock()
-	err := twin.hub.releaseRootLocked(id)
+	err := twin.hub.releaseRootLocked(id, true)
 	twin.hub.mu.Unlock()
 	if !errors.Is(err, errRootGone) {
 		t.Fatalf("the second process starts the command again: %v", err)

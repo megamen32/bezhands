@@ -594,6 +594,9 @@ func (s *Server) mcpManageContext(ctx context.Context, args map[string]any) (map
 			return nil, fmt.Errorf("decode MCP config: %w", err)
 		}
 		agent = normalizeUpsertAgent(agent, ref, config)
+		if err := s.childNeedsOwner(ctx, agent); err != nil {
+			return nil, err
+		}
 		s.mcpManageMu.Lock()
 		defer s.mcpManageMu.Unlock()
 		previous, previousErr := s.supervisor.Agent(agent.Ref)
@@ -709,6 +712,13 @@ func (s *Server) mcpManageContext(ctx context.Context, args map[string]any) (map
 		return mcpText("MCP OAuth authorization started", map[string]any{"ref": ref, "oauth": started}), nil
 	}
 	var err error
+	if agent, agentErr := s.supervisor.Agent(ref); agentErr == nil && !agent.Enabled && (action == "enable" || action == "restart") {
+		// The Hub asks about switching on. A restart would start the same
+		// server past that question.
+		if err := s.childNeedsOwner(ctx, agent); err != nil {
+			return nil, err
+		}
+	}
 	switch action {
 	case "enable":
 		err = s.setMCPEnabled(ref, true)
