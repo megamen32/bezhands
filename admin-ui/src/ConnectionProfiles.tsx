@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { listInstructionIds } from "./api";
-import { vault } from "./SecretsScreen";
+import { vault } from "./vault";
 
 type Binding = { secret_set: string; instruction_set: string; binding_revision: number; sets?: Record<string, string> };
 
