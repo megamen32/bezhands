@@ -367,6 +367,14 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	if cfg.ObserverConfig != "" {
 		s.superviseOrdered(ctx, cfg)
 	}
+	if s.localStandby() {
+		if err := s.clearStandbyCopies(); err != nil {
+			return err
+		}
+		s.serveOrderedMesh(ctx, cfg.ServiceSocket)
+		go s.maintainOrderedRoster(ctx)
+		return nil
+	}
 	if err := s.seedOrderedFromLocal(); err != nil {
 		return err
 	}
@@ -603,6 +611,10 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 		return
 	}
 	if s.ordered.answerRosterPull(conn, request.Peer, request.Body) {
+		return
+	}
+	if string(request.Body) == `"`+standbyPrompt+`"` {
+		_, _ = conn.Write(orderedJSON(s.requestStandbyPull(request.Peer)))
 		return
 	}
 	if !s.ordered.rosterPeer(request.Peer) {

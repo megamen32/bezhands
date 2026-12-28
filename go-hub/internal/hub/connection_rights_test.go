@@ -382,7 +382,7 @@ func TestRevocationIsAnnouncedToIdleExecutors(t *testing.T) {
 	if len(idle("")) != 0 {
 		t.Fatal("an executor that checks no rights got revocations")
 	}
-	for name, updates := range map[string][]string{"heartbeat": beat(), "idle poll": idle(checks)} {
+	for name, updates := range map[string][]string{"heartbeat": beat(), "idle poll": idle(checks), "next idle poll": idle(checks)} {
 		if len(updates) != 1 {
 			t.Fatalf("%s: %d revocations announced", name, len(updates))
 		}

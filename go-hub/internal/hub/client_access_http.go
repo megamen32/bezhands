@@ -112,6 +112,9 @@ func (s *Server) serveClientAccess(w http.ResponseWriter, r *http.Request, id st
 			reply["audit_status"] = "unavailable"
 		}
 	}
+	if changed && r.Method == http.MethodDelete {
+		s.revokeReply(reply)
+	}
 	writeJSON(w, http.StatusOK, reply)
 }
 func (s *Server) clientAccessLocked(r *http.Request, id string, input clientAccessRequest, owner bindingOwner, canInspect bool) (map[string]any, *clientAccessError, string, bool) {

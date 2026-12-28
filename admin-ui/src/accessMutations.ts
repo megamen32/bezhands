@@ -193,7 +193,7 @@ export async function revokeAccessConnection(connection: ClientInventoryItem, ap
   await requireCurrentCapability(connection, null, api);
   const request: ClientAccessRequest = { binding_revision: connection.binding_revision!, request_key: crypto.randomUUID(), confirm: true };
   const result = await submitPending({ clientId: connection.id, action: "revoke", request }, api);
-  return accessResultConnection(connection, result);
+  return { ...accessResultConnection(connection, result), standby_warning: result.standby_warning };
 }
 
 
