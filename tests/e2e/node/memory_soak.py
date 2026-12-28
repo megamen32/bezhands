@@ -7,8 +7,8 @@ import sys
 import tempfile
 import time
 
-from mcp_release_run import Hub, prove, secret
-from topology_fixture import wait
+from mcp_release_run import Hub, connect_mcp, secret
+from topology_fixture import execute, wait
 
 
 def measure(binary, output):
@@ -25,7 +25,9 @@ def measure(binary, output):
         leaf = Path('/sys/fs/cgroup/memoryprobe.slice') / unit / 'hub'
         assert int((leaf.parent.parent / 'memory.max').read_text()) == 1 << 30
         assert int((leaf / 'memory.max').read_text()) == 256 << 20
-        call = prove(hub, password)
+        # The relay fixture waits for the command receipt and verifies its file on disk.
+        execute(hub, hub, hub)
+        call = connect_mcp(hub, password)
         start = time.monotonic()
         peak = 0
         with output.open('w', buffering=1) as stream:

@@ -24,7 +24,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def prove(hub, password, on_registration=lambda _: None):
+def connect_mcp(hub, password, on_registration=lambda _: None):
     http = build_opener(NoRedirect())
     auth = {"Accept": "application/json, text/event-stream"}
 
@@ -94,6 +94,11 @@ def prove(hub, password, on_registration=lambda _: None):
             return result  # exact_stdout handles both compact and wrapped shell responses.
         return result["structuredContent"]["result"]
 
+    return call
+
+
+def prove(hub, password, on_registration=lambda _: None):
+    call = connect_mcp(hub, password, on_registration)
     local_marker, server_marker = secret(), secret()
     assert call(3, "ro", "return " + json.dumps(local_marker)) == local_marker, "local result did not match"
     command = json.dumps({"cmd": "printf " + server_marker, "timeout": 5})
