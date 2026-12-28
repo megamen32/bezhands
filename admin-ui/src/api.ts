@@ -855,7 +855,7 @@ export async function putAccessProfile(profile: AccessProfile, etag: string): Pr
 }
 
 export async function getClients(signal?: AbortSignal): Promise<ClientInventoryItem[]> {
-  const response = await request(clientsEndpoint, { cache: "no-store", signal });
+  const response = await request(`${clientsEndpoint}?names=1`, { cache: "no-store", signal });
   return parseClientEnvelope(await responseJSON(response));
 }
 

@@ -8407,17 +8407,23 @@ func (s *Server) adminClients(w http.ResponseWriter, r *http.Request) {
 	owner := clientAccessOwnerActor(s.bindingOwnerLocked(r, control), bundle, requestAccessMode(r) == accessModeReadonly, now) != ""
 	writer := s.authContinuityEnabled() && s.authInitialized && !s.authState.Pending && s.authWriteErrorLocked() == nil
 	inventory := operationRegistry[4].clientList(clients, bundle, owner, writer, control, now)
-	registrations := []string{}
-	for id := range registrationsOnly(s.oauthClients, s.managedMCP) {
-		registrations = append(registrations, id)
-	}
+	registered := registrationsOnly(s.oauthClients, s.managedMCP)
 	s.mu.Unlock()
-	ids := map[string]bool{}
-	for _, record := range clients {
-		ids[record.ID] = true
+	response := map[string]any{"clients": inventory, "client_count": len(inventory)}
+	// Names are for a person in the panel. An agent reads the same list through
+	// exec, whose answer is limited in size, so it gets them only on request.
+	if r.URL.Query().Get("names") == "1" {
+		ids, registrations := make(map[string]bool, len(clients)), []string{}
+		for _, record := range clients {
+			ids[record.ID] = true
+			if registered[record.ID] {
+				registrations = append(registrations, record.ID)
+			}
+		}
+		slices.Sort(registrations)
+		response["names"], response["registrations_only"] = s.connectionNames(ids), registrations
 	}
-	slices.Sort(registrations)
-	writeJSON(w, 200, map[string]any{"clients": inventory, "client_count": len(inventory), "names": s.connectionNames(ids), "registrations_only": registrations})
+	writeJSON(w, 200, response)
 }
 
 func (s *Server) managedMCPClientsLocked() []managedMCPToken {
