@@ -639,6 +639,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Removed superseded one-off plans, baselines, test outputs and screenshots;
+  retained active contracts in their canonical documentation.
+
 ### Preferred providers — contract v1 (after build 1247)
 - Client and Server + Client user setup now offer independent browser, desktop
   and credential preferences. Existing installations keep their choices. The

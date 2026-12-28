@@ -92,8 +92,7 @@ notification capability is advertised by this feature.
 Source regressions cover metadata-only discovery, complete definitions beyond
 search limits, both direct and legacy paths, scoped caches, current-profile
 revocation, owner isolation, stable identity, deadlines and bounded partial
-results. Sanitized RED/GREEN results are in
-[`evidence/mcp-resources-20261108`](../evidence/mcp-resources-20261108).
+results.
 
 Release acceptance separately checks the clean package, an installed Node and a
 native MCP client's catalog and resource reads. The ChatGPT phone resource

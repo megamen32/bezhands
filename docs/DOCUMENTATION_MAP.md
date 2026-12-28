@@ -38,9 +38,8 @@ must update the relevant section here and the [Changelog](../CHANGELOG.md).
 
 ## Evidence boundary
 
-The repository tests and Docker drills validate implementation contracts. They
-do not silently certify a real macOS/Windows/Android host, public Tunnel,
-ChatGPT client, external OIDC provider, OTLP collector, tagged GitHub run or
-physical fallback host. Those results belong in an immutable acceptance
-artifact and must be linked from the worklog before a milestone is marked
-complete.
+Repository tests and Docker drills validate implementation contracts; they do
+not certify real hosts, public services, external clients or release runs.
+Keep durable product contracts here and in their canonical pages, not in
+one-off plans, screenshots or raw test-output folders. Record any still-needed
+real deployment acceptance in the worklog with its current evidence source.
