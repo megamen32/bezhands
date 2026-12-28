@@ -2,6 +2,7 @@ package hub
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 )
@@ -88,5 +89,42 @@ func TestRegistrationIsNamedAfterItsOnlySignIn(t *testing.T) {
 	}
 	if got := names["gptadmin-two"].Name; got != "Claude, вход" {
 		t.Fatalf("several sign-ins: %q", got)
+	}
+}
+
+// The list an agent reads has a size limit, so names for people come only when
+// the panel asks for them, and never for a connection the caller may not see.
+func TestConnectionNamesComeOnlyWhenAsked(t *testing.T) {
+	const origin = "https://hub.example"
+	s := New(Config{CtlToken: "ctl", AdminPassword: "pw", OAuthClientSecret: "secret", PublicOrigin: origin, MCPResource: origin})
+	s.oauthClients = map[string]oauthClientMetadata{
+		"delegate": {Onboarded: true, ProfileID: "caller", Delegate: &oauthDelegation{ProfileID: "reader", ProfileVersion: 1}},
+		"hidden":   {Role: "owner"}, "hidden-sign-in": {RegistrationID: "hidden"},
+	}
+	s.accessProfiles["caller"] = AccessProfile{ID: "caller", AccessMode: accessModeFull, AllowedTargets: []string{"hub"}, AllowedTools: []string{"access_clients"}}
+	delegated, err := s.issueOAuthAccessToken("delegate", origin, "gptadmin.read gptadmin.exec")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func(token, path string) map[string]any {
+		r := httptest.NewRequest(http.MethodGet, origin+path, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: HTTP %d %s", path, w.Code, w.Body)
+		}
+		return decodeJSONObject(t, w.Body.String())
+	}
+	if plain := list(s.cfg.CtlToken, "/admin/api/clients"); len(plain) != 2 || plain["clients"] == nil || plain["client_count"] == nil {
+		t.Fatalf("the list for agents grew: %v", plain)
+	}
+	named := list(s.cfg.CtlToken, "/admin/api/clients?names=1")
+	if got := sliceValue(named["registrations_only"]); len(got) != 1 || got[0] != "hidden" || mapValue(named["names"])["hidden-sign-in"] == nil {
+		t.Fatalf("the panel lost its names: %v", named)
+	}
+	narrow := list(delegated, "/admin/api/clients?names=1")
+	if got := sliceValue(narrow["registrations_only"]); len(got) != 0 || mapValue(narrow["names"])["hidden"] != nil {
+		t.Fatalf("a delegated connection sees what its list hides: %v", narrow)
 	}
 }

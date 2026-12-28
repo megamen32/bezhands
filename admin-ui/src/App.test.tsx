@@ -490,7 +490,7 @@ describe("Settings / Tokens and Auth", () => {
   it("fails closed when the server does not expose a binding revision", async () => {
     window.history.replaceState(null, "", "#client-tools");
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      if (String(input) === "/admin/api/clients") return new Response(JSON.stringify({ clients: [{ id: "old", client_id: "old", token_kind: "managed_jwt", status: "active", profile_id: "ops" }] }), { status: 200 });
+      if (String(input) === "/admin/api/clients?names=1") return new Response(JSON.stringify({ clients: [{ id: "old", client_id: "old", token_kind: "managed_jwt", status: "active", profile_id: "ops" }] }), { status: 200 });
       if (String(input) === "/admin/api/access-profiles") return new Response(JSON.stringify({ profiles: [profileFixture] }), { status: 200 });
       throw new Error(`Unexpected request: ${String(input)}`);
     });
@@ -506,7 +506,7 @@ describe("Settings / Tokens and Auth", () => {
     window.history.replaceState(null, "", "#client-tools");
     vi.mocked(window.confirm).mockReturnValue(false);
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      if (String(input) === "/admin/api/clients") return new Response(JSON.stringify({ clients: [{ id: "jwt-1", client_id: "qa", token_kind: "managed_jwt", status: "active", binding_revision: 0 }] }), { status: 200 });
+      if (String(input) === "/admin/api/clients?names=1") return new Response(JSON.stringify({ clients: [{ id: "jwt-1", client_id: "qa", token_kind: "managed_jwt", status: "active", binding_revision: 0 }] }), { status: 200 });
       if (String(input) === "/admin/api/access-profiles") return new Response(JSON.stringify({ profiles: [profileFixture] }), { status: 200 });
       throw new Error(`Unexpected request: ${String(input)}`);
     });
@@ -522,7 +522,7 @@ describe("Settings / Tokens and Auth", () => {
     const clients = [{ id: "jwt-readback", client_id: "qa-client", token_kind: "managed_jwt", role: "client", status: "active", profile_id: null, binding_revision: 0 }];
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const path = String(input);
-      if (path === "/admin/api/clients") return new Response(JSON.stringify({ clients }), { status: 200 });
+      if (path === "/admin/api/clients?names=1") return new Response(JSON.stringify({ clients }), { status: 200 });
       if (path === "/admin/api/access-profiles") return new Response(JSON.stringify({ profiles: [profileFixture] }), { status: 200 });
       if (path === "/admin/api/client-bindings/jwt-readback" && init?.method === "PUT") return new Response(JSON.stringify({ token_id: "jwt-readback", profile_id: "ops" }), { status: 200 });
       throw new Error(`Unexpected request: ${path}`);
@@ -533,7 +533,7 @@ describe("Settings / Tokens and Auth", () => {
     await userEvent.click(screen.getByRole("button", { name: "Привязать профиль" }));
     expect(await screen.findByText(/Сервер не подтвердил сохранённую привязку/)).toBeInTheDocument();
     expect(screen.queryByText("Профиль привязан")).not.toBeInTheDocument();
-    expect(fetchMock.mock.calls.filter(([url]) => url === "/admin/api/clients")).toHaveLength(2);
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/admin/api/clients?names=1")).toHaveLength(2);
   });
   it("shows the registration's saved role and profile with two active OAuth history entries", async () => {
     const id = "oauth-fixture";
@@ -544,7 +544,7 @@ describe("Settings / Tokens and Auth", () => {
       { id: "refresh-b", client_id: id, token_kind: "oauth_refresh", status: "active", role: "admin", profile_id: "ops" },
     ];
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      if (String(input) === "/admin/api/clients") return new Response(JSON.stringify({ clients }), { status: 200 });
+      if (String(input) === "/admin/api/clients?names=1") return new Response(JSON.stringify({ clients }), { status: 200 });
       if (String(input) === "/admin/api/access-profiles") return new Response(JSON.stringify({ profiles: [profileFixture] }), { status: 200 });
       if (String(input) === `/admin/api/client-bindings/${id}` && init?.method === "PUT") {
         clients[0].profile_id = "ops";
@@ -569,7 +569,7 @@ describe("Settings / Tokens and Auth", () => {
     window.history.replaceState(null, "", "#client-tools");
     const clients = [{ id: "refresh-1", client_id: "orphan", token_kind: "oauth_refresh", status: "active", profile_id: null }];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      if (String(input) === "/admin/api/clients") return new Response(JSON.stringify({ clients }), { status: 200 });
+      if (String(input) === "/admin/api/clients?names=1") return new Response(JSON.stringify({ clients }), { status: 200 });
       if (String(input) === "/admin/api/access-profiles") return new Response(JSON.stringify({ profiles: [profileFixture] }), { status: 200 });
       throw new Error(`Unexpected request: ${String(input)}`);
     });
@@ -584,7 +584,7 @@ describe("Settings / Tokens and Auth", () => {
     const clients = [{ id: "jwt-1", client_id: "qa-client", token_kind: "managed_jwt", role: "client", status: "active", profile_id: null, binding_revision: 0 }];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const path = String(input);
-      if (path === "/admin/api/clients") return new Response(JSON.stringify({ clients }), { status: 200 });
+      if (path === "/admin/api/clients?names=1") return new Response(JSON.stringify({ clients }), { status: 200 });
       if (path === "/admin/api/access-profiles") return new Response(JSON.stringify({ profiles: [profileFixture] }), { status: 200 });
       if (path === "/admin/api/client-roles/jwt-1" && init?.method === "PUT") return new Response(JSON.stringify({ ok: true }), { status: 200 });
       throw new Error(`Unexpected request: ${path}`);
@@ -609,7 +609,7 @@ describe("Settings / Tokens and Auth", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const path = String(input);
-      if (path === "/admin/api/clients") return new Response(JSON.stringify({ clients }), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (path === "/admin/api/clients?names=1") return new Response(JSON.stringify({ clients }), { status: 200, headers: { "Content-Type": "application/json" } });
       if (path === "/admin/api/access-profiles") return new Response(JSON.stringify({ profiles: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
       if (path === "/admin/api/mcp/tokens/jwt-existing/value") return new Response(JSON.stringify({ token_id: "jwt-existing", client_id: "qa-client", access_token: tokenValue }), { status: 200, headers: { "Content-Type": "application/json" } });
       throw new Error(`Unexpected request: ${path}`);
@@ -650,7 +650,7 @@ describe("Settings / Tokens and Auth", () => {
     ];
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const path = String(input);
-      if (path === "/admin/api/clients") return new Response(JSON.stringify({ clients }), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (path === "/admin/api/clients?names=1") return new Response(JSON.stringify({ clients }), { status: 200, headers: { "Content-Type": "application/json" } });
       if (path === "/admin/api/access-profiles") return new Response(JSON.stringify({ profiles: [profileFixture] }), { status: 200, headers: { "Content-Type": "application/json" } });
       if (path === "/admin/api/mcp/issue-token" && init?.method === "POST") return new Response(JSON.stringify({ token_id: "jwt-new", access_token: "bearer-once", token_type: "Bearer" }), { status: 200, headers: { "Content-Type": "application/json" } });
       throw new Error(`Unexpected request: ${path} ${init?.method ?? "GET"}`);
@@ -685,7 +685,7 @@ describe("Settings / Tokens and Auth", () => {
     ];
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const path = String(input);
-      if (path === "/admin/api/clients") return new Response(JSON.stringify({ clients }), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (path === "/admin/api/clients?names=1") return new Response(JSON.stringify({ clients }), { status: 200, headers: { "Content-Type": "application/json" } });
       if (path === "/admin/api/access-profiles") return new Response(JSON.stringify({ profiles: [profileFixture] }), { status: 200, headers: { "Content-Type": "application/json" } });
       if (path === "/admin/api/client-bindings/jwt-1" && init?.method === "PUT") { clients[0].profile_id = "ops"; clients[0].binding_revision++; return new Response(JSON.stringify({ client_id: "jwt-1", profile_id: "ops" }), { status: 200, headers: { "Content-Type": "application/json" } }); }
       if (path === "/admin/api/client-bindings/jwt-1" && init?.method === "DELETE") { clients[0].profile_id = null; clients[0].binding_revision++; return new Response(JSON.stringify({ ok: true, unbound: true, client_id: "jwt-1" }), { status: 200, headers: { "Content-Type": "application/json" } }); }
@@ -900,7 +900,7 @@ it("allows issuing the first token when the client inventory is empty", async ()
   window.history.replaceState(null, "", "#client-tools");
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const path = String(input);
-    if (path === "/admin/api/clients") return new Response(JSON.stringify({ clients: [] }), { status: 200 });
+    if (path === "/admin/api/clients?names=1") return new Response(JSON.stringify({ clients: [] }), { status: 200 });
     if (path === "/admin/api/access-profiles") return new Response(JSON.stringify({ profiles: [] }), { status: 200 });
     throw new Error(`Unexpected request ${path}`);
   });
@@ -913,7 +913,7 @@ it("offers the token issue action up front and explains how to use the result", 
   window.history.replaceState(null, "", "#client-tools");
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input);
-    if (path === "/admin/api/clients") return new Response(JSON.stringify({ clients: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (path === "/admin/api/clients?names=1") return new Response(JSON.stringify({ clients: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (path === "/admin/api/access-profiles") return new Response(JSON.stringify({ profiles: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (path === "/admin/api/mcp/issue-token" && init?.method === "POST") {
       return new Response(JSON.stringify({ token_id: "jwt-new", client_id: "managed-client", access_token: "fake-bearer-value", token_type: "Bearer" }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -954,7 +954,7 @@ function clientsAndProfilesFetch(
 ): ReturnType<typeof vi.spyOn> {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input);
-    if (path === "/admin/api/clients") return new Response(JSON.stringify({ clients }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (path === "/admin/api/clients?names=1") return new Response(JSON.stringify({ clients }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (path === "/admin/api/access-profiles") return new Response(JSON.stringify({ profiles: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (path === "/admin/api/mcp/issue-token" && init?.method === "POST" && token) {
       return new Response(JSON.stringify(token), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -1139,7 +1139,7 @@ it("selects the stable OAuth connection from a link and edits no refresh record"
   const registration = { id, client_id: id, token_kind: "oauth", role: "client", status: "registered", binding_revision: 0, redirect_uris: ["https://chatgpt.com/connector_platform/oauth/callback"] };
   const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input);
-    if (path === "/admin/api/clients") return new Response(JSON.stringify({ clients: [
+    if (path === "/admin/api/clients?names=1") return new Response(JSON.stringify({ clients: [
       ...Array.from({ length: 11 }, (_, index) => ({ id: `refresh-${index}`, client_id: id, token_kind: "oauth_refresh", revoked_at: 123, role: "admin" })), registration,
     ] }), { status: 200 });
     if (path === "/admin/api/access-profiles") return new Response(JSON.stringify({ profiles: [] }), { status: 200 });

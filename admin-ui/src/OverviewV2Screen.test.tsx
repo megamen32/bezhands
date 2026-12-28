@@ -49,7 +49,7 @@ function responseFor(input: RequestInfo | URL): Response {
   if (url.startsWith("/admin/api/jobs?")) return json(jobs);
   if (url.startsWith("/admin/api/audit?")) return json(audit);
   if (url.startsWith("/admin/api/calls?")) return json({ calls: [{ id: "a", state: "completed" }, { id: "b", state: "failed" }], next_cursor: "" });
-  if (url === "/admin/api/clients") return json(clients);
+  if (url === "/admin/api/clients?names=1") return json(clients);
   if (url === "/admin/api/access-profiles") return json(profiles);
   throw new Error(`Unexpected overview request: ${url}`);
 }
@@ -67,7 +67,7 @@ function managedConnectionApi(options: { roleStatus?: number; revokeBeforeClick?
   const state = () => ({ client_id: "chat", kind: "oauth", role, profile_id: bound, profile_version: 1, binding_revision: revision, access_mode: profiles.profiles.find((p) => p.id === bound)!.access_mode, state: "active" });
   const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
-    if (url === "/admin/api/clients") {
+    if (url === "/admin/api/clients?names=1") {
       clientReads += 1;
       return json({ clients: clients.clients.map((client) => client.id === "chat" ? {
         ...client, profile_id: bound, role, binding_revision: revision, capabilities: accessCapabilities,
@@ -163,7 +163,7 @@ describe("Overview v2", () => {
   it("does not show an unavailable inventory or audit as zero", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
-      return url.startsWith("/admin/api/audit?") || url === "/admin/api/clients" ? json({ detail: "unavailable" }, 503) : responseFor(input);
+      return url.startsWith("/admin/api/audit?") || url === "/admin/api/clients?names=1" ? json({ detail: "unavailable" }, 503) : responseFor(input);
     });
     render(<OverviewV2Screen />);
     await waitFor(() => expect(screen.getByLabelText("Машины в сети")).toHaveTextContent(/2\s*\/\s*3/));
