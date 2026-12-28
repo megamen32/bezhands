@@ -1,6 +1,6 @@
 # 架构
 
-Bez Hands 是 **一个 MCP 集线器** 和 **三个适配器**。工具插入轮毂；
+BezHands 是 **一个 MCP 集线器** 和 **三个适配器**。工具插入轮毂；
 AI 连接它的 OUT。
 
 ```
@@ -8,7 +8,7 @@ AI 连接它的 OUT。
   ┌─────────────────┐          ┌──────────────────────┐
   │ Client          │          │ Claude · Codex       │ (MCP client)
   │ chrome-devtools │  ──►  ┌──┴──────────────┐       │
-  │ openmemory      │       │   Bez Hands     │  ──►  │ DeepSeek · Qwen  │ (browser ext)
+  │ openmemory      │       │   BezHands      │  ──►  │ DeepSeek · Qwen  │ (browser ext)
   │ any MCP         │  ◄──  │   MCP hub       │       │ Alice · GigaChat │
   └─────────────────┘       └──┬──────────────┘  ──►  │ ChatGPT · OpenUI │ (OpenAI Action)
                               │                │       └──────────────────────┘
@@ -78,7 +78,7 @@ Go 实现 (`go-shellmcp/`) 是主要实现。 Python 客户端
 - **自托管**：您的服务器、您的代币、您的数据。没有什么可以离开你的
   下文。
 - **任何人工智能，甚至是免费的**：浏览器扩展意味着您不需要付费
-  API。免费网络聊天（DeepSeek、Z.ai、Qwen、Alice）成为 Bez Hands 客户端。
+  API。免费网络聊天（DeepSeek、Z.ai、Qwen、Alice）成为 BezHands 客户端。
 
 ## 另请参阅
 

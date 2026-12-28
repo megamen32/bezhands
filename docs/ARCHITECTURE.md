@@ -1,6 +1,6 @@
 # Architecture
 
-Bez Hands is **one MCP hub** with **three adapters**. Tools plug INTO the hub;
+BezHands is **one MCP hub** with **three adapters**. Tools plug INTO the hub;
 AIs connect OUT of it.
 
 ```
@@ -8,7 +8,7 @@ AIs connect OUT of it.
   ┌─────────────────┐          ┌──────────────────────┐
   │ Client          │          │ Claude · Codex       │ (MCP client)
   │ chrome-devtools │  ──►  ┌──┴──────────────┐       │
-  │ openmemory      │       │   Bez Hands     │  ──►  │ DeepSeek · Qwen  │ (browser ext)
+  │ openmemory      │       │   BezHands      │  ──►  │ DeepSeek · Qwen  │ (browser ext)
   │ any MCP         │  ◄──  │   MCP hub       │       │ Alice · GigaChat │
   └─────────────────┘       └──┬──────────────┘  ──►  │ ChatGPT · OpenUI │ (OpenAI Action)
                               │                │       └──────────────────────┘
@@ -78,7 +78,7 @@ When you ask the AI "restart nginx on node-01":
 - **Self-hosted**: your servers, your tokens, your data. Nothing leaves your
   infra.
 - **Any AI, even free ones**: the browser extension means you don't need a paid
-  API. Free web chats (DeepSeek, Z.ai, Qwen, Alice) become Bez Hands clients.
+  API. Free web chats (DeepSeek, Z.ai, Qwen, Alice) become BezHands clients.
 
 ## See also
 

@@ -781,6 +781,50 @@ def test_macos_install_schedules_without_starting_update(monkeypatch, tmp_path):
     assert calls[-1][0] == 'start'
 
 
+
+@pytest.mark.parametrize(("installed", "override", "expected"), [
+    (("gptadmin",), None, "gptadmin"),
+    (("bezhands",), None, "bezhands"),
+    (("bezhands", "gptadmin"), None, "bezhands"),
+    (("bezhands", "gptadmin", "custom"), "custom", "custom"),
+    (("gptadmin",), "bezhands", None),
+    ((), None, None),
+])
+def test_macos_autoupdate_wrapper_uses_installed_cli(monkeypatch, tmp_path, installed, override, expected):
+    import runpy
+    # A real generated wrapper executes a harmless stand-in, never launchd or update.
+    home = tmp_path / "home with spaces"
+    bin_dir = home / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    for name in installed:
+        entry = bin_dir / name
+        entry.write_text(
+            "import json, os, sys\n"
+            "print(json.dumps([sys.argv[0], sys.argv[1:], os.environ['GPTADMIN_CLI_PATH']]))\n"
+        )
+        entry.chmod(0o755)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setenv("GPTADMIN_INSTALL_MODE", "user")
+    monkeypatch.setenv("GPTADMIN_USER_HOME", str(home))
+    monkeypatch.setenv("GPTADMIN_HOME", str(tmp_path / "install"))
+    monkeypatch.setenv("GPTADMIN_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.delenv("GPTADMIN_CLI_PATH", raising=False)
+    if override is not None:
+        monkeypatch.setenv("GPTADMIN_CLI_PATH", str(bin_dir / override))
+    wrapper = tmp_path / "run_auto_update.sh"
+    wrapper.write_text(runpy.run_path(str(CLI))["_autoupdate_wrapper_source"]())
+    result = subprocess.run(
+        ["/bin/sh", str(wrapper)], env={"HOME": str(home), "PATH": os.defpath},
+        capture_output=True, text=True, timeout=10,
+    )
+    if expected is None:
+        assert result.returncode != 0 and not result.stdout
+        assert str(bin_dir / (override or "bezhands")) in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    entry = str(bin_dir / expected)
+    assert json.loads(result.stdout) == [entry, ["--user", "update", "--auto"], entry]
+
 def test_macos_launchd_bootout_is_not_duplicated_before_bootstrap():
     # After the fix that splits svc_enable_start into svc_enable (load-only)
     # + svc_enable_start (load + kickstart), the bootstrap call lives in

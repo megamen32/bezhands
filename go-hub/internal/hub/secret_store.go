@@ -99,6 +99,8 @@ type persistedSecretRequest struct {
 	ExternalHash string `json:"external_hash,omitempty"`
 	ExternalOld  bool   `json:"external_old,omitempty"`
 	SyncProblem  string `json:"sync_problem,omitempty"`
+	// OwnerLogin waits for the sync to create this login in Bitwarden.
+	OwnerLogin bool `json:"owner_login,omitempty"`
 }
 
 type persistedSecretState struct {
@@ -227,6 +229,7 @@ func (s *SecretStore) createNamedRequest(ownerFingerprint, label, envName string
 		Remember:         meta.Remember,
 		External:         meta.External,
 		ExternalHash:     meta.ExternalHash,
+		OwnerLogin:       meta.OwnerLogin && meta.Remember,
 		Ref:              ref,
 		TokenHash:        hashSecretToken(rawToken),
 		OwnerFingerprint: ownerFingerprint,

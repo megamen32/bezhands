@@ -40,7 +40,7 @@
 
 ### MCP启动说明
 
-Bez Hands 在 MCP `initialize` 中提供通用系统管理指南
+BezHands 在 MCP `initialize` 中提供通用系统管理指南
 结果。要持久地自定义它，请创建
 `$GPTADMIN_CONFIG_DIR/startup_instructions.md`（通常
 `$GPTADMIN_ROOT/config/startup_instructions.md`)。该文件必须是常规文件
@@ -78,7 +78,7 @@ bezhands instructions show  # explicitly prints the potentially sensitive conten
 
 ## 授权模型
 
-Bez Hands 有 **三种** 身份验证机制 - 它们是不同的，不要混淆。
+BezHands 有 **三种** 身份验证机制 - 它们是不同的，不要混淆。
 
 ### 1. 旧版 `CTL_TOKEN`（仅临时兼容）
 

@@ -205,7 +205,7 @@ func prepareOfflineSignedAuthorityFixture(t *testing.T) (Config, ed25519.Private
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	identity, err := security.LoadIdentity(dir, "offline-fixture-executor")
+	identity, err := security.LoadIdentity(dir, "offline-fixture-executor", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
