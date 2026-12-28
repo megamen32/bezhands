@@ -535,20 +535,23 @@ def bootstrap(url, config_path, timeout=60):
     http = HTTP(timeout)
     try:
         manifest = json.loads(http.get(base + "/manifest.json"))
+        instructions = http.get(base + "/instructions.md")
+    except ValueError as exc:
+        raise ClientError("Invalid bootstrap JSON") from exc
+    actual_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    if not isinstance(manifest, dict) or manifest.get("client_sha256") != actual_hash:
+        raise ClientError("Client checksum mismatch; download client.py from this link again")
+    try:
+        instructions.decode("utf-8")
+    except UnicodeError as exc:
+        raise ClientError("Instructions are not valid UTF-8") from exc
+    try:
         config = json.loads(http.get(base + "/config.json"))
     except ValueError as exc:
         raise ClientError("Invalid bootstrap JSON") from exc
     if not isinstance(config, dict) or origin(config.get("mcp_url", "")) != bootstrap_origin:
         raise ClientError("Bootstrap MCP endpoint origin mismatch")
     Client(config, timeout)
-    actual_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    if not isinstance(manifest, dict) or manifest.get("client_sha256") != actual_hash:
-        raise ClientError("Client checksum mismatch; download client.py from this link again")
-    instructions = http.get(base + "/instructions.md")
-    try:
-        instructions.decode("utf-8")
-    except UnicodeError as exc:
-        raise ClientError("Instructions are not valid UTF-8") from exc
     config_path = Path(config_path)
     instructions_path = config_path.with_name("GPTADMIN_INSTRUCTIONS.md")
     private_write(instructions_path, instructions)

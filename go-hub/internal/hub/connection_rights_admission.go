@@ -17,21 +17,33 @@ func checksConnectionRights(r *http.Request) bool {
 	return r.URL.Query().Get(connectionrights.Capability) == "1"
 }
 
+const homeKeyProblem = "no verified path to the current home key; set OAUTH_CLIENT_SECRET_PREVIOUS on the leading Hub"
+
 // Finish negotiation before leasing anything. Older clients never ask.
-func (s *Server) offerHomeKey(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) offerHomeKey(w http.ResponseWriter, r *http.Request, name string) bool {
+	id := "shell:" + name
+	delete(s.homeKeyBlocked, id)
 	pinned := r.URL.Query().Get("home_key")
 	if pinned == "" {
 		return false
 	}
 	b, _ := s.connectionRights.current()
-	if b.Key == "" || pinned == b.Key || len(b.Records) == 0 {
+	if b.Key == "" || pinned == b.Key || pinned == "learn" && len(b.Records) == 0 {
 		return false
 	}
 	w.Header().Set(connectionrights.HomeHeader, b.Key)
-	if b.Rotation != "" {
-		w.Header().Set(connectionrights.RotationHeader, b.Rotation)
+	if pinned != "learn" {
+		if !connectionrights.HasPath(pinned, b.Key, b.Transitions) {
+			if s.homeKeyBlocked == nil {
+				s.homeKeyBlocked = make(map[string]bool)
+			}
+			s.homeKeyBlocked[id] = true
+		} else {
+			proof, _ := json.Marshal(b.Transitions)
+			w.Header().Set(connectionrights.RotationHeader, string(proof))
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+	writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 	return true
 }
 
@@ -214,8 +226,8 @@ func (s *Server) announceRevocations(settings map[string]any) {
 
 // idleExecutorSettingsLocked answers a poll that found no work. An executor may
 // run without heartbeats, so one that checks rights learns revocations here too.
-func (s *Server) idleExecutorSettingsLocked(r *http.Request) map[string]any {
-	settings := s.shellRuntimeSettingsLocked()
+func (s *Server) idleExecutorSettingsLocked(r *http.Request, name string) map[string]any {
+	settings := s.executorSettingsLocked(name)
 	if r != nil && r.URL.Query().Get(connectionrights.Capability) == "1" {
 		s.announceRevocations(settings)
 	}

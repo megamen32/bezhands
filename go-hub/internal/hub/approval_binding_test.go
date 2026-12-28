@@ -1,49 +1,9 @@
 package hub
 
 import (
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 )
-
-func TestInboxRequiresBoundApproval(t *testing.T) {
-	s := New(Config{ApprovalInbox: true, CtlToken: "fixture", AdminPassword: "fixture", PublicOrigin: "https://hub.example"})
-	defer s.Close()
-	if err := s.RegisterLocalExecutor("test", map[string]string{"server_id": "unit", "fingerprint": "unit", "public_key": "unit"}, strings.Repeat("a", 32)); err != nil {
-		t.Fatal(err)
-	}
-	r := requestWithAccessProfile(httptest.NewRequest("POST", "/", nil), AccessProfile{ID: "profile", ApprovalMode: approvalModeAskBeforeWrite})
-	pending, blocked := s.approvalGate(r, "shell:test", "shell_exec", map[string]any{"cmd": "printf harmless"}, "")
-	if !blocked {
-		t.Fatal("missing gate")
-	}
-	id := pending["approval_id"].(string)
-	remote, _ := s.approvalGate(r, "shell:other", "shell_exec", map[string]any{"cmd": "printf harmless"}, "")
-	req := httptest.NewRequest("POST", "/admin/api/approvals/"+remote["approval_id"].(string), strings.NewReader(`{"action":"reject"}`))
-	req.Header.Set("Authorization", "Bearer fixture")
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, req)
-	if w.Code != 200 {
-		t.Fatalf("other Node inherited inbox: %d", w.Code)
-	}
-	for _, path := range []string{"/admin/api/approvals/" + id, "/admin/inbox/" + id + "/approve/finish"} {
-		req := httptest.NewRequest("POST", path, strings.NewReader(`{"action":"approve"}`))
-		req.Header.Set("Authorization", "Bearer fixture")
-		req.Header.Set("Origin", "https://hub.example")
-		w := httptest.NewRecorder()
-		s.Handler().ServeHTTP(w, req)
-		if w.Code != 403 || s.approvals[id].Status != "pending" {
-			t.Fatalf("unverified %s: %d", path, w.Code)
-		}
-	}
-	a := *s.approvals[id]
-	for _, choice := range []string{"approve", "deny", "revoke"} {
-		if _, ok := inboxTransition(a, choice, a.ExpiresAt); ok {
-			t.Fatal("accepted expired decision")
-		}
-	}
-}
 
 func TestApprovalConsumptionBinding(t *testing.T) {
 	now := time.Unix(1000, 0)

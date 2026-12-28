@@ -121,6 +121,9 @@ func machineCard(a Agent, match string) map[string]any {
 		"last_seen": a.LastSeen,
 		"host":      machineHostForID(a.AgentID),
 	}
+	if problem := firstString(a.Meta, "connection_problem"); problem != "" {
+		card["problem"] = problem
+	}
 	if a.Label != "" {
 		card["label"] = a.Label
 	}
@@ -189,6 +192,10 @@ func machineCardFromRow(row map[string]any, match string) map[string]any {
 	}
 	if problem := firstString(mapValue(row["meta"]), "connection_problem"); problem != "" {
 		card["problem"] = problem
+	}
+	if row["refused_since"] != nil {
+		card["refused_since"] = row["refused_since"]
+		card["problem"] = row["status_reason"]
 	}
 	if aliases := machineAliases(mapValue(row["meta"]), fleetShortShellNameFromRow(row)); len(aliases) > 0 {
 		card["aliases"] = aliases

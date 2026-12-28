@@ -76,6 +76,8 @@ func bootstrapLinkView(record managedMCPToken, now int64) map[string]any {
 		status = "revoked"
 	} else if record.ExpiresAt <= now {
 		status = "expired"
+	} else if record.BootstrapUsedAt != 0 {
+		status = "used"
 	}
 	return map[string]any{"id": record.ID, "label": record.BootstrapLabel, "profile_id": record.ProfileID, "client_id": record.ClientID, "token_id": record.ID, "created_at": record.IssuedAt, "expires_at": record.ExpiresAt, "revoked_at": record.RevokedAt, "status": status}
 }
@@ -239,7 +241,7 @@ func (s *Server) externalBootstrap(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]any{"detail": "link not found"})
 		return
 	}
-	if record.RevokedAt != 0 || record.ExpiresAt <= s.now().Unix() || record.TokenValue == "" || record.ProfileID == "" {
+	if record.RevokedAt != 0 || record.ExpiresAt <= s.now().Unix() || record.BootstrapUsedAt != 0 || record.TokenValue == "" || record.ProfileID == "" {
 		writeJSON(w, 410, map[string]any{"detail": "link expired or revoked"})
 		return
 	}
@@ -269,7 +271,27 @@ func (s *Server) externalBootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if asset == "config.json" {
-		writeBootstrapJSON(w, r, map[string]any{"mcp_url": strings.TrimRight(record.Issuer, "/") + "/mcp", "access_token": record.TokenValue, "protocol_version": mcpProtocolVersion, "expires_at": record.ExpiresAt, "profile_id": record.ProfileID})
+		config := map[string]any{"mcp_url": strings.TrimRight(record.Issuer, "/") + "/mcp", "access_token": record.TokenValue, "protocol_version": mcpProtocolVersion, "expires_at": record.ExpiresAt, "profile_id": record.ProfileID}
+		if r.Method == http.MethodGet {
+			s.mu.Lock()
+			current, exists := s.managedMCP[record.ID]
+			if !exists || current.RevokedAt != 0 || current.ExpiresAt <= s.now().Unix() || current.BootstrapUsedAt != 0 {
+				s.mu.Unlock()
+				writeJSON(w, http.StatusGone, map[string]any{"detail": "link expired, revoked or already used"})
+				return
+			}
+			current.BootstrapUsedAt = s.now().Unix()
+			s.managedMCP[record.ID] = current
+			if err := s.saveManagedMCPStateLocked(); err != nil {
+				current.BootstrapUsedAt = 0
+				s.managedMCP[record.ID] = current
+				s.mu.Unlock()
+				writeJSON(w, http.StatusConflict, map[string]any{"detail": "could not persist link use; refresh before retrying"})
+				return
+			}
+			s.mu.Unlock()
+		}
+		writeBootstrapJSON(w, r, config)
 		return
 	}
 	if asset == "client.py" {

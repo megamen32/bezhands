@@ -3,6 +3,7 @@ package hub_test
 import (
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"github.com/megamen32/gptadmin/go-shellmcp/connectionrights"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/hub"
 	"net/http"
@@ -37,6 +38,7 @@ func TestHomeTrust(t *testing.T) {
 	first, signer, _ := ed25519.GenerateKey(nil)
 	second, _, _ := ed25519.GenerateKey(nil)
 	a, b := connectionrights.EncodeKey(first), connectionrights.EncodeKey(second)
+	client := hub.Client{Home: hub.OpenHome(dir)}
 	offer := func(key, proof string, wantCheck bool) error {
 		h := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if (r.URL.Query().Get(connectionrights.Capability) == "1") != wantCheck {
@@ -47,9 +49,21 @@ func TestHomeTrust(t *testing.T) {
 			w.Write([]byte(`{"runtime_settings":{}}`))
 		}))
 		defer h.Close()
-		c := hub.Client{HTTP: h.Client(), BaseURL: h.URL, Home: hub.OpenHome(dir)}
-		_, _, err := c.PollQueue(t.Context(), hub.Beat{Name: "test"}, 0)
+		client.HTTP, client.BaseURL = h.Client(), h.URL
+		_, _, err := client.PollQueue(t.Context(), hub.Beat{Name: "test"}, 0)
 		return err
+	}
+	path := filepath.Join(dir, "connection-home.pub")
+	for _, setup := range []func() error{func() error { return nil }, func() error { return os.Mkdir(path, 0700) }} {
+		if err := setup(); err != nil {
+			t.Fatal(err)
+		}
+		if err := offer(a, "", false); err == nil || !strings.Contains(err.Error(), "connection-home.pub") {
+			t.Fatalf("unsafe enrollment: %v", err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := offer(a, "", false); err != nil || hub.OpenHome(dir).Key() != a {
 		t.Fatal(err)
@@ -57,8 +71,13 @@ func TestHomeTrust(t *testing.T) {
 	if err := offer(b, "", true); err == nil || !strings.Contains(err.Error(), "shellmcp-go set-home-key "+b) || hub.OpenHome(dir).Key() != a {
 		t.Fatal(err)
 	}
-	sig := ed25519.Sign(signer, []byte(connectionrights.RotationDomain+b))
-	if err := offer(b, base64.RawURLEncoding.EncodeToString(sig), true); err != nil || hub.OpenHome(dir).Key() != b {
+	link := func(key ed25519.PrivateKey, to string) connectionrights.Transition {
+		return connectionrights.Transition{From: connectionrights.EncodeKey(key.Public().(ed25519.PublicKey)), To: to, Signature: base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(connectionrights.RotationDomain+to)))}
+	}
+	c, third, _ := ed25519.GenerateKey(nil)
+	d, fourth, _ := ed25519.GenerateKey(nil)
+	proof, _ := json.Marshal([]connectionrights.Transition{link(signer, connectionrights.EncodeKey(c)), link(third, connectionrights.EncodeKey(d)), link(fourth, b)})
+	if err := offer(b, string(proof), true); err != nil || hub.OpenHome(dir).Key() != b {
 		t.Fatal(err)
 	}
 	if err := hub.SetHome(dir, a); err != nil || hub.OpenHome(dir).Key() != a {

@@ -1,8 +1,7 @@
 package hub
 
 import (
-	"crypto/ed25519"
-	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"github.com/megamen32/gptadmin/go-shellmcp/connectionrights"
 	"os"
@@ -15,18 +14,26 @@ type Home struct {
 	dir, key string
 }
 
-func readHome(dir string) string {
-	b, err := os.ReadFile(filepath.Join(dir, "connection-home.pub"))
+func (h *Home) reload() (string, error) {
+	path := filepath.Join(h.dir, "connection-home.pub")
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) && h.key == "" {
+		if _, statErr := os.Lstat(path); os.IsNotExist(statErr) {
+			return "", nil
+		}
+	}
 	if err != nil {
-		return ""
+		return "", err
 	}
 	if _, err := connectionrights.DecodeKey(string(b)); err != nil {
-		return ""
+		return "", fmt.Errorf("%s: %w", path, err)
 	}
-	return string(b)
+	h.key = string(b)
+	return h.key, nil
 }
-func OpenHome(dir string) *Home { return &Home{dir: dir, key: readHome(dir)} }
-func (h *Home) Key() string     { h.mu.Lock(); defer h.mu.Unlock(); return h.key }
+func OpenHome(dir string) *Home          { h := &Home{dir: dir}; _, _ = h.reload(); return h }
+func (h *Home) pollKey() (string, error) { h.mu.Lock(); defer h.mu.Unlock(); return h.reload() }
+func (h *Home) Key() string              { h.mu.Lock(); defer h.mu.Unlock(); return h.key }
 
 func SetHome(dir, key string) error {
 	if _, err := connectionrights.DecodeKey(key); err != nil {
@@ -55,13 +62,15 @@ func (h *Home) accept(next, proof string) error {
 	if _, err := connectionrights.DecodeKey(next); err != nil {
 		return err
 	}
+	if _, err := h.reload(); err != nil {
+		return err
+	}
 	if next == h.key {
 		return nil
 	}
-	if h.key != "" && readHome(h.dir) != next {
-		old, err := connectionrights.DecodeKey(h.key)
-		sig, e := base64.RawURLEncoding.DecodeString(proof)
-		if err != nil || e != nil || !ed25519.Verify(old, []byte(connectionrights.RotationDomain+next), sig) {
+	if h.key != "" {
+		var chain []connectionrights.Transition
+		if json.Unmarshal([]byte(proof), &chain) != nil || !connectionrights.HasPath(h.key, next, chain) {
 			return fmt.Errorf("home key changed; verify the new public key locally before running: shellmcp-go set-home-key %s", next)
 		}
 	}

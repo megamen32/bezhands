@@ -18,6 +18,10 @@ import (
 )
 
 func main() {
+	// An agent of an ordinary user runs this program under the name sudo.
+	if shell.SudoMain() {
+		return
+	}
 	// A question about the version must never start a second node.
 	if shell.VersionRequested(os.Args[1:]) {
 		fmt.Printf("gptadmin-node build %s commit %s\n", hub.BuildVersion, hub.GitCommit)
@@ -100,6 +104,19 @@ func main() {
 	}
 	executor := shell.FromEnv()
 	executor = applyExecutorDefaults(cfg, executor)
+	if socket, err := hub.StartOrderedLeaf(ctx, cfg); err != nil {
+		log.Fatal(err)
+	} else if socket != "" {
+		live := shell.New(executor)
+		defer live.Close()
+		closeDirect, err := startDirect(ctx, live, executor, cfg.ConfigDir, hub.LeafService, socket)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer closeDirect()
+		<-ctx.Done()
+		return
+	}
 	listener, activated, err := hub.AdoptSystemdTCPListener()
 	if err != nil {
 		log.Fatal(err)
