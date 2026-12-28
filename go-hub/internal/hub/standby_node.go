@@ -187,6 +187,14 @@ func standbyFailure(target, message string) map[string]any {
 	return map[string]any{"server_id": target, "status": "failed", "code": standbyRefusalCode, "error": message, "executed": false}
 }
 
+// leasesCommand says whether this request takes work from a queue. The other
+// queue requests (what the Hub supports, receipts, results) never carry the
+// capability of signed access, so a refusal would stop every executor.
+func leasesCommand(r *http.Request) bool {
+	name, found := strings.CutPrefix(r.URL.Path, "/queue/")
+	return found && r.Method == http.MethodGet && !strings.Contains(strings.Trim(name, "/"), "/")
+}
+
 // standbyGate answers at once for what only home may do, and keeps commands
 // away from executors that do not check signed access.
 func (s *Server) standbyGate(next http.Handler) http.Handler {
@@ -205,7 +213,7 @@ func (s *Server) standbyGate(next http.Handler) http.Handler {
 			write && strings.HasPrefix(path, "/admin/"):
 			writeJSON(w, http.StatusForbidden, map[string]any{"code": standbyRefusalCode, "detail": standbyChangeRefusal})
 			return
-		case strings.HasPrefix(path, "/queue/") && !checksConnectionRights(r):
+		case leasesCommand(r) && !checksConnectionRights(r):
 			writeJSON(w, http.StatusConflict, map[string]any{"code": standbyRefusalCode, "detail": standbyUnverified})
 			return
 		}

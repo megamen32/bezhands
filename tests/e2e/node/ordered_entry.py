@@ -15,15 +15,20 @@ from ordered_mesh import main, stop, wait
 
 
 def start_leaf(root, stack, binary, mesh, nodes):
-    """The public entry on 127.0.0.1:443; it learns the nodes from the signed list."""
+    """The public entry on 192.0.2.1:443; it learns the nodes from the signed list."""
     leaf = root/'leaf'
-    settings = dict(listen='127.0.0.1:443', sites=['localhost'], addresses=[])
+    settings = dict(listen='192.0.2.1:443', sites=['localhost'], addresses=[])
     env = dict(PATH=os.environ['PATH'], HOME=str(leaf), GPTADMIN_CONFIG_DIR=str(leaf),
                GPTADMIN_ROOT=str(leaf), GPTADMIN_MESH_MODE='ordered', SHELL_NAME='edge',
                GPTADMIN_MESHD_BIN=str(mesh/'meshd'), GPTADMIN_MESH_ROSTER_BIN=str(mesh/'mesh-roster'),
                GPTADMIN_LEAF_HTTPS_ENTRY=json.dumps(settings))
     proc = subprocess.Popen([binary], cwd=leaf, env=env)
     stack.callback(stop, proc)
+    # Clients of the test ask for https://localhost, but a node takes no loopback
+    # client from the entry. This hop gives them the address of the bridge.
+    hop = subprocess.Popen(['socat', 'TCP4-LISTEN:443,bind=127.0.0.1,reuseaddr,fork', 'TCP4:192.0.2.1:443'],
+                           stderr=subprocess.DEVNULL)
+    stack.callback(stop, hop)
     generated = leaf/'leaf.toml'
     wait('first leaf configuration', generated.exists)
     assert nodes[1]['node_id'] not in generated.read_text()

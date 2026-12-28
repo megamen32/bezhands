@@ -133,7 +133,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         run('openssl','req','-newkey','rsa:2048','-nodes','-subj','/CN=d.test','-keyout',d/'tls.key','-out',d/'req')
         (d/'ext').write_text(f'subjectAltName=DNS:d.test,IP:{addr},DNS:localhost\nextendedKeyUsage=serverAuth,clientAuth\nauthorityKeyIdentifier=keyid\n')
         run('openssl','x509','-req','-in',d/'req','-CA',ca,'-CAkey',str(ca)+'.key','-CAcreateserial','-days','1','-extfile',d/'ext','-out',d/'tls.crt')
-        (d/'standby.json').write_text(json.dumps(dict(spare[0], domain=domain, peers=peers)))
+        (d/'standby.json').write_text(json.dumps(dict(spare[0], domain=domain)))
     relays = []
     relay_binary = os.environ.get("GPTADMIN_QA_MESH_COMMANDS")
     if relay_binary:

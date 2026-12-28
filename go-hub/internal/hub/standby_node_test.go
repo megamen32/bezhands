@@ -142,6 +142,16 @@ func TestStandbyServesWhileHomeIsLost(t *testing.T) {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body.String())
 		}
 	}
+	// Before its first poll an executor asks what this Hub supports, and later it
+	// reports what it did. None of that names signed access.
+	for method, path := range map[string]string{http.MethodGet: "/queue/outside-a/durable-capability", http.MethodPost: "/queue/outside-a/result"} {
+		w, asked := httptest.NewRecorder(), httptest.NewRequest(method, path, strings.NewReader("{}"))
+		asked.Header.Set("Authorization", "Bearer shell-secret")
+		s.Handler().ServeHTTP(w, asked)
+		if w.Code == http.StatusConflict || method == http.MethodGet && !strings.Contains(w.Body.String(), `"durable_accept":1`) {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
 	old := httptest.NewRecorder()
 	s.Handler().ServeHTTP(old, httptest.NewRequest(http.MethodGet, "/queue/old-c", nil))
 	if old.Code != http.StatusConflict {
@@ -234,5 +244,19 @@ func TestRequestsDoNotWaitForTheSignedList(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("a request waits for the signed list")
+	}
+}
+
+// The installer starts every member as a reader. A home reader answers 503
+// until it holds a copy of access; a standby never holds one.
+func TestStandbyDoesNotWaitForACopyOfAccess(t *testing.T) {
+	s, _, _ := spareNode(t)
+	s.cfg.AuthMode = "reader"
+	call := httptest.NewRequest(http.MethodPost, "/mcp-relay/call", strings.NewReader(`{"target":"shell:home-a","tool":"shell_exec","arguments":{"cmd":"true"}}`))
+	call.Header.Set("Authorization", "Bearer "+standbyToken)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, call)
+	if w.Code == http.StatusServiceUnavailable || w.Code == http.StatusUnauthorized {
+		t.Fatalf("a signed credential met the check of home readers: %d %s", w.Code, w.Body.String())
 	}
 }

@@ -1,7 +1,7 @@
 """All of home is lost: three candidates go away, a standby outside home serves.
 
 The fixture of ordered_entry: candidates a, b and c, the public entry on
-127.0.0.1:443, and here also the standby d (192.0.2.5) and a machine outside
+192.0.2.1:443, and here also the standby d (192.0.2.5) and a machine outside
 home that checks signed access. b joined without ordered_node_id, as members
 of older releases did. Run inside a disposable network namespace; only GitHub
 runs it.
@@ -120,6 +120,7 @@ class Load:
     def __init__(self, machine, bearer):
         self.machine, self.bearer = machine, bearer
         self.ran, self.jobs, self.lost, self.stopped = [], [], 0, threading.Event()
+        self.why = None  # what the last lost command was told
         self.thread = threading.Thread(target=self.loop, daemon=True)
 
     def loop(self):
@@ -132,13 +133,19 @@ class Load:
                 self.ran.append(marker)
                 if reply.get('job_id') or reply.get('task_id'):
                     self.jobs.append(reply.get('job_id') or reply['task_id'])
-            except FAILED + (Refused,):
+            except FAILED + (Refused,) as error:
+                self.why = str(error)
                 self.lost += 1  # a node that goes away drops a request
                 time.sleep(.2)
 
     def more(self, count):
         goal = len(self.ran) + count
-        return lambda: len(self.ran) >= goal
+
+        def reached():
+            if len(self.ran) < goal:
+                raise Refused(self.why)
+            return True
+        return reached
 
     def __enter__(self):
         self.thread.start()
@@ -162,7 +169,7 @@ def start_outside(root, stack, binary, context, admin):
                HUB_URL=ENTRY, SHELLMCP_TOKEN=info['shell_token'], SHELLMCP_MODE='long_poll', SHELLMCP_QUEUE='1',
                SHELLMCP_HEARTBEAT='0', SHELLMCP_SELF_REPAIR_DISABLE='1', SHELLMCP_CONNECTION_RIGHTS_KEY='home')
     log = stack.enter_context((home/'dev.log').open('ab'))
-    process = sp.Popen([str(binary.with_name('gptadmin-shellmcp'))], cwd=home, env=env, stdout=log, stderr=log)
+    process = sp.Popen([str(binary.with_name('shellmcp'))], cwd=home, env=env, stdout=log, stderr=log)
     stack.callback(stop, process)
     approve(context, admin, 'shell:outside')
     return Machine(root, context, 'shell:outside', home/'journal')
@@ -188,8 +195,16 @@ def start_standby(root, stack, namespaces, binary, mesh, configs, admin):
     from gptadmin_node_manage import perform_join
     status, grant = call(ssl_context(root), 'POST', WRITER + '/admin/api/nodes/grant', admin, dict(name='shell:d', ttl_minutes=5))
     assert status == 200, ('standby grant', status, grant)
-    perform_join(WRITER, grant['grant'], d/'node-identity.json', 'd', [SPARE_URL], '192.0.2.2', None,
-                 spare['node_id'], config=d, pin=spare['domain'], ordered_role='standby')
+    # The fixture runs meshd itself, so the writer is started without observer_config.
+    # A join reads the domain key from there; on a real node it is always set.
+    writer = root/'a'/'ordered.json'
+    started_with = writer.read_text()
+    writer.write_text(json.dumps(dict(json.loads(started_with), observer_config=str(root/'a'/'meshd.toml'))))
+    try:
+        perform_join(WRITER, grant['grant'], d/'node-identity.json', 'd', [SPARE_URL], '192.0.2.2', None,
+                     spare['node_id'], config=d, pin=spare['domain'], ordered_role='standby')
+    finally:
+        writer.write_text(started_with)
     mesh_cfg = dict(key_path=str(d/'node.key'), domain_pubkey=spare['domain'], roster_file=str(root/'signed'),
                     roster_cache=str(d/'cache'), status_file=str(d/'status'), use_n0_public_relays=False,
                     bind_addr=spare['addrs_hint'][0])
@@ -198,9 +213,9 @@ def start_standby(root, stack, namespaces, binary, mesh, configs, admin):
     (d/'meshd.toml').write_text('\n'.join(f'{k} = {json.dumps(v)}' for k, v in daemon.items()) +
                                 f'\n[services]\ngptadmin-control = "{d}/control.sock"\n'
                                 f'\n[stream_services]\ngptadmin-hub = "{d}/hub.sock"\nbezhands-https = "{d}/entry.sock"\n')
+    # Outside home it has no private HTTPS peers and reaches the others by meshd alone.
     (d/'ordered.json').write_text(json.dumps(dict(
-        node_id=spare['node_id'], peers=spare['peers'], status_file=str(d/'status'), tls_key_file=str(d/'tls.key'),
-        tls_cert_file=str(d/'tls.crt'), tls_ca_file=str(root/'ca'), node_config=str(d/'mesh.json'),
+        node_id=spare['node_id'], status_file=str(d/'status'), node_config=str(d/'mesh.json'),
         mesh_socket=str(d/'core.sock'), service_socket=str(d/'control.sock'))))
     env = {k: v for k, v in configs[1].items() if k not in ('OAUTH_CLIENT_SECRET', 'GPTADMIN_NODE_PEERS')}
     # The standby accepts the executors' shared credential, as every home node does.
