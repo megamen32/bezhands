@@ -138,7 +138,18 @@ func (s *Server) preferredSlots(r *http.Request) map[string]any {
 				if !ok || !isChildMCPAgent(child) || authorizeToolCall(r, "hub", "exec") != nil || authorizeToolCall(r, "hub", "schema") != nil {
 					continue
 				}
-				protocol := mapValue(mapValue(child.Meta["health"])["protocol"])
+				health := mapValue(child.Meta["health"])
+				protocol := mapValue(health["protocol"])
+				if slot == "browser_use" || slot == "computer_use" {
+					switch firstString(mapValue(health["process"]), "state") {
+					case "stopped", "exited":
+						item["reason"] = "process_stopped"
+						continue
+					}
+					if firstString(protocol, "state") == "failed" {
+						item["reason"] = "health_check_failed"
+					}
+				}
 				switch firstString(protocol, "state") {
 				case "unknown", "":
 					if child.Status == "online" && child.Transport == "stdio" {
