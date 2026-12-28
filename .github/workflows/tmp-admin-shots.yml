@@ -3,23 +3,23 @@ on:
   push:
     branches: [tmp/admin-shots]
 permissions:
-  contents: write
+  contents: read
 jobs:
-  walk:
+  native:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        side: [after]
-        attempt: [1, 2]
+        side: [reason, fixed]
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         persist-credentials: false
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
-        ref: ${{ matrix.side == 'before' && 'release/1279' || github.sha }}
+        ref: ${{ matrix.side == 'reason' && 'fix/admin-scenarios-1279' || github.sha }}
+        fetch-depth: 3
         path: panel
         persist-credentials: false
     - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
@@ -29,11 +29,62 @@ jobs:
     - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39
     - name: Build
       run: |
+        if [ '${{ matrix.side }}' = reason ]; then git -C panel checkout -q 225cc764; fi
+        git -C panel log --oneline -1
         sudo find /etc/apt/sources.list.d -maxdepth 1 -iname '*microsoft*' -delete 2>/dev/null || true
-        (cd panel/admin-ui && npm ci --no-audit --no-fund && npm run build -- --base=/admin/) & a=$!
-        (cd panel/go-hub && go build -buildvcs=false -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node) & b=$!
-        (cd panel/go-shellmcp && go build -buildvcs=false -o "$RUNNER_TEMP/client" ./cmd/shellmcp-go) & c=$!
-        uv sync && uv run python -m playwright install --with-deps chromium
+        f="$RUNNER_TEMP/fixture"; mkdir -p "$f/bin" "$f/public"
+        (cd panel/admin-ui && npm ci --no-audit --no-fund && npm run build -- --base=/admin/ && cp -r dist "$f/public/admin") & a=$!
+        (cd panel/go-hub && go build -buildvcs=false -o "$f/bin/gptadmin-node" ./cmd/gptadmin-node) & b=$!
+        (cd panel/go-shellmcp && go build -buildvcs=false -o "$f/bin/shellmcp" ./cmd/shellmcp-go) & c=$!
+        cp panel/cli.py "$f/"
+        python3 -m venv "$RUNNER_TEMP/venv"
+        "$RUNNER_TEMP/venv/bin/python" -m pip install -q 'playwright==1.61.0'
+        PLAYWRIGHT_SKIP_BROWSER_GC=1 "$RUNNER_TEMP/venv/bin/python" -m playwright install --with-deps chromium --only-shell
         wait $a && wait $b && wait $c
-    - name: Walk
-      run: uv run python tests/e2e/admin_scenarios/run.py "$RUNNER_TEMP/node" "$RUNNER_TEMP/client" panel/admin-ui/dist
+    - name: Show the answer an agent got before the fix
+      if: matrix.side == 'reason'
+      run: |
+        python3 - <<'P'
+        p='tests/e2e/node/oauth_onboarding_run.py'; s=open(p).read()
+        old='            actual = result["clients"]\n'
+        assert s.count(old)==1
+        pad=' '*12
+        add=pad+'full = api(200, credential, "/admin/api/clients")\n'+pad+'print("REASON", {k: len(json.dumps(v).encode()) for k, v in full.items()}, "keys for the agent", list(result), json.dumps(result)[:700], flush=True)\n'
+        s=s.replace(old, add+old)
+        open(p,'w').write(s)
+        P
+        sed -n 690,702p tests/e2e/node/oauth_onboarding_run.py
+        sudo unshare -n -- /bin/sh -eu -c 'ip link set lo up; actor="$1"; shift; exec sudo -H -u "$actor" -- "$@"' \
+          sh "$(id -un)" "$RUNNER_TEMP/venv/bin/python" tests/e2e/node/oauth_onboarding_run.py \
+          "$RUNNER_TEMP/fixture/bin/gptadmin-node" "$RUNNER_TEMP/fixture/bin/shellmcp" || true
+    - name: Browser OAuth, delegated issuance, atomic access recovery
+      if: matrix.side == 'fixed'
+      run: |
+        venv="$RUNNER_TEMP/venv"; fixture="$RUNNER_TEMP/fixture"; native_user="$(id -un)"; bad=0
+        run() {
+          sudo unshare -n -- /bin/sh -eu -c \
+            'ip link set lo up; actor="$1"; shift; exec sudo -H -u "$actor" -- "$@"' \
+            sh "$native_user" "$venv/bin/python" \
+            "$GITHUB_WORKSPACE/tests/e2e/node/$1" \
+            "$fixture/bin/gptadmin-node" "$fixture/bin/shellmcp" "${@:2}" && echo "PASS $*" || { echo "FAIL $*"; bad=1; }
+        }
+        run oauth_onboarding_run.py
+        run oauth_onboarding_run.py --issuance-only
+        run oauth_onboarding_run.py --reconnect-app-owner
+        run client_access_run.py
+        exit $bad
+    - name: The rest of the same job
+      if: matrix.side == 'fixed' && !cancelled()
+      run: |
+        fixture="$RUNNER_TEMP/fixture"; bad=0
+        t() { "$@" && echo "PASS $2" || { echo "FAIL $*"; bad=1; }; }
+        t python3 tests/e2e/node/unified_mcp_cli_real.py --node-binary "$fixture/bin/gptadmin-node" --cli "$fixture/cli.py" --output /tmp/a.json
+        t python3 tests/e2e/node/unified_mcp_cli_real.py --node-binary "$fixture/bin/gptadmin-node" --cli "$fixture/cli.py" --guided --output /tmp/b.json
+        t python3 tests/e2e/node/peer_run.py "$fixture/bin/gptadmin-node"
+        t python3 tests/e2e/node/access_tree_run.py "$fixture/bin/gptadmin-node" "$fixture/bin/shellmcp"
+        exit $bad
+    - name: Walk the everyday tasks
+      if: matrix.side == 'fixed' && !cancelled()
+      run: |
+        uv sync -q && uv run python -m playwright install chromium
+        uv run python tests/e2e/admin_scenarios/run.py "$RUNNER_TEMP/fixture/bin/gptadmin-node" "$RUNNER_TEMP/fixture/bin/shellmcp" "$RUNNER_TEMP/fixture/public/admin"
