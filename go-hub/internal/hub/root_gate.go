@@ -3,6 +3,7 @@ package hub
 import (
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -28,6 +29,20 @@ type rootGate struct {
 	memory  *rootState
 	// requests is guarded by Server.mu, like the jobs it points to.
 	requests map[string]rootRequest
+	// modeChanges ends idle polls, so a client learns its new mode at once. It
+	// is guarded by Server.mu too.
+	modeChanges int
+}
+
+// rootAsksSetting tells a client to keep files and direct calls away from root.
+// It goes with every job and every idle reply.
+const rootAsksSetting = "root_asks"
+
+func (s *Server) executorSettingsLocked(name string) map[string]any {
+	settings := s.shellRuntimeSettingsLocked()
+	state, err := s.loadRootState()
+	settings[rootAsksSetting] = err != nil || state.asks(name)
+	return settings
 }
 
 // rootRequest is one waiting command. Its id is the id of the job.
@@ -101,7 +116,10 @@ func (s *Server) rootAskerLocked(caller *taskCaller, actor string) rootAsker {
 	return asker
 }
 
-func rootRequestedUser(job *shellJob) string {
+func rootRequestedUser(job *shellJob, meta map[string]any) string {
+	if job.ToolName == "mcp_manage" {
+		return childServerUser(job.Arguments, firstString(meta, rootRunsAsMeta))
+	}
 	return firstString(job.Arguments, "run_as_user", "user")
 }
 
@@ -109,11 +127,11 @@ func rootRequestedUser(job *shellJob) string {
 // request when the owner has to be asked, and an error when the rule cannot be
 // read: then nothing runs as root.
 func (s *Server) rootQuestionLocked(r *http.Request, job *shellJob) (*rootRequest, error) {
-	ordinary := ""
+	var meta map[string]any
 	if agent := s.agents["shell:"+job.Server]; agent != nil {
-		ordinary = firstString(agent.Meta, "default_user")
+		meta = agent.Meta
 	}
-	user := rootRequestedUser(job)
+	ordinary, user := firstString(meta, "default_user"), rootRequestedUser(job, meta)
 	if !needsRoot(job.ToolName, user, ordinary) {
 		return nil, nil
 	}
@@ -153,6 +171,10 @@ func (s *Server) rootCommandText(job *shellJob) (string, int) {
 		return "Команду нельзя показать: хранилище секретов не отвечает.", 0
 	}
 	shown := mapValue(masked)
+	if job.ToolName == "mcp_manage" {
+		text := childServerText(shown)
+		return fmt.Sprint(headOfTexts(text, rootShownText)), len(text)
+	}
 	parts := []string{}
 	if argv := outputRows(shown["argv"]); len(argv) > 0 {
 		words := make([]string, len(argv))
@@ -180,6 +202,30 @@ func (s *Server) rootCommandText(job *shellJob) (string, int) {
 	}
 	text := strings.Join(parts, "\n")
 	return fmt.Sprint(headOfTexts(text, rootShownText)), len(text)
+}
+
+// childServerText tells what would run. Values of its environment may be keys,
+// so only their names are shown.
+func childServerText(arguments map[string]any) string {
+	config := mapValue(arguments["config"])
+	ref := firstNonEmpty(firstString(config, "ref"), firstString(arguments, "ref"))
+	if firstString(arguments, "action") == "enable" {
+		return "Включить дочерний сервер " + ref
+	}
+	words := []string{firstString(config, "command")}
+	for _, word := range sliceValue(config["args"]) {
+		words = append(words, fmt.Sprintf("%q", fmt.Sprint(word)))
+	}
+	parts := []string{"Подключить дочерний сервер " + ref, strings.Join(words, " ")}
+	if cwd := firstString(config, "cwd"); cwd != "" {
+		parts = append(parts, "Папка: "+cwd)
+	}
+	names := slices.Sorted(maps.Keys(mapValue(config["env"])))
+	names = append(names, slices.Sorted(maps.Keys(mapValue(config["protected_env"])))...)
+	if len(names) > 0 {
+		parts = append(parts, "Переменные: "+strings.Join(names, ", "))
+	}
+	return strings.Join(append(parts, "", "Потом он работает с этими правами без вопросов."), "\n")
 }
 
 // holdForRootLocked keeps an accepted job out of the queue until the owner

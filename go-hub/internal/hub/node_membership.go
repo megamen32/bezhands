@@ -1701,7 +1701,7 @@ func (s *Server) memberNodeKey() string {
 // capability gates observe the same fields for remote executors.
 var nodeExecutorMetaIntKeys = []string{"build_version", "file_transfer_version", "file_stream_version", "filesystem_acl_version", "cores", "mem_mb", rootDoorMeta}
 
-var nodeExecutorMetaStringKeys = []string{"git_commit", "os", "hostname", "backend", "mode", "default_user", "default_home", "default_cwd"}
+var nodeExecutorMetaStringKeys = []string{"git_commit", "os", "hostname", "backend", "mode", "default_user", "default_home", "default_cwd", rootRunsAsMeta, rootChildrenMeta}
 
 var nodeExecutorMetaKeys = append(append([]string{}, nodeExecutorMetaIntKeys...), nodeExecutorMetaStringKeys...)
 
@@ -1710,7 +1710,7 @@ var nodeExecutorMetaKeys = append(append([]string{}, nodeExecutorMetaIntKeys...)
 // unknown key and ignores an unknown field. Then all keys go in executor_meta.
 func splitNodeExecutorMeta(meta map[string]any) (known, added map[string]any) {
 	known, added = maps.Clone(meta), map[string]any{}
-	for _, key := range []string{rootDoorMeta} {
+	for _, key := range []string{rootDoorMeta, rootRunsAsMeta, rootChildrenMeta} {
 		if value, ok := known[key]; ok {
 			added[key] = value
 			delete(known, key)

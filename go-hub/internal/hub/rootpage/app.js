@@ -114,7 +114,8 @@ function machineRow(machine) {
   for (const [value, label] of Object.entries(MODES)) choice.append(el('option', { value, textContent: label, selected: value === machine.mode }));
   choice.onchange = () => act(() => confirm({ op: 'mode', machine: machine.name, mode: choice.value }));
   return el('div', { className: 'row' }, el('strong', { textContent: machine.name }), choice,
-    machine.mode === 'window' ? button('Открыть всем на 6 часов', '', '', () => confirm({ op: 'open', machine: machine.name })) : null);
+    machine.mode === 'window' ? button('Открыть всем на 6 часов', '', '', () => confirm({ op: 'open', machine: machine.name })) : null,
+    machine.open ? el('p', { className: 'quiet', textContent: `Через эти серверы root доступен без разрешения: ${machine.open}` }) : null);
 }
 
 function machinesSection(machines) {

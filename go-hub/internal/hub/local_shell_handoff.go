@@ -87,7 +87,7 @@ func (s *Server) encodeShellQueueJobLocked(job *shellJob, r *http.Request) ([]by
 	}
 
 	policy := s.queueReceiptRedaction(job, r)
-	payload := shellQueuePayload(job, s.shellRuntimeSettingsLocked())
+	payload := shellQueuePayload(job, s.executorSettingsLocked(job.Server))
 	if s.protectShellOutput(job) {
 		if r == nil || r.URL.Query().Get("protected_output") != "1" {
 			return nil, errReceiptRedactionCapability

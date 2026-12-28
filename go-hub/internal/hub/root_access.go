@@ -86,13 +86,31 @@ func (s rootState) clone() rootState {
 // Any other named user counts, not only the word root: 0, #0 and a user who may
 // use sudo are the same door.
 func needsRoot(tool, requested, ordinary string) bool {
-	if tool != "shell_exec" {
+	if tool != "shell_exec" && tool != "mcp_manage" {
 		return false
 	}
 	if requested == "" {
 		requested = ordinary
 	}
 	return requested != ordinary || ordinary == "root"
+}
+
+// childServerUser is the user a call to mcp_manage would start a program as,
+// or empty when it starts none. A child server without a user of its own runs
+// as the client. The registry does not say who runs a server that is switched
+// on again, so it counts as the client's too.
+func childServerUser(arguments map[string]any, runsAs string) string {
+	config := mapValue(arguments["config"])
+	switch firstString(arguments, "action") {
+	case "enable":
+		return firstNonEmpty(runsAs, "root")
+	case "upsert":
+		if firstString(config, "command") == "" {
+			return ""
+		}
+		return firstNonEmpty(firstString(config, "user"), runsAs, "root")
+	}
+	return ""
 }
 
 func (g rootGrant) covers(machine string, asker rootAsker, now time.Time) bool {
@@ -111,6 +129,11 @@ func (g rootGrant) covers(machine string, asker rootAsker, now time.Time) bool {
 }
 
 func (a rootAsker) canHoldSession() bool { return a.Connection != "" && a.Session != "" }
+
+func (s rootState) asks(machine string) bool {
+	mode := s.Modes[machine]
+	return mode != "" && mode != rootModeOpen
+}
 
 // allows is the whole rule.
 func (s rootState) allows(machine string, asker rootAsker, now time.Time) bool {

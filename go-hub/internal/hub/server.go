@@ -3562,7 +3562,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if err := s.saveFailoverStateBundleLocked(); err != nil {
 		log.Printf("failover state save failed: %v", err)
 	}
-	runtimeSettings := s.shellRuntimeSettingsLocked()
+	runtimeSettings := s.executorSettingsLocked(name)
 	s.mu.Unlock()
 	s.announceRevocations(runtimeSettings)
 	s.refreshSearchCatalogHeartbeat(agentID)
@@ -3773,7 +3773,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 	if !embedded {
 		localWindow = s.pollWindowLocked(localWindow)
 	}
-	pollStarted, generation := time.Now(), s.pollGeneration
+	pollStarted, generation, rootModes := time.Now(), s.pollGeneration, s.root.modeChanges
 	deadline := pollStarted.Add(localWindow)
 	var fairUntil time.Time
 	if !s.executorOwnsQueueCredentialLocked(r, name) {
@@ -3802,8 +3802,8 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "unauthorized"})
 			return
 		}
-		if (s.stoppingPolls || s.pollGeneration != generation) && !embedded {
-			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+		if (s.stoppingPolls || s.pollGeneration != generation) && !embedded || s.root.modeChanges != rootModes {
+			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 			return
 		}
 		if !s.touchShellPollLocked(name, r) {
@@ -3912,11 +3912,11 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if choice.NeedsDurableAcceptance {
 					writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "executor requires recoverable acceptance support", "retryable": true, "executed": false})
 				} else if choice.NeedsReceiptRedaction {
-					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r), "required_receipt_redaction": 1})
+					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name), "required_receipt_redaction": 1})
 				} else if choice.Oversized {
 					writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"detail": "queue payload exceeds agent response limit; job remains queued; update agent"})
 				} else {
-					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 				}
 				return
 			}
@@ -3951,7 +3951,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			// A cancelled task or pending work still gets this last second.
 			remaining = min(remaining, time.Until(pollStarted.Add(time.Second)))
 			if remaining <= 0 {
-				writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+				writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 				return
 			}
 		}
@@ -3971,7 +3971,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			if !embedded && s.localExecutors["shell:"+name] == nil {
 				s.markIdleQueueRouteLocked(w, r)
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 			return
 		}
 		waitCond(s.cond, minDuration(remaining, time.Second))
@@ -4010,6 +4010,7 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 	// The same holds for root: a client that no longer keeps its tools away from
 	// root must not go on looking protected.
 	meta[rootDoorMeta] = intFromString(r.URL.Query().Get(rootDoorMeta))
+	meta[rootRunsAsMeta], meta[rootChildrenMeta] = r.URL.Query().Get(rootRunsAsMeta), r.URL.Query().Get(rootChildrenMeta)
 	if s.localExecutors[agentID] != nil && s.fileShareExecutor != nil {
 		meta["file_stream_version"] = 1
 	}

@@ -441,7 +441,23 @@ func (s *Server) mcpTools() []map[string]any {
 	}
 }
 
+// callMCPTool answers a caller that reached this client directly. A job of the
+// Hub goes through callHubTool, because the Hub has already asked the owner.
 func (s *Server) callMCPTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
+	if s.directToolNeedsOwner(name, args) {
+		return nil, errRootNeedsOwner
+	}
+	return s.callHubTool(ctx, name, args)
+}
+
+func (s *Server) callHubTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
+	if fileTool(name) {
+		return fileStep(s, func() (map[string]any, error) { return s.runMCPTool(ctx, name, args) })
+	}
+	return s.runMCPTool(ctx, name, args)
+}
+
+func (s *Server) runMCPTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
 	switch name {
 	case "mcp_manage":
 		if err := requireNoFilesystemACL(ctx, name); err != nil {
@@ -867,7 +883,7 @@ func (s *Server) mcpShellExec(ctx context.Context, args map[string]any) (map[str
 		return nil, err
 	}
 	s.applyDefaults(&req)
-	if err := s.sshBackendError(req); err != nil {
+	if err := errors.Join(s.directRootError(req), s.sshBackendError(req)); err != nil {
 		return nil, err
 	}
 	if req.Background {

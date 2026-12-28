@@ -31,6 +31,10 @@ const (
 	// caller away from root, files and child servers included. Without it an
 	// asking mode would only look like protection.
 	rootDoorMeta = "root_door"
+	// rootRunsAsMeta is the user the client itself runs as, and
+	// rootChildrenMeta names its child servers that have root of their own.
+	rootRunsAsMeta   = "runs_as"
+	rootChildrenMeta = "root_children"
 )
 
 var errRootGone = errors.New("this request is already decided or closed")
@@ -143,6 +147,8 @@ type rootMachineView struct {
 	Mode   rootMode `json:"mode"`
 	CanAsk bool     `json:"can_ask"`
 	Why    string   `json:"why,omitempty"`
+	// Open names child servers that give root to whoever may call them.
+	Open string `json:"open,omitempty"`
 }
 
 // rootCanAsk tells whether an asking mode would really protect a machine.
@@ -172,7 +178,7 @@ func (s *Server) rootMachines(state rootState) []rootMachineView {
 		if mode == "" {
 			mode = rootModeOpen
 		}
-		out = append(out, rootMachineView{Name: name, Mode: mode, CanAsk: can, Why: why})
+		out = append(out, rootMachineView{Name: name, Mode: mode, CanAsk: can, Why: why, Open: firstString(agent.Meta, rootChildrenMeta)})
 	}
 	slices.SortFunc(out, func(a, b rootMachineView) int { return strings.Compare(a.Name, b.Name) })
 	return out
@@ -353,6 +359,10 @@ func (s *Server) applyRootDecision(d rootDecision) error {
 		return err
 	}
 	s.addSecurityAudit("root_mode_changed", map[string]any{"server": d.Machine, "mode": d.Mode})
+	s.mu.Lock()
+	s.root.modeChanges++
+	s.cond.Broadcast()
+	s.mu.Unlock()
 	return s.releaseCovered()
 }
 

@@ -1,0 +1,219 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/user"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/osuser"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/shell"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/supervisor"
+)
+
+// The owner may let the Hub ask before anything runs as root here. The Hub
+// asks where it queues a job, so a job from its queue is already answered.
+// This side closes the ways past that queue: files are opened as the ordinary
+// user of the machine, and a direct call cannot ask for root at all.
+
+const (
+	rootAsksSetting = "root_asks"
+	rootDoorFile    = "root_door"
+	rootDoorAsks    = "ask\n"
+	// The ordinary user cannot read copies that root made, and must not: they
+	// may hold the files of root.
+	ordinaryCopiesDir = ".gptadmin-user"
+	copiesDir         = ".gptadmin"
+)
+
+var errRootNeedsOwner = errors.New("root on this machine is given by the owner: send shell_exec with run_as_user through the Hub, it asks them and starts the command itself")
+
+type rootDoor struct {
+	asks  atomic.Bool
+	ready atomic.Pointer[bool]
+	// privileged is asked once: inside a file step the thread has another user.
+	privileged bool
+}
+
+func (s *Server) rootDoorPath() string {
+	if s.cfg.IdentityDir == "" {
+		return ""
+	}
+	return filepath.Join(s.cfg.IdentityDir, rootDoorFile)
+}
+
+// openRootDoor restores the last word of the Hub, so a restart without the Hub
+// does not open the machine. A file that cannot be read counts as asking.
+func (s *Server) openRootDoor() {
+	s.root.privileged = processIsPrivileged()
+	path := s.rootDoorPath()
+	if path == "" {
+		return
+	}
+	data, err := os.ReadFile(path)
+	s.root.asks.Store(err == nil && string(data) == rootDoorAsks || err != nil && !errors.Is(err, os.ErrNotExist))
+}
+
+// rootAsksIn reads the word of the Hub. A Hub that does not know the setting
+// cannot ask anybody, so it leaves root as it was in that version.
+func rootAsksIn(settings map[string]any) bool {
+	asks, _ := settings[rootAsksSetting].(bool)
+	return asks
+}
+
+func (s *Server) applyRootDoor(settings map[string]any) {
+	asks := rootAsksIn(settings)
+	if s.root.asks.Swap(asks) == asks {
+		return
+	}
+	// A handle opened before the change still holds the rights of root.
+	s.dropFileHandles()
+	path := s.rootDoorPath()
+	if path == "" {
+		return
+	}
+	err := os.Remove(path)
+	if asks {
+		err = os.WriteFile(path, []byte(rootDoorAsks), 0o600)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("root door was not saved: %v", err)
+	}
+}
+
+func (s *Server) dropFileHandles() {
+	s.transfers.Lock()
+	for id, t := range s.transfers.items {
+		t.close()
+		delete(s.transfers.items, id)
+	}
+	s.transfers.Unlock()
+	s.streamUploadsMu.Lock()
+	uploads := s.streamUploads
+	s.streamUploads = nil
+	s.streamUploadsMu.Unlock()
+	for _, upload := range uploads {
+		upload.close()
+	}
+}
+
+// rootDoorReady reports whether this client can keep files away from root.
+// Without that the Hub does not offer an asking mode for the machine.
+func (s *Server) rootDoorReady() bool {
+	if known := s.root.ready.Load(); known != nil {
+		return *known
+	}
+	ready := s.checkRootDoor()
+	s.root.ready.Store(&ready)
+	return ready
+}
+
+func (s *Server) checkRootDoor() bool {
+	if s.usesSSH() || s.cfg.DefaultUser == "" || s.cfg.DefaultUser == "root" {
+		return false
+	}
+	return !s.root.privileged || s.doAsOrdinary(func() {}) == nil
+}
+
+func (s *Server) doAsOrdinary(step func()) error {
+	account, err := osuser.Lookup(s.cfg.DefaultUser)
+	if err != nil {
+		return err
+	}
+	return osuser.Do(account, step)
+}
+
+// withFileRights runs a step that touches files for a caller. The step must
+// not start programs.
+func (s *Server) withFileRights(step func()) error {
+	if !s.root.asks.Load() || !s.root.privileged {
+		step()
+		return nil
+	}
+	if err := s.doAsOrdinary(step); err != nil {
+		return fmt.Errorf("files are closed: the ordinary user of this machine is unavailable: %w", err)
+	}
+	return nil
+}
+
+func fileStep[T any](s *Server, step func() (T, error)) (out T, err error) {
+	if refused := s.withFileRights(func() { out, err = step() }); refused != nil {
+		return out, refused
+	}
+	return out, err
+}
+
+// copiesHome is the folder for backups and checkpoints.
+func (s *Server) copiesHome() string {
+	if s.root.asks.Load() && s.root.privileged {
+		return ordinaryCopiesDir
+	}
+	return copiesDir
+}
+
+// directRootError answers a command that did not come through the queue.
+func (s *Server) directRootError(req shell.Request) error {
+	target, _ := shell.TargetRunUser(req)
+	if s.root.asks.Load() && (target != s.cfg.DefaultUser || target == "root") {
+		return errRootNeedsOwner
+	}
+	return nil
+}
+
+// directToolNeedsOwner: a new or a switched on child server may run as root.
+func (s *Server) directToolNeedsOwner(name string, args map[string]any) bool {
+	return s.root.asks.Load() && name == "mcp_manage" && (args["action"] == "upsert" || args["action"] == "enable")
+}
+
+// fileTool names the tools that open files of the caller's choice.
+func fileTool(name string) bool {
+	switch name {
+	case "file_editor", "file_transfer", "file_checkpoint", "file_backup", "system_inspect":
+		return true
+	}
+	return false
+}
+
+// rootFacts is what the Hub shows the owner before they rely on being asked.
+func (s *Server) rootFacts() (door int, runsAs, children string) {
+	if s.rootDoorReady() {
+		door = 1
+	}
+	if runner, err := user.Current(); err == nil {
+		runsAs = runner.Username
+	}
+	return door, runsAs, rootChildren(s.supervisor.Agents(), runsAs)
+}
+
+const rootChildrenBytes = 256 // the longest text a member may mirror
+
+// rootChildren names the child servers that keep root for themselves: whoever
+// may call one has root without a question.
+func rootChildren(agents []supervisor.Agent, runsAs string) string {
+	names := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		owner := strings.TrimSpace(agent.User)
+		if owner == "" {
+			owner = runsAs
+		}
+		if agent.Enabled && agent.URL == "" && agent.Command != "" && owner == "root" {
+			names = append(names, agent.Ref)
+		}
+	}
+	slices.Sort(names)
+	for shown := len(names); shown > 0; shown-- {
+		text := strings.Join(names[:shown], ", ")
+		if hidden := len(names) - shown; hidden > 0 {
+			text += fmt.Sprintf(" +%d", hidden)
+		}
+		if len(text) <= rootChildrenBytes {
+			return text
+		}
+	}
+	return ""
+}

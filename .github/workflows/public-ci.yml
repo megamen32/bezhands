@@ -123,6 +123,15 @@ jobs:
           modules+=(--module go-proxyrelay --module bezhook)
         fi
         python3 tools/ci_test_shards.py go --index "$SHARD" --count "$SHARD_COUNT" --deadline-seconds "$deadline" "${modules[@]}"
+    - name: Run the tests that need root
+      # A file step as another user, with something of root to keep away from it.
+      if: matrix.shard == 0
+      run: |
+        cd go-shellmcp
+        go test -c -o "$RUNNER_TEMP/osuser.test" ./internal/osuser
+        go test -c -o "$RUNNER_TEMP/client.test" ./internal/server
+        sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/osuser.test" -test.v
+        sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/client.test" -test.v -test.run '^TestRootDoor'
     - name: Parse Python CLI on Mac
       if: runner.os == 'macOS' && matrix.shard == 0
       run: python3 -c "import ast; ast.parse(open('cli.py').read())"
@@ -217,6 +226,15 @@ jobs:
           modules+=(--module go-proxyrelay --module bezhook)
         fi
         python3 tools/ci_test_shards.py go --index "$SHARD" --count "$SHARD_COUNT" --deadline-seconds "$deadline" "${modules[@]}"
+    - name: Run the tests that need root
+      # A file step as another user, with something of root to keep away from it.
+      if: matrix.shard == 0
+      run: |
+        cd go-shellmcp
+        go test -c -o "$RUNNER_TEMP/osuser.test" ./internal/osuser
+        go test -c -o "$RUNNER_TEMP/client.test" ./internal/server
+        sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/osuser.test" -test.v
+        sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/client.test" -test.v -test.run '^TestRootDoor'
     - name: Parse Python CLI on Mac
       if: runner.os == 'macOS' && matrix.shard == 0
       run: python3 -c "import ast; ast.parse(open('cli.py').read())"

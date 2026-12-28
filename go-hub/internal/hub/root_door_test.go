@@ -28,12 +28,13 @@ import (
 // the executor of a machine, and the owner with a browser and a passkey.
 
 type rootFixture struct {
-	t     *testing.T
-	hub   *Server
-	web   *httptest.Server
-	clock atomic.Int64 // seconds ahead
-	door  string       // what the client announces
-	user  string
+	t        *testing.T
+	hub      *Server
+	web      *httptest.Server
+	clock    atomic.Int64 // seconds ahead
+	door     string       // what the client announces
+	user     string
+	children string // child servers with root, as the client names them
 }
 
 func newRootFixture(t *testing.T, dir string) *rootFixture {
@@ -107,7 +108,7 @@ func (f *rootFixture) http(client *http.Client, method, path, bearer string, bod
 func (f *rootFixture) poll() map[string]any {
 	f.t.Helper()
 	query := url.Values{"timeout": {"0"}, "server_id": {"box"}, "public_key": {"box-key"}, "fingerprint": {"box-print"}, "build_version": {"1279"},
-		"default_user": {f.user}, "os": {"linux"}, "root_door": {f.door}, "durable_accept": {"1"}, "protected_output": {"1"}, "local_filter": {"1"}}
+		"default_user": {f.user}, "os": {"linux"}, "root_door": {f.door}, "runs_as": {"root"}, "root_children": {f.children}, "durable_accept": {"1"}, "protected_output": {"1"}, "local_filter": {"1"}}
 	status, job := f.http(http.DefaultClient, http.MethodGet, "/queue/box?"+query.Encode(), strings.Repeat("x", 32), nil)
 	if status != http.StatusOK {
 		f.t.Fatalf("poll: HTTP %d %v", status, job)
