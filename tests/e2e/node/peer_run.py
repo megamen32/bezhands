@@ -311,10 +311,9 @@ def run_canary(binary, protocol, legacy_probe=None, file_share=False, share_byte
             remote = nodes['nodeB']['directory'] / local.name
             curl = ['curl', '--disable', '--silent', '--show-error', '--noproxy', '*',
                     '--cacert', str(certificate)]
-            ingress_status = Path(f'/proc/{nodes["nodeA"]["proc"].pid}/status')
-
-            def rss(key):
-                return int(next(line.split()[1] for line in ingress_status.read_text().splitlines()
+            def rss(key, name='nodeA'):
+                status = Path(f'/proc/{nodes[name]["proc"].pid}/status')
+                return int(next(line.split()[1] for line in status.read_text().splitlines()
                                 if line.startswith(key + ':')))
 
             def check_missing(link):
@@ -358,12 +357,14 @@ def run_canary(binary, protocol, legacy_probe=None, file_share=False, share_byte
                          lambda: stop(nodes['nodeB']), restart_sender, ingress_origin, check_missing)
                 return
 
-            baseline = rss('VmRSS')
+            baselines = {name: rss('VmRSS', name) for name in nodes}
+            baseline = baselines['nodeA']
             for action in ('upload_url', 'download_url'):
                 grant = mcp_tool('nodeA', 'file_share', {
                     'action': action, 'target': 'file:nodeB', 'path': str(remote)})
                 if 'url' not in grant or 'next_step' not in grant:
                     raise AssertionError(f"{action}: {grant.get('error')!r}")
+                assert 'fleet_transfer' in grant.get('hint', '') and 'machine with access' in grant['hint']
                 url = urllib.parse.urlsplit(grant['url'])
                 assert f'{url.scheme}://{url.netloc}' == ingress_origin
                 argv = shlex.split(grant['next_step'])
@@ -404,17 +405,23 @@ def run_canary(binary, protocol, legacy_probe=None, file_share=False, share_byte
                         opts = ['-C', str(offset)]
                     else:
                         offset = local.stat().st_size
-                    assert 0 < offset < share_bytes, f'{action}: invalid offset {offset}'
-                proc = subprocess.run(curl + opts + argv[1:], cwd=sandbox, capture_output=True, timeout=120)
+                    assert share_bytes // 2 <= offset < share_bytes, f'{action}: invalid offset {offset}'
+                metric = '%{size_upload}' if action == 'upload_url' else '%{size_download}'
+                proc = subprocess.run(curl + opts + ['-w', '\n' + metric] + argv[1:], cwd=sandbox, capture_output=True, timeout=120)
                 assert proc.returncode == 0, f'{action}: curl exit {proc.returncode}'
+                receipt, transferred = proc.stdout.rsplit(b'\n', 1)
+                assert int(transferred) == share_bytes - offset, (action, offset, transferred)
                 duration = time.monotonic() - started
                 if action == 'upload_url':
                     assert digest(remote) == expected
-                    assert json.loads(proc.stdout)['sha256'] == expected
+                    assert json.loads(receipt)['sha256'] == expected
                     local.unlink()
                 else:
                     assert digest(local) == expected
+                growth = {name: rss('VmHWM', name) - start for name, start in baselines.items()}
+                assert max(growth.values()) <= 64 * 1024, growth
                 print(json.dumps({'action': action, 'bytes': share_bytes, 'resume_offset': offset,
+                                  'peak_growth_kib': growth,
                                   'sha256': expected, 'elapsed_seconds': round(duration, 3),
                                   'MB_per_second': round(share_bytes / duration / 1e6, 2),
                                   'hub_baseline_kib': baseline, 'hub_peak_kib': max(baseline, rss('VmHWM'))}), flush=True)
