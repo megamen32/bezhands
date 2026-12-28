@@ -1123,6 +1123,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		LocalName             string          `json:"local_name,omitempty"`
 		LocalFingerprint      string          `json:"local_fingerprint,omitempty"`
 		ExecutorMeta          map[string]any  `json:"executor_meta,omitempty"`
+		ExecutorMeta1279      map[string]any  `json:"executor_meta_1279,omitempty"`
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &request) != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "heartbeat body must be JSON"})
@@ -1140,6 +1141,9 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 	if catalogErr != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": catalogErr.Error()})
 		return
+	}
+	if request.ExecutorMeta != nil {
+		maps.Copy(request.ExecutorMeta, request.ExecutorMeta1279)
 	}
 	executorMeta, metaErr := validateNodeExecutorMeta(request.ExecutorMeta)
 	if metaErr != nil {
@@ -1701,6 +1705,20 @@ var nodeExecutorMetaStringKeys = []string{"git_commit", "os", "hostname", "backe
 
 var nodeExecutorMetaKeys = append(append([]string{}, nodeExecutorMetaIntKeys...), nodeExecutorMetaStringKeys...)
 
+// splitNodeExecutorMeta keeps the keys that 1278 does not know apart.
+// REMOVE_AFTER(1279): a writer of 1278 refuses the whole heartbeat over an
+// unknown key and ignores an unknown field. Then all keys go in executor_meta.
+func splitNodeExecutorMeta(meta map[string]any) (known, added map[string]any) {
+	known, added = maps.Clone(meta), map[string]any{}
+	for _, key := range []string{rootDoorMeta} {
+		if value, ok := known[key]; ok {
+			added[key] = value
+			delete(known, key)
+		}
+	}
+	return known, added
+}
+
 // validateNodeExecutorMeta bounds the heartbeat capability announcement to
 // whitelisted scalar fields before it is stored or projected.
 func validateNodeExecutorMeta(meta map[string]any) (map[string]any, error) {
@@ -1866,7 +1884,7 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		"endpoint": s.cfg.NodePublicURL, "local_name": localName, "local_id": localID, "local_fingerprint": localFingerprint,
 	}
 	if executorMeta != nil {
-		payload["executor_meta"] = executorMeta
+		payload["executor_meta"], payload["executor_meta_1279"] = splitNodeExecutorMeta(executorMeta)
 	}
 	if err != nil {
 		payload["executor_catalog_status"] = "incomplete"
