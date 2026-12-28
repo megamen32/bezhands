@@ -98,7 +98,7 @@ def test_shared_go_cache_has_one_writer_per_os_and_keeps_all_shards():
     assert groups[1]["strategy"]["matrix"]["shard"] == list(range(8))
     # Full tier keeps four Linux runners; the release-branch fast tier runs all eight.
     assert groups[1]["strategy"]["max-parallel"] == (
-        "${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) && 8 || 4 }}")
+        "${{ startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && 8 || 4 }}")
     restore = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/cache/restore@"))
     save = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/cache/save@"))
     assert restore["uses"].split("@")[1] == save["uses"].split("@")[1]

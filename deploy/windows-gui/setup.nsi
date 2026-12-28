@@ -22,7 +22,7 @@ Unicode true
 !error "LICENSE_FILE is required; use tools/build-windows-installer.py"
 !endif
 
-Name "Bez Hands"
+Name "BezHands"
 OutFile "${OUTPUT_FILE}"
 InstallDir ""
 RequestExecutionLevel admin
@@ -31,11 +31,11 @@ SetCompressor /SOLID lzma
 ShowInstDetails show
 ShowUninstDetails show
 VIProductVersion "${PRODUCT_VERSION}"
-VIAddVersionKey /LANG=1049 "ProductName" "Bez Hands"
-VIAddVersionKey /LANG=1049 "FileDescription" "Мастер установки Bez Hands"
+VIAddVersionKey /LANG=1049 "ProductName" "BezHands"
+VIAddVersionKey /LANG=1049 "FileDescription" "Мастер установки BezHands"
 VIAddVersionKey /LANG=1049 "FileVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey /LANG=1049 "ProductVersion" "${PRODUCT_VERSION}"
-VIAddVersionKey /LANG=1049 "LegalCopyright" "Bez Hands contributors; AGPL-3.0"
+VIAddVersionKey /LANG=1049 "LegalCopyright" "BezHands contributors; AGPL-3.0"
 
 Var Dialog
 Var NodeChoice
@@ -76,15 +76,15 @@ Var DesktopPref
 Var SecretsPref
 
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TITLE "Установка Bez Hands"
-!define MUI_WELCOMEPAGE_TEXT "Bez Hands помогает управлять компьютерами с помощью ИИ.$\r$\n$\r$\nВыберите, как вы хотите использовать программу. Установщик загрузит нужную сборку и настроит запуск вместе с Windows.$\r$\n$\r$\nПотребуется подключение к интернету."
+!define MUI_WELCOMEPAGE_TITLE "Установка BezHands"
+!define MUI_WELCOMEPAGE_TEXT "BezHands помогает управлять компьютерами с помощью ИИ.$\r$\n$\r$\nВыберите, как вы хотите использовать программу. Установщик загрузит нужную сборку и настроит запуск вместе с Windows.$\r$\n$\r$\nПотребуется подключение к интернету."
 !insertmacro MUI_PAGE_WELCOME
 Page custom ChooseRole LeaveRole
 Page custom ChooseMaintenance LeaveMaintenance
 Page custom ChooseProviders LeaveProviders
 !insertmacro MUI_PAGE_INSTFILES
 Page custom FinishPage
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "Удалить Bez Hands и отключить его автозапуск?$\r$\n$\r$\nНастройки подключения, данные и учётные данные останутся на компьютере. Повторная установка сможет их использовать."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "Удалить BezHands и отключить его автозапуск?$\r$\n$\r$\nНастройки подключения, данные и учётные данные останутся на компьютере. Повторная установка сможет их использовать."
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
@@ -180,10 +180,10 @@ Function .onInit
   ${Else}
     SetShellVarContext all
   ${EndIf}
-  StrCpy $MenuFolder "Bez Hands"
+  StrCpy $MenuFolder "BezHands"
   ${If} $INSTDIR != $SystemDir
   ${AndIf} $INSTDIR != "$LOCALAPPDATA\gptadmin"
-    StrCpy $MenuFolder "Bez Hands ($InstallId)"
+    StrCpy $MenuFolder "BezHands ($InstallId)"
   ${EndIf}
   ClearErrors
   ${GetOptions} $Parameters "/NOBROWSERUSE" $0
@@ -226,7 +226,7 @@ Function ChooseMaintenance
   ${If} $ExistingRole == ""
     Abort
   ${EndIf}
-  !insertmacro MUI_HEADER_TEXT "Bez Hands уже установлен" "Настройки, данные и подключение сохранятся."
+  !insertmacro MUI_HEADER_TEXT "BezHands уже установлен" "Настройки, данные и подключение сохранятся."
   nsDialogs::Create 1018
   Pop $Dialog
   ${NSD_CreateRadioButton} 0 0 100% 14u "Обновить"
@@ -287,7 +287,7 @@ Function LeaveProviders
 FunctionEnd
 
 Function ChooseRole
-  !insertmacro MUI_HEADER_TEXT "Как вы хотите использовать Bez Hands?" "Выберите подходящий вариант."
+  !insertmacro MUI_HEADER_TEXT "Как вы хотите использовать BezHands?" "Выберите подходящий вариант."
   nsDialogs::Create 1018
   Pop $Dialog
   ${If} $Dialog == error
@@ -309,7 +309,7 @@ Function ChooseRole
   ${NSD_Edit_SetTextLimit} $HubInput 800
   ${NSD_CreateLabel} 0 116u 100% 12u ""
   Pop $HelpLabel
-  ${NSD_CreateCheckBox} 0 129u 100% 11u "Показывать значок Bez Hands в области уведомлений"
+  ${NSD_CreateCheckBox} 0 129u 100% 11u "Показывать значок BezHands в области уведомлений"
   Pop $TrayChoice
   SetShellVarContext current
   IfFileExists "$APPDATA\GPTAdmin\status\$InstallId\visible" read_pref 0
@@ -412,12 +412,20 @@ FunctionEnd
     ${EndIf}
     Delete "$INSTDIR\setup\status.pause"
     SetErrorLevel 2
-    Abort "Закройте индикатор Bez Hands и повторите попытку."
+    Abort "Закройте индикатор BezHands и повторите попытку."
   retired:
   Delete "$INSTDIR\setup\status.pause"
 !macroend
 
-Section "Bez Hands"
+!macro RemoveMenuFolder FOLDER
+  Delete "$SMPROGRAMS\${FOLDER}\Показать значок.lnk"
+  Delete "$SMPROGRAMS\${FOLDER}\Скрыть значок.lnk"
+  Delete "$SMPROGRAMS\${FOLDER}\Панель управления.url"
+  Delete "$SMPROGRAMS\${FOLDER}\Данные для входа.lnk"
+  RMDir "$SMPROGRAMS\${FOLDER}"
+!macroend
+
+Section "BezHands"
   ClearErrors
   ${GetOptions} $Parameters "/OFFLINE" $0
   ${IfNot} ${Errors}
@@ -434,7 +442,7 @@ Section "Bez Hands"
     offline_ready:
   ${EndIf}
   !insertmacro MakeRequest
-  DetailPrint "Загружаем и устанавливаем Bez Hands. Это может занять несколько минут."
+  DetailPrint "Загружаем и устанавливаем BezHands. Это может занять несколько минут."
   nsExec::ExecToLog '"$PowerShell" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\bridge.ps1" -Action install -RequestFile "$RequestFile" -ResultFile "$ResultFile"'
   Pop $ResultCode
   ${If} $AutomationResult != ""
@@ -459,12 +467,18 @@ Section "Bez Hands"
   File "${INSTALL_SCRIPT}"
   File "${BRIDGE_SCRIPT}"
   File "${LICENSE_FILE}"
+  ; An update may rename the menu folder: the shortcuts of the old one go first.
+  ReadINIStr $0 "$INSTDIR\setup\installed.ini" result menu_folder
+  ${If} $0 != ""
+  ${AndIf} $0 != $MenuFolder
+    !insertmacro RemoveMenuFolder "$0"
+  ${EndIf}
   CopyFiles /SILENT "$ResultFile" "$INSTDIR\setup\installed.ini"
   WriteINIStr "$INSTDIR\setup\installed.ini" result menu_folder "$MenuFolder"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  WriteRegStr SHCTX "$RegistryKey" "DisplayName" "Bez Hands"
+  WriteRegStr SHCTX "$RegistryKey" "DisplayName" "BezHands"
   WriteRegStr SHCTX "$RegistryKey" "DisplayVersion" "${PRODUCT_VERSION}"
-  WriteRegStr SHCTX "$RegistryKey" "Publisher" "Bez Hands"
+  WriteRegStr SHCTX "$RegistryKey" "Publisher" "BezHands"
   WriteRegStr SHCTX "$RegistryKey" "InstallLocation" "$INSTDIR"
   WriteRegStr SHCTX "$RegistryKey" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
   WriteRegStr SHCTX "$RegistryKey" "QuietUninstallString" '$\"$INSTDIR\Uninstall.exe$\" /S'
@@ -473,8 +487,10 @@ Section "Bez Hands"
   CreateDirectory "$SMPROGRAMS\$MenuFolder"
   CreateShortcut "$SMPROGRAMS\$MenuFolder\Показать значок.lnk" "$INSTDIR\setup\gptadmin-status.exe" "show"
   CreateShortcut "$SMPROGRAMS\$MenuFolder\Скрыть значок.lnk" "$INSTDIR\setup\gptadmin-status.exe" "hide"
+  ; REMOVE_AFTER(2027-03-31): startup shortcuts under the two former names.
   Delete "$SMSTARTUP\GPTAdmin Status $InstallId.lnk"
-  CreateShortcut "$SMSTARTUP\Bez Hands Status $InstallId.lnk" "$INSTDIR\setup\gptadmin-status.exe" "run"
+  Delete "$SMSTARTUP\Bez Hands Status $InstallId.lnk"
+  CreateShortcut "$SMSTARTUP\BezHands Status $InstallId.lnk" "$INSTDIR\setup\gptadmin-status.exe" "run"
   ${IfNot} ${Silent}
     Exec '"$INSTDIR\setup\gptadmin-status.exe" $TrayAction'
   ${ElseIf} $ExistingRole != ""
@@ -489,11 +505,11 @@ SectionEnd
 
 Function FinishPage
   ${If} $ExistingRole == ""
-    !insertmacro MUI_HEADER_TEXT "Bez Hands установлен" "Выберите следующий шаг."
+    !insertmacro MUI_HEADER_TEXT "BezHands установлен" "Выберите следующий шаг."
   ${ElseIf} $Maintenance == reinstall
-    !insertmacro MUI_HEADER_TEXT "Bez Hands переустановлен" "Выберите следующий шаг."
+    !insertmacro MUI_HEADER_TEXT "BezHands переустановлен" "Выберите следующий шаг."
   ${Else}
-    !insertmacro MUI_HEADER_TEXT "Bez Hands обновлён" "Выберите следующий шаг."
+    !insertmacro MUI_HEADER_TEXT "BezHands обновлён" "Выберите следующий шаг."
   ${EndIf}
   nsDialogs::Create 1018
   Pop $Dialog
@@ -566,12 +582,8 @@ Section "Uninstall"
   ${EndIf}
   DeleteRegKey SHCTX "$RegistryKey"
   !insertmacro RetireStatus
-  Delete "$SMPROGRAMS\$MenuFolder\Показать значок.lnk"
-  Delete "$SMPROGRAMS\$MenuFolder\Скрыть значок.lnk"
-  Delete "$SMSTARTUP\Bez Hands Status $InstallId.lnk"
-  Delete "$SMPROGRAMS\$MenuFolder\Панель управления.url"
-  Delete "$SMPROGRAMS\$MenuFolder\Данные для входа.lnk"
-  RMDir "$SMPROGRAMS\$MenuFolder"
+  !insertmacro RemoveMenuFolder "$MenuFolder"
+  Delete "$SMSTARTUP\BezHands Status $InstallId.lnk"
   Delete "$INSTDIR\setup\install_win.ps1"
   Delete "$INSTDIR\setup\bridge.ps1"
   Delete "$INSTDIR\setup\LICENSE"

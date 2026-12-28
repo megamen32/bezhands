@@ -74,7 +74,7 @@ func TestPublishedSuccessorIndexNeverFallsBackToLatest(t *testing.T) {
 
 // Keep the evidence-bearing Windows Scheduler fixture usable on any test host
 // so missing publication metadata is caught before scheduling native CI.
-const nativeWindowsPublishedFixture = `[{"tag_name":"v1251","name":"Bez Hands v1251","published_at":"2026-12-18T19:00:00Z","draft":false,"prerelease":false},{"tag_name":"v1249","name":"Bez Hands v1249","published_at":"2026-12-18T19:00:00Z","draft":false,"prerelease":false},{"tag_name":"v1250","name":"Bez Hands v1250","published_at":"2026-12-18T19:00:00Z","draft":false,"prerelease":false}]`
+const nativeWindowsPublishedFixture = `[{"tag_name":"v1251","name":"BezHands v1251","published_at":"2026-12-18T19:00:00Z","draft":false,"prerelease":false},{"tag_name":"v1249","name":"Bez Hands v1249","published_at":"2026-12-18T19:00:00Z","draft":false,"prerelease":false},{"tag_name":"v1250","name":"Bez Hands v1250","published_at":"2026-12-18T19:00:00Z","draft":false,"prerelease":false}]`
 
 func TestNativeWindowsPublishedFixtureSelectsSuccessor(t *testing.T) {
 	client := &http.Client{Transport: successorIndexTransport(func(r *http.Request) (*http.Response, error) {
