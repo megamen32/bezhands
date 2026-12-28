@@ -3217,7 +3217,29 @@ class _MovedClient:
             command = ['runuser', '-u', self.account.pw_name, '--', *command]
         return subprocess.run(command, check=False, cwd='/').returncode == 0
 
+    def wait_for_update(self):
+        """The user client may be updating itself, a new one does so at once."""
+        import fcntl
+
+        fd = os.open(self.etc, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            deadline = time.monotonic() + 180
+            told = False
+            while True:
+                try:
+                    return fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    if time.monotonic() > deadline:
+                        die('Прежний клиент всё ещё обновляется, ничего не изменено. Повтори команду через несколько минут.')
+                    if not told:
+                        print('Прежний клиент сейчас обновляется, жду.', flush=True)
+                        told = True
+                    time.sleep(1)
+        finally:
+            os.close(fd)
+
     def stop(self):
+        self.wait_for_update()
         self.stopped = True
         if not self.service('disable'):
             die('The user client did not stop, nothing was changed')

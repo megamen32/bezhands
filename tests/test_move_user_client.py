@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -154,3 +155,24 @@ def test_the_old_client_comes_back_when_the_new_one_fails(machine, monkeypatch) 
     assert services == [("user", "disable"), ("system", "start"), ("system", "stop"), ("user", "enable")]
     left = {path.name for path in machine.etc.iterdir()}
     assert left <= {"bin"}, "a second try has to start clean"
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_the_move_waits_for_an_update_of_the_old_client(machine, monkeypatch, capsys, ends: bool) -> None:
+    update = os.open(machine.config, os.O_RDONLY)
+    fcntl.flock(update, fcntl.LOCK_EX)
+    clock = iter(range(0, 10000, 50))
+    monkeypatch.setattr(cli.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(cli.time, "sleep", lambda _s: ends and fcntl.flock(update, fcntl.LOCK_UN))
+    client = found()
+    try:
+        if ends:
+            client.stop()
+        else:
+            with pytest.raises(SystemExit):
+                client.stop()
+            client.back()
+    finally:
+        os.close(update)
+    assert machine.calls == ([("user", "disable")] if ends else []), "the old client was not touched"
+    assert capsys.readouterr().out.count("обновляется, жду") == 1
