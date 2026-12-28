@@ -403,6 +403,31 @@ func TestMCPAppsCallUsesSameIdempotencyContract(t *testing.T) {
 	}
 }
 
+func TestFileShareUnreachableHint(t *testing.T) {
+	s := New(Config{CtlToken: "test-ctl", ConfigDir: t.TempDir()})
+	req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	req.Header.Set("Authorization", "Bearer test-ctl")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	var reply struct {
+		Result struct {
+			Tools []struct{ Name, Description string }
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range reply.Result.Tools {
+		if tool.Name == "file_share" {
+			if !strings.Contains(tool.Description, "fleet_transfer") || !strings.Contains(tool.Description, "machine with access") {
+				t.Fatal("missing fallback in file_share description")
+			}
+			return
+		}
+	}
+	t.Fatal("missing file_share")
+}
+
 func TestMCPToolsExposeCompactCanonicalNames(t *testing.T) {
 	tools := appsSDKTools()
 	encoded, err := json.Marshal(tools)
@@ -1350,7 +1375,7 @@ func TestAdminLegacyRouteRedirectsToUnifiedConsole(t *testing.T) {
 	req.Header.Set("Accept", "text/html")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "BezHands Login") || !strings.Contains(w.Body.String(), "Пароль администратора") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Вход в BezHands") || !strings.Contains(w.Body.String(), "Пароль администратора") {
 		t.Fatalf("legacy admin should use the shared login gate: status=%d body=%s", w.Code, w.Body.String())
 	}
 
@@ -1410,7 +1435,7 @@ func TestAuthPagesUseApprovedAuthenticationLanguage(t *testing.T) {
 		t.Fatalf("admin login status=%d body=%s", w.Code, w.Body.String())
 	}
 	loginPage := w.Body.String()
-	for _, want := range []string{"BezHands Login", "Пароль администратора", "CONFIGURATION"} {
+	for _, want := range []string{"Вход в BezHands", "Пароль администратора", "CONFIGURATION"} {
 		if !strings.Contains(loginPage, want) {
 			t.Fatalf("admin login page missing %q: %s", want, loginPage)
 		}

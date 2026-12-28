@@ -1,6 +1,6 @@
 export function friendlyServerName(serverId?: string, name?: string): string {
   const id = serverId || "";
-  const raw = name || id.replace(/^shell:/, "");
+  const raw = name?.replace(/^Shell:\s*/, "") || id.replace(/^shell:/, "");
   const match = raw.match(/(?:admin-node-|node-)(\d+)$/);
   return match ? `Сервер ${match[1]}` : raw || "Без имени";
 }
@@ -163,4 +163,11 @@ export function hasServerLastSeen(value: string | number | null | undefined): bo
 export function formatServerLastSeen(status: string | undefined, value: string | number | null | undefined): string {
   if (!hasServerLastSeen(value)) return "Ещё не отвечал";
   return status === "online" ? formatRelativeTimestamp(value) : formatTimestamp(value);
+}
+
+const pluralRules = new Intl.PluralRules("ru-RU");
+/** "1 вызов", "2 вызова", "5 вызовов". */
+export function plural(count: number, one: string, few: string, many: string): string {
+  const form = pluralRules.select(count);
+  return `${count.toLocaleString("ru-RU")} ${form === "one" ? one : form === "few" ? few : many}`;
 }

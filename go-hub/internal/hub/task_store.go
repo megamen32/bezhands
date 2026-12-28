@@ -477,6 +477,7 @@ func (s *Server) loadTaskState() error {
 		close(done)
 		s.idempotency[key] = &idempotencyEntry{Fingerprint: p.Fingerprint, CreatedAt: p.CreatedAt, Done: done, JobID: p.JobID, Response: cloneMap(p.Response), Status: p.Status}
 	}
+	s.loadRootRequestsLocked()
 	if len(recoveredIDs) > 0 {
 		return s.saveTaskStateLocked(recoveredIDs...)
 	}

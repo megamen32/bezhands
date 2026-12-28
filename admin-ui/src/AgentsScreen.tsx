@@ -60,7 +60,7 @@ function ConnectAgentPanel() {
   };
 
   return <section className="card connect-agent-panel">
-    <div className="card-heading"><div><p className="section-kicker">ОНБОРДИНГ</p><h2>Подключить новый shell MCP</h2></div><button className="text-button" type="button" disabled={loading} onClick={() => void reveal()}>{loading ? "Получаем…" : open ? "Скрыть" : "Показать код подключения"}</button></div>
+    <div className="card-heading"><div><h2>Подключить новый shell MCP</h2></div><button className="text-button" type="button" disabled={loading} onClick={() => void reveal()}>{loading ? "Получаем…" : open ? "Скрыть" : "Показать код подключения"}</button></div>
     {open && info && <>
       <p className="muted-help">Установи агента на новой машине и задай ему переменные окружения ниже. <code>{info.hub_url}</code> — канонический адрес этого хаба.</p>
       <div className="connect-actions"><pre className="connect-code">{info.install_command}</pre><CopyButton value={info.install_command ?? ""} label="Копировать установку" /></div>
@@ -230,14 +230,14 @@ export default function AgentsScreen() {
     return () => controller.abort();
   }, [selectedShellId, selected?.status]);
 
-  return <div className="page-shell native-operation-page">
-    <PageHeader eyebrow="СЕРВЕРЫ" title="Серверы" description="Какие серверы работают, какие недоступны и когда они отвечали в последний раз." actions={<><StatusBadge state={error ? "error" : "ready"}>{loading ? "Обновляем…" : `${filtered.length} узлов`}</StatusBadge><button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>Обновить</button><button className="button" type="button" aria-expanded={attachOpen} aria-controls="attach-mcp" onClick={() => setAttachOpen(!attachOpen)}>Подключить MCP</button></>} />
+  return <div className="page-shell">
+    <PageHeader title="Серверы" description="Какие серверы работают, какие недоступны и когда они отвечали в последний раз." actions={<><StatusBadge state={error ? "error" : "ready"}>{loading ? "Обновляем…" : `${filtered.length} узлов`}</StatusBadge><button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>Обновить</button><button className="button" type="button" aria-expanded={attachOpen} aria-controls="attach-mcp" onClick={() => setAttachOpen(!attachOpen)}>Подключить MCP</button></>} />
     <ErrorNotice message={error} />
     {attachOpen && <AttachMcpPanel current={selectedShellId} />}
     <ConnectAgentPanel />
     <section className={`agent-native-layout ${selected ? "has-detail" : ""}`}>
       <article className="card agent-native-list">
-        <p className="muted-help">{reportedBuildLabel("Отвечающий Hub", hubBuild, !error)}</p>
+        <p className="muted-help">{reportedBuildLabel("Хаб", hubBuild, !error)}</p>
         <div className="list-toolbar"><input className="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Фильтр серверов" /><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Все статусы</option><option value="online">Работают</option><option value="offline">Недоступны</option><option value="stale">Давно не отвечают</option><option value="failed">Ошибка</option></select></div>
         {filtered.length === 0 && !loading ? <div className="compact-empty"><strong>Серверов не найдено</strong><span>Измените фильтр или обновите данные.</span></div> : <div className="compact-list">{filtered.map((server) => {
           const qualifier = serverRowQualifier(server.server_id, server.name, server.kind, server.meta);
@@ -245,13 +245,13 @@ export default function AgentsScreen() {
           const lastSeen = formatServerLastSeen(server.status, server.last_seen);
           const isShell = server.kind === "virtual_shell" || Boolean(server.server_id?.startsWith("shell:"));
           const shellBuild = isShell
-            ? reportedBuildLabel("ShellMCP", server.meta?.build_version, !error && server.status === "online" && hasLastSeen)
+            ? reportedBuildLabel("Клиент", server.meta?.build_version, !error && server.status === "online" && hasLastSeen)
             : undefined;
           return <button type="button" className={`node-native-row ${selectedId === server.server_id ? "selected" : ""}`} key={server.server_id || server.name} onClick={() => setSelectedId(server.server_id || null)}><span className={`status-dot status-${server.status || "unknown"}`} /><span className="node-native-main"><strong>{friendlyServerName(server.server_id, server.name)}{qualifier ? <span className="small-pill"> · {qualifier}</span> : null}</strong><small>{hasLastSeen ? <span title={formatTimestamp(server.last_seen)}>Последний ответ: {lastSeen}</span> : "Ещё не отвечал"}</small>{shellBuild ? <small>{shellBuild}</small> : null}</span><span className="node-native-status">{serverStatusLabel(server.status)}</span></button>;
         })}</div>}
       </article>
       {selected && <aside className="card agent-detail-pane">
-        <div className="card-heading"><div><p className="section-kicker">ПОДРОБНОСТИ</p><h2>{friendlyServerName(selected.server_id, selected.name)}</h2></div><button className="text-button" type="button" onClick={() => setSelectedId(null)}>Закрыть</button></div>
+        <div className="card-heading"><div><h2>{friendlyServerName(selected.server_id, selected.name)}</h2></div><button className="text-button" type="button" onClick={() => setSelectedId(null)}>Закрыть</button></div>
         <dl className="detail-facts"><div><dt>Технический ID</dt><dd>{selected.server_id || "—"}</dd></div><div><dt>Состояние</dt><dd>{serverStatusLabel(selected.status)}</dd></div><div><dt>Тип узла</dt><dd>{serverRowQualifier(selected.server_id, selected.name, selected.kind, selected.meta) || selected.kind || "—"}</dd></div><div><dt>Тип подключения</dt><dd>{selected.kind || "—"}</dd></div><div><dt>Последний ответ</dt><dd title={hasServerLastSeen(selected.last_seen) ? formatTimestamp(selected.last_seen) : undefined}>{formatServerLastSeen(selected.status, selected.last_seen)}</dd></div></dl>
         {selectedShellId && <section className="detail-section" aria-label="Метрики узла"><div className="card-heading"><div><h3>Ресурсы узла</h3><p className="muted-help">Один снимок для точного узла {selectedShellId}.</p></div><button className="button secondary" type="button" disabled={resourcesLoading} onClick={() => void loadResources(selectedShellId, resources?.status === "pending" ? resources.job_id : undefined)}>{resourcesLoading ? "Получаем…" : resources?.status === "pending" ? "Проверить результат" : "Обновить метрики"}</button></div>
           {resourcesLoading && <p role="status">Запрашиваем актуальные метрики…</p>}

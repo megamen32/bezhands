@@ -87,10 +87,8 @@
   overflow-wrap: anywhere;
 }
 
-.access-level-dots { display: flex; gap: 3px; }
-.access-level-dots > span { width: 14px; height: 6px; border-radius: 3px; background: #e3e3e8; }
-.access-level-dots > .is-granted { background: var(--level-color); }
-.access-level-dots--custom > span { background: transparent; box-shadow: inset 0 0 0 1px #b87200; }
+.access-level-copy { display: grid; gap: 4px; min-width: 0; }
+.access-level-copy small { color: var(--access-muted); font-size: 12px; line-height: 1.35; }
 
 .access-level-picker--rows { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .access-level-picker--rows .access-level-surface {
@@ -107,14 +105,13 @@
   box-shadow: none;
 }
 .access-level-picker--rows .access-level-icon { width: 36px; height: 36px; border-radius: 10px; }
-.access-level-picker--rows .access-level-label { flex: 1; font-size: 16px; }
-.access-level-picker--rows .access-level-dots > span { width: 12px; }
+.access-level-picker--rows .access-level-copy { flex: 1; }
+.access-level-picker--rows .access-level-label { font-size: 16px; }
 .access-level-radio-mark { flex: none; width: 22px; height: 22px; border: 2px solid #c7c7cc; box-sizing: border-box; border-radius: 50%; }
 .access-level-input:checked + .access-level-surface .access-level-radio-mark { border: 7px solid #0071e3; background: #fff; }
 
 @media (max-width: 480px) {
   .access-level-picker--rows .access-level-surface { gap: 10px; padding: 11px 12px; }
-  .access-level-picker--rows .access-level-dots { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

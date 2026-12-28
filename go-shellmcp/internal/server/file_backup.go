@@ -106,13 +106,16 @@ func (s *Server) fileBackupRoot() string {
 	if home == "" {
 		home = "/var/lib/gptadmin"
 	}
-	return filepath.Join(home, ".gptadmin", "file-backups")
+	return filepath.Join(home, s.copiesHome(), "file-backups")
 }
 
 func (s *Server) fileBackupCreate(req fileBackupArgs) (fileBackupMeta, error) {
 	path := strings.TrimSpace(req.Path)
 	if path == "" {
 		return fileBackupMeta{}, errors.New("file_backup backup requires path")
+	}
+	if req.UseSudo && s.root.asks.Load() {
+		return fileBackupMeta{}, errRootNeedsOwner
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -305,6 +308,9 @@ func (s *Server) fileBackupRestore(req fileBackupArgs) (fileBackupMeta, error) {
 	meta, err := readBackupMeta(filepath.Join(s.fileBackupRoot(), id))
 	if err != nil {
 		return fileBackupMeta{}, err
+	}
+	if (req.UseSudo || meta.UseSudo) && s.root.asks.Load() {
+		return fileBackupMeta{}, errRootNeedsOwner
 	}
 	if meta.Kind == "directory" {
 		if req.UseSudo || meta.UseSudo {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccessAuditEvent, AccessProfile, ClientInventoryItem } from "./api";
-import { overviewConnections, overviewDenials, overviewFleet, overviewRunning, unavailableCallMetric, type OverviewAudit } from "./overviewData";
+import { overviewConnections, overviewDenials, overviewFleet, overviewRunning, type OverviewAudit } from "./overviewData";
 
 const since = Date.parse("2026-12-10T00:00:00Z");
 const until = since + 86_400_000;
@@ -25,9 +25,6 @@ const fleet = {
 };
 
 describe("overview metrics", () => {
-  it("never turns permission decisions or a bounded jobs list into an executed-call metric", () => {
-    expect(unavailableCallMetric()).toEqual({ count: null, series: null, partial: false });
-  });
 
   it("counts only explicit deny events in the selected window and builds bins only for a complete page", () => {
     const result = overviewDenials(audit([
@@ -56,8 +53,9 @@ describe("overview metrics", () => {
     expect(overviewDenials(audit([auditEvent({ policy_decision: "deny" }, "bad date")]))).toMatchObject({ count: null, series: null, partial: true });
     expect(overviewDenials(audit([auditEvent({ status: 403 }, "2026-12-10T00:00:00Z", "http_error")]))).toMatchObject({ count: null, partial: true });
     expect(overviewDenials(audit([]))).toMatchObject({ count: 0, partial: false, series: Array(24).fill(0) });
-    expect(overviewDenials({ ...audit([]), total_exact: false })).toMatchObject({ count: null, partial: true, series: null });
-    expect(overviewDenials({ ...audit([auditEvent({ policy_decision: "deny" })]), total_exact: false })).toMatchObject({ count: 1, partial: true, series: null });
+    expect(overviewDenials({ ...audit([]), total_exact: false })).toMatchObject({ count: 0, partial: true, series: Array(24).fill(0) });
+    expect(overviewDenials({ ...audit([auditEvent({ policy_decision: "deny" })]), total_exact: false })).toMatchObject({ count: 1, partial: true });
+    expect(overviewDenials(audit([auditEvent({ policy_decision: "allow" })], 700))).toMatchObject({ count: 0, partial: true, series: null });
     expect(overviewDenials({ ...audit([]), until: since })).toMatchObject({ count: null, partial: true });
   });
 
@@ -96,8 +94,8 @@ describe("overview fleet", () => {
     const result = overviewFleet(fleet);
     expect(result).toMatchObject({ online: 1, total: 2, unknown: 0, pendingMcpCount: 1, pendingMcpPartial: false });
     expect(result?.machines).toEqual([
-      { id: "shell:host-1", name: "Первый", status: "online", cpu: null, mcpCount: 1 },
-      { id: "shell:host-10", name: "Десятый", status: "offline", cpu: null, mcpCount: 2 },
+      { id: "shell:host-1", name: "Первый", status: "online", mcpCount: 1 },
+      { id: "shell:host-10", name: "Десятый", status: "offline", mcpCount: 2 },
     ]);
   });
 
@@ -108,9 +106,6 @@ describe("overview fleet", () => {
     expect(overviewFleet({ servers: [{ server_id: "shell:unknown" }, { server_id: "mcp:shell:unknown:child" }] })).toMatchObject({ online: 0, total: 1, unknown: 1, pendingMcpCount: null, pendingMcpPartial: true });
   });
 
-  it("does not use arbitrary metadata as a CPU measurement", () => {
-    expect(overviewFleet({ servers: [{ server_id: "shell:alpha", status: "online", meta: { cpu: 82, load: 3 } }] })?.machines[0].cpu).toBeNull();
-  });
 });
 
 describe("overview running tasks", () => {

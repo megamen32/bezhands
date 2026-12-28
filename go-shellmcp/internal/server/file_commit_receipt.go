@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/hub"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/osuser"
 )
 
 // Only the authenticated staged offer can supply the operation key. Rebuild
@@ -41,7 +42,9 @@ func (s *Server) commitRecordedReplacement(ctx context.Context, args map[string]
 	var digest string
 	var staged bool
 	if safeReceiptID(job) && s.cfg.OutboxDir != "" {
-		q, err := s.readOffer(filepath.Join(s.cfg.OutboxDir, ".handoff", job+".json"), job)
+		var q hub.QueueJob
+		var err error
+		osuser.Outside(func() { q, err = s.readOffer(filepath.Join(s.cfg.OutboxDir, ".handoff", job+".json"), job) })
 		if err == nil {
 			acl, _ := filesystemACLFromContext(ctx)
 			out, digest, staged = fileCommitDelivery(job, args, acl, q)
@@ -61,7 +64,9 @@ func (s *Server) commitRecordedReplacement(ctx context.Context, args map[string]
 		t.completed = true
 		if staged {
 			out.Result = transferResult(s.transferReceipt(id, t), true)
-			if err := s.checkpointFileCommit(out, digest); err != nil {
+			var err error
+			osuser.Outside(func() { err = s.checkpointFileCommit(out, digest) })
+			if err != nil {
 				// Normal callback delivery still has the actual result and retries persistence.
 				log.Printf("file commit checkpoint unavailable job=%s: %v", job, err)
 			}

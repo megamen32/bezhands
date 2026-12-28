@@ -122,8 +122,8 @@ export default function AuditScreen() {
     return result;
   }), [filteredEvents, security]);
 
-  return <div className="page-shell native-operation-page">
-    <PageHeader eyebrow="ЖУРНАЛ" title="Журнал" description="События доступа, политик и операций без сырого шума интерфейса." actions={<StatusBadge state={error ? "error" : "ready"}>{loading ? "Загрузка…" : `${filteredEvents.length} / ${events.length}${total > events.length ? ` из ${total} всего` : ""}`}</StatusBadge>} />
+  return <div className="page-shell">
+    <PageHeader title="Журнал" description="События доступа, политик и операций без сырого шума интерфейса." actions={<StatusBadge state={error ? "error" : "ready"}>{loading ? "Загрузка…" : `${filteredEvents.length} / ${events.length}${total > events.length ? ` из ${total} всего` : ""}`}</StatusBadge>} />
     <form className="audit-toolbar card" onSubmit={submit}>
       <label><span>Поиск</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="событие, actor, target…" /></label>
       <button className="button primary" type="submit">Найти</button>
