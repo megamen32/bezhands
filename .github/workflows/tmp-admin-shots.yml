@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         side: [after]
-        attempt: [1, 2, 3, 4]
+        attempt: [1, 2]
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
