@@ -29,6 +29,8 @@ type rootGate struct {
 	memory  *rootState
 	// requests is guarded by Server.mu, like the jobs it points to.
 	requests map[string]rootRequest
+	// news is what the chats of answered requests were not told yet.
+	news map[string][]wakeNews
 	// modeChanges ends idle polls, so a client learns its new mode at once. It
 	// is guarded by Server.mu too.
 	modeChanges int
@@ -55,6 +57,7 @@ type rootRequest struct {
 	Command   string
 	Bytes     int
 	Digest    string
+	Chat      string // where its agent is told about the end, see root_wake.go
 	CreatedAt time.Time
 	ExpiresAt time.Time
 }
@@ -160,7 +163,7 @@ func (s *Server) rootQuestionLocked(r *http.Request, job *shellJob) (*rootReques
 		return nil, nil
 	}
 	return &rootRequest{Job: job.ID, Machine: job.Server, Agent: rootAgentName(executionOriginForCaller(job.Caller), actor),
-		User: firstNonEmpty(user, ordinary), Asker: asker, CreatedAt: now, ExpiresAt: now.Add(rootRequestTTL)}, nil
+		User: firstNonEmpty(user, ordinary), Asker: asker, Chat: wakeAddress(clientMetaFromRequest(r)), CreatedAt: now, ExpiresAt: now.Add(rootRequestTTL)}, nil
 }
 
 // rootActor names a caller without a connection of its own.
@@ -314,6 +317,7 @@ func (s *Server) releaseRootLocked(id string) error {
 		return err
 	}
 	s.shellQueues[job.Server] = append(s.shellQueues[job.Server], id)
+	s.tellChatLocked(request, false)
 	s.cond.Broadcast()
 	return nil
 }
@@ -323,6 +327,7 @@ func (s *Server) failRootLocked(id, code, reason string) error {
 	if job == nil || job.Status != taskAwaitingRoot {
 		return nil
 	}
+	request := s.root.requests[id]
 	s.claimRootRequestLocked(job)
 	change := s.beginTaskMutationLocked(id)
 	job.Status, job.DoneAt = "failed", nowFloat()
@@ -330,6 +335,7 @@ func (s *Server) failRootLocked(id, code, reason string) error {
 	if err := change.commit(); err != nil {
 		return err
 	}
+	s.tellChatLocked(request, true)
 	s.cond.Broadcast()
 	return nil
 }
