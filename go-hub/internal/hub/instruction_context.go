@@ -159,36 +159,41 @@ func (s *Server) issueInstructionContext(r *http.Request, set InstructionSet) (s
 	return "ic1_" + base64.RawURLEncoding.EncodeToString(append(data, mac.Sum(nil)...)), nil
 }
 func (s *Server) validInstructionToken(r *http.Request) bool {
+	valid, current := s.instructionTokenStatus(r)
+	return valid && current
+}
+
+func (s *Server) instructionTokenStatus(r *http.Request) (valid, current bool) {
 	token := instructionToken(r)
 	if !strings.HasPrefix(token, "ic1_") || len(token) > 256 {
-		return false
+		return false, false
 	}
 	data, err := base64.RawURLEncoding.DecodeString(token[4:])
 	if err != nil || len(data) != 88 {
-		return false
+		return false, false
 	}
 	expires := int64(binary.BigEndian.Uint64(data[:8]))
 	now := time.Now().Unix()
 	if expires <= now || expires > now+int64(instructionContextTTL/time.Second)+2 {
-		return false
+		return false, false
 	}
 	key := s.instructionSigningKey()
 	if len(key) == 0 {
-		return false
+		return false, false
 	}
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte("gptadmin/instruction-context/v1\x00"))
 	mac.Write(instructionBinding(r))
 	mac.Write(data[:56])
 	if !hmac.Equal(mac.Sum(nil), data[56:]) {
-		return false
+		return false, false
 	}
 	set, _, err := s.instructionDocument(r)
 	if err != nil {
-		return false
+		return false, false
 	}
 	digest := sha256.Sum256([]byte(set.ID + "\x00" + set.Content))
-	return hmac.Equal(digest[:], data[24:56])
+	return true, hmac.Equal(digest[:], data[24:56])
 }
 
 // Delivery receipts remembered per connection (credential + owner + profile).
@@ -312,6 +317,7 @@ func (s *Server) claimInstructionRepeat(r *http.Request) bool {
 	}
 	if needInstructionRepeat(item.Delivered, now) {
 		item.Delivered = now
+		item.Expires = now.Add(instructionReceiptTTL)
 		s.instructionReceipts[key] = item
 		s.persistInstructionReceiptsLocked()
 		return true
@@ -331,11 +337,10 @@ func (s *Server) hasInstructionReceipt(r *http.Request) bool {
 	if key == "" {
 		return false
 	}
-	set, _, err := s.instructionDocument(r)
+	_, _, err := s.instructionDocument(r)
 	if err != nil {
 		return false
 	}
-	digest := instructionSetDigest(set)
 	now := time.Now()
 	s.instructionReceiptMu.Lock()
 	defer s.instructionReceiptMu.Unlock()
@@ -347,17 +352,39 @@ func (s *Server) hasInstructionReceipt(r *http.Request) bool {
 	if !ok {
 		return false
 	}
-	if !item.Expires.After(now) || item.DigestHex != hex.EncodeToString(digest[:]) {
+	if !item.Expires.After(now) {
 		delete(s.instructionReceipts, key)
 		return false
 	}
-	item.Expires = now.Add(instructionReceiptTTL)
-	s.instructionReceipts[key] = item
-	s.persistInstructionReceiptsLocked()
 	return true
 }
 func (s *Server) validInstructionContext(r *http.Request) bool {
-	return s.validInstructionToken(r) || s.hasInstructionReceipt(r)
+	validToken, _ := s.instructionTokenStatus(r)
+	return validToken || s.hasInstructionReceipt(r)
+}
+
+func (s *Server) instructionRefreshRequired(r *http.Request) bool {
+	validToken, currentToken := s.instructionTokenStatus(r)
+	if validToken && !currentToken {
+		return true
+	}
+	if !s.cfg.InstructionSessionReceipts {
+		return false
+	}
+	key := instructionReceiptKey(r)
+	if key == "" {
+		return false
+	}
+	set, _, err := s.instructionDocument(r)
+	if err != nil {
+		return false
+	}
+	s.instructionReceiptMu.Lock()
+	defer s.instructionReceiptMu.Unlock()
+	s.loadInstructionReceiptsLocked()
+	item, ok := s.instructionReceipts[key]
+	digest := instructionSetDigest(set)
+	return ok && item.Expires.After(time.Now()) && item.DigestHex != hex.EncodeToString(digest[:])
 }
 func instructionExempt(target, tool string) bool {
 	if target != "hub" {
@@ -459,6 +486,31 @@ func (s *Server) bindInstructionContext(ref, token string) {
 // The actual instruction text is visible to the model, never hidden in _meta.
 // A context supplied by the caller suppresses repetition only while still valid.
 func (s *Server) presentInstructionContext(r *http.Request, name string, args map[string]any, raw any) any {
+	r = requestWithInstructionContext(r, args)
+	if s.instructionRefreshRequired(r) {
+		set, profile, err := s.instructionDocument(r)
+		if err == nil {
+			token, tokenErr := s.issueInstructionContext(r, set)
+			if tokenErr == nil {
+				out, ok := raw.(map[string]any)
+				if !ok {
+					out = map[string]any{"result": raw}
+				} else {
+					out = cloneMap(out)
+				}
+				out["context"] = token
+				out["instructions"] = set.Content
+				out["instructions_status"] = "delivered"
+				out["instruction_version"] = set.Version
+				out["shared_workflow_version"] = instructionSetVersion(s.workflowInstructions())
+				if profile != "" {
+					out["profile"] = profile
+				}
+				s.rememberInstructionReceipt(r, set)
+				return out
+			}
+		}
+	}
 	bootstrap := name == "discover" || name == "list_mcp_servers" || name == "listMcpServers" || name == "search" || name == "schema" || name == "list_mcp_tools" || name == "listMcpTools"
 	if !bootstrap {
 		return raw

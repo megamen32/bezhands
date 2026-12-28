@@ -61,7 +61,7 @@ func TestSharedWorkflowPreservesDefaultAndNamedProfiles(t *testing.T) {
 	}
 }
 
-func TestSharedWorkflowRevisionInvalidatesSignedAndSessionReceipts(t *testing.T) {
+func TestSharedWorkflowRevisionRefreshesSignedAndSessionReceipts(t *testing.T) {
 	s, r, _ := instructionFixture(t)
 	s.cfg.InstructionSessionReceipts = true
 	raw := s.instructionSetForRequest(r)
@@ -75,8 +75,9 @@ func TestSharedWorkflowRevisionInvalidatesSignedAndSessionReceipts(t *testing.T)
 	}
 	stale := requestWithInstructionContext(r, map[string]any{"context": token})
 	s.rememberInstructionReceipt(r, old)
-	if s.validInstructionToken(stale) || s.hasInstructionReceipt(r) {
-		t.Fatal("old shared revision receipt accepted")
+	validToken, currentToken := s.instructionTokenStatus(stale)
+	if s.validInstructionToken(stale) || !validToken || currentToken || !s.hasInstructionReceipt(r) || !s.instructionRefreshRequired(stale) {
+		t.Fatal("old shared revision must be valid for refresh, but not as a current token")
 	}
 	out := instructionDiscovery(t, s, r)
 	current, _, err := s.instructionDocument(r)
