@@ -146,6 +146,7 @@ func (f *Fake) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_cipher")
 		return
 	}
+	dropUncheckedURIs(body.Cipher)
 	f.Created++
 	id := fmt.Sprintf("c-made-%d", f.Created)
 	body.Cipher["id"], body.Cipher["revisionDate"], body.Cipher["deletedDate"] = id, FakeModified, nil
@@ -157,6 +158,22 @@ func (f *Fake) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"id": id})
+}
+
+// dropUncheckedURIs does what the official apps do when they open an item: an
+// address without its checksum is not shown and not used to fill in the login.
+func dropUncheckedURIs(cipher map[string]any) {
+	login, _ := cipher["login"].(map[string]any)
+	uris, _ := login["uris"].([]any)
+	kept := []any{}
+	for _, u := range uris {
+		if entry, _ := u.(map[string]any); entry["uriChecksum"] != nil && entry["uriChecksum"] != "" {
+			kept = append(kept, u)
+		}
+	}
+	if login != nil {
+		login["uris"] = kept
+	}
 }
 
 func (f *Fake) cipher(w http.ResponseWriter, r *http.Request, id string) {
