@@ -19,6 +19,7 @@ import (
 	"path"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
@@ -31,6 +32,7 @@ import (
 )
 
 type Client struct {
+	physicalID           atomic.Pointer[string]
 	OperationSequenceV1  bool
 	OriginalCommandReady func() bool
 	ConnectionRights     bool
@@ -262,12 +264,29 @@ type LaunchProcess struct {
 	StartedAt int64 `json:"started_at_ms"`
 }
 
+func (c *Client) physicalMachineID() string {
+	if id := c.physicalID.Load(); id != nil {
+		return *id
+	}
+	return ""
+}
+
+func (c *Client) learnNetwork(resp *http.Response) {
+	if resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		id := machineid.ID(resp.Header.Get(machineid.NetworkHeader))
+		c.physicalID.Store(&id)
+	}
+}
+
 func (c *Client) Heartbeat(ctx context.Context, beat Beat) (*http.Response, []byte, error) {
+	beat.PhysicalMachineID = c.physicalMachineID()
 	if c.Home != nil {
 		_, err := c.Home.pollKey()
 		beat.HomeKeyUnreadable = err != nil
 	}
-	return c.doJSON(ctx, http.MethodPost, "/heartbeat", beat)
+	resp, body, err := c.doJSON(ctx, http.MethodPost, "/heartbeat", beat)
+	c.learnNetwork(resp)
+	return resp, body, err
 }
 func (c *Client) PollQueue(ctx context.Context, beat Beat, timeout int) (QueueJob, bool, error) {
 	return c.pollQueue(ctx, beat, timeout, "", false)
@@ -374,8 +393,8 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	if beat.Hostname != "" {
 		q.Set("hostname", beat.Hostname)
 	}
-	if beat.PhysicalMachineID != "" {
-		q.Set("physical_machine_id", beat.PhysicalMachineID)
+	if id := c.physicalMachineID(); id != "" {
+		q.Set("physical_machine_id", id)
 	}
 	if beat.PublicKey != "" {
 		q.Set("public_key", beat.PublicKey)
@@ -495,6 +514,7 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return QueueJob{}, false, fmt.Errorf("queue poll HTTP %d: %s", resp.StatusCode, string(body))
 	}
+	c.learnNetwork(resp)
 	if c.Home != nil && resp.Header.Get(connectionrights.HomeHeader) != "" {
 		origin, err := url.Parse(c.BaseURL)
 		if err != nil || origin.Scheme != "https" || resp.TLS == nil || len(resp.TLS.VerifiedChains) == 0 || resp.Request == nil || resp.Request.URL.Host != origin.Host {
@@ -678,7 +698,7 @@ func NewBeat(id *security.Identity, baseURL, mode string, build int) Beat {
 	if id != nil && id.Name != "" {
 		name = id.Name
 	}
-	b := Beat{Name: name, Hostname: info.Host, PhysicalMachineID: machineid.ID(), BaseURL: baseURL, Cores: info.Cores, MemMB: info.MemMB, Time: time.Now().Unix(), Mode: mode, TransportRole: "shellmcp_transport_layer", Backend: "local", OS: info.OS, Arch: info.Arch, BuildVersion: build, FilesystemACLVersion: 1, FileTransferVersion: 4, GitCommit: "go-shellmcp"}
+	b := Beat{Name: name, Hostname: info.Host, BaseURL: baseURL, Cores: info.Cores, MemMB: info.MemMB, Time: time.Now().Unix(), Mode: mode, TransportRole: "shellmcp_transport_layer", Backend: "local", OS: info.OS, Arch: info.Arch, BuildVersion: build, FilesystemACLVersion: 1, FileTransferVersion: 4, GitCommit: "go-shellmcp"}
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		b.FilesystemACLVersion = FullInspectionACLVersion
 	}

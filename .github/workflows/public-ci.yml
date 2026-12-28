@@ -103,6 +103,16 @@ jobs:
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-1-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-0-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
       id: go-cache
+    - name: Fetch the Go modules, again after a network failure
+      shell: bash
+      run: |
+        for module in go-hub go-shellmcp; do
+          for try in 1 2 3 4; do
+            go -C "$module" mod download && break
+            test "$try" -lt 4
+            sleep $((try * 15))
+          done
+        done
     - name: Install and verify bubblewrap
       if: runner.os == 'Linux'
       run: |
@@ -219,6 +229,16 @@ jobs:
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-1-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-0-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
       id: go-cache
+    - name: Fetch the Go modules, again after a network failure
+      shell: bash
+      run: |
+        for module in go-hub go-shellmcp; do
+          for try in 1 2 3 4; do
+            go -C "$module" mod download && break
+            test "$try" -lt 4
+            sleep $((try * 15))
+          done
+        done
     - name: Install and verify bubblewrap
       if: runner.os == 'Linux'
       run: |
@@ -544,10 +564,11 @@ jobs:
           sudo unshare -n python3 tests/e2e/node/ordered_writer_restart.py \
             "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario $scenario
         done
-        # The role leaves the first coordinator and comes back; a plain client keeps its commands and gets the new rights.
-        for client in "" "--asleep"; do
+        # The role leaves the first coordinator and comes back; a plain client keeps its commands and gets the new rights,
+        # also when the shared address no longer answers.
+        for client in "--observe 15" "--observe 15 --asleep" "--observe 25 --lost-entry"; do
           sudo unshare -n python3 -B tests/e2e/node/ordered_source_change.py \
-            "$fixture/bin/gptadmin-node" "$fixture/bin" --observe 15 $client
+            "$fixture/bin/gptadmin-node" "$fixture/bin" $client
         done
         # The coordinator, still running, loses the network and must catch up when it returns.
         sudo unshare -n python3 -B tests/e2e/node/ordered_cut_off.py "$fixture/bin/gptadmin-node" "$fixture/bin"

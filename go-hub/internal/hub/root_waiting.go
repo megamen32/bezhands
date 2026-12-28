@@ -121,6 +121,10 @@ func (s *Server) loadRootRequestsLocked() {
 	}
 	for _, entry := range entries {
 		job, request, err := s.readRootRequest(entry.Name())
+		if err != nil && s.rootRequestMayOpenLater(entry, err) {
+			log.Printf("a root request is kept for the next start: %v", err)
+			continue
+		}
 		if err != nil {
 			log.Printf("a root request cannot be read, its agent has to ask again: %v", err)
 			_ = os.Remove(filepath.Join(folder, entry.Name()))
@@ -130,4 +134,15 @@ func (s *Server) loadRootRequestsLocked() {
 		s.shellJobs[job.ID] = job
 		s.waitForRootLocked(request)
 	}
+}
+
+// rootRequestMayOpenLater: a disk or a key that does not answer now says
+// nothing about the file. After a day the question is over in any case.
+func (s *Server) rootRequestMayOpenLater(entry fs.DirEntry, err error) bool {
+	var disk *fs.PathError
+	if !errors.As(err, &disk) && s.secretStore != nil && s.secretStoreErr == nil {
+		return false
+	}
+	info, statErr := entry.Info()
+	return statErr != nil || s.now().Sub(info.ModTime()) < rootRequestTTL
 }
