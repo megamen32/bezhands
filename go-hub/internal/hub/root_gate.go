@@ -245,19 +245,28 @@ func childServerText(arguments map[string]any) string {
 func (s *Server) holdForRootLocked(job *shellJob, request rootRequest) {
 	request.Command, request.Bytes = s.rootCommandText(job)
 	request.Digest = sha256Hex([]byte(job.ID + "\x00" + request.Machine + "\x00" + request.User + "\x00" + request.Command))
+	if err := s.storeRootRequest(job, request); err != nil {
+		log.Printf("root request %s will not outlive this process: %v", job.ID, err)
+	} else {
+		job.rootStored = true
+	}
+	s.waitForRootLocked(request)
+	s.addAuditLocked("root_requested", rootAuditFields(request))
+	s.notifyRoot(request)
+}
+
+func (s *Server) waitForRootLocked(request rootRequest) {
 	if s.root.requests == nil {
 		s.root.requests = map[string]rootRequest{}
 	}
-	s.root.requests[job.ID] = request
-	s.addAuditLocked("root_requested", rootAuditFields(request))
-	time.AfterFunc(rootRequestTTL, func() {
+	s.root.requests[request.Job] = request
+	time.AfterFunc(request.ExpiresAt.Sub(s.now()), func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if err := s.failRootLocked(job.ID, "root_not_answered", rootSilentReason); err != nil {
-			log.Printf("root request %s was not closed: %v", job.ID, err)
+		if err := s.failRootLocked(request.Job, "root_not_answered", rootSilentReason); err != nil {
+			log.Printf("root request %s was not closed: %v", request.Job, err)
 		}
 	})
-	s.notifyRoot(request)
 }
 
 func rootAuditFields(request rootRequest) map[string]any {
@@ -293,12 +302,17 @@ func (s *Server) releaseRootLocked(id string) error {
 	if job == nil || job.Status != taskAwaitingRoot {
 		return errRootGone
 	}
+	request := s.root.requests[id]
+	if !s.claimRootRequestLocked(job) {
+		delete(s.shellJobs, id)
+		return errRootGone
+	}
 	change := s.beginTaskMutationLocked(id)
-	job.Status, job.RootAllowed = "queued", true
+	job.Status, job.RootAllowed, job.releasedAt = "queued", true, nowFloat()
 	if err := change.commit(); err != nil {
+		s.root.requests[id] = request
 		return err
 	}
-	delete(s.root.requests, id)
 	s.shellQueues[job.Server] = append(s.shellQueues[job.Server], id)
 	s.cond.Broadcast()
 	return nil
@@ -306,10 +320,10 @@ func (s *Server) releaseRootLocked(id string) error {
 
 func (s *Server) failRootLocked(id, code, reason string) error {
 	job := s.shellJobs[id]
-	delete(s.root.requests, id)
 	if job == nil || job.Status != taskAwaitingRoot {
 		return nil
 	}
+	s.claimRootRequestLocked(job)
 	change := s.beginTaskMutationLocked(id)
 	job.Status, job.DoneAt = "failed", nowFloat()
 	job.Error = map[string]any{"code": code, "message": "root was not allowed: " + reason + "; the command did not run"}

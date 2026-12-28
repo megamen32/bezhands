@@ -199,6 +199,7 @@ func (s *Server) finishTaskRecordsLocked(taskID string, status string, taskErr a
 func (s *Server) cancelTaskLocked(taskID string) {
 	if j := s.shellJobs[taskID]; j != nil && !taskTerminal(j.Status) {
 		wasRunning := j.Status == "running"
+		s.claimRootRequestLocked(j)
 		j.Status = "cancelled"
 		j.DoneAt = nowFloat()
 		if wasRunning {

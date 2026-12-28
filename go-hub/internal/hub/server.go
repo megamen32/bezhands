@@ -585,6 +585,8 @@ type shellJob struct {
 	ApprovalActor             string               `json:"-"`
 	ApprovalProfileID         string               `json:"-"`
 	FilesystemACL             *filesystemACLPolicy `json:"filesystem_acl,omitempty"`
+	releasedAt                float64              // when the owner allowed it, zero without a question
+	rootStored                bool                 // it waits for the owner in a file of its own
 	RootAllowed               bool                 `json:"root_allowed,omitempty"` // the owner was asked and stands behind root here
 	ParentTaskID              string               `json:"parent_task_id,omitempty"`
 }
@@ -3876,7 +3878,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if job.RequestKey != "" && r.URL.Query().Get("durable_accept") != "1" {
 					return nil, false, errDurableAcceptanceCapability
 				}
-				if expired, err := s.expireQueuedRequestLocked(id, job.CreatedAt); err != nil {
+				if expired, err := s.expireQueuedRequestLocked(id, job.waitingSince()); err != nil {
 					readError = err
 					return nil, false, err
 				} else if expired {

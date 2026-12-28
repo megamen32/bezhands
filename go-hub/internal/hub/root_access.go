@@ -264,6 +264,9 @@ func (s *Server) rootAccessPath() string {
 // alone. Without either the state lives in memory, as in a test server.
 func (s *Server) loadRootState() (rootState, error) {
 	if s.ordered != nil {
+		if s.ordered.OrderedLwwStore == nil {
+			return rootState{}, errors.New("root settings are not loaded yet")
+		}
 		return rootStateFromRecords(s.ordered.Records(rootAccessDomain))
 	}
 	if s.rootAccessPath() == "" {

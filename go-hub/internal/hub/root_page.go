@@ -39,6 +39,9 @@ const (
 
 var errRootGone = errors.New("this request is already decided or closed")
 
+// A stopping Hub starts nothing new. Its successor has the same questions.
+var errRootUpdating = errors.New("BezHands обновляется, ответь через минуту")
+
 var rootPageTypes = map[string]string{
 	"index.html": "text/html; charset=utf-8", "style.css": "text/css; charset=utf-8",
 	"app.js": "text/javascript; charset=utf-8", "worker.js": "text/javascript; charset=utf-8",
@@ -220,6 +223,9 @@ func (s *Server) rootPageState(w http.ResponseWriter, r *http.Request) {
 
 // checkRootDecision refuses a decision that could no longer be carried out.
 func (s *Server) checkRootDecision(d rootDecision) error {
+	if d.Op != "login" && s.nodeDrainBlocked() {
+		return errRootUpdating
+	}
 	switch d.Op {
 	case "login":
 		return nil
