@@ -864,6 +864,7 @@ func (b *codeModeBridge) discover(this *qjs.This) (*qjs.Value, error) {
 	sort.SliceStable(servers, func(i, j int) bool {
 		return discoveryMatchScore(servers[i], strings.ToLower(query)) > discoveryMatchScore(servers[j], strings.ToLower(query))
 	})
+	servers = exactChildDiscovery(servers, strings.ToLower(query))
 	for _, row := range servers {
 		delete(row, "meta")
 	}
@@ -873,6 +874,9 @@ func (b *codeModeBridge) discover(this *qjs.This) (*qjs.Value, error) {
 		resultData["truncated"] = true
 	}
 	result := b.server.compactTargetDescriptors("discover", resultData)
+	if query != "" {
+		shortChildDiscovery(mapValue(result))
+	}
 	b.recordToolCall("hub", "discover", "completed")
 	return b.jsonValue(this, result), nil
 }
