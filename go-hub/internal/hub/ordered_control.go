@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
@@ -47,6 +48,7 @@ type orderedControl struct {
 	signedRoster      func() (verifiedRoster, error)
 	mesh              *meshcore.Client
 	witnesses         singleflight.Group
+	doubted           atomic.Bool // a member does not see this node as the coordinator with the latest rights
 	sync              orderedSyncState
 	mirror            orderedMirror
 	// observer names the supervised process that publishes the view:

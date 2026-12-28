@@ -200,6 +200,60 @@ func TestReturningCoordinatorCatchesUpBeforeItLeads(t *testing.T) {
 	}
 }
 
+// A cut-off coordinator keeps the role in its own view. Others lead meanwhile,
+// so it may not go on by its old rights, neither while it is alone nor after.
+func TestCutOffCoordinatorConfirmsItsRightsAgain(t *testing.T) {
+	const slow, refuse = 1, 2
+	dead := func(ids ...string) func(*testing.T, *ingressMesh, *Server) {
+		return func(_ *testing.T, m *ingressMesh, _ *Server) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.dead = map[string]bool{}
+			for _, id := range ids {
+				m.dead[id] = true
+			}
+		}
+	}
+	unconfirmed := func(t *testing.T, _ *ingressMesh, s *Server) {
+		if s.ordered.writable() == nil {
+			t.Error("a write without a majority was confirmed")
+		}
+	}
+	for name, c := range map[string]struct {
+		answer  int32
+		happens func(*testing.T, *ingressMesh, *Server)
+		doubt   bool
+	}{
+		"one member is down":    {0, dead("a"), false},
+		"no majority in sight":  {0, dead("a", "b"), true},
+		"members refuse":        {refuse, unconfirmed, true},
+		"members do not answer": {slow, unconfirmed, false},
+		"another member writes": {0, func(_ *testing.T, _ *ingressMesh, s *Server) {
+			s.witnessOrderedWrite("b", orderedWriteVote{Writer: "b", Challenge: "x"})
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var answer atomic.Int32
+			mesh := &ingressMesh{coordinator: "c", roster: ingressRoster, answer: func(string, json.RawMessage) []byte {
+				if answer.Load() == slow {
+					time.Sleep(orderedIngressBudget)
+				}
+				return []byte("false")
+			}}
+			s := ingressServer(t, mesh, "c", 7)
+			s.ordered.admission = s.admissionState.Load
+			answer.Store(c.answer)
+			c.happens(t, mesh, s)
+			// Nobody confirms anything now, so a doubt stays visible.
+			answer.Store(refuse)
+			_ = s.reconcileOrderedAuthority()
+			if doubt := s.effectiveAuthMode() != "writer"; doubt != c.doubt {
+				t.Fatalf("reads again = %t, want %t", doubt, c.doubt)
+			}
+		})
+	}
+}
+
 func TestLongRefusalShowsOnTheClientCard(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
 	beats := func(m *memberTroubles, minutes int, mark func(int) uint64) time.Time {
