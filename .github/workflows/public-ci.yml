@@ -145,6 +145,11 @@ jobs:
     - name: Parse Python CLI on Mac
       if: runner.os == 'macOS' && matrix.shard == 0
       run: python3 -c "import ast; ast.parse(open('cli.py').read())"
+    - name: Move a user client to the root service
+      if: matrix.shard == 0
+      run: |
+        (cd go-shellmcp && go build -o "$RUNNER_TEMP/shellmcp" ./cmd/shellmcp-go)
+        python3 tests/e2e/client_move.py --binary "$RUNNER_TEMP/shellmcp" --cli cli.py
     - name: Save shared native Go compilation cache once per OS
       if: matrix.shard == 0 && steps.go-cache.outputs.cache-matched-key == '' && !(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
       continue-on-error: true
@@ -256,6 +261,11 @@ jobs:
     - name: Parse Python CLI on Mac
       if: runner.os == 'macOS' && matrix.shard == 0
       run: python3 -c "import ast; ast.parse(open('cli.py').read())"
+    - name: Move a user client to the root service
+      if: matrix.shard == 0
+      run: |
+        (cd go-shellmcp && go build -o "$RUNNER_TEMP/shellmcp" ./cmd/shellmcp-go)
+        python3 tests/e2e/client_move.py --binary "$RUNNER_TEMP/shellmcp" --cli cli.py
     - name: Save shared native Go compilation cache once per OS
       if: matrix.shard == 0 && steps.go-cache.outputs.cache-matched-key == '' && !(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
       continue-on-error: true
