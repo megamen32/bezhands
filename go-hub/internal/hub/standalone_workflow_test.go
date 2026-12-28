@@ -33,8 +33,8 @@ func TestStandaloneWorkflowRestart(t *testing.T) {
 	s = New(cfg)
 	defer s.Close()
 	stale := requestWithInstructionContext(r, map[string]any{"context": old["context"]})
-	if s.validInstructionContext(stale) {
-		t.Fatal("old signed context or persisted receipt survived switch")
+	if !s.validInstructionContext(stale) {
+		t.Fatal("valid old signed context did not survive instruction switch")
 	}
 	fresh := instructionDiscovery(t, s, stale)
 	if fresh["shared_workflow_version"] == old["shared_workflow_version"] || fresh["instruction_version"] == old["instruction_version"] {

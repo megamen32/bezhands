@@ -703,6 +703,8 @@ type idempotencyEntry struct {
 }
 
 type Server struct {
+	commandHerder             func(context.Context, string, map[string]any) map[string]any
+	commandMarks              map[string]*commandMark
 	vaultListSeen             map[string]int64 // sessions whose opening of the secret list is recorded this hour
 	originalSenders           map[string]*originalSender
 	durableProbeDiagnostic    durableProbeDiagnostic
@@ -4458,7 +4460,7 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 	s.partials.forget(job.ID)
 	job.DoneAt = nowFloat()
 	job.Status = "completed"
-	job.Result = res.Result
+	job.Result = withCommandWarnings(res.Result, s.commandMarks[job.ID])
 	job.Error = res.Error
 	if res.Error != nil {
 		job.Status = "failed"
@@ -5665,6 +5667,9 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 	var markNotes []string
 	r = withVaultUses(r, target, toolName)
 	if toolName == "shell_exec" {
+		if r != nil && !offlineShellMCP(r) {
+			r = r.WithContext(context.WithValue(r.Context(), commandInputKey{}, originalCommand(args)))
+		}
 		marked, err := s.markShellArgs(r, target, args)
 		if err != nil {
 			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
@@ -7095,6 +7100,12 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 			return unavailableExecutorQueue("ordered writer changed before queue admission")
 		}
 	}
+	mark := s.takeCommandMark(r, job)
+	defer func() {
+		if mark != nil {
+			go mark.release()
+		}
+	}()
 	s.mu.Lock()
 	if problem := s.homeProblemLocked("shell:"+server); problem != "" {
 		s.mu.Unlock()
@@ -7192,6 +7203,13 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		s.recordVaultUsesLocked(r, job.ID)
 		s.mu.Unlock()
 		return rootWaitResponse(target, job)
+	}
+	if mark != nil {
+		if s.commandMarks == nil {
+			s.commandMarks = make(map[string]*commandMark)
+		}
+		s.commandMarks[job.ID] = mark
+		mark = nil
 	}
 	s.shellQueues[server] = append(s.shellQueues[server], job.ID)
 	releaseMember()
