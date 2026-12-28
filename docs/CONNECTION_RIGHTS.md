@@ -55,7 +55,8 @@ decisions with the next commands.
 | Setting | Where | Default | Purpose |
 |---|---|---|---|
 | `revoked_access_max_hours` | Hub settings, on every Hub that can lead | `24` | Longest time a cut off node can accept a connection revoked meanwhile, 1 to 720 hours. Decisions are signed for this long and renewed about hourly, sooner for short values. No restart is needed. |
-| `SHELLMCP_CONNECTION_RIGHTS_KEY` | environment of a separate executor (`shellmcp`) | empty | Public key of the leading nodes. Empty keeps the previous admission. An unusable value refuses queued commands. A node does not use it. |
+| `SHELLMCP_CONNECTION_RIGHTS_KEY` | separate executor | empty | Empty disables enrollment and local checks. `home` learns and checks the home key. An explicit public key pins it directly. An unusable value refuses queued commands. |
+| `OAUTH_CLIENT_SECRET_PREVIOUS` | each Hub that can lead | empty | Previous OAuth secret, used once per rotation to sign the new public key. |
 
 A shorter time takes effect as earlier decisions run out. It also shortens the
 time that allowed commands keep working when no node can lead.
@@ -73,11 +74,28 @@ asks the leader as before. The log says
 `signed connection rights required for queued commands key_id=…`. On Windows a
 node's executor does not check, because its files have no owner-only mode.
 
-**A separate executor** reaches its Hub over the network and does not take a key
-from it. Set `SHELLMCP_CONNECTION_RIGHTS_KEY` to `connection_rights.key` from
-`/healthz` and restart it. Every Hub that queues its commands must be 1277 or
-newer. An older one sends no decisions, and the executor refuses its commands
-with `access_rights_missing`. To go back, remove the variable and restart.
+**A separate executor** with an empty setting sends no `home_key`, stores no
+key and relies on the Hub, including on a spare. To check decisions locally,
+set `SHELLMCP_CONNECTION_RIGHTS_KEY=home` on a non-Windows executor with an
+identity directory and verified HTTPS. Enroll while the home node leads.
+The first poll with signed decisions saves `connection-home.pub` only if absent.
+An unreadable or damaged file stops queue polling. The executor reports the
+failure by heartbeat so `discover` shows `problem` even on a queue-only client.
+Older Hubs cannot enroll a
+client. Check `connection_rights` in `discover` before switching to a spare.
+
+When changing `OAUTH_CLIENT_SECRET`, set `OAUTH_CLIENT_SECRET_PREVIOUS` to the
+old value on every potential leader. Each can sign the new public key. Only
+the last eight public transitions travel in `connection_rights.json`. Keep the
+old secret until all opted-in clients have switched, then remove the setting.
+If omitted, add it later and restart the Hub; clients retry automatically.
+Without a verified path `discover` shows `problem` and commands fail with
+`executed:false`.
+
+If the old secret is lost and no path remains, use another way into the machine
+such as SSH. Verify `connection_rights.key` on the trusted home `/healthz` and
+run `shellmcp-go set-home-key PUBLIC_KEY` as the service user with the same
+identity directory. The next poll reads the repaired file.
 
 ## A node that cannot sign
 

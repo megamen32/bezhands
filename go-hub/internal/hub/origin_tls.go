@@ -25,6 +25,7 @@ type originTLSConfig struct {
 	ACMETermsAccepted bool
 	ACMEDirectory     string
 	DNSHook           string
+	dnsHookEnv        []string
 	dnsWriter         func(context.Context) (string, string)
 }
 
@@ -34,6 +35,16 @@ func originTLSFromEnv(get func(string) string) (*originTLSConfig, error) {
 		ACMETermsAccepted: get("GPTADMIN_ORIGIN_TLS_ACME_TERMS") == "accepted",
 		ACMEDirectory:     get("GPTADMIN_ORIGIN_TLS_ACME_DIRECTORY"),
 		DNSHook:           get("GPTADMIN_ORIGIN_TLS_DNS_HOOK"),
+	}
+	for _, name := range []string{
+		"GPTADMIN_ORIGIN_TLS_DNS_ZONE", "GPTADMIN_ORIGIN_TLS_DNS_PROVIDER",
+		"GPTADMIN_ORIGIN_TLS_DNS_EXEC", "GPTADMIN_ORIGIN_TLS_DNS_TRANSPORT",
+		"GPTADMIN_ORIGIN_TLS_DNS_CREDENTIALS_FILE", "GPTADMIN_FRP_DNS_ZONE",
+		"GPTADMIN_FRP_DNS_SPACEWEB_CREDENTIALS_FILE", "GPTADMIN_FRP_DNS_CREDENTIALS_FILE",
+	} {
+		if value := get(name); value != "" {
+			cfg.dnsHookEnv = append(cfg.dnsHookEnv, name+"="+value)
+		}
 	}
 	for host := range strings.SplitSeq(get("GPTADMIN_ORIGIN_TLS_HOSTS"), ",") {
 		if host = strings.ToLower(strings.TrimSpace(host)); host != "" {

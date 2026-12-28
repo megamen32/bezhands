@@ -547,7 +547,7 @@ func (s *Server) adminMachines(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "machine inventory requires unscoped administrator access"})
 		return
 	}
-	observations, registered := s.machineObservationsWithPhysicalID(machineid.ID())
+	observations, registered := s.machineObservationsWithPhysicalID(machineid.ID(s.machineNetwork()))
 	now := nowFloat()
 	rows, targets := projectAdminMachines(observations, registered, now)
 	s.mu.Lock()

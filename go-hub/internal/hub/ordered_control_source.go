@@ -22,6 +22,25 @@ func (s *Server) networkSource() string {
 	return ""
 }
 
+// machineNetwork scopes the computer numbers that the panel groups machines by.
+// The first coordinator of a network records the id only at its next start, but
+// leads under its own id until then, which is the one it will record. A Hub
+// without a network is a network of its own.
+func (s *Server) machineNetwork() string {
+	if id := s.networkSource(); id != "" {
+		return id
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case !s.authContinuityEnabled() && s.nodeIdentity == nil && s.ordered == nil:
+		return s.localReadbackOwnerIDLocked()
+	case s.authState.Generation != 0 && !s.authState.ReadOnly && s.authState.WriterID == s.authLocalID:
+		return s.authLocalID
+	}
+	return ""
+}
+
 // authSource is whose snapshots this node takes. A member keeps the enrolled
 // id for good; a voter follows the elected coordinator.
 func (s *Server) authSource() string {

@@ -38,6 +38,7 @@ import (
 	"github.com/megamen32/gptadmin/go-hub/internal/meshlink"
 	"github.com/megamen32/gptadmin/go-hub/internal/meshroute"
 	"github.com/megamen32/gptadmin/go-shellmcp/effectschema"
+	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
 	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
 	"github.com/megamen32/gptadmin/go-shellmcp/partialwire"
 	"github.com/megamen32/gptadmin/go-shellmcp/receiptredaction"
@@ -131,6 +132,7 @@ type Config struct {
 	LegacyPublicOrigins []string
 	AdminPassword       string
 	OAuthClientSecret   string
+	PreviousSecret      string
 	OAuthKeyID          string
 	EnvFile             string
 	// OAuthAllowedRedirects contains exact, operator-provisioned HTTPS callbacks.
@@ -253,6 +255,7 @@ func FromEnv() Config {
 		LegacyPublicOrigins:        parsePublicURLList(env("GPTADMIN_LEGACY_PUBLIC_ORIGINS", "")),
 		AdminPassword:              env("ADMIN_PASSWORD", ""),
 		OAuthClientSecret:          env("OAUTH_CLIENT_SECRET", ""),
+		PreviousSecret:             env("OAUTH_CLIENT_SECRET_PREVIOUS", ""),
 		OAuthKeyID:                 env("GPTADMIN_JWT_KEY_ID", defaultJWTKeyID),
 		EnvFile:                    env("GPTADMIN_ENV_FILE", "/etc/gptadmin/gptadmin.env"),
 		OAuthAllowedRedirects:      parseExplicitOAuthRedirects(env("GPTADMIN_OAUTH_ALLOWED_REDIRECTS", "")),
@@ -778,6 +781,7 @@ type Server struct {
 	nodeBearerAdmissionSlots  chan struct{}
 	nodeBearerCache           nodeBearerCache
 	connectionRights          connectionRightsState
+	homeKeyBlocked            map[string]bool
 	nodeConns                 *nodeConnRegistry
 	membershipMu              sync.Mutex
 	membershipStopOnce        sync.Once
@@ -787,6 +791,9 @@ type Server struct {
 	memberAuthRefreshDone     chan struct{}
 	membershipLoadErr         error
 	nodeIdentity              *nodeIdentity
+	memberProblem             atomic.Pointer[string]
+	memberCandidate           string // membership loop only
+	memberRoute               string // guarded by mu
 	membership                *nodeMembershipState
 	membershipView            *nodeMembershipView
 	membershipRoutes          map[string]nodePeerRoute
@@ -2498,6 +2505,9 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 			writerID = nodeID
 		}
 		response := map[string]any{"ok": true, "mesh_mode": "ordered", "node_id": nodeID, "role": role, "writer_id": writerID, "ordered": orderedHealth}
+		if source := s.networkSource(); role == "writer" && source != "" {
+			response["control_source"] = source
+		}
 		response["local_executor_gate_supported"] = true
 		// Task persistence can hold mu across disk I/O. This diagnostic is immutable.
 		if dangling := s.danglingAccessProfiles.Load(); dangling != nil && len(*dangling) > 0 {
@@ -2510,6 +2520,9 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := map[string]any{"ok": true}
+	if problem := s.memberProblem.Load(); problem != nil {
+		response["membership_problem"] = *problem
+	}
 	if rights := s.connectionRightsHealth(); rights != nil {
 		response["connection_rights"] = rights
 	}
@@ -3594,6 +3607,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if !approved {
 		responseStatus = "awaiting_approval"
 	}
+	s.announceNetwork(w)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "agent_id": agentID, "status": responseStatus, "runtime_settings": runtimeSettings})
 }
 
@@ -3769,7 +3783,14 @@ func shellQueueResponseLimit(r *http.Request) int {
 
 type embeddedQueueKey struct{}
 
+func (s *Server) announceNetwork(w http.ResponseWriter) {
+	if id := s.machineNetwork(); id != "" {
+		w.Header().Set(machineid.NetworkHeader, id)
+	}
+}
+
 func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name string) {
+	s.announceNetwork(w)
 	// Executor authentication precedes dispatch; idle polls must not pin auth.
 	releaseAuthAdmission(r)
 	// A reader-mode ordered member whose identity file lost the hub list
@@ -3832,6 +3853,9 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 		}
 		if !s.touchShellPollLocked(name, r) {
 			writeJSON(w, http.StatusOK, map[string]any{"server_id": "shell:" + name, "status": "awaiting_approval"})
+			return
+		}
+		if s.offerHomeKey(w, r, name) {
 			return
 		}
 		if r.URL.Query().Get("task_history") == "1" && s.offerHistoryLocked(w, r, name) {
@@ -4026,6 +4050,7 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 		"transport_role":        firstNonEmpty(r.URL.Query().Get("transport_role"), "shellmcp_transport_layer"),
 		"backend":               firstNonEmpty(r.URL.Query().Get("backend"), "local"),
 		"poll_heartbeat":        true,
+		"connection_rights":     checksConnectionRights(r),
 		"heartbeat_best_effort": true,
 	}
 	for _, key := range []string{"server_id", "public_key", "fingerprint", "hostname", "base_url", "os", "arch", "git_commit", "default_user", "default_home", "default_cwd", "self_repair_state", "physical_machine_id"} {
@@ -5035,7 +5060,10 @@ func (s *Server) publicAgentsLocked(r *http.Request) []Agent {
 				freshCatalog = route.CatalogFresh
 			}
 		}
-		if problem := s.memberTroubles.text(cp.AgentID, s.now()); problem != "" {
+		if problem := s.homeProblemLocked(cp.AgentID); problem != "" {
+			cp.Meta = cloneMap(cp.Meta)
+			cp.Meta["connection_problem"] = problem
+		} else if problem := s.memberTroubles.text(cp.AgentID, s.now()); problem != "" {
 			cp.Meta = cloneMap(cp.Meta)
 			cp.Meta["connection_problem"] = problem
 		}
@@ -7068,6 +7096,10 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		}
 	}
 	s.mu.Lock()
+	if problem := s.homeProblemLocked("shell:"+server); problem != "" {
+		s.mu.Unlock()
+		return map[string]any{"server_id": target, "status": "failed", "error": problem, "executed": false}
+	}
 	attach := r != nil && r.Context().Value(adminMCPAttachKey{}) != nil
 	if attach {
 		if state, status := s.adminMCPMachineStateLocked("shell:" + server); status != http.StatusOK {
