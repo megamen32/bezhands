@@ -410,7 +410,7 @@ impl McpStdio {
     pub fn finish(mut self) -> io::Result<()> {
         let status = self.0.wait()?;
         if !status.success() {
-            return Err(io::Error::other(format!("Bez Hands exited with {status}")));
+            return Err(io::Error::other(format!("BezHands exited with {status}")));
         }
         Ok(())
     }
