@@ -31,7 +31,7 @@ func TestNativeQueueProjectionPreservesOriginalAdmissionLineage(t *testing.T) {
 		t.Helper()
 		claims := map[string]any{"sub": "fixture-owner", "client_id": "fixture-client", "oauth_binding_id": grant}
 		r := requestWithAuthClaims(httptest.NewRequest(http.MethodPost, "/mcp", nil), claims)
-		r = r.WithContext(context.WithValue(r.Context(), launchConnectionKey{}, launchConnection(oauthConnectionID(claims), "", oauthClientMetadata{}, true, managedMCPToken{}, false)))
+		r = r.WithContext(context.WithValue(r.Context(), launchConnectionKey{}, launchConnection(oauthConnectionID(claims), "", map[string]oauthClientMetadata{oauthConnectionID(claims): {}}, managedMCPToken{}, false)))
 		job := &shellJob{ID: "same-fixture-receipt", Server: "fixture-node", ToolName: "shell_exec",
 			Arguments: map[string]any{"cmd": "printf harmless"}, Caller: taskCallerFromRequest(r)}
 		payload := map[string]any{"cmd": "printf harmless"}

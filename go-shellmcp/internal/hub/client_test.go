@@ -26,6 +26,13 @@ func TestHeartbeatBeatCarriesExistingChildMCPCatalog(t *testing.T) {
 	}
 }
 
+func TestHeartbeatSaysThatThereAreNoChildMCPs(t *testing.T) {
+	b, err := json.Marshal(Beat{MCPAgents: []map[string]any{}})
+	if err != nil || !bytes.Contains(b, []byte(`"mcp_agents":[]`)) {
+		t.Fatalf("an empty catalog must be sent as an empty list: %s, %v", b, err)
+	}
+}
+
 func TestNewUsesConfiguredDNSServer(t *testing.T) {
 	dnsConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
 	if err != nil {

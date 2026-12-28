@@ -116,12 +116,12 @@ export default function TaskList({ initialFilters = {}, initialTaskId = "", comp
   const needle = search.trim().toLocaleLowerCase();
   const visibleJobs = needle ? jobs.filter(task => [task.tool_name, friendlyActionName(task.tool_name), task.task_id, task.target].some(value => value.toLocaleLowerCase().includes(needle))) : jobs;
   return <div className={compact ? "task-list task-list-compact" : "task-list"}>
-    <div className="task-list-heading">
+    {compact ? <ErrorNotice message={error} /> : <><div className="task-list-heading">
       <div className="task-counts" aria-label="Количество задач"><span>Активные: {count(page?.coverage.active)}</span><span>В очереди: {count(page?.coverage.queued)}</span><span>История: {count(page?.coverage.history)}</span></div>
       <button className="button secondary" type="button" aria-label="Обновить задачи" disabled={loading} onClick={() => { setRevision((n) => n + 1); if (selectedRef.current) void open(selectedRef.current); }}>{loading ? "Обновляем…" : "Обновить задачи"}</button>
     </div>
     {page && <p className="muted-help">{!pageCurrent && "Предыдущий снимок. "}Показано {jobs.length} из {page.total}. {page.coverage.scope === "node_task_ledger" ? "История этого узла." : "Область истории не подтверждена."} {page.observed_at ? "Снимок: " + formatTimestamp(page.observed_at) + "." : ""} {!page.coverage.complete && "Полнота истории не подтверждена."} {!!page.coverage.unknown_machine_total && "Для " + page.coverage.unknown_machine_total + " задач машина запуска не записана."}</p>}
-    <ErrorNotice message={error} />
+    <ErrorNotice message={error} /></>}
     {!compact && <form className="task-filters" aria-label="Фильтры задач" onSubmit={(event) => { event.preventDefault(); const next = { ...draft }; filtersRef.current = next; setFilters(next); }}>
       <label>Клиент<input aria-label="Идентификатор клиента" value={draft.client_id ?? ""} onChange={(event) => setDraft({ ...draft, client_id: event.target.value })} /></label>
       <label>Машина<input aria-label="Идентификатор машины" value={draft.machine_id ?? ""} onChange={(event) => setDraft({ ...draft, machine_id: event.target.value })} /></label>
@@ -133,7 +133,7 @@ export default function TaskList({ initialFilters = {}, initialTaskId = "", comp
     </form>}
     <section className={"job-native-layout " + (selectedId ? "has-detail" : "")}>
       <article className="card job-native-list">
-        <label className="muted-help">Поиск по загруженным задачам<input aria-label="Поиск по загруженным задачам" placeholder="Имя инструмента или ID" value={search} onChange={event => setSearch(event.target.value)} /></label>
+        {!compact && <label className="muted-help">Поиск по загруженным задачам<input aria-label="Поиск по загруженным задачам" placeholder="Имя инструмента или ID" value={search} onChange={event => setSearch(event.target.value)} /></label>}
         {needle && <p className="muted-help">Найдено {visibleJobs.length} из {jobs.length} загруженных. Поиск не охватывает незагруженные страницы.</p>}
         <div className="compact-list">{visibleJobs.map((task) => <div key={task.task_id} className="task-row-with-actions">
           <button type="button" className={"job-native-row " + (selectedId === task.task_id ? "selected" : "")} aria-label={"Открыть задачу " + task.task_id} onClick={() => void open(task.task_id, task)}>
@@ -141,7 +141,8 @@ export default function TaskList({ initialFilters = {}, initialTaskId = "", comp
             <span className="job-native-main"><strong>{friendlyActionName(task.tool_name)}</strong><span>{task.caller.connection_name || task.caller.client_id || "Клиент: нет данных"}</span>{task.caller.connection_id && <code>{shortId(task.caller.connection_id)}</code>}<small>Профиль: {task.caller.profile_name || task.caller.profile_id || "нет данных"} · {compactTaskDuration(task, now)}</small><code>{task.target}</code><small>Машина: {task.machine_id ?? "не записана"} · В очереди с {formatTimestamp(task.queued_at ?? task.created_at)}</small></span>
           </button>{cancelButton(task)}
         </div>)}</div>
-        {!loading && jobs.length === 0 && <p className="muted-help">{page?.coverage.complete ? "Задачи по этим условиям не найдены." : "Нет подтверждённых данных о задачах."}</p>}
+        {loading && !page && <p className="muted-help">Читаю…</p>}
+        {!loading && jobs.length === 0 && !error && <p className="muted-help">{compact ? "Сейчас ничего не выполняется." : page?.coverage.complete ? "Задачи по этим условиям не найдены." : "Нет подтверждённых данных о задачах."}</p>}
         {page?.next_cursor && <div className="load-more-row"><button className="button secondary" type="button" disabled={loading || !pageCurrent} onClick={() => void load(page.next_cursor!)}>Показать ещё</button></div>}
       </article>
       {selectedId && <aside className="card job-detail-pane"><div className="card-heading"><h2 className="job-detail-heading">{selectedId}</h2><button className="text-button" type="button" onClick={() => { detailRequest.current?.abort(); detailSequence.current += 1; selectedRef.current = ""; setSelectedId(""); setSelected(null); setReceipt(null); }}>Закрыть</button></div>

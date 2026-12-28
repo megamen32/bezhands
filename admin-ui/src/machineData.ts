@@ -2,10 +2,10 @@ import type { ProfileToolCatalog, ServerResourceSummary } from "./api";
 import { friendlyServerName } from "./ui/format";
 
 export type MachineCounts = Record<"configured" | "enabled" | "registered" | "ready" | "failed" | "auth_required", number | null>;
-export type Machine = { id: string; name: string; hostname?: string; physicalId?: string; physicalSource?: string; displayAlias?: string; status: string; primaryTarget?: string; primaryAvailable?: boolean; identityVerified?: boolean; targets?: string[]; aliases?: string[]; counts?: MachineCounts; countsComplete?: Record<string, boolean>; catalogComplete?: boolean; catalogFresh?: boolean; lastSeen?: number; statusSource?: string;
+export type Machine = { id: string; name: string; hostname?: string; physicalId?: string; physicalSource?: string; reportedName?: string; displayAlias?: string; computerHint?: string; nodeCount?: number; status: string; primaryTarget?: string; primaryAvailable?: boolean; identityVerified?: boolean; targets?: string[]; aliases?: string[]; counts?: MachineCounts; countsComplete?: Record<string, boolean>; catalogComplete?: boolean; catalogFresh?: boolean; lastSeen?: number; statusSource?: string;
   lifecycle?: string; statusReason?: string; hubBuild?: number; shellBuild?: number; targetBuild?: number };
 export type MachineJob = { id: string; target: string; status: string; tool: string; createdAt?: string | number };
-export type MachineMcp = { target: string; ref: string; name: string; status: string; parentId?: string; enabled?: boolean; transport?: string; machineId?: string; configured?: boolean; registered?: boolean };
+export type MachineMcp = { target: string; ref: string; name: string; status: string; parentId?: string; enabled?: boolean; transport?: string; machineId?: string; configured?: boolean; registered?: boolean; toolsCount?: number };
 export type MachineOverview = { machines: Machine[]; registered: MachineMcp[]; jobs: MachineJob[] | null; canonical?: boolean; complete?: boolean; displayRevision?: number };
 export type MachineMcpInventory = { servers: MachineMcp[]; complete: boolean };
 export type ResourceGauge = { label: string; percent: number | null; value: string; detail: string };
@@ -23,9 +23,9 @@ function buildNumber(value: unknown): number | undefined {
 
 export function reportedBuildLabel(component: string, value: unknown, current: boolean, target?: number): string {
   const build = buildNumber(value);
-  if (!build) return `${component}: версия неизвестна`;
-  if (!current) return `${component}: ${build} (последняя известная)`;
-  return `${component}: ${build}` + (target && build < target ? ` (устарела, целевая версия ${target})` : "");
+  if (!build) return `${component} неизвестной версии`;
+  if (!current) return `${component} ${build}, когда отвечала в последний раз`;
+  return `${component} ${build}` + (target && build < target ? `, пора обновить до ${target}` : "");
 }
 
 export function parseRuntimeOverview(body: Record<string, unknown>) {
@@ -49,7 +49,7 @@ export function machineRuntime(machine: Machine, overview: ReturnType<typeof par
   const version = (name: string, build: number | undefined, confirmed: boolean) => {
     const label = reportedBuildLabel(name, build, confirmed, machine.targetBuild);
     return confirmed && !machine.targetBuild && build && overview?.hub && build < overview.hub
-      ? `${label} (старее отвечающего Hub)` : label;
+      ? `${label}, старее хаба` : label;
   };
   const reasons: Record<string, string> = {
     draining: "Узел завершает работу и не принимает новые задачи.",
@@ -63,8 +63,8 @@ export function machineRuntime(machine: Machine, overview: ReturnType<typeof par
       : machine.lastSeen ? "Узел не отвечает." : "Связь с узлом не подтверждена.",
   };
   return {
-    hub: version("Hub на машине", machine.hubBuild, current && !!machine.lastSeen),
-    shell: version("ShellMCP", machine.shellBuild ?? shell?.build, shellCurrent),
+    hub: version("хаб", machine.hubBuild, current && !!machine.lastSeen),
+    shell: version("клиент", machine.shellBuild ?? shell?.build, shellCurrent),
     reason: stale || !active ? undefined : machine.statusReason || (current ? undefined : reasons[machine.status] || "Доступность узла не подтверждена."),
   };
 }
@@ -131,15 +131,19 @@ function parseCanonicalMachines(body: Record<string, unknown>): MachineOverview 
       registered.push({ target, ref, name: text(child.name) || ref, status: text(child.status) || "unknown",
         machineId: id, parentId: text(child.parent_target), configured: child.configured === true, registered: child.registered === true,
         ...(typeof child.enabled === "boolean" ? { enabled: child.enabled } : {}),
-        ...(text(child.transport) ? { transport: text(child.transport) } : {}) });
+        ...(text(child.transport) ? { transport: text(child.transport) } : {}),
+        ...(finite(child.tools_count) ? { toolsCount: child.tools_count } : {}) });
     }
-    return { id, name: text(row.name) || primary, status: text(row.status) || "unknown",
+    const alias = row.identity_verified === true ? text(row.display_alias) : "", reportedName = text(row.name).replace(/^Shell:\s*/, "") || primary;
+    return { id, name: alias || reportedName, reportedName, status: text(row.status) || "unknown",
       lifecycle: text(row.lifecycle), statusReason: text(row.status_reason),
       hubBuild: buildNumber(row.hub_build_version), shellBuild: buildNumber(row.shell_build_version), targetBuild: buildNumber(row.target_build_version),
+      nodeCount: Array.isArray(row.node_ids) ? row.node_ids.length : 0,
+      ...(row.identity_verified === true && text(row.computer_hint) ? { computerHint: text(row.computer_hint) } : {}),
       ...(text(row.hostname) ? { hostname: text(row.hostname) } : {}),
       ...(row.identity_verified === true && /^p[0-9a-f]{64}$/.test(text(row.physical_machine_id)) ? { physicalId: text(row.physical_machine_id) } : {}),
       ...(row.identity_verified === true && row.physical_machine_source === "owner_confirmed" ? { physicalSource: "owner_confirmed" } : {}),
-      ...(row.identity_verified === true && text(row.display_alias) ? { displayAlias: text(row.display_alias) } : {}),
+      ...(alias ? { displayAlias: alias } : {}),
       primaryTarget: primary, primaryAvailable: row.primary_available === true, identityVerified: row.identity_verified === true, targets,
       aliases: Array.isArray(row.aliases) ? row.aliases.map((item) => text(record(item)?.target)).filter(Boolean) : [],
       counts, countsComplete: Object.fromEntries(Object.keys(counts).map((key) => [key, completeBody?.[key] === true])),
@@ -237,8 +241,8 @@ export function runningMachineJobs(jobs: readonly MachineJob[] | null, machineId
 }
 
 export function machineStatusLabel(status: string): string {
-  const labels: Record<string, string> = { online: "В сети", ready: "Готов", auth_required: "Требуется вход", draining: "Завершает работу", offline: "Не в сети", stale: "Давно не отвечает", failed: "Ошибка", configured: "Настроен", awaiting_approval: "Ждёт одобрения", disabled: "Выключен", unknown: "Статус: нет данных" };
-  return labels[status] || "Статус: нет данных";
+  const labels: Record<string, string> = { online: "На связи", ready: "Готов", auth_required: "Требуется вход", draining: "Завершает работу", offline: "Не на связи", stale: "Давно не отвечает", failed: "Ошибка", configured: "Настроен", awaiting_approval: "Ждёт одобрения", disabled: "Выключен", unknown: "Состояние неизвестно" };
+  return labels[status] || "Состояние неизвестно";
 }
 
 export function resourceGauges(summary: ServerResourceSummary | null): ResourceGauge[] {

@@ -1350,7 +1350,7 @@ func TestAdminLegacyRouteRedirectsToUnifiedConsole(t *testing.T) {
 	req.Header.Set("Accept", "text/html")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "BezHands Login") || !strings.Contains(w.Body.String(), "Пароль администратора") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Вход в BezHands") || !strings.Contains(w.Body.String(), "Пароль администратора") {
 		t.Fatalf("legacy admin should use the shared login gate: status=%d body=%s", w.Code, w.Body.String())
 	}
 
@@ -1410,7 +1410,7 @@ func TestAuthPagesUseApprovedAuthenticationLanguage(t *testing.T) {
 		t.Fatalf("admin login status=%d body=%s", w.Code, w.Body.String())
 	}
 	loginPage := w.Body.String()
-	for _, want := range []string{"BezHands Login", "Пароль администратора", "CONFIGURATION"} {
+	for _, want := range []string{"Вход в BezHands", "Пароль администратора", "CONFIGURATION"} {
 		if !strings.Contains(loginPage, want) {
 			t.Fatalf("admin login page missing %q: %s", want, loginPage)
 		}

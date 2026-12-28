@@ -154,7 +154,11 @@ func TestCallsMergeMachinesAndNameSilentOnes(t *testing.T) {
 		t.Fatalf("one machine: %s", got)
 	}
 	stop()
+	started := time.Now()
 	page := opCalls(t, h, `{}`)
+	if waited := time.Since(started); waited > 5*time.Second {
+		t.Fatalf("a machine that has just stopped held the journal for %s", waited)
+	}
 	if page["complete"] != false || fmt.Sprint(page["incomplete_because"]) != "map[no_answer:[alpha]]" || len(sliceValue(page["calls"])) != 3 {
 		t.Fatalf("silent machine is not named: %v", page)
 	}

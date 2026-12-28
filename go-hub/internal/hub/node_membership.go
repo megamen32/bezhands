@@ -1700,7 +1700,7 @@ func (s *Server) memberNodeKey() string {
 // capability gates observe the same fields for remote executors.
 var nodeExecutorMetaIntKeys = []string{"build_version", "file_transfer_version", "file_stream_version", "filesystem_acl_version", "cores", "mem_mb"}
 
-var nodeExecutorMetaStringKeys = []string{"git_commit", "os", "hostname", "backend", "mode", "default_user", "default_home", "default_cwd"}
+var nodeExecutorMetaStringKeys = []string{"git_commit", "os", "hostname", "backend", "mode", "default_user", "default_home", "default_cwd", "physical_machine_id"}
 
 var nodeExecutorMetaKeys = append(append([]string{}, nodeExecutorMetaIntKeys...), nodeExecutorMetaStringKeys...)
 
@@ -1741,6 +1741,16 @@ func validateNodeExecutorMeta(meta map[string]any) (map[string]any, error) {
 		out[key] = text
 	}
 	return out, nil
+}
+
+// executorMetaForWriter leaves out what the writer would refuse the whole
+// heartbeat for.
+// REMOVE_AFTER(1279): a 1280 node meets no writer older than 1279.
+func executorMetaForWriter(meta map[string]any, writerBuild int) map[string]any {
+	if writerBuild < 1279 {
+		delete(meta, "physical_machine_id")
+	}
+	return meta
 }
 
 // memberLocalExecutorMeta reads the pinned local executor's advertised
@@ -1850,9 +1860,14 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		defer client.CloseIdleConnections()
 	}
 	s.membershipMu.Lock()
-	viewRevision := uint64(0)
+	viewRevision, writerBuild := uint64(0), 0
 	if s.membershipView != nil {
 		viewRevision = s.membershipView.Revision
+		for _, node := range s.membershipView.Nodes {
+			if node != nil && node.NodeID == s.membershipView.WriterID {
+				writerBuild = node.HubBuildVersion
+			}
+		}
 	}
 	s.membershipMu.Unlock()
 	catalog, counts, err := s.localNodeExecutorCatalog()
@@ -1860,7 +1875,7 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		log.Printf("membership executor catalog incomplete: %v", err)
 	}
 	localName, localID, localFingerprint := s.memberLocalExecutorIdentity()
-	executorMeta := s.memberLocalExecutorMeta()
+	executorMeta := executorMetaForWriter(s.memberLocalExecutorMeta(), writerBuild)
 	generation := s.writerAuthGeneration()
 	payload := map[string]any{
 		"revision": viewRevision, "state": s.membershipReportedState(), "build": GitCommit,

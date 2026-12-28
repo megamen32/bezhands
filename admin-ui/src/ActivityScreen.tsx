@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorNotice, PageHeader, StatusBadge } from "./ui/Primitives";
-import { getTaskReceipt } from "./api";
+import { getTaskReceipt, parseConnectionNames, type ConnectionName } from "./api";
+import { plural } from "./ui/format";
 import "./ActivityScreen.css";
 
 type AuditEntry = { time: string; name: string; fields?: Record<string, unknown> };
@@ -8,7 +9,7 @@ type JobEntry = {
   job_id?: string; server_id?: string; status?: string; tool_name?: string;
   created_at?: number | string; started_at?: number | string; completed_at?: number | string;
 };
-type AuditPage = { events?: AuditEntry[]; total?: number; clients?: Record<string, number> };
+type AuditPage = { events?: AuditEntry[]; total?: number; clients?: Record<string, number>; names?: unknown };
 type JobPage = { recent?: JobEntry[] };
 type Outcome = "ok" | "error" | "running";
 type Operation = {
@@ -49,13 +50,14 @@ function clientOf(event: AuditEntry): string {
   if (connection.startsWith("oauth-connection-")) return connection;
   return field(event, "client_id") || field(event, "actor") || field(event, "subject") || "unattributed";
 }
-// Connections of one service share a default name, so an unnamed one keeps the end of its id.
-function connectionNames(events: AuditEntry[]): Map<string, string> {
-  const names = new Map<string, string>();
+// Callers that are no connection: the owner in this panel and the command line on the Hub machine.
+const actorLabels: Record<string, string> = { admin_session: "Вы, в этой панели", legacy_ctl: "Командная строка хаба", "legacy-ctl": "Командная строка хаба", unattributed: "Без подключения" };
+// The Hub sends today's names; an event keeps the name from the time of the call for connections that are gone.
+function connectionNames(events: AuditEntry[], current: Record<string, ConnectionName>): Map<string, string> {
+  const names = new Map(Object.entries(current).map(([id, value]) => [id, value.name]));
   for (const event of events) {
-    const client = clientOf(event);
-    const name = field(event, "connection_name");
-    if (name && !names.has(client)) names.set(client, name.startsWith("OAuth · ") ? name + " · " + client.slice(-6) : name);
+    const client = clientOf(event), name = field(event, "connection_name");
+    if (name && !names.has(client)) names.set(client, name);
   }
   return names;
 }
@@ -163,6 +165,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [jobs, setJobs] = useState<JobEntry[]>([]);
   const [clients, setClients] = useState<Record<string, number>>({});
+  const [currentNames, setCurrentNames] = useState<Record<string, ConnectionName>>({});
   const [total, setTotal] = useState(0);
   const [now, setNow] = useState(Date.now());
   const [selected, setSelected] = useState<Operation | null>(null);
@@ -206,6 +209,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
       if (signal?.aborted || requestGeneration.current !== generation) return;
       setEntries(Array.isArray(result.events) ? result.events : []);
       setClients(result.clients && typeof result.clients === "object" ? result.clients : {});
+      setCurrentNames(parseConnectionNames(result.names));
       setTotal(typeof result.total === "number" ? result.total : 0);
       setJobs(recentJobs);
       setNow(origin.current);
@@ -269,8 +273,8 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
   const clientChoices = useMemo(() =>
     Object.entries(clients).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
   [clients]);
-  const names = useMemo(() => connectionNames(entries), [entries]);
-  const labelClient = (client: string) => client === "unattributed" ? "Без установленного клиента" : names.get(client) ?? client;
+  const names = useMemo(() => connectionNames(entries, currentNames), [entries, currentNames]);
+  const labelClient = (client: string) => names.get(client) ?? actorLabels[client] ?? client;
   const enabledClients = clientChoices.filter(([name]) => !hidden.includes(name)).length;
   const errorCount = operations.filter((op) => op.outcome === "error").length;
   const related = useMemo(() => {
@@ -297,14 +301,14 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
   }, []);
 
   return <div className="page-shell activity-page">
-    <PageHeader eyebrow="АКТИВНОСТЬ" title={mode === "requests" ? "Журнал запросов" : "Таймлайн операций"}
-      description={mode === "requests" ? "Запросы к инструментам Hub: источник, действие, результат и связанные задачи." : "Кто обращается к Hub, какие инструменты вызывает и что происходит. Задачи показывают реальные интервалы, остальные события — момент вызова."}
+    <PageHeader title={mode === "requests" ? "Запросы" : "Таймлайн"}
+      description={mode === "requests" ? "Каждое обращение к хабу: кто, что и куда." : "Когда и какие подключения обращались к хабу. Близкие по времени запросы собраны в группы."}
       actions={<><StatusBadge state={error ? "error" : "ready"}>{loading ? "Синхронизация…" : live ? "Авто · 15 с" : "Авто выключено"}</StatusBadge><button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>Обновить</button></>} />
     <div className="activity-stats" aria-label="Сводка">
-      <div><span>Операций по фильтру</span><strong>{total.toLocaleString("ru-RU")}</strong></div>
+      <div><span>Всего запросов</span><strong>{total.toLocaleString("ru-RU")}</strong></div>
       <div><span>Показано</span><strong>{operations.length.toLocaleString("ru-RU")}</strong></div>
-      <div><span>Ошибок в выборке</span><strong>{errorCount}</strong></div>
-      <div><span>Клиентов выбрано</span><strong>{enabledClients} / {clientChoices.length}</strong></div>
+      <div><span>Отказов и сбоев запроса</span><strong>{errorCount}</strong></div>
+      <div><span>Подключений выбрано</span><strong>{enabledClients} / {clientChoices.length}</strong></div>
     </div>
     <div className="activity-controls card">
       <div className="activity-control-line">
@@ -318,8 +322,8 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
         <button className="button primary" type="submit">Найти</button>
         {(query || search) && <button className="button secondary" type="button" onClick={() => { setQuery(""); setSearch(""); }}>Сбросить</button>}
       </form>
-      <details className="activity-client-selector" open>
-        <summary><strong>Клиенты</strong><span>{enabledClients} из {clientChoices.length} · скрытые не учитываются сервером</span></summary>
+      <details className="activity-client-selector">
+        <summary><strong>Подключения</strong><span>{enabledClients} из {clientChoices.length} · скрытые не учитываются сервером</span></summary>
         <div className="activity-client-actions">
           <button type="button" onClick={() => setHidden([])}>Выбрать всех</button>
           <button type="button" onClick={() => setHidden(clientChoices.map(([name]) => name))}>Снять все</button>
@@ -331,7 +335,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
             } />
             <span title={client}>{labelClient(client)}</span><small>{count}</small>
           </label>
-        )}</div> : <p className="muted-help">За выбранный период клиентов пока нет.</p>}
+        )}</div> : <p className="muted-help">За выбранный период запросов не было.</p>}
       </details>
     </div>
     <ErrorNotice message={error} />
@@ -339,13 +343,13 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
       <div className="activity-segment" role="group" aria-label="Вид операций">
         <button type="button" className={layout === "timeline" && !parallel ? "chosen" : ""} aria-pressed={layout === "timeline" && !parallel} onClick={() => { setLayout("timeline"); setParallel(false); }}>Компактно</button>
         <button type="button" className={layout === "timeline" && parallel ? "chosen" : ""} aria-pressed={layout === "timeline" && parallel} onClick={() => { setLayout("timeline"); setParallel(true); setCluster([]); }}>Параллельные</button>
-        <button type="button" className={layout === "list" ? "chosen" : ""} onClick={() => setLayout("list")}>Список</button>
+        <button type="button" className={layout === "list" ? "chosen" : ""} aria-pressed={layout === "list"} onClick={() => setLayout("list")}>Список</button>
       </div>
-      <div className="activity-legend"><span><i className="ok" /> Успешно</span><span><i className="error" /> Ошибка</span><span><i className="running" /> Выполняется</span></div>
+      <div className="activity-legend"><span><i className="ok" /> Принято</span><span><i className="error" /> Отказ или сбой</span><span><i className="running" /> Выполняется</span></div>
     </div>
     {layout === "timeline" && !parallel && <p className="activity-compact-help">Одна компактная полоса на клиента. Близкие вызовы сгруппированы: нажмите на число, чтобы увидеть каждый. Полные длительности доступны в режиме «Параллельные».</p>}
     {cluster.length > 0 && <section className="card activity-cluster-detail" aria-label="Операции группы">
-      <div><strong>{cluster.length} операций</strong><button type="button" onClick={() => setCluster([])}>Закрыть группу</button></div>
+      <div><strong>{plural(cluster.length, "запрос", "запроса", "запросов")}</strong><button type="button" onClick={() => setCluster([])}>Закрыть группу</button></div>
       {cluster.map((item) => <button key={item.id} className="activity-cluster-item" type="button" onClick={() => void select(item)}>
         <time>{timeLabel(item.time)}</time><strong>{item.tool}</strong><span>{item.target}</span>
       </button>)}
@@ -359,11 +363,11 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
         </div>}
         {layout === "timeline" ? <div className="activity-scroll" ref={scrollRef} onScroll={(event) => setScrollLeft(event.currentTarget.scrollLeft)} tabIndex={0} aria-label="Прокручиваемый таймлайн операций">
           <div className="activity-board" style={{ width: width + 192 }}>
-            <div className="activity-axis"><div className="activity-axis-client">Источник / клиент</div><div className="activity-axis-ticks" style={{ width }}>
+            <div className="activity-axis"><div className="activity-axis-client">Подключение</div><div className="activity-axis-ticks" style={{ width }}>
               {Array.from({ length: 7 }, (_, i) => <span key={i} style={{ left: (i / 6 * 100) + "%" }}>{timeLabel(start + (now - start) * i / 6).slice(0, 5)}</span>)}
             </div></div>
             {lanes.map((lane) => <div className="activity-lane" key={lane.client} style={{ minHeight: parallel ? 20 + lane.tracks * 32 : 96 }}>
-              <div className="activity-lane-label"><strong title={lane.client}>{labelClient(lane.client)}</strong><small>{lane.items.length} вызовов</small></div>
+              <div className="activity-lane-label"><strong title={lane.client}>{labelClient(lane.client)}</strong><small>{plural(lane.items.length, "запрос", "запроса", "запросов")}</small></div>
               <div className="activity-lane-track" style={{ width }}>
                 {Array.from({ length: 7 }, (_, i) => <div className="activity-gridline" key={i} style={{ left: (i / 6 * 100) + "%" }} />)}
                 {parallel ? lane.items.map(({ item, x, width: span, track }) => <button
@@ -375,7 +379,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
                   key={group.key} type="button" className={"activity-mark activity-cluster " + group.outcome}
                   style={{ left: group.x, top: 8 + (group.outcome === "ok" ? 0 : group.outcome === "error" ? 1 : 2) * 26, width: 24 }}
                   title={group.items.map((item) => item.tool + " · " + timeLabel(item.time)).join("\n")}
-                  aria-label={group.items.length === 1 ? group.items[0].tool + " — " + labelClient(lane.client) + " — " + timeLabel(group.items[0].time) : group.items.length + " операций — " + labelClient(lane.client)}
+                  aria-label={group.items.length === 1 ? group.items[0].tool + " — " + labelClient(lane.client) + " — " + timeLabel(group.items[0].time) : plural(group.items.length, "запрос", "запроса", "запросов") + " — " + labelClient(lane.client)}
                   onClick={() => { if (group.items.length === 1) { setCluster([]); void select(group.items[0]); } else setCluster(group.items); }}>
                   {group.items.length > 1 ? group.items.length : "·"}
                 </button>)}
@@ -386,7 +390,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
         </div> :
           <div className="activity-rows activity-request-table">
             <div className="activity-request-head" aria-hidden="true">
-              <span>Время</span><span>Статус</span><span>Клиент</span><span>Инструмент / действие</span><span>Сервер</span><span>Длительность</span>
+              <span>Время</span><span>Статус</span><span>Подключение</span><span>Действие</span><span>Где</span><span>Длительность</span>
             </div>
             {operations.map((item) => <button className={"activity-request-row " + (selected?.id === item.id ? "active" : "")} key={item.id} type="button" onClick={() => void select(item)}>
               <time className="activity-request-time" title={dateLabel(item.time)}>{timeLabel(item.time)}</time>
@@ -403,12 +407,11 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
         </div>
       </section>
       {selected && <aside className="card activity-detail" aria-label="Детали операции">
-        <div className="activity-detail-top"><span className={"activity-pill " + selected.outcome}>{selected.outcome === "ok" ? "Успешно" : selected.outcome === "running" ? "Выполняется" : "Ошибка / отказ"}</span><button type="button" className="text-button" onClick={() => { detailGeneration.current++; setSelected(null); }}>Закрыть ×</button></div>
+        <div className="activity-detail-top"><span className={"activity-pill " + selected.outcome}>{selected.outcome === "ok" ? "Принято" : selected.outcome === "running" ? "Выполняется" : "Ошибка / отказ"}</span><button type="button" className="text-button" onClick={() => { detailGeneration.current++; setSelected(null); }}>Закрыть ×</button></div>
         <h2>{selected.tool}</h2>
-        <p className="muted-help">Данные реальной записи журнала Hub</p>
         <dl className="activity-facts">
           <div><dt>Кто вызывает</dt><dd>{labelClient(selected.client)}</dd></div>
-          <div><dt>Подключение при запуске</dt><dd>{field(selected.event,"connection_name") || "Имя не записано"} · {field(selected.event,"connection_id") || "неизвестно"}</dd></div>
+          {field(selected.event,"connection_id") && <div><dt>Подключение</dt><dd><a href={"#clients?client=" + encodeURIComponent(field(selected.event,"connection_id"))}>Открыть: {labelClient(selected.client)}</a></dd></div>}
           <div><dt>Чат (со слов клиента, не проверено)</dt><dd title={field(selected.event,"caller_session")}>{chatOf(selected.event) || "Не сообщён"}</dd></div>
           <div><dt>Имя профиля при запуске</dt><dd>{field(selected.event,"profile_name") || "не записано"}</dd></div>
           {field(selected.event,"pid") && <div><dt>Процесс</dt><dd>{field(selected.event,"server")} · PID {field(selected.event,"pid")} · {dateLabel(Number(field(selected.event,"process_started_at_ms")))}</dd></div>}
@@ -435,6 +438,6 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
         {!isJobId(selected.jobId) && <p className="muted-help">Здесь сохранён только отпечаток аргументов. Сами команды смотрите в разделе <a href="#calls">«Команды»</a>.</p>}
       </aside>}
     </div>
-    <p className="activity-note">Выбор клиентов сохраняется в этом браузере. Если источник не передаёт идентификатор клиента, он показывается как «Без установленного клиента». Журнал не является трассировщиком каждого внутреннего шага.</p>
+    <p className="activity-note">Выбор клиентов сохраняется в этом браузере. Здесь видно, что хаб принял запрос. Чем закончилась сама команда, написано в разделе <a href="#calls">«Команды»</a>.</p>
   </div>;
 }

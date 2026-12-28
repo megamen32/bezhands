@@ -25,7 +25,7 @@ func (s *Server) vaultReveal(w http.ResponseWriter, r *http.Request, in vaultAct
 			return
 		}
 		var session webauthnlib.SessionData
-		var options any = map[string]any{"password": true}
+		var options any = passwordProof(s.securitySnapshot())
 		if s.webAuthnEnrolled() {
 			wa, e := s.webAuthnConfigured(r)
 			if e != nil {
@@ -70,16 +70,31 @@ func (s *Server) vaultReveal(w http.ResponseWriter, r *http.Request, in vaultAct
 	writeJSON(w, 200, map[string]any{"value": value})
 }
 
+// passwordNeedsCode tells whether the password alone does not prove the owner.
+func passwordNeedsCode(state securitySettings) bool {
+	return !state.MFAEnrolledAt.IsZero() || state.Preset == securityPresetLockedDown
+}
+
+// passwordProof tells the page what to ask for, so that it asks for a code only
+// where one is set up.
+func passwordProof(state securitySettings) map[string]any {
+	proof := map[string]any{"password": true}
+	if passwordNeedsCode(state) {
+		proof["code"] = "required"
+		if state.TOTPSecret == "" {
+			proof["code"] = "missing"
+		}
+	}
+	return proof
+}
+
 func (s *Server) verifyVaultOwner(r *http.Request, in vaultAction, session webauthnlib.SessionData) bool {
 	if len(in.Assertion) == 0 {
 		if session.Challenge != "" || s.webAuthnEnrolled() || !hmac.Equal([]byte(in.Password), []byte(s.cfg.AdminPassword)) {
 			return false
 		}
 		state := s.securitySnapshot()
-		if !state.MFAEnrolledAt.IsZero() || s.securityRequiresMFA() {
-			return state.TOTPSecret != "" && validTOTPCode(state.TOTPSecret, in.Code, s.now())
-		}
-		return true
+		return !passwordNeedsCode(state) || state.TOTPSecret != "" && validTOTPCode(state.TOTPSecret, in.Code, s.now())
 	}
 	if session.Challenge == "" || in.Password != "" || !s.webAuthnEnrolled() {
 		return false

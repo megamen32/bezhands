@@ -103,15 +103,12 @@ From the repository root:
 (cd go-hub && go test -race ./internal/hub -run 'TestTaskStore|TestTaskSave|TestTaskResultDoes|TestTaskDispatch|TestConcurrentHubState' -count=1)
 (cd admin-ui && npm test && npm run lint && npm run build)
 python -m pytest tests/test_admin_dashboard_js.py tests/test_admin_ui.py tests/test_admin_ui_build_contract.py tests/test_admin_ui_release_contract.py -q
-python tests/e2e/unified_admin_ui.py
+python tests/e2e/admin_scenarios/run.py NODE_BINARY CLIENT_BINARY admin-ui/dist
 ```
 
 The browser script requires the Python Playwright package and its Chromium
-browser. It builds a loopback-only Go fixture, uses fresh temporary configuration,
-never loads the production environment, creates its token only in that fixture,
-and terminates its child server in `finally`. Screenshots and result artifacts
-are under `.tmp/unified-admin-ui`. It is an explicit acceptance command, not a
-claim that browser E2E has already been added to CI.
+browser. It starts a real Hub and four clients in a temporary folder, never loads
+the production environment and stops them at the end. The full check runs it.
 
 For rollout, follow [TASK_PERSISTENCE.md](TASK_PERSISTENCE.md): old JSON-only and
 new SQLite writers must not run concurrently against the same configuration.

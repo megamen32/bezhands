@@ -39,10 +39,11 @@ describe("Stage 3 shell navigation", () => {
     render(<App />);
     const journal = within(screen.getByRole("navigation", { name: "Журнал: подразделы" }));
     expect(journal.getAllByRole("link")).toHaveLength(9);
-    for (const [label, hash] of [["Таймлайн", "#activity"], ["Команды", "#calls"], ["Запросы", "#requests"], ["Консоль", "#console"], ["Задачи", "#jobs"], ["Аудит", "#audit"], ["Ручной запуск", "#tools"], ["Изменения доступа", "#operations"], ["Технические данные", "#raw"]]) {
+    for (const [label, hash] of [["Таймлайн", "#activity"], ["Команды", "#calls"], ["Запросы", "#requests"], ["Логи приложения", "#console"], ["Задачи", "#jobs"], ["События безопасности", "#audit"], ["Ручной запуск", "#tools"], ["Изменения доступа", "#operations"], ["Технические данные", "#raw"]]) {
       expect(journal.getByRole("link", { name: label })).toHaveAttribute("href", hash);
     }
     expect(screen.getByRole("link", { name: "Журнал" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByText("Ещё").closest("details")).toContainElement(journal.getByRole("link", { name: "Технические данные", hidden: true }));
   });
 
   it("places legacy infrastructure in Settings and retains the original hashes", async () => {
@@ -51,7 +52,7 @@ describe("Stage 3 shell navigation", () => {
     expect(screen.getByRole("link", { name: "Настройки" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Машины и MCP" })).not.toHaveAttribute("aria-current");
     const settings = within(screen.getByRole("navigation", { name: "Настройки: подразделы" }));
-    for (const [label, hash] of [["Системные настройки", "#capabilities"], ["Инструкции", "#instructions"], ["Автоматизация", "#webhooks"], ["Токены и доступ", "#client-tools"], ["Серверы: диагностика", "#agents-legacy"], ["Сервисы MCP", "#mcpmanage"], ["Ресурсы MCP", "#resources"], ["Резервирование", "#failover"], ["Proxy-маршрут", "#proxyroute"], ["Версии и обновление", "#system"]]) {
+    for (const [label, hash] of [["Системные настройки", "#capabilities"], ["Инструкции", "#instructions"], ["Автоматизация", "#webhooks"], ["Токены и доступ", "#client-tools"], ["Серверы: диагностика", "#agents-legacy"], ["Сервисы MCP", "#mcpmanage"], ["Ресурсы MCP", "#resources"], ["Резервирование", "#failover"], ["Маршрут через прокси", "#proxyroute"], ["Версии и обновление", "#system"]]) {
       expect(settings.getByRole("link", { name: label })).toHaveAttribute("href", hash);
     }
     expect(await screen.findByRole("heading", { name: "Серверы" })).toBeInTheDocument();
@@ -63,7 +64,7 @@ describe("Stage 3 shell navigation", () => {
     expect(window.location.hash).toBe("#settings?section=security");
     expect(screen.getByRole("link", { name: "Настройки" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Системные настройки" })).toHaveAttribute("aria-current", "page");
-    expect(await screen.findByRole("heading", { name: "Виртуальные MCP" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Системные настройки" })).toBeInTheDocument();
     await screen.findByText("Нет связи в тесте");
   });
 

@@ -1,17 +1,15 @@
 import type { ReactNode } from "react";
 
 type PageHeaderProps = {
-  eyebrow?: string;
   title: string;
   description?: string;
   actions?: ReactNode;
   className?: string;
 };
 
-export function PageHeader({ eyebrow, title, description, actions, className = "" }: PageHeaderProps) {
+export function PageHeader({ title, description, actions, className = "" }: PageHeaderProps) {
   return <header className={`page-header compact-page-header ${className}`.trim()}>
     <div>
-      {eyebrow && <p className="section-kicker">{eyebrow}</p>}
       <h1>{title}</h1>
       {description && <p className="lede">{description}</p>}
     </div>
