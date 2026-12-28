@@ -35,6 +35,15 @@ It relies on its Hub to name the calling connection correctly.
 | Node is cut off from the leader, permanent token, executor that checks | `revoked_access_max_hours`, 24 hours by default |
 | Node is cut off from the leader, permanent token, executor that does not check | until the connection to a leader returns, as before |
 
+Home revokes access immediately. The leader asks each signed `standby` over
+the mesh to fetch decisions and profile restrictions without credentials.
+The next `known` after saving the set confirms delivery. A new leader starts
+with delivery unknown. If all of home disappears in the seconds between
+revocation and confirmation, machines outside home that missed the revocation
+can still accept access through the standby until the signature expires
+(`revoked_access_max_hours` from the last renewal, at most seven days for
+standby grants) or the owner switches off the standby.
+
 A command that has already started is not stopped. When no node can lead for the
 whole lifetime, decisions expire and commands are refused until a leader returns.
 

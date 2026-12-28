@@ -84,6 +84,7 @@ type nodeJoinGrant struct {
 }
 
 type nodeMember struct {
+	OrderedNodeID      string                   `json:"ordered_node_id,omitempty"`
 	OrderedRole        string                   `json:"ordered_role,omitempty"`
 	NodeID             string                   `json:"node_id"`
 	KeyHash            string                   `json:"key_hash"`
@@ -556,6 +557,11 @@ func (s *Server) nodeMemberAuth(r *http.Request) *nodeMember {
 	for _, member := range s.membership.Nodes {
 		if member != nil && member.OrderedRole != "leaf" && member.KeyHash != "" && member.KeyHash == digest {
 			clone := *member
+			if (s.standbyListed() || clone.OrderedRole == standbyRole) && r.URL.Path != connectionRightsPath && r.URL.Path != "/admin/api/nodes/control-snapshot" {
+				if _, standby, allowed := s.rightsPeer(&clone); standby || !allowed {
+					return nil
+				}
+			}
 			return &clone
 		}
 	}
@@ -967,9 +973,9 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if request.OrderedNodeID != "" || request.OrderedRoot != "" || request.OrderedRole != "" {
-		if request.OrderedRole != "candidate" && request.OrderedRole != "leaf" {
+		if request.OrderedRole != "candidate" && request.OrderedRole != "leaf" && request.OrderedRole != standbyRole {
 			s.membershipMu.Unlock()
-			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "ordered_role must be explicitly set to candidate or leaf"})
+			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "ordered_role must be explicitly set to candidate, leaf or standby"})
 			return
 		}
 		pin, err := s.orderedJoinRoot()
@@ -986,7 +992,7 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 		if member.State == nodeStateDisabled {
 			continue
 		}
-		if member.Name == request.Name {
+		if member.Name == request.Name || request.OrderedNodeID != "" && member.OrderedNodeID == request.OrderedNodeID {
 			s.membershipMu.Unlock()
 			writeJSON(w, http.StatusConflict, map[string]any{"detail": "node name already belongs to another member"})
 			return
@@ -1016,7 +1022,7 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 		s.finishOrderedJoin(w, r, request, &saved, writerID, writerURL, revision, bearer)
 		return
 	}
-	member := &nodeMember{NodeID: request.NodeID, KeyHash: keyHash, Name: request.Name, OrderedRole: request.OrderedRole,
+	member := &nodeMember{NodeID: request.NodeID, KeyHash: keyHash, Name: request.Name, OrderedRole: request.OrderedRole, OrderedNodeID: request.OrderedNodeID,
 		Capabilities: normalizeNodeCapabilities(request.Capabilities), Endpoints: endpoints,
 		ConnectTo: connectTo, State: nodeStateJoining, LastSeen: now, LeaseExpires: now.Add(nodeLeaseTTL),
 		Build: strings.TrimSpace(request.Build.GitCommit), LocalID: strings.TrimSpace(request.LocalID)}
@@ -1079,7 +1085,7 @@ func (s *Server) writeNodeJoinResponse(w http.ResponseWriter, member *nodeMember
 	if invitation != "" {
 		response["ordered_invitation"] = invitation
 	}
-	if pool != nil && member.OrderedRole != "leaf" {
+	if pool != nil && member.OrderedRole != "leaf" && member.OrderedRole != standbyRole {
 		response["frp_spaceweb_pool"] = pool
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -1417,6 +1423,9 @@ func (s *Server) nodeMembershipControlSnapshot(w http.ResponseWriter, r *http.Re
 	}
 	if member := s.nodeMemberAuth(r); member == nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "node credential required", "next_step": secretCredentialHint})
+		return
+	} else if _, standby, allowed := s.rightsPeer(member); standby || !allowed && (s.standbyListed() || member.OrderedRole == standbyRole) {
+		writeJSON(w, 403, map[string]any{"detail": "full snapshot unavailable"})
 		return
 	}
 	if !s.authContinuityEnabled() {
@@ -1897,6 +1906,10 @@ func (s *Server) memberLocalExecutorIdentity() (string, string, string) {
 }
 
 func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
+	if s.localStandby() {
+		s.pullStandby()
+		return
+	}
 	writer, client := s.memberWriterRoute(client)
 	candidate := s.memberCandidate != ""
 	if candidate {
@@ -2138,6 +2151,9 @@ func (s *Server) membershipApplyControlSnapshot(client *http.Client, writer stri
 }
 
 func (s *Server) membershipApplyControlSnapshotContext(ctx context.Context, client *http.Client, writer string) {
+	if s.localStandby() {
+		return
+	}
 	if s.ordered != nil && s.effectiveAuthMode() == "writer" {
 		return
 	}
@@ -2163,6 +2179,9 @@ func (s *Server) membershipApplyControlSnapshotContext(ctx context.Context, clie
 // applyControlSnapshot installs rights received from the writer, or from the
 // voter that stated held about them over the signed mesh.
 func (s *Server) applyControlSnapshot(ctx context.Context, snapshot controlSnapshot, writer string, held orderedObservation) {
+	if s.localStandby() {
+		return
+	}
 	if snapshot.SHA256 == "" || snapshot.SHA256 != controlSnapshotChecksum(snapshot) {
 		log.Printf("control snapshot checksum mismatch writer=%s", writer)
 		return

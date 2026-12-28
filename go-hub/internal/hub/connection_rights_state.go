@@ -30,7 +30,8 @@ const (
 // Lock order: refresh, then Server.mu, then mu. Nothing takes Server.mu or a
 // file lock while holding mu, so the queue may read a record under Server.mu.
 type connectionRightsState struct {
-	refresh sync.Mutex
+	delivery standbyDelivery
+	refresh  sync.Mutex
 
 	mu      sync.RWMutex
 	bundle  connectionRightsBundle
@@ -115,7 +116,7 @@ func (s *Server) connectionRightsFile() string {
 // signsConnectionRights is true on the one node whose access state is the
 // source: the elected leader, or a Hub that has no other nodes to follow.
 func (s *Server) signsConnectionRights() bool {
-	return s.cfg.OAuthClientSecret != "" && (!s.authContinuityEnabled() || s.effectiveAuthMode() == "writer")
+	return s.cfg.OAuthClientSecret != "" && !s.localStandby() && (!s.authContinuityEnabled() || s.effectiveAuthMode() == "writer")
 }
 
 // loadConnectionRights restores the last set, so that a node restarted while
@@ -226,6 +227,7 @@ func (s *Server) refreshConnectionRights(dry bool) (bool, error) {
 	now := s.now()
 	grants := connectionGrants(clients, tokens, profiles, s.resolveAccessProfileTargets, lifecycle, now)
 	if s.standbyListed() {
+		ttl = min(ttl, 7*24*time.Hour)
 		hub, err := connectionrights.HubDigest(s.cfg.OAuthClientSecret)
 		if err != nil {
 			return false, err
@@ -256,6 +258,7 @@ func (s *Server) refreshConnectionRights(dry bool) (bool, error) {
 		return false, errors.Join(partial, err)
 	}
 	s.connectionRights.install(bundle, key, records, now)
+	s.noteStandbyChanges(prior, records)
 	return true, partial
 }
 
@@ -309,6 +312,7 @@ func (s *Server) connectionRightsLoop() {
 	defer ticker.Stop()
 	for {
 		s.updateConnectionRights()
+		s.promptStandbys()
 		select {
 		case <-s.membershipStop:
 			return
@@ -324,15 +328,25 @@ func (s *Server) nodeConnectionRightsHTTP(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"detail": "GET required"})
 		return
 	}
-	if s.nodeMemberAuth(r) == nil {
+	member := s.nodeMemberAuth(r)
+	if member == nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "node credential required", "next_step": secretCredentialHint})
+		return
+	}
+	peer, standby, allowed := s.rightsPeer(member)
+	if !allowed && member.OrderedRole == standbyRole && member.OrderedNodeID == "" {
+		writeJSON(w, 403, map[string]any{"detail": "standby record has no roster key; enroll the standby again"})
+		return
+	}
+	if !allowed {
+		writeJSON(w, 403, map[string]any{"detail": "signed roster membership required"})
 		return
 	}
 	if !s.signsConnectionRights() {
 		writeJSON(w, http.StatusConflict, map[string]any{"detail": "writer required"})
 		return
 	}
-	if known, revision := r.URL.Query().Get("known"), s.settledConnectionRights(); known != "" && known == revision {
+	if known, revision := r.URL.Query().Get("known"), s.settledConnectionRights(); !standby && known != "" && known == revision {
 		writeJSON(w, http.StatusOK, connectionRightsBundle{Schema: 1, Revision: revision, Unchanged: true})
 		return
 	}
@@ -350,6 +364,9 @@ func (s *Server) nodeConnectionRightsHTTP(w http.ResponseWriter, r *http.Request
 	if bundle.Revision == "" {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "signed connection rights are not ready"})
 		return
+	}
+	if standby {
+		bundle = s.offerStandby(peer, r.URL.Query().Get("known"))
 	}
 	if r.URL.Query().Get("known") == bundle.Revision {
 		bundle = connectionRightsBundle{Schema: 1, Revision: bundle.Revision, Unchanged: true}
@@ -404,13 +421,20 @@ func (s *Server) pullConnectionRights(client *http.Client, writer string, sync b
 		// That state must not be older than the decisions it already carries, or
 		// a revocation could be undone by the change of leader. If it does not
 		// arrive, verifySignedConnection leaves the decision to the leader.
-		if bundle.Generation > s.appliedAccessGeneration() {
+		if !s.localStandby() && bundle.Generation > s.appliedAccessGeneration() {
 			if !sync {
 				return // The next heartbeat brings both.
 			}
 			s.membershipApplyControlSnapshot(client, writer)
 		}
-		err = s.acceptConnectionRights(bundle, true)
+		if s.localStandby() && s.connectionRightsFile() == "" {
+			err = errors.New("standby requires persistent rights")
+		} else {
+			err = s.acceptConnectionRights(bundle, true)
+		}
+		if err == nil && sync && s.localStandby() {
+			s.pullConnectionRights(client, writer, false)
+		}
 	}
 	s.connectionRights.report(err)
 }
