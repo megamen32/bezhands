@@ -784,6 +784,9 @@ type Server struct {
 	memberAuthRefreshDone     chan struct{}
 	membershipLoadErr         error
 	nodeIdentity              *nodeIdentity
+	memberProblem             atomic.Pointer[string]
+	memberCandidate           string // membership loop only
+	memberRoute               string // guarded by mu
 	membership                *nodeMembershipState
 	membershipView            *nodeMembershipView
 	membershipRoutes          map[string]nodePeerRoute
@@ -2498,6 +2501,9 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 			writerID = nodeID
 		}
 		response := map[string]any{"ok": true, "mesh_mode": "ordered", "node_id": nodeID, "role": role, "writer_id": writerID, "ordered": orderedHealth}
+		if source := s.networkSource(); role == "writer" && source != "" {
+			response["control_source"] = source
+		}
 		response["local_executor_gate_supported"] = true
 		// Task persistence can hold mu across disk I/O. This diagnostic is immutable.
 		if dangling := s.danglingAccessProfiles.Load(); dangling != nil && len(*dangling) > 0 {
@@ -2510,6 +2516,9 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := map[string]any{"ok": true}
+	if problem := s.memberProblem.Load(); problem != nil {
+		response["membership_problem"] = *problem
+	}
 	if rights := s.connectionRightsHealth(); rights != nil {
 		response["connection_rights"] = rights
 	}

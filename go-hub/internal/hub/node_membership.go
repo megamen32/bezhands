@@ -61,6 +61,7 @@ type nodeIdentity struct {
 	Created   time.Time `json:"created"`
 	WriterURL string    `json:"writer_url,omitempty"`
 	WriterID  string    `json:"writer_id,omitempty"`
+	KnownHubs []string  `json:"quorum_hubs,omitempty"`
 }
 
 const (
@@ -1343,6 +1344,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		s.refreshSearchCatalogHeartbeat(member.Name)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"revision": revision, "changed": revision != request.Revision,
+		"follower": s.orderedVoter() && !s.ordered.coordinator(),
 		"writer_id": s.memberControlSourceID(writerID), "writer_url": writerURL, "audit_recipient": s.authLocalID, "auth_generation": s.writerAuthGeneration(), "executor_catalog_status": request.ExecutorCatalogStatus})
 }
 
@@ -1603,6 +1605,7 @@ func (s *Server) membershipWriterTick() {
 }
 
 type nodeHeartbeatResponse struct {
+	Follower       bool   `json:"follower"`
 	AuditRecipient string `json:"audit_recipient"`
 	Revision       uint64 `json:"revision"`
 	Changed        bool   `json:"changed"`
@@ -1617,6 +1620,9 @@ type nodeHeartbeatResponse struct {
 // writer pin (including identity-derived HAOS handoffs) stays subordinate to
 // the enrolled origin. Callers hold s.mu.
 func (s *Server) effectiveMemberWriterOriginLocked() string {
+	if s.memberRoute != "" {
+		return s.memberRoute
+	}
 	if s.nodeIdentity == nil {
 		return ""
 	}
@@ -1843,6 +1849,12 @@ func (s *Server) memberLocalExecutorIdentity() (string, string, string) {
 
 func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 	writer, client := s.memberWriterRoute(client)
+	candidate := s.memberCandidate != ""
+	if candidate {
+		writer = s.memberCandidate
+		s.memberCandidate = ""
+		client = &http.Client{Timeout: client.Timeout, CheckRedirect: refuseNodeRedirect}
+	}
 	if writer == "" {
 		return
 	}
@@ -1904,14 +1916,25 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 				// heartbeat. Fetch it over the authenticated member channel;
 				// the next heartbeat can then complete the transition.
 				s.membershipApplyControlSnapshot(client, writer)
+				if candidate {
+					s.memberCandidate = writer
+				}
+				log.Printf("membership heartbeat failed writer=%s err=%v", writer, err)
+				return
 			}
 		}
-		log.Printf("membership heartbeat failed writer=%s err=%v", writer, err)
+		reason := "membership heartbeat failed: unreachable writer"
+		if remote != nil {
+			reason = "membership heartbeat failed: " + http.StatusText(remote.status)
+		}
+		s.findMemberWriter(writer, reason)
+		log.Printf("membership heartbeat failed writer=%s err=%v reason=%s", writer, err, *s.memberProblem.Load())
 		return
 	}
 	var heartbeatResponse nodeHeartbeatResponse
 	if json.Unmarshal(response, &heartbeatResponse) != nil {
 		log.Printf("membership heartbeat response malformed writer=%s", writer)
+		s.findMemberWriter(writer, "malformed heartbeat response")
 		return
 	}
 	if source := s.authSource(); source != "" && heartbeatResponse.WriterID != source {
@@ -1921,7 +1944,22 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 			return
 		}
 		log.Print("membership heartbeat rejected: control source differs from enrolled writer")
+		s.findMemberWriter(writer, "control source differs from enrolled writer")
 		return
+	}
+	if heartbeatResponse.Follower && !s.orderedVoter() {
+		s.findMemberWriter(writer, "the contacted hub is no longer the coordinator")
+		log.Printf("membership heartbeat: %s", *s.memberProblem.Load())
+		if candidate || s.memberCandidate != "" {
+			return
+		}
+	} else {
+		s.memberProblem.Store(nil)
+	}
+	if candidate {
+		s.mu.Lock()
+		s.memberRoute = writer
+		s.mu.Unlock()
 	}
 	s.flushVaultOutbox(client, writer, firstNonEmpty(heartbeatResponse.AuditRecipient, heartbeatResponse.WriterID))
 	if heartbeatResponse.WriterURL != "" {
