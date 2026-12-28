@@ -76,7 +76,7 @@ func parseCompactTaskQuery(v url.Values) (compactTaskQuery, error) {
 		return q, errors.New("invalid task bucket")
 	}
 	switch q.Status {
-	case "", "running", "dispatching", "queued", "queued_offline", "input_required", "completed", "failed", "cancelled", "cancel_requested":
+	case "", "running", "dispatching", "queued", "queued_offline", "input_required", taskAwaitingRoot, "completed", "failed", "cancelled", "cancel_requested":
 	default:
 		return q, errors.New("invalid task status")
 	}
@@ -107,7 +107,7 @@ func compactTaskBucket(status string) string {
 	switch status {
 	case "running", "dispatching", "cancel_requested":
 		return "active"
-	case "queued", "queued_offline", "input_required":
+	case "queued", "queued_offline", "input_required", taskAwaitingRoot:
 		return "queued"
 	case "completed", "failed", "cancelled":
 		return "history"

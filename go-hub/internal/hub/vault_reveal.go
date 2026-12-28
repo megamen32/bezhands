@@ -1,9 +1,7 @@
 package hub
 
 import (
-	"bytes"
 	"crypto/hmac"
-	"io"
 	"net/http"
 	"strings"
 
@@ -99,19 +97,5 @@ func (s *Server) verifyVaultOwner(r *http.Request, in vaultAction, session webau
 	if session.Challenge == "" || in.Password != "" || !s.webAuthnEnrolled() {
 		return false
 	}
-	wa, err := s.webAuthnConfigured(r)
-	if err != nil {
-		return false
-	}
-	body := r.Clone(r.Context())
-	body.Body = io.NopCloser(bytes.NewReader(in.Assertion))
-	body.ContentLength = int64(len(in.Assertion))
-	parsed, err := protocol.ParseCredentialRequestResponse(body)
-	if err != nil {
-		return false
-	}
-	s.credentialWrite.Lock()
-	defer s.credentialWrite.Unlock()
-	credential, err := wa.ValidateLogin(s.webAuthnUser(), session, parsed)
-	return err == nil && credential.Flags.UserVerified && !credential.Authenticator.CloneWarning && s.recordAssertion(*credential) == nil
+	return s.validPasskeyAssertion(r, session, in.Assertion)
 }

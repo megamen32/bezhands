@@ -192,8 +192,8 @@ func (s *Server) announceRevocations(settings map[string]any) {
 
 // idleExecutorSettingsLocked answers a poll that found no work. An executor may
 // run without heartbeats, so one that checks rights learns revocations here too.
-func (s *Server) idleExecutorSettingsLocked(r *http.Request) map[string]any {
-	settings := s.shellRuntimeSettingsLocked()
+func (s *Server) idleExecutorSettingsLocked(r *http.Request, name string) map[string]any {
+	settings := s.executorSettingsLocked(name)
 	if r != nil && r.URL.Query().Get(connectionrights.Capability) == "1" {
 		s.announceRevocations(settings)
 	}

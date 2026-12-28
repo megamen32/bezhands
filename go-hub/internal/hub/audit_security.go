@@ -16,7 +16,7 @@ func securityEvent(name string) bool {
 		"hub_settings_changed", "hub_settings_rollback", "agent_cleanup_policy_changed":
 		return true
 	}
-	for _, prefix := range []string{"admin_login_", "vault_", "security_", "mfa_", "webauthn_", "bootstrap_"} {
+	for _, prefix := range []string{"admin_login_", "vault_", "security_", "mfa_", "webauthn_", "bootstrap_", "root_"} {
 		if strings.HasPrefix(name, prefix) {
 			return true
 		}

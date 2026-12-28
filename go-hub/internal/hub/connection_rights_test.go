@@ -366,7 +366,7 @@ func TestRevocationIsAnnouncedToIdleExecutors(t *testing.T) {
 	idle := func(query string) []string {
 		writer.mu.Lock()
 		defer writer.mu.Unlock()
-		return announced(writer.idleExecutorSettingsLocked(httptest.NewRequest(http.MethodGet, "/queue/member-a?"+query, nil)))
+		return announced(writer.idleExecutorSettingsLocked(httptest.NewRequest(http.MethodGet, "/queue/member-a?"+query, nil), "member-a"))
 	}
 	beat := func() []string {
 		settings := map[string]any{}

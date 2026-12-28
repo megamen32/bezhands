@@ -451,6 +451,15 @@ func (s *Server) seedOrderedFromLocal() error {
 			return err
 		}
 	}
+	root := emptyRootState()
+	if err := readAccessStateJSON(s.rootAccessPath(), rootAccessBytes, &root); err != nil {
+		return err
+	}
+	for key, value := range root.records() {
+		if err := seed(rootAccessDomain, key, value, 0); err != nil {
+			return err
+		}
+	}
 	if state, err := readRegistrySnapshot(s.registryStatePath()); err == nil {
 		for id, row := range enrollmentRows(state) {
 			if err := seed("enrollment", id, row, 0); err != nil {

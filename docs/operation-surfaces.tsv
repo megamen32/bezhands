@@ -168,7 +168,7 @@ HTTP	go-hub/internal/hub	GET /admin/api/access-profiles	s.requireCtl(s.adminAcce
 HTTP	go-hub/internal/hub	GET /admin/api/access-profiles/	s.requireCtl(s.trackAccessOperation(s.adminAccessProfile)))	access_profiles.go:adminAccessProfile	d81b068e5d597b2b	pair: profile get
 HTTP	go-hub/internal/hub	GET /admin/api/agents/connect-info	s.requireCtl(s.trackAccessOperation(s.adminAgentConnectInfo)))	agent_connect_info.go:adminAgentConnectInfo	cba2a38fd87e8f3a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/approvals	s.requireCtl(s.adminApprovals))	server.go:adminApprovals	a47b457144fbd1eb	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/approvals/	s.requireCtl(s.adminApproval))	server.go:adminApproval	628ce65e8d9b0d8f	no verified counterpart
+HTTP	go-hub/internal/hub	GET /admin/api/approvals/	s.requireCtl(s.adminApproval))	server.go:adminApproval	58e0b9aa8191e600	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/audit	s.requireCtl(s.adminAudit))	server.go:adminAudit	a18a74129d74835f	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/bootstrap-links	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/bootstrap-links/	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
@@ -209,9 +209,8 @@ HTTP	go-hub/internal/hub	GET /admin/api/virtual-mcps	s.requireCtl(s.adminVirtual
 HTTP	go-hub/internal/hub	GET /admin/api/virtual-mcps/	s.requireCtl(s.adminVirtualMCPEndpoint))	virtual_mcp.go:adminVirtualMCPEndpoint	bce550870cea3c2f	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/webhook-jobs	s.requireCtl(s.adminWebhookJobEndpoint))	webhook_tools.go:adminWebhookJobEndpoint	cda28990c5eb582b	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/webhook-jobs/	s.requireCtl(s.adminWebhookJobEndpoint))	webhook_tools.go:adminWebhookJobEndpoint	cda28990c5eb582b	related: webhook job; published: GET /admin/api/webhook-jobs/{job_id}
-HTTP	go-hub/internal/hub	GET /admin/inbox/	s.requireCtl(s.adminInbox))	approval_inbox.go:adminInbox	06fa7720b3a05c5e	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/inbox/{$}	func(w http.ResponseWriter, r *http.Request)	server.go:inline	1ba8d2ac343a20fa	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/login	s.adminLogin)	server.go:adminLogin	ee72bb3878d01248	no verified counterpart
+HTTP	go-hub/internal/hub	GET /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
 HTTP	go-hub/internal/hub	GET /agent/	s.agentMCPEndpoint)	server.go:agentMCPEndpoint	f5e90a4c4ce0e0e8	no verified counterpart
 HTTP	go-hub/internal/hub	GET /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
 HTTP	go-hub/internal/hub	GET /api/v1/cloud-os/browser/connectors	s.cloudOSBrowserConnectors)	cloudos_shell.go:cloudOSBrowserConnectors	16df58ad2cfbcfbf	no verified counterpart
@@ -241,7 +240,7 @@ HTTP	go-hub/internal/hub	GET /webhook-jobs/	s.webhookJobEndpoint)	webhook_gatewa
 HTTP	go-hub/internal/hub	GET /webhook-routes	s.requireCtl(s.webhookRoutesEndpoint))	webhook_routes.go:webhookRoutesEndpoint	0c513cd10fb12d0d	related: webhook list; published: GET /webhook-routes
 HTTP	go-hub/internal/hub	GET /webhook-routes/	s.requireCtl(s.webhookRoutesEndpoint))	webhook_routes.go:webhookRoutesEndpoint	0c513cd10fb12d0d	no verified counterpart
 HTTP	go-hub/internal/hub	HEAD /_file-share/	s.httpFileShare)	file_share.go:httpFileShare	804d556f762d3c26	no verified counterpart
-HTTP	go-hub/internal/hub	HEAD /admin/inbox/{$}	func(w http.ResponseWriter, r *http.Request)	server.go:inline	1ba8d2ac343a20fa	no verified counterpart
+HTTP	go-hub/internal/hub	HEAD /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
 HTTP	go-hub/internal/hub	HEAD /bootstrap/	bootstrapNoStore(s.externalBootstrap))	external_bootstrap.go:externalBootstrap	e4b7eb4e391959f3	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /agent/	s.agentMCPEndpoint)	server.go:agentMCPEndpoint	f5e90a4c4ce0e0e8	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
@@ -251,7 +250,7 @@ HTTP	go-hub/internal/hub	OPTIONS /mcp-prompt/call	s.mcpPromptCall)	server.go:mcp
 HTTP	go-hub/internal/hub	OPTIONS /mcp-prompt/prompt	s.mcpPrompt)	server.go:mcpPrompt	0ba46a151d2598db	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /server/	s.serverMCPEndpoint)	server.go:serverMCPEndpoint	0e989aa1a35f71b0	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/access-profile-trees/	s.requireCtl(s.trackAccessOperation(s.adminAccessProfileTree)))	access_profile_tree.go:adminAccessProfileTree	ef85c41d730e5b9b	pair: plan profile tree
-HTTP	go-hub/internal/hub	POST /admin/api/approvals/	s.requireCtl(s.adminApproval))	server.go:adminApproval	628ce65e8d9b0d8f	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/approvals/	s.requireCtl(s.adminApproval))	server.go:adminApproval	58e0b9aa8191e600	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/auth-snapshot/	s.authSnapshotHTTP)	auth_snapshot.go:authSnapshotHTTP	474da9d0a4e87d79	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/auth/rotate-oauth	s.requireCtl(s.adminRotateOAuth))	server.go:adminRotateOAuth	bcfe97a1d43973aa	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/bootstrap-links	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
@@ -289,16 +288,16 @@ HTTP	go-hub/internal/hub	POST /admin/api/security/mfa/totp/enroll	s.requireCtl(s
 HTTP	go-hub/internal/hub	POST /admin/api/security/mfa/totp/verify	s.requireCtl(s.adminTOTPVerify))	security_settings.go:adminTOTPVerify	936991660148971c	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/security/mfa/webauthn/login/begin	s.requireWebAuthnBrowser(s.adminWebAuthnLoginBegin))	webauthn.go:adminWebAuthnLoginBegin	ae3aad05faefe89a	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/security/mfa/webauthn/login/finish	s.requireWebAuthnBrowser(s.adminWebAuthnLoginFinish))	webauthn.go:adminWebAuthnLoginFinish	c679fe6db2d0fc67	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/security/mfa/webauthn/register/begin	s.requireCtl(s.adminWebAuthnRegisterBegin))	webauthn.go:adminWebAuthnRegisterBegin	eb75cdd3fb131691	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/security/mfa/webauthn/register/finish	s.requireCtl(s.adminWebAuthnRegisterFinish))	webauthn.go:adminWebAuthnRegisterFinish	5d0571f725fb29ba	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/security/mfa/webauthn/register/begin	s.requireCtl(s.adminWebAuthnRegisterBegin))	webauthn.go:adminWebAuthnRegisterBegin	d3214ec181bac80d	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/security/mfa/webauthn/register/finish	s.requireCtl(s.adminWebAuthnRegisterFinish))	webauthn.go:adminWebAuthnRegisterFinish	426be070af8e99d8	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/security/reauth	s.requireCtl(s.adminSecurityReauth))	security_settings.go:adminSecurityReauth	a8b38690a1afc34f	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/servers/resources	s.requireCtl(s.adminServerResources))	admin_server_resources.go:adminServerResources	5643048fa8ab19bf	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/settings	s.requireCtl(s.adminSettings))	server.go:adminSettings	d5720715252b79b9	related: settings write
 HTTP	go-hub/internal/hub	POST /admin/api/settings/rollback	s.requireCtl(s.adminSettingsRollback))	server.go:adminSettingsRollback	bbb6cb24e1575cf2	related: settings rollback
 HTTP	go-hub/internal/hub	POST /admin/api/telemetry/event	s.requireCtl(s.adminTelemetry))	telemetry.go:adminTelemetry	7fcf4ed19d94f83e	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/update	s.requireCtl(s.adminTriggerUpdate))	server.go:adminTriggerUpdate	a7287cecfec44135	partial: legacy launcher
-HTTP	go-hub/internal/hub	POST /admin/inbox/	s.requireCtl(s.adminInbox))	approval_inbox.go:adminInbox	06fa7720b3a05c5e	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/login	s.adminLogin)	server.go:adminLogin	ee72bb3878d01248	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
 HTTP	go-hub/internal/hub	POST /agent/	s.agentMCPEndpoint)	server.go:agentMCPEndpoint	f5e90a4c4ce0e0e8	no verified counterpart
 HTTP	go-hub/internal/hub	POST /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
 HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/browser/click	s.cloudOSBrowserClick)	cloudos_shell.go:cloudOSBrowserClick	2ff003371238c465	no verified counterpart
@@ -314,7 +313,7 @@ HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/shell/write	s.cloudOSShellWrite)	
 HTTP	go-hub/internal/hub	POST /authorize	s.oauthAuthorize)	server.go:oauthAuthorize	a19fa349b4fd2b52	alias: authorization
 HTTP	go-hub/internal/hub	POST /bulk/exec	s.requireCtl(s.bulkExec))	server.go:bulkExec	10cb95b0fda59598	related: shell execution
 HTTP	go-hub/internal/hub	POST /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	5f89a7050d9ca5f2	no verified counterpart
-HTTP	go-hub/internal/hub	POST /heartbeat	s.requireShell(s.heartbeat))	server.go:heartbeat	81295ed299ae76f2	no verified counterpart
+HTTP	go-hub/internal/hub	POST /heartbeat	s.requireShell(s.heartbeat))	server.go:heartbeat	ec8bba6004acb1e7	no verified counterpart
 HTTP	go-hub/internal/hub	POST /internal/ordered/sync	s.orderedSync)	ordered_control.go:orderedSync	4b5ee37fd6ad0546	no verified counterpart
 HTTP	go-hub/internal/hub	POST /internal/owner/read	s.ownerReadHTTP)	owner_lookup.go:ownerReadHTTP	4a2d0c517f0538a2	no verified counterpart
 HTTP	go-hub/internal/hub	POST /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	f4cad1bdaf3d1b4c	no verified counterpart
@@ -391,7 +390,7 @@ HTTP	go-shellmcp/internal/server	GET /mcp/oauth/callback	s.oauthCallback)	oauth_
 HTTP	go-shellmcp/internal/server	OPTIONS /mcp	s.authed(s.mcpHTTP))	mcp.go:mcpHTTP	6ec10bcd990d4c86	no verified counterpart
 HTTP	go-shellmcp/internal/server	POST /capabilities/mcp/	s.authed(s.supervisorHandler))	supervisor_handler.go:supervisorHandler	1ef66dc2781a5c71	no verified counterpart
 HTTP	go-shellmcp/internal/server	POST /exec	s.authed(s.exec))	server.go:exec	c61d54315ca50112	no verified counterpart
-HTTP	go-shellmcp/internal/server	POST /exec/callback	s.authed(s.execCallback))	server.go:execCallback	ea9999801758839c	no verified counterpart
+HTTP	go-shellmcp/internal/server	POST /exec/callback	s.authed(s.execCallback))	server.go:execCallback	1e291040310778bc	no verified counterpart
 HTTP	go-shellmcp/internal/server	POST /exec/live	s.authed(s.execLive))	server.go:execLive	5313ee4cdba0dc6d	no verified counterpart
 HTTP	go-shellmcp/internal/server	POST /exec/stream	s.authed(s.execStream))	exec_stream.go:execStream	d20ff8750a389c0f	no verified counterpart
 HTTP	go-shellmcp/internal/server	POST /mcp	s.authed(s.mcpHTTP))	mcp.go:mcpHTTP	6ec10bcd990d4c86	no verified counterpart

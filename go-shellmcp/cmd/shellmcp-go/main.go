@@ -13,6 +13,10 @@ import (
 )
 
 func main() {
+	// An agent of an ordinary user runs this program under the name sudo.
+	if server.SudoMain() {
+		return
+	}
 	// A question about the version must never start a second executor.
 	if server.VersionRequested(os.Args[1:]) {
 		fmt.Println(server.VersionLine("shellmcp-go"))
