@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "node"))
 from topology_fixture import Hub, wait  # noqa: E402
 from https_front import serve  # noqa: E402
 
-PASSWORD = "test-owner-password"
+PASSWORD = secrets.token_urlsafe(12)
 CALLBACKS = {"Claude": "https://claude.ai/api/mcp/auth_callback",
              "ChatGPT": "https://chatgpt.com/connector_platform_oauth_redirect"}
 WEATHER = Path(__file__).with_name("weather_mcp.py")
