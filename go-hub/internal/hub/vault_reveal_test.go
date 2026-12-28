@@ -67,3 +67,19 @@ func TestVaultRevealProof(t *testing.T) {
 	s.cfg.AdminPassword = ""
 	call("reveal_begin", a, "", true, 403)
 }
+
+func TestVaultRevealAsksForACodeOnlyWhereOneIsSetUp(t *testing.T) {
+	enrolled := time.Now()
+	for name, test := range map[string]struct {
+		state securitySettings
+		code  any
+	}{
+		"password only":               {securitySettings{}, nil},
+		"code is set up":              {securitySettings{MFAEnrolledAt: enrolled, TOTPSecret: "synthetic"}, "required"},
+		"policy wants a missing code": {securitySettings{Preset: securityPresetLockedDown}, "missing"},
+	} {
+		if proof := passwordProof(test.state); proof["password"] != true || proof["code"] != test.code {
+			t.Errorf("%s: %v", name, proof)
+		}
+	}
+}

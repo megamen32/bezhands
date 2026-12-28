@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
 	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/connectionrights"
@@ -149,6 +150,7 @@ type Beat struct {
 	ServerID             string           `json:"server_id"`
 	PublicKey            string           `json:"public_key"`
 	Fingerprint          string           `json:"fingerprint"`
+	PhysicalMachineID    string           `json:"physical_machine_id,omitempty"`
 	BaseURL              string           `json:"base_url"`
 	Arch                 string           `json:"arch,omitempty"`
 	Cores                int              `json:"cores"`
@@ -168,7 +170,9 @@ type Beat struct {
 	RootChildren         string           `json:"root_children,omitempty"` // child servers with root of their own
 	DefaultHome          string           `json:"default_home,omitempty"`
 	DefaultCwd           string           `json:"default_cwd,omitempty"`
-	MCPAgents            []map[string]any `json:"mcp_agents,omitempty"`
+	// Sent even when empty: an absent list means the machine did not say, and
+	// the hub would never know that it has no MCP servers.
+	MCPAgents            []map[string]any `json:"mcp_agents"`
 	SpoolBytes           int64            `json:"spool_bytes,omitempty"`
 	StorageBytes         int64            `json:"storage_bytes,omitempty"`
 	OutboxDepth          int              `json:"outbox_depth,omitempty"`
@@ -184,6 +188,8 @@ type Beat struct {
 
 type QueueJob struct {
 	ConnectionRights  json.RawMessage          `json:"connection_rights,omitempty"`
+	ConnectionOffer   string                   `json:"connection_offer,omitempty"`
+	ConnectionProof   string                   `json:"connection_proof,omitempty"`
 	OriginalCommand   []byte                   `json:"original_command,omitempty"`
 	LocalDrain        bool                     `json:"local_drain,omitempty"`
 	History           *HistoryQuery            `json:"history_query,omitempty"`
@@ -345,6 +351,9 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	}
 	if beat.Hostname != "" {
 		q.Set("hostname", beat.Hostname)
+	}
+	if beat.PhysicalMachineID != "" {
+		q.Set("physical_machine_id", beat.PhysicalMachineID)
 	}
 	if beat.PublicKey != "" {
 		q.Set("public_key", beat.PublicKey)
@@ -637,7 +646,7 @@ func NewBeat(id *security.Identity, baseURL, mode string, build int) Beat {
 	if id != nil && id.Name != "" {
 		name = id.Name
 	}
-	b := Beat{Name: name, Hostname: info.Host, BaseURL: baseURL, Cores: info.Cores, MemMB: info.MemMB, Time: time.Now().Unix(), Mode: mode, TransportRole: "shellmcp_transport_layer", Backend: "local", OS: info.OS, Arch: info.Arch, BuildVersion: build, FilesystemACLVersion: 1, FileTransferVersion: 4, GitCommit: "go-shellmcp"}
+	b := Beat{Name: name, Hostname: info.Host, PhysicalMachineID: machineid.ID(), BaseURL: baseURL, Cores: info.Cores, MemMB: info.MemMB, Time: time.Now().Unix(), Mode: mode, TransportRole: "shellmcp_transport_layer", Backend: "local", OS: info.OS, Arch: info.Arch, BuildVersion: build, FilesystemACLVersion: 1, FileTransferVersion: 4, GitCommit: "go-shellmcp"}
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		b.FilesystemACLVersion = FullInspectionACLVersion
 	}

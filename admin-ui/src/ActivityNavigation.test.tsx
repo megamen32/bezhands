@@ -20,14 +20,14 @@ it("keeps timeline, request logs, console, tasks and audit under the Journal nav
   });
   const user = userEvent.setup();
   render(<App />);
-  expect(await screen.findByText("Таймлайн операций")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /^Журнал$/ })).toHaveAttribute("href", "#activity");
+  expect(await screen.findByRole("heading", { name: "Таймлайн" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /^Журнал$/ })).toHaveAttribute("href", "#calls");
   expect(screen.getByRole("link", { name: /^Журнал$/ })).toHaveAttribute("aria-current", "page");
-  for (const [name, target] of [["Запросы", "#requests"], ["Консоль", "#console"], ["Задачи", "#jobs"], ["Аудит", "#audit"], ["Ручной запуск", "#tools"], ["Изменения доступа", "#operations"], ["Технические данные", "#raw"]]) {
+  for (const [name, target] of [["Запросы", "#requests"], ["Логи приложения", "#console"], ["Задачи", "#jobs"], ["События безопасности", "#audit"], ["Ручной запуск", "#tools"], ["Изменения доступа", "#operations"], ["Технические данные", "#raw"]]) {
     expect(screen.getByRole("link", { name })).toHaveAttribute("href", target);
   }
   await user.click(screen.getByRole("link", { name: "Запросы" }));
-  expect(await screen.findByText("Журнал запросов")).toBeInTheDocument();
-  await user.click(screen.getByRole("link", { name: "Консоль" }));
-  expect(await screen.findByText("Логи приложения")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Запросы" })).toBeInTheDocument();
+  await user.click(screen.getByRole("link", { name: "Логи приложения" }));
+  expect(await screen.findByRole("heading", { name: "Логи приложения" })).toBeInTheDocument();
 });

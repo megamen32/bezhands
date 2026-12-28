@@ -1155,6 +1155,23 @@ jobs:
         # Two of the tests build the hub themselves with a two-minute limit.
         # Building it here once leaves them a warm compiler cache.
         (cd go-hub && go build -buildvcs=false -o /dev/null ./cmd/gptadmin-hub)
+    - name: Walk the owner's everyday tasks through the real panel
+      timeout-minutes: 6
+      env:
+        VAULT_BROWSER_TEST: '1'
+        CAPABILITIES_BROWSER_TEST: '1'
+      run: |
+        (cd admin-ui && npm ci --no-audit --no-fund && npm run build -- --base=/admin/) & panel=$!
+        (cd go-hub && go build -buildvcs=false -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node) & node=$!
+        (cd go-shellmcp && go build -buildvcs=false -o "$RUNNER_TEMP/client" ./cmd/shellmcp-go) & client=$!
+        wait $panel && wait $node && wait $client
+        uv run python tests/e2e/admin_scenarios/run.py "$RUNNER_TEMP/node" "$RUNNER_TEMP/client" admin-ui/dist
+        # The Python package carries the same Playwright for Node.js: one version, one browser.
+        mkdir -p "$RUNNER_TEMP/modules"
+        ln -sfn "$(uv run python -c 'import pathlib, playwright; print(pathlib.Path(playwright.__file__).parent / "driver/package")')" "$RUNNER_TEMP/modules/playwright"
+        CHROMIUM="$(uv run python -c 'from playwright.sync_api import sync_playwright as p; print(p().start().chromium.executable_path)')"
+        export CHROMIUM NODE_PATH="$RUNNER_TEMP/modules"
+        (cd go-hub && go test -count=1 -v ./internal/hub -run '^(TestAdminSecretsBrowser|TestCapabilitiesBrowser)$')
     - name: Run every browser test, none skipped
       timeout-minutes: 6
       env:

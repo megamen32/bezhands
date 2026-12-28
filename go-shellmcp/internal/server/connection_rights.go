@@ -114,6 +114,7 @@ var (
 	errConnectionMachine     = &connectionRefusal{"access_machine_denied", "this connection has no access to this machine; the command was not started"}
 	errConnectionMissing     = &connectionRefusal{"access_rights_missing", "the command arrived without signed access, probably through a Server that does not send it yet; the command was not started"}
 	errConnectionInvalid     = &connectionRefusal{"access_rights_invalid", "the signed access of this connection does not match the key trusted by this machine; the command was not started"}
+	errConnectionUnproven    = &connectionRefusal{"access_proof_missing", "the node that delivered the command did not prove that this connection came to it; the command was not started"}
 	errConnectionUnavailable = &connectionRefusal{"access_rights_unavailable", "this machine cannot use its access key or cannot save signed access decisions; the command was not started"}
 )
 
@@ -147,8 +148,21 @@ func (s *Server) connectionRightsRequired() bool { return s.connectionAccess != 
 
 type connectionOfferKey struct{}
 
-func withConnectionOffer(ctx context.Context, raw json.RawMessage) context.Context {
-	return context.WithValue(ctx, connectionOfferKey{}, raw)
+func withConnectionOffer(ctx context.Context, q hub.QueueJob) context.Context {
+	return context.WithValue(ctx, connectionOfferKey{}, connectionOffer{q.ConnectionRights, q.ID, q.ConnectionOffer, q.ConnectionProof})
+}
+
+// connectionOffer is what a Hub shows beside one queued command.
+type connectionOffer struct {
+	rights                json.RawMessage
+	job, signature, proof string
+}
+
+// proven tells whether the deliverer may act for this connection: it can lead,
+// or the connection showed it a credential.
+func (o connectionOffer) proven(record connectionrights.Record, key ed25519.PublicKey, machine string) bool {
+	return !connectionrights.NeedsProof(record) || connectionrights.Proves(record, o.proof) ||
+		connectionrights.VerifyOffer(key, machine, o.job, o.signature)
 }
 
 func connectionDecision(record connectionrights.Record, machine string, at time.Time) error {
@@ -179,7 +193,7 @@ func connectionRefusalFor(err error) *connectionRefusal {
 // connectionClaim runs claim only while the newest signed decision permits this
 // command. Work that did not come through the queue keeps its own admission.
 func (s *Server) connectionClaim(ctx context.Context, claim func() error) error {
-	raw, queued := ctx.Value(connectionOfferKey{}).(json.RawMessage)
+	offer, queued := ctx.Value(connectionOfferKey{}).(connectionOffer)
 	if s.connectionAccess == nil || !queued {
 		return claim()
 	}
@@ -191,10 +205,10 @@ func (s *Server) connectionClaim(ctx context.Context, claim func() error) error 
 	if keys[0].rights == nil {
 		return errConnectionUnavailable
 	}
-	if len(raw) == 0 {
+	if len(offer.rights) == 0 {
 		return errConnectionMissing
 	}
-	record, err := connectionrights.Decode(raw)
+	record, err := connectionrights.Decode(offer.rights)
 	if err != nil {
 		return errConnectionInvalid
 	}
@@ -215,7 +229,13 @@ func (s *Server) connectionClaim(ctx context.Context, claim func() error) error 
 	var claimed bool
 	var claimErr error
 	err = signed.rights.Admit(record.Record.Subject, &record, access.now(), func(installed connectionrights.Record) error {
-		return connectionDecision(installed, s.cfg.Name, access.now())
+		if err := connectionDecision(installed, s.cfg.Name, access.now()); err != nil {
+			return err
+		}
+		if !offer.proven(installed, signed.key, s.cfg.Name) {
+			return errConnectionUnproven
+		}
+		return nil
 	}, func() error {
 		claimed, claimErr = true, claim()
 		return nil

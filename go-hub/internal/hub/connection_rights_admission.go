@@ -157,7 +157,7 @@ func (s *Server) ensureConnectionRights(r *http.Request, claims map[string]any) 
 	bundle, records := s.connectionRights.current()
 	subject := claimsSubject(claims)
 	record, known := records[subject]
-	if known && !connectionrights.Expired(record, s.now()) && (connectionrights.Grants(record, machines) || !s.signsConnectionRights()) {
+	if known && !connectionrights.Expired(record, s.now()) && (connectionrights.NamesMachines(record, machines) || !s.signsConnectionRights()) {
 		return
 	}
 	// An identity that the access state does not list, or a profile that cannot
@@ -211,5 +211,9 @@ func (s *Server) attachConnectionRights(payload map[string]any, job *shellJob, r
 func (s *Server) addConnectionRights(payload map[string]any, job *shellJob) {
 	if record := s.connectionRights.recordFor(connectionSubject(job.Caller)); record != nil {
 		payload[connectionrights.Field] = slices.Clone(record)
+		// Always signed, so that a decision may start to require it at any time.
+		if signer, err := connectionrights.SigningKey(s.cfg.OAuthClientSecret); err == nil {
+			payload[connectionrights.OfferField] = connectionrights.SignOffer(signer, job.Server, job.ID)
+		}
 	}
 }

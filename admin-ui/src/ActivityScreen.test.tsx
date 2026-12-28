@@ -69,12 +69,12 @@ it("defaults to compact groups, reveals every grouped call and makes parallel la
       : { recent: [] }), { status: 200 }));
   const user = userEvent.setup();
   const { container } = render(<ActivityScreen />);
-  expect(await screen.findByRole("button", { name: "30 операций — zai" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "30 запросов — zai" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Компактно" })).toHaveAttribute("aria-pressed", "true");
   expect(container.querySelector(".activity-lane")).toHaveStyle({ minHeight: "96px" });
   expect(screen.getByRole("slider", { name: "Положение таймлайна" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Таймлайн вправо" })).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "30 операций — zai" }));
+  await user.click(screen.getByRole("button", { name: "30 запросов — zai" }));
   const group = screen.getByRole("region", { name: "Операции группы" });
   expect(within(group).getAllByRole("button")).toHaveLength(31);
   await user.click(within(group).getByRole("button", { name: /tool_29/ }));
@@ -100,16 +100,17 @@ it("tells two accounts of one chat service apart and marks the chat as the clien
   ];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
     new Response(JSON.stringify(String(input).includes("/audit?")
-      ? { events: calls, total: 2, clients: { "gptadmin-11b38b57aaaa": 1, "gptadmin-84237b4dbbbb": 1 } }
+      ? { events: calls, total: 2, clients: { "gptadmin-11b38b57aaaa": 1, "gptadmin-84237b4dbbbb": 1 }, names: { "gptadmin-84237b4dbbbb": { name: "ChatGPT · 4dbbbb", app: "ChatGPT", named: false } } }
       : { recent: [] }), { status: 200 }));
   const user = userEvent.setup();
   render(<ActivityScreen />);
   expect(await screen.findByRole("checkbox", { name: /work · chatgpt\.com/ })).toBeChecked();
-  expect(screen.getByRole("checkbox", { name: /OAuth · chatgpt\.com · 4dbbbb/ })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: /ChatGPT · 4dbbbb/ })).toBeChecked();
   await user.click(screen.getByRole("button", { name: "Список" }));
   await user.click(screen.getByRole("button", { name: /work/ }));
   const detail = await screen.findByRole("complementary", { name: "Детали операции" });
   expect(within(detail).getByText("Чат (со слов клиента, не проверено)").nextSibling).toHaveTextContent("chatgpt · чат ebf23ded · аккаунт e90143db");
+  expect(within(detail).getByRole("link", { name: /Открыть: work/ })).toHaveAttribute("href", "#clients?client=gptadmin-11b38b57aaaa");
 });
 
 it("keeps two connections of one registration apart", async () => {

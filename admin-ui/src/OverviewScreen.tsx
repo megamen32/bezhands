@@ -106,9 +106,9 @@ export default function OverviewScreen() {
   };
 
   return (
-    <div className="page-shell overview-page">
+    <div className="page-shell">
       <PageHeader
-        eyebrow="СОСТОЯНИЕ СИСТЕМЫ"
+       
         title="Обзор"
         description="Здесь показано только то, что важно прямо сейчас."
         actions={<><StatusBadge state={error ? "error" : "ready"}>{refreshing ? "Обновляем…" : error ? "Нет связи" : "Данные актуальны"}</StatusBadge><button className="button secondary" type="button" onClick={() => void refresh()} disabled={refreshing}>Обновить</button></>}
@@ -118,7 +118,7 @@ export default function OverviewScreen() {
 
       <section className={`health-hero health-${health}`} aria-live="polite">
         <div className="health-icon" aria-hidden="true">{health === "healthy" ? "✓" : health === "warning" ? "!" : "×"}</div>
-        <div className="health-copy"><p className="section-kicker">СЕЙЧАС</p><h2>{healthTitle}</h2><p>{healthText}</p></div>
+        <div className="health-copy"><h2>{healthTitle}</h2><p>{healthText}</p></div>
         {health === "warning" && <div className="health-actions">{problems.length > 0 && <a className="button secondary" href="#agents">Проверить серверы</a>}{failedJobs.length > 0 && <a className="button secondary" href="#jobs">Посмотреть ошибки</a>}</div>}
       </section>
 
@@ -130,7 +130,7 @@ export default function OverviewScreen() {
 
       {(problems.length > 0 || failedJobs.length > 0) && <section className="attention-stack" aria-label="Требует внимания">
         {problems.length > 0 && <article className="card overview-panel attention-panel">
-          <div className="card-heading"><div><p className="section-kicker">ТРЕБУЕТ ВНИМАНИЯ</p><h2>Серверы</h2></div><span className="count-pill">{problems.length}</span></div>
+          <div className="card-heading"><div><h2>Серверы</h2></div><span className="count-pill">{problems.length}</span></div>
           <div className="compact-list">{problems.map((server) => {
             const qualifier = serverRowQualifier(server.server_id, server.name, server.kind, server.meta);
             const hasLastSeen = hasServerLastSeen(server.last_seen);
@@ -139,18 +139,18 @@ export default function OverviewScreen() {
         </article>}
 
         {failedJobs.length > 0 && <article className="card overview-panel attention-panel">
-          <div className="card-heading"><div><p className="section-kicker">ОШИБКИ</p><h2>Последние задачи</h2></div><a className="text-button" href="#jobs">Все задачи</a></div>
+          <div className="card-heading"><div><h2>Последние задачи</h2></div><a className="text-button" href="#jobs">Все задачи</a></div>
           <div className="compact-list">{failedJobs.map((job) => <a className="compact-row" href="#jobs" key={job.job_id}><span className={`job-state job-${job.status ?? "unknown"}`}>{jobStatusLabel(job.status)}</span><span><strong>{friendlyActionName(job.tool_name)}</strong><small>{job.error_preview || job.command || job.arguments_preview || "Подробности доступны в задачах"} · <span title={formatTimestamp(job.created_at)}>{formatTimestamp(job.created_at)}</span></small></span></a>)}</div>
         </article>}
       </section>}
 
       {activeJobs.length > 0 && <section className="card overview-panel current-work-panel">
-        <div className="card-heading"><div><p className="section-kicker">СЕЙЧАС В РАБОТЕ</p><h2>Активные задачи</h2></div><a className="text-button" href="#jobs">Все задачи</a></div>
+        <div className="card-heading"><div><h2>Активные задачи</h2></div><a className="text-button" href="#jobs">Все задачи</a></div>
         <div className="compact-list">{activeJobs.map((job) => <a className="compact-row" href="#jobs" key={job.job_id}><span className={`job-state job-${job.status ?? "unknown"}`}>{jobStatusLabel(job.status)}</span><span><strong>{friendlyActionName(job.tool_name)}</strong><small title={formatTimestamp(job.created_at)}>{formatTimestamp(job.created_at)}</small></span></a>)}</div>
       </section>}
 
       <details className="card overview-system-card overview-tech-details"><summary>Техническая информация</summary>
-        <div className="card-heading"><div><p className="section-kicker">ТЕХНИЧЕСКАЯ ИНФОРМАЦИЯ</p><h2>Версии и обновление</h2></div><button className="button primary" type="button" onClick={() => void triggerUpdate()} disabled={updateRunning}>{updateRunning ? "Обновляем…" : "Обновить этот узел"}</button></div>
+        <div className="card-heading"><div><h2>Версии и обновление</h2></div><button className="button primary" type="button" onClick={() => void triggerUpdate()} disabled={updateRunning}>{updateRunning ? "Обновляем…" : "Обновить этот узел"}</button></div>
         <div className="system-facts">
           <div><span>Главный сервис</span><strong>версия {overview?.build?.build_version ?? "—"}</strong><small>{overview?.build?.git_commit?.slice(0, 7) || "версия кода —"}</small></div>
           <div><span>Агенты</span><strong>{shellVersions}</strong><small>версии агентов</small></div>

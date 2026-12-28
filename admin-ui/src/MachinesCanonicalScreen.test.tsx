@@ -9,6 +9,7 @@ it("reads cached canonical machines without POST discovery and keeps historic id
   const path=String(input);paths.push(path);
   if(init?.method==="POST")throw new Error("Machine view executed POST");
   if(path==="/admin/api/machines")return response({schema:"gptadmin.machines/v1",machines:[{machine_id:"physical-history",name:"Historical machine",hostname:"renamed-host.local",primary_target:"shell:reused",primary_available:false,identity_verified:true,status:"offline",last_seen:1700000000,aliases:[{target:"shell:reused",status:"offline"}],targets:[],children:[],counts:{configured:null,enabled:null,registered:0,ready:0,failed:0,auth_required:0},counts_complete:{configured:false,enabled:false,registered:true,ready:false,failed:false,auth_required:false},catalog:{complete:false,fresh:false}}],target_to_machine:{},coverage:{complete:true}});
+  if(path.startsWith("/admin/api/calls?"))return response({calls:[],machines:[]});
   if(path==="/admin/api/access-profiles?tool_tree=1")return response({sources:[],truncated:false,default_root_tools:[],eligible_default_root_tools:[]});
   if(path.startsWith("/admin/api/jobs?"))return response({schema:"gptadmin.jobs/v2",tasks:[],total:0,complete:true,coverage:{scope:"node_task_ledger",complete:true,active:{total:0,complete:true},queued:{total:0,complete:true},history:{total:0,complete:true}}});
   throw new Error("Unexpected request "+path);
@@ -16,11 +17,9 @@ it("reads cached canonical machines without POST discovery and keeps historic id
  render(<MachinesScreen/>);
  expect(await screen.findByRole("tab",{name:/Historical machine/})).toBeInTheDocument();
  expect(screen.getByText("renamed-host.local")).toBeInTheDocument();
- expect(screen.getByRole("button",{name:"Измерить ресурсы"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Измерить"})).toBeDisabled();
  expect(screen.getByRole("button",{name:/Добавить MCP/})).toBeDisabled();
  expect(screen.getByRole("link",{name:"Все задачи"})).toHaveAttribute("href","#jobs?machine_id=physical-history");
- expect(screen.getByText("Настроены: нет данных")).toBeInTheDocument();
- expect(paths).not.toContain("/admin/api/filesystem-roots");
  expect(fetchMock.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 
@@ -42,7 +41,7 @@ it("shows one machine tab for verified local siblings and retains instance task 
     hostname: "shared-host.local", status: "online", identity_verified: row.verified !== false, primary_target: row.target,
     primary_available: true, aliases: [{target: row.target}], targets: [row.target], children: [] })),
   });
-  if (path === "/admin/api/filesystem-roots") return response({});
+  if (path.startsWith("/admin/api/calls?")) return response({ calls: [], machines: [] });
   if (path === "/admin/api/access-profiles?tool_tree=1") return response({ sources: [], truncated: false, default_root_tools: [], eligible_default_root_tools: [] });
   if (path.startsWith("/admin/api/jobs?")) return response({ schema: "gptadmin.jobs/v2", tasks: [], total: 0, complete: true, coverage: { scope: "node_task_ledger", complete: true, active:{total:0,complete:true},queued:{total:0,complete:true},history:{total:0,complete:true} } });
   throw new Error("Unexpected request " + path);
@@ -79,20 +78,41 @@ it("edits a persisted machine alias without changing its hostname or task identi
    machine_id:"pin-active",name:"Active machine",hostname:"renamed-host.local",display_alias:alias,
    primary_target:"shell:active",primary_available:true,identity_verified:true,status:"online",targets:["shell:active"],children:[],
   }],target_to_machine:{"shell:active":"pin-active"}});
-  if(path==="/admin/api/filesystem-roots")return response({});
+  if(path.startsWith("/admin/api/calls?"))return response({calls:[],machines:[]});
   if(path==="/admin/api/access-profiles?tool_tree=1")return response({sources:[],truncated:false,default_root_tools:[],eligible_default_root_tools:[]});
   if(path.startsWith("/admin/api/jobs?"))return response({schema:"gptadmin.jobs/v2",tasks:[],total:0,complete:true,coverage:{scope:"node_task_ledger",complete:true,active:{total:0,complete:true},queued:{total:0,complete:true},history:{total:0,complete:true}}});
   throw new Error("Unexpected request "+path);
  });
  const {unmount}=render(<MachinesScreen/>);
  await screen.findByRole("tab",{name:/Active machine/});
- fireEvent.change(screen.getByRole("textbox",{name:"Алиас машины"}),{target:{value:"Мой Mac"}});
- fireEvent.click(screen.getByRole("button",{name:"Сохранить алиас"}));
+ fireEvent.click(screen.getByRole("button",{name:"Переименовать"}));
+ fireEvent.change(screen.getByRole("textbox",{name:"Название машины"}),{target:{value:"Мой Mac"}});
+ fireEvent.click(screen.getByRole("button",{name:"Сохранить"}));
  expect(await screen.findByRole("tab",{name:/Мой Mac/})).toBeInTheDocument();
+ expect(screen.getByText("Название сохранено.")).toBeInTheDocument();
  expect(screen.getByText("renamed-host.local")).toBeInTheDocument();
  expect(screen.getByRole("link",{name:"Все задачи"})).toHaveAttribute("href","#jobs?machine_id=pin-active");
  unmount();
  render(<MachinesScreen/>);
  expect(await screen.findByRole("tab",{name:/Мой Mac/})).toBeInTheDocument();
  expect(writes).toHaveLength(1);
+});
+
+it("suggests one computer for two clients that report the same one, and joins them on the owner's word", async () => {
+ const writes: unknown[] = [];
+ const computer = "p" + "c".repeat(64);
+ const row = (id: string, name: string, extra = {}) => ({ machine_id: id, name, computer_hint: computer, status: "online", identity_verified: true, primary_target: "shell:" + name, primary_available: true, aliases: [], targets: ["shell:" + name], children: [], ...extra });
+ vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+  const path = String(input);
+  if (path === "/admin/api/machine-display") { writes.push(JSON.parse(String(init?.body))); return response({ revision: 1 }); }
+  if (path === "/admin/api/machines") return response({ schema: "gptadmin.machines/v1", display_revision: 0, machines: [row("m-hub", "server", { node_ids: ["n1"] }), row("m-client", "server-root")], target_to_machine: { "shell:server": "m-hub", "shell:server-root": "m-client" } });
+  if (path.startsWith("/admin/api/calls?")) return response({ calls: [], machines: [] });
+  if (path.startsWith("/admin/api/jobs?")) return response({ schema: "gptadmin.jobs/v2", tasks: [], total: 0, complete: true, coverage: { complete: true } });
+  return response({ sources: [], truncated: false, default_root_tools: [], eligible_default_root_tools: [], servers: [] });
+ });
+ render(<MachinesScreen/>);
+ expect(await screen.findByText(/ещё одна программа BezHands: «server-root»/)).toBeInTheDocument();
+ fireEvent.click(screen.getByRole("button", { name: "Показывать как одну машину" }));
+ expect(await screen.findByText("Теперь это одна машина.")).toBeInTheDocument();
+ expect(writes).toEqual([{ action: "associate", machine_id: "m-hub", peer_machine_id: "m-client", confirmed: true, revision: 0 }]);
 });
