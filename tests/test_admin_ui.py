@@ -43,7 +43,7 @@ def test_admin_oauth_rotation_uses_hub_endpoint_without_client_side_secret_gener
     assert "/admin/api/auth/rotate-oauth" in api
     assert "export async function rotateOAuth" in api
     assert "crypto.getRandomValues" not in api
-    assert "Ротировать OAuth secret" in app
+    assert "await rotateOAuth()" in app
 
 
 def test_admin_ui_does_not_offer_legacy_ctl_bearer_controls():
@@ -89,4 +89,4 @@ def test_react_admin_manages_optional_virtual_mcps_through_the_typed_endpoint():
 
     assert "getVirtualMCPs" in react_api and "setVirtualMCP" in react_api
     assert "/admin/api/virtual-mcps" in react_api
-    assert "Виртуальные MCP" in react_app
+    assert "await setVirtualMCP(item.id, !item.enabled)" in react_app

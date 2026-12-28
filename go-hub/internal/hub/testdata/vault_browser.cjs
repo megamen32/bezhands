@@ -10,13 +10,16 @@ async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
   const api = await request.newContext({ ignoreHTTPSErrors: true });
   const checks = [];
+  let bodies = 0;
   try {
     const page = await browser.newPage({ ignoreHTTPSErrors: true });
     page.setDefaultTimeout(6000);
     const button = name => page.getByRole('button', { name, exact: true });
     page.on('console', message => checks.push(Promise.resolve(!message.text().includes(marker))));
     page.on('response', res => {
-      if (res.url() === endpoint) checks.push(res.text().then(text =>
+      // A reload drops the body of an answer that has just come; its headers are still checked.
+      const dropped = error => /No resource with given identifier/.test(error.message) ? '' : Promise.reject(error);
+      if (res.url() === endpoint) checks.push(res.text().then(text => { bodies += 1; return text; }, dropped).then(text =>
         res.headers()['cache-control'] === 'no-store' && (res.request().postDataJSON().action==='reveal' && res.status()===200 || !text.includes(marker))));
     });
     for (const headers of [{}, { Authorization: 'Bearer ' + process.env.QA_CLIENT }]) {
@@ -177,6 +180,7 @@ async function main() {
     await button('Скрыть').click(); await virtualReveal.waitFor({state:'detached'});
     await cdp.detach();
     assert.ok((await Promise.all(checks)).every(Boolean));
+    assert.ok(bodies > 20, `only ${bodies} answers were read`);
     console.log('Chromium: admin login, denied employee/anonymous/foreign origin, independent Developer bindings, Owner action denial, overlapping and shared masked CRUD, reload, MCP readback, no-store passed');
   } finally { await api.dispose(); await browser.close(); }
 }
