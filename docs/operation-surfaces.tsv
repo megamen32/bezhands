@@ -131,7 +131,7 @@ HTTP	go-hub/internal/hub	* /actions/instructions.md	s.actionsInstructions)	serve
 HTTP	go-hub/internal/hub	* /actions/openapi.yaml	s.actionsOpenAPI)	server.go:actionsOpenAPI	54604ea5823a644b	no verified counterpart
 HTTP	go-hub/internal/hub	* /admin	s.adminIndex)	server.go:adminIndex	b8755aadbd74d349	no verified counterpart
 HTTP	go-hub/internal/hub	* /admin/	s.adminStatic)	server.go:adminStatic	41d13164c0aa643a	no verified counterpart
-HTTP	go-hub/internal/hub	* /admin/api/clients	s.requireCtl(s.adminClients))	server.go:adminClients	12a91f4e2b0a9fc5	related: client inventory
+HTTP	go-hub/internal/hub	* /admin/api/clients	s.requireCtl(s.adminClients))	server.go:adminClients	e996962605582e5f	related: client inventory
 HTTP	go-hub/internal/hub	* /admin/api/jobs	s.requireCtl(s.adminJobs))	server.go:adminJobs	8eee0f1757499a28	no verified counterpart
 HTTP	go-hub/internal/hub	* /admin/api/node/planned-capability	s.plannedCapabilityHTTP)	planned_capability.go:plannedCapabilityHTTP	ec5afa04c526138b	no verified counterpart
 HTTP	go-hub/internal/hub	* /admin/api/nodes/file-stream	s.acceptFileShareStream)	file_share_tunnel.go:acceptFileShareStream	3384ddbc375794e4	no verified counterpart
@@ -169,10 +169,10 @@ HTTP	go-hub/internal/hub	GET /admin/api/access-profiles/	s.requireCtl(s.trackAcc
 HTTP	go-hub/internal/hub	GET /admin/api/agents/connect-info	s.requireCtl(s.trackAccessOperation(s.adminAgentConnectInfo)))	agent_connect_info.go:adminAgentConnectInfo	cba2a38fd87e8f3a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/approvals	s.requireCtl(s.adminApprovals))	server.go:adminApprovals	a47b457144fbd1eb	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/approvals/	s.requireCtl(s.adminApproval))	server.go:adminApproval	628ce65e8d9b0d8f	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/audit	s.requireCtl(s.adminAudit))	server.go:adminAudit	6dc7b00177b364b8	no verified counterpart
+HTTP	go-hub/internal/hub	GET /admin/api/audit	s.requireCtl(s.adminAudit))	server.go:adminAudit	a18a74129d74835f	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/bootstrap-links	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/bootstrap-links/	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/calls	s.requireCtl(s.adminCalls))	call_history_view.go:adminCalls	869574943657c909	no verified counterpart
+HTTP	go-hub/internal/hub	GET /admin/api/calls	s.requireCtl(s.adminCalls))	call_history_view.go:adminCalls	91aa2b79e4d23481	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/client-access/	s.requireCtl(s.adminClientAccess))	client_access_http.go:adminClientAccess	6d42382d715d6ce4	pair: read connection access; partial: connection revisions vs bindings
 HTTP	go-hub/internal/hub	GET /admin/api/connection-debug	s.requireCtl(s.connectionDebug))	connection_debug.go:connectionDebug	f10e08b31d6e3842	related: local vs connection diagnostics
 HTTP	go-hub/internal/hub	GET /admin/api/console	s.requireCtl(s.adminConsole))	admin_console.go:adminConsole	005f1b81c9eaae0d	no verified counterpart
