@@ -24,10 +24,20 @@ func HasPath(from, to string, chain []Transition) bool {
 	if len(chain) > MaxTransitions {
 		return false
 	}
-	for _, link := range chain {
-		if link.From == from && link.Valid() {
-			from = link.To
+	seen := map[string]bool{from: true}
+	queue := []string{from}
+	for len(queue) > 0 {
+		key := queue[0]
+		queue = queue[1:]
+		if key == to {
+			return true
+		}
+		for _, link := range chain {
+			if link.From == key && !seen[link.To] && link.Valid() {
+				seen[link.To] = true
+				queue = append(queue, link.To)
+			}
 		}
 	}
-	return from == to
+	return false
 }

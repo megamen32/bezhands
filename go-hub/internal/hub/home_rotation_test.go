@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/connectionrights"
@@ -56,5 +57,40 @@ func TestHomeLeaderChange(t *testing.T) {
 	c := refresh(first, "third fixture secret", "second fixture secret")
 	if !connectionrights.HasPath(a.Key, c.Key, c.Transitions) {
 		t.Fatal("leader lost inherited chain")
+	}
+	fork := refresh(second, "third fixture secret", "first fixture secret")
+	again := refresh(second, "third fixture secret", "first fixture secret")
+	if !connectionrights.HasPath(a.Key, c.Key, fork.Transitions) || len(again.Transitions) != 2 {
+		t.Fatal("fork lost or duplicated", len(again.Transitions))
+	}
+	if !connectionrights.HasPath(a.Key, c.Key, []connectionrights.Transition{c.Transitions[1], c.Transitions[0]}) {
+		t.Fatal("unordered path lost")
+	}
+}
+
+func TestHomeFileProblem(t *testing.T) {
+	s := membershipWriterNode(t, "writer")
+	for _, body := range []string{`{"name":"test","home_key_unreadable":true}`, `{"name":"test"}`} {
+		w := httptest.NewRecorder()
+		s.heartbeat(w, httptest.NewRequest("POST", "/heartbeat", strings.NewReader(body)))
+		if w.Code != 200 {
+			t.Fatal(w.Code)
+		}
+		s.mu.Lock()
+		agents := s.publicAgentsLocked(httptest.NewRequest("GET", "/", nil))
+		s.mu.Unlock()
+		found := false
+		for _, a := range agents {
+			if a.AgentID == "shell:test" {
+				found = true
+				problem := firstString(machineCard(a, ""), "problem")
+				if strings.Contains(problem, "connection-home.pub") != strings.Contains(body, "unreadable") {
+					t.Fatal("wrong problem", problem)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing executor")
+		}
 	}
 }

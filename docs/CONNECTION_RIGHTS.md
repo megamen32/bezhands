@@ -79,7 +79,9 @@ key and relies on the Hub, including on a spare. To check decisions locally,
 set `SHELLMCP_CONNECTION_RIGHTS_KEY=home` on a non-Windows executor with an
 identity directory and verified HTTPS. Enroll while the home node leads.
 The first poll with signed decisions saves `connection-home.pub` only if absent.
-An unreadable or damaged file stops queue polling. Older Hubs cannot enroll a
+An unreadable or damaged file stops queue polling. The executor reports the
+failure by heartbeat so `discover` shows `problem` even on a queue-only client.
+Older Hubs cannot enroll a
 client. Check `connection_rights` in `discover` before switching to a spare.
 
 When changing `OAUTH_CLIENT_SECRET`, set `OAUTH_CLIENT_SECRET_PREVIOUS` to the

@@ -185,6 +185,7 @@ type Beat struct {
 	OutboxDelivered      int64            `json:"outbox_delivered,omitempty"`
 	SelfRepairDesired    int              `json:"self_repair_desired,omitempty"`
 	SelfRepairState      string           `json:"self_repair_state,omitempty"`
+	HomeKeyUnreadable    bool             `json:"home_key_unreadable,omitempty"`
 }
 
 type QueueJob struct {
@@ -262,6 +263,10 @@ type LaunchProcess struct {
 }
 
 func (c *Client) Heartbeat(ctx context.Context, beat Beat) (*http.Response, []byte, error) {
+	if c.Home != nil {
+		_, err := c.Home.pollKey()
+		beat.HomeKeyUnreadable = err != nil
+	}
 	return c.doJSON(ctx, http.MethodPost, "/heartbeat", beat)
 }
 func (c *Client) PollQueue(ctx context.Context, beat Beat, timeout int) (QueueJob, bool, error) {
@@ -344,6 +349,11 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	if c.Home != nil {
 		key, err := c.Home.pollKey()
 		if err != nil {
+			// Queue-only executors have no periodic heartbeat to report this.
+			beat.HomeKeyUnreadable = true
+			if resp, _, _ := c.doJSON(ctx, http.MethodPost, "/heartbeat", beat); resp != nil {
+				resp.Body.Close()
+			}
 			return QueueJob{}, false, err
 		}
 		if key != "" {

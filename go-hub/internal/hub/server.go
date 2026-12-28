@@ -5042,9 +5042,9 @@ func (s *Server) publicAgentsLocked(r *http.Request) []Agent {
 				freshCatalog = route.CatalogFresh
 			}
 		}
-		if s.homeKeyBlocked[cp.AgentID] {
+		if problem := s.homeProblemLocked(cp.AgentID); problem != "" {
 			cp.Meta = cloneMap(cp.Meta)
-			cp.Meta["connection_problem"] = homeKeyProblem
+			cp.Meta["connection_problem"] = problem
 		} else if problem := s.memberTroubles.text(cp.AgentID, s.now()); problem != "" {
 			cp.Meta = cloneMap(cp.Meta)
 			cp.Meta["connection_problem"] = problem
@@ -7078,9 +7078,9 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		}
 	}
 	s.mu.Lock()
-	if s.homeKeyBlocked["shell:"+server] {
+	if problem := s.homeProblemLocked("shell:"+server); problem != "" {
 		s.mu.Unlock()
-		return map[string]any{"server_id": target, "status": "failed", "error": homeKeyProblem, "executed": false}
+		return map[string]any{"server_id": target, "status": "failed", "error": problem, "executed": false}
 	}
 	attach := r != nil && r.Context().Value(adminMCPAttachKey{}) != nil
 	if attach {

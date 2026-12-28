@@ -30,6 +30,28 @@ func TestHomeNegotiation(t *testing.T) {
 	}
 }
 
+func TestHomeFileReport(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "connection-home.pub"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	reported := false
+	h := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var beat map[string]any
+		if r.URL.Path != "/heartbeat" || json.NewDecoder(r.Body).Decode(&beat) != nil || beat["home_key_unreadable"] != true {
+			t.Error("expected only a failure heartbeat")
+			return
+		}
+		reported = true
+		w.Write([]byte(`{}`))
+	}))
+	defer h.Close()
+	c := hub.Client{HTTP: h.Client(), BaseURL: h.URL, Home: hub.OpenHome(dir)}
+	if _, ok, err := c.PollQueue(t.Context(), hub.Beat{Name: "test"}, 0); err == nil || ok || !reported {
+		t.Fatal("missing file report", err)
+	}
+}
+
 func TestHomeTrust(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "connection-home.pub"), []byte("corrupt"), 0600); err != nil {

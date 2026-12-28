@@ -285,6 +285,9 @@ func verifiedTransitions(previous []connectionrights.Transition, secret, target 
 	return chain[max(0, len(chain)-connectionrights.MaxTransitions):]
 }
 
+// updateConnectionRights is the maintenance entry. A changed decision first
+// moves the authority generation, so that a former leader cut off from this one
+// cannot outrank it later. The caller must not hold the generation gate.
 func (s *Server) updateConnectionRights() {
 	changes, err := s.refreshConnectionRights(true)
 	if changes && s.authContinuityEnabled() {
