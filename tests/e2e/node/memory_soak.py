@@ -12,7 +12,7 @@ from mcp_release_run import Hub, connect_mcp, secret
 from topology_fixture import execute, wait
 
 
-def measure(binary, output):
+def measure(binary, shell, output):
     with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
         hub = Hub(stack, Path(temp), 'node-100', binary)
         password = secret()
@@ -24,7 +24,7 @@ def measure(binary, output):
                         *[f'--setenv={k}={v}' for k, v in hub.env.items()], str(binary)], check=True)
         stack.callback(subprocess.run, ['systemctl', 'stop', unit], check=True)
         wait(hub.name, lambda: hub.registered(hub.name, 'online'))
-        worker = hub.worker(Path(temp), 'node-200', binary)
+        worker = hub.worker(Path(temp), 'node-200', shell)
         leaf = Path('/sys/fs/cgroup/memoryprobe.slice') / unit / 'hub'
         assert int((leaf.parent.parent / 'memory.max').read_text()) == 1 << 30
         assert int((leaf / 'memory.max').read_text()) == 256 << 20
@@ -66,4 +66,4 @@ def measure(binary, output):
 
 
 if __name__ == '__main__':
-    measure(Path(sys.argv[1]).resolve(), Path(sys.argv[2]))
+    measure(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(sys.argv[3]))
