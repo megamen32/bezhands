@@ -31,6 +31,7 @@ const (
 // file lock while holding mu, so the queue may read a record under Server.mu.
 type connectionRightsState struct {
 	delivery standbyDelivery
+	proofs   sync.Map // subject -> credential digest a connection showed this standby
 	refresh  sync.Mutex
 
 	mu      sync.RWMutex

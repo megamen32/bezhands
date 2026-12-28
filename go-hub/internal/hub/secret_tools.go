@@ -37,6 +37,9 @@ func secretOwnerFingerprintValue(value string) string {
 }
 
 func (s *Server) secretToolForRequest(r *http.Request, name string, args map[string]any) any {
+	if s.localStandby() {
+		return map[string]any{"status": "failed", "code": standbyRefusalCode, "error": standbySecretRefusal}
+	}
 	if s.secretStoreErr != nil || s.secretStore == nil {
 		return map[string]any{"status": "failed", "error": "secret input is unavailable"}
 	}

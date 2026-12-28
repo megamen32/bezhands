@@ -368,6 +368,10 @@ func (s *Server) startOrdered(ctx context.Context) error {
 		s.superviseOrdered(ctx, cfg)
 	}
 	if s.localStandby() {
+		r, _ := control.signedRoster()
+		if err := standbyStartProblem(s.cfg.OAuthClientSecret, os.Getenv("GPTADMIN_LEAF_HTTPS_ENTRY"), r.nodes[control.id], localAddresses(), entryAddresses(ctx, s.cfg.PublicOrigin)); err != nil {
+			return err
+		}
 		if err := s.clearStandbyCopies(); err != nil {
 			return err
 		}

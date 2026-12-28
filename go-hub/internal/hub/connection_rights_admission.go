@@ -262,6 +262,9 @@ func (s *Server) addConnectionRights(payload map[string]any, job *shellJob) {
 		// Always signed, so that a decision may start to require it at any time.
 		if signer, err := connectionrights.SigningKey(s.cfg.OAuthClientSecret); err == nil {
 			payload[connectionrights.OfferField] = connectionrights.SignOffer(signer, job.Server, job.ID)
+		} else if proof := s.standbyProof(connectionSubject(job.Caller)); proof != "" {
+			// A node without the key shows the credential the connection brought.
+			payload[connectionrights.ProofField] = proof
 		}
 	}
 }

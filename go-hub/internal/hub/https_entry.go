@@ -94,7 +94,16 @@ func (s *Server) receiveEntry(ctx context.Context, l *tlsOrPlainListener, sites 
 		return
 	}
 	r, err := s.ordered.signedRoster()
-	if err != nil || !r.fresh(time.Now().Unix()) || !r.members[s.ordered.id] || !r.nodes[h.Peer].leaf() {
+	if err != nil || !entryAdmits(r, s.ordered.id, h.Peer, time.Now().Unix()) {
+		return
+	}
+	if h.Probe && r.nodes[s.ordered.id].standby() {
+		_, records := s.connectionRights.current()
+		if standbyReady(records, s.now()) {
+			if _, err := l.config.GetCertificate(&tls.ClientHelloInfo{ServerName: h.Site}); err == nil {
+				c.Write([]byte("OK\n"))
+			}
+		}
 		return
 	}
 	if h.Probe {

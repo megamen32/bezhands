@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -100,7 +99,7 @@ func StartOrderedLeaf(ctx context.Context, cfg Config) (string, error) {
 			return "", errors.New("leaf HTTPS entry requires listen and sites")
 		}
 		entry.Service = entryService
-		entry.Nodes = slices.Sorted(maps.Keys(r.members))
+		entry.Nodes = entryNodes(r)
 		if len(entry.Nodes) > 0 {
 			daemon["https_entry"] = entry
 		}
@@ -109,7 +108,7 @@ func StartOrderedLeaf(ctx context.Context, cfg Config) (string, error) {
 			if err != nil {
 				return false, err
 			}
-			ids := slices.Sorted(maps.Keys(next.members))
+			ids := entryNodes(next)
 			if !next.nodes[c.NodeID].leaf() {
 				ids = nil
 			}
