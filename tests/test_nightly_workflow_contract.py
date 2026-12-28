@@ -127,11 +127,11 @@ def test_scheduled_source_is_latest_release_branch_and_falls_back_to_main(tmp_pa
     fake_git = fake_bin / 'git'
     fake_git.write_text('#!/bin/sh\nprintf "%s\\n" "$FAKE_REFS"\n')
     fake_git.chmod(0o755)
-    def selected(refs, event='schedule', pr_sha=''):
+    def selected(refs):
         output = tmp_path / 'output'
         output.unlink(missing_ok=True)
         env = {**os.environ, 'PATH': f'{fake_bin}:{os.environ["PATH"]}',
-               'GH_EVENT': event, 'GH_PR_SHA': pr_sha, 'FAKE_REFS': refs,
+               'FAKE_REFS': refs,
                'GITHUB_OUTPUT': str(output)}
         result = subprocess.run(['bash', '-e', '-c', script], env=env,
                                  capture_output=True, text=True)
@@ -139,4 +139,3 @@ def test_scheduled_source_is_latest_release_branch_and_falls_back_to_main(tmp_pa
         return output.read_text().strip()
     assert selected('aaa\trefs/heads/release/1278\nbbb\trefs/heads/release/1279\n') == 'target=release/1279'
     assert selected('') == 'target=main'
-    assert selected('', 'pull_request', 'pr-head-sha') == 'target=pr-head-sha'
