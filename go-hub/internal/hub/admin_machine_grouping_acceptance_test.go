@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,15 +10,34 @@ import (
 	shell "github.com/megamen32/gptadmin/go-shellmcp/runtime"
 )
 
+func TestLegacyHeartbeatWithoutPhysicalID(t *testing.T) {
+	s := New(Config{ConfigDir: t.TempDir()})
+	defer s.Close()
+	network := "test-network"
+	s.controlSource.Store(&network)
+	w := httptest.NewRecorder()
+	s.heartbeat(w, httptest.NewRequest("POST", "/heartbeat", strings.NewReader(`{"name":"legacy","build_version":1278}`)))
+	if w.Code != 200 || w.Header().Get(machineid.NetworkHeader) != network {
+		t.Fatalf("legacy heartbeat: %d, missing network announcement", w.Code)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.agents["shell:legacy"].Meta["physical_machine_id"]; ok {
+		t.Fatal("unexpected physical ID for legacy client")
+	}
+}
+
 // Start two real executor runtimes with independent persistent identities on
 // this test host and use the authenticated Machines HTTP projection. A hostname
 // is an observation, not the proof that these installations share a host.
 func TestAdminMachineMultipleInstallationsAcrossHostnameRename(t *testing.T) {
-	if machineid.ID() == "" {
+	network := "test-network"
+	if machineid.ID(network) == "" {
 		t.Skip("operating system does not expose a physical grouping observation")
 	}
 	root := t.TempDir()
 	hub := New(Config{CtlToken: "compact-admin", ConfigDir: filepath.Join(root, "hub")})
+	hub.controlSource.Store(&network)
 	defer hub.Close()
 	type identities struct {
 		machine   [2]string
@@ -60,6 +80,9 @@ func TestAdminMachineMultipleInstallationsAcrossHostnameRename(t *testing.T) {
 		return result
 	}
 	before := run("host-before")
+	if before.physical[0] != machineid.ID(network) {
+		t.Fatal("local executor did not use network source")
+	}
 	after := run("host-after")
 	if before.instances[0] == before.instances[1] || before.instances != after.instances {
 		t.Fatalf("independent installation identities were missing or changed across restart: %v -> %v", before.instances, after.instances)

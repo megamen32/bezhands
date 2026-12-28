@@ -38,6 +38,7 @@ import (
 	"github.com/megamen32/gptadmin/go-hub/internal/meshlink"
 	"github.com/megamen32/gptadmin/go-hub/internal/meshroute"
 	"github.com/megamen32/gptadmin/go-shellmcp/effectschema"
+	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
 	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
 	"github.com/megamen32/gptadmin/go-shellmcp/partialwire"
 	"github.com/megamen32/gptadmin/go-shellmcp/receiptredaction"
@@ -3603,6 +3604,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if !approved {
 		responseStatus = "awaiting_approval"
 	}
+	s.announceNetwork(w)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "agent_id": agentID, "status": responseStatus, "runtime_settings": runtimeSettings})
 }
 
@@ -3778,7 +3780,14 @@ func shellQueueResponseLimit(r *http.Request) int {
 
 type embeddedQueueKey struct{}
 
+func (s *Server) announceNetwork(w http.ResponseWriter) {
+	if id := s.networkSource(); id != "" {
+		w.Header().Set(machineid.NetworkHeader, id)
+	}
+}
+
 func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name string) {
+	s.announceNetwork(w)
 	// Executor authentication precedes dispatch; idle polls must not pin auth.
 	releaseAuthAdmission(r)
 	// A reader-mode ordered member whose identity file lost the hub list
