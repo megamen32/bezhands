@@ -286,7 +286,7 @@ def exact_changelog_section(changelog: str, version: int) -> str:
 def format_release_body(changelog: str | None, source: str, private_source: str, version: int,
                         ci_run: int, node_release: str, desktop_note: str) -> str:
     section = exact_changelog_section(changelog, version) if changelog is not None else ''
-    node_note = 'Bez Hands Full includes Server and Client. Standalone Client packages are also available.'
+    node_note = 'BezHands Full includes Server and Client. Standalone Client packages are also available.'
     if node_release != 'withheld':
         node_note += f' Separate Full release: {version}-{source[:12]}.'
     provenance = ('Public source: ' + source + '\nSource-Commit: ' + private_source

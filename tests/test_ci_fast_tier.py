@@ -1,7 +1,8 @@
 """Black-box contract for the two Public Product CI tiers.
 
-Pushes to a release/<VERSION> integration branch run only the fast tier;
-main, tags, pull requests and manual runs always run the full tier.
+Pushes to a release/<VERSION> integration branch and pull requests to it run
+only the fast tier; main, tags, pull requests to main and manual runs always run
+the full tier.
 """
 import json
 import os
@@ -14,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OVERLAY = ROOT / ".gitpublic/public/.github/workflows"
 WORKFLOWS = OVERLAY if OVERLAY.is_dir() else ROOT / ".github/workflows"
 PUBLIC_CI = WORKFLOWS / "public-ci.yml"
-FAST_EXPR = "(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/'))"
+FAST_EXPR = "startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/')"
 FAST_JOBS = {"new-source-size", "go-unit-tests-linux", "public-python"}
 
 
@@ -38,7 +39,14 @@ def test_release_branches_trigger_ci_and_main_stays_full():
     ci = _ci()
     on = ci.get("on", ci.get(True))
     assert on["push"]["branches"] == ["main", "release/**"]
-    assert on["pull_request"]["branches"] == ["main"]
+    assert on["pull_request"]["branches"] == ["main", "release/**"]
+
+
+def test_every_tier_condition_is_the_same_expression():
+    # A second spelling of the tier would let one job run on the wrong tier.
+    text = PUBLIC_CI.read_text()
+    assert text.count("github.base_ref") == text.count(FAST_EXPR) > len(FAST_JOBS)
+    assert text.count("startsWith(github.ref") == 1  # the dev channel publisher
 
 
 def test_every_release_only_job_is_skipped_on_the_fast_tier():

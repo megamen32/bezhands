@@ -330,7 +330,7 @@ def _full_tier_parallel(value):
     # A tier expression "${{ <fast> && F || N }}" runs N runners on the full tier.
     if isinstance(value, int):
         return value
-    match = re.fullmatch(r"\$\{\{ \(github\.event_name == 'push' && startsWith\(github\.ref, 'refs/heads/release/'\)\) && \d+ \|\| (\d+) \}\}", value)
+    match = re.fullmatch(r"\$\{\{ startsWith\(.+, 'release/'\) && \d+ \|\| (\d+) \}\}", value)
     assert match, value
     return int(match.group(1))
 
