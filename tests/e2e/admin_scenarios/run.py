@@ -24,7 +24,7 @@ PAGES = {"overview": "Обзор", "clients": "Подключения", "secrets
          "activity": "Таймлайн", "capabilities": "Системные настройки", "bootstrap": "Внешние агенты", "security": "Безопасность"}
 SETTLED = "!/загружаю…|считаю…|Загрузка|Читаю|Проверяю|Обновляе|Спрашиваю/i.test(document.querySelector('main').innerText)"
 SCENARIOS = []
-JOURNAL = 15000  # ms: the hub gives a machine that has just gone silent 9 s to answer
+JOURNAL = 15000  # ms: a machine that has just gone silent holds the journal for 3 s, a busy one for up to 9 s
 
 
 def scenario(number, title):
@@ -182,7 +182,11 @@ def disconnect(page, _site, _mcp):
 
 @scenario(11, "Почему машина не отвечает")
 def silent_machine(page, _site, _mcp):
-    page.wait_for_function("fetch('/admin/api/machines').then((r) => r.json()).then((b) => b.machines.some((m) => m.status !== 'online'))", timeout=150000, polling=3000)
+    # The hub counts a machine as silent after a minute and a half without a signal.
+    deadline = time.monotonic() + 150
+    while page.evaluate("fetch('/admin/api/machines').then((r) => r.json()).then((b) => b.machines.find((m) => /old-laptop/.test(m.name)).status)") == "online":
+        assert time.monotonic() < deadline, "the hub still counts old-laptop as online"
+        time.sleep(3)
     page.reload()
     expect(machine(page, "old-laptop")).to_contain_text(re.compile("последний раз отвечала.*перестала выходить на связь", re.S))
 
@@ -202,7 +206,7 @@ def from_phone(page, _site, _mcp):
         page.get_by_role("dialog", name="Навигация").get_by_role("link", name=name, exact=True).click()
         if name == "Журнал":
             page.get_by_role("checkbox", name="Только ошибки").check()
-            expect(page.get_by_role("button", name=re.compile("report.txt"))).to_be_visible()
+            expect(page.get_by_role("button", name=re.compile("report.txt"))).to_be_visible(timeout=JOURNAL)
         else:
             page.get_by_role("searchbox").fill("postgres")
             expect(page.get_by_role("heading", name="postgres-main")).to_be_visible()

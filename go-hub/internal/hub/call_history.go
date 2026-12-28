@@ -20,7 +20,10 @@ const (
 	callsPageMax     = 100
 	callsMachineMax  = 200 // rows one machine may be asked for
 	callsReadTimeout = 9 * time.Second
-	callsFanOut      = 8
+	// A working client keeps a poll open. One that has not picked the question up
+	// by now has just stopped, and the other machines should not wait for it.
+	callsPickupTimeout = 3 * time.Second
+	callsFanOut        = 8
 )
 
 type callRow struct {
@@ -207,18 +210,28 @@ func (s *Server) requestCalls(r *http.Request, name, scope string, query callsQu
 		delete(s.historyReads, id)
 		s.mu.Unlock()
 	}()
-	timer := time.NewTimer(callsReadTimeout)
-	defer timer.Stop()
-	select {
-	case reply := <-read.calls:
-		if reply.Problem == "" {
-			reply.Problem = reply.Page.Problem
+	pickup, answer := time.NewTimer(callsPickupTimeout), time.NewTimer(callsReadTimeout)
+	defer pickup.Stop()
+	defer answer.Stop()
+	for {
+		select {
+		case reply := <-read.calls:
+			if reply.Problem == "" {
+				reply.Problem = reply.Page.Problem
+			}
+			return reply.Page, reply.Problem
+		case <-pickup.C:
+			s.mu.Lock()
+			waiting := read.offer != nil && !read.busy
+			s.mu.Unlock()
+			if !waiting {
+				continue
+			}
+		case <-r.Context().Done():
+		case <-answer.C:
 		}
-		return reply.Page, reply.Problem
-	case <-r.Context().Done():
-	case <-timer.C:
+		return callsPage{}, callsNoAnswer
 	}
-	return callsPage{}, callsNoAnswer
 }
 
 type callsReply struct {
