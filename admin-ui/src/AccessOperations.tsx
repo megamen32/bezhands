@@ -10,6 +10,9 @@ function description(operation: Operation): string {
   return operation.action;
 }
 
+/** What was changed; the address of a new connection names no object. */
+const objectOf = (operation: Operation) => operation.target.includes("issue-token") ? "" : operation.target.replace(/\/rotate$/, "").split("/").pop();
+
 export default function AccessOperations() {
   const [operations, setOperations] = useState<Operation[]>([]);
   const [offset, setOffset] = useState(0);
@@ -32,12 +35,12 @@ export default function AccessOperations() {
       .finally(() => { if (!controller.signal.aborted && request.current === current) setLoading(false); });
     return () => controller.abort();
   }, [offset, revision]);
-  return <><header className="topbar"><div><h1>Операции доступа</h1></div><button className="button secondary" onClick={() => setRevision((value) => value + 1)}>Обновить</button></header>
-    <div className="content-wrap"><p className="lede">Изменения профилей и подключений через ИИ и вебморду. История сохраняется на сервере. Выполнение команд и их результаты находятся в разделе «Задачи».</p>
+  return <><header className="topbar"><div><h1>Изменения доступа</h1></div><button className="button secondary" onClick={() => setRevision((value) => value + 1)}>Обновить</button></header>
+    <div className="content-wrap"><p className="lede">Кто и когда менял профили и подключения, из панели или через агента. Что агенты запускали, смотрите в разделе <a href="#calls">Команды</a>.</p>
       {error && <p role="alert">{error}</p>}
-      {loading && <p role="status">Загрузка операций…</p>}
-      {!loading && !error && operations.length === 0 && <p>Операций доступа пока нет.</p>}
-      {operations.length > 0 && <section className="card" style={{ overflowX: "auto", padding: 20 }}><table><thead><tr><th>Когда</th><th>Действие</th><th>Объект</th><th>Кто</th><th>Результат</th></tr></thead><tbody>{operations.map((operation) => <tr key={operation.operation_id}><td>{new Date(operation.started_at).toLocaleString("ru-RU")}</td><td>{description(operation)}</td><td><code>{operation.target.split("/").pop()}</code><details><summary>ID операции</summary><code>{operation.operation_id}</code></details></td><td>{operation.actor}</td><td>{operation.status === "completed" ? "Выполнено" : operation.status === "failed" ? `Ошибка ${operation.http_status ?? ""}` : "Не завершена: требуется проверка"}</td></tr>)}</tbody></table></section>}
-      <div className="button-row" style={{ marginTop: 16 }}><button className="button secondary" disabled={offset === 0 || loading} onClick={() => setOffset(Math.max(0, offset - 50))}>Новее</button><span>{total} операций</span><button className="button secondary" disabled={offset + 50 >= total || loading} onClick={() => setOffset(offset + 50)}>Старее</button></div>
+      {loading && <p role="status">Загрузка истории…</p>}
+      {!loading && !error && operations.length === 0 && <p>Изменений пока не было.</p>}
+      {operations.length > 0 && <section className="card" style={{ overflowX: "auto", padding: 20 }}><table><thead><tr><th>Когда</th><th>Действие</th><th>Объект</th><th>Кто</th><th>Результат</th></tr></thead><tbody>{operations.map((operation) => <tr key={operation.operation_id}><td>{new Date(operation.started_at).toLocaleString("ru-RU")}</td><td>{description(operation)}</td><td>{objectOf(operation) && <code>{objectOf(operation)}</code>}<details><summary>ID операции</summary><code>{operation.operation_id}</code></details></td><td>{operation.actor}</td><td>{operation.status === "completed" ? "Выполнено" : operation.status === "failed" ? `Ошибка ${operation.http_status ?? ""}` : "Не завершена: требуется проверка"}</td></tr>)}</tbody></table></section>}
+      <div className="button-row" style={{ marginTop: 16 }}><button className="button secondary" disabled={offset === 0 || loading} onClick={() => setOffset(Math.max(0, offset - 50))}>Новее</button><span>Всего: {total}</span><button className="button secondary" disabled={offset + 50 >= total || loading} onClick={() => setOffset(offset + 50)}>Старее</button></div>
     </div></>;
 }

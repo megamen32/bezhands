@@ -183,7 +183,7 @@ not bypass an owner-confirmed reconnect requirement. A successful readback does
 not replace checking effective permissions with the existing client credential.
 
 `GET /admin/api/operations` and the `operations` tool list access changes newest
-first, with pagination. The "Операции доступа" screen uses that same API.
+first, with pagination. The "Изменения доступа" screen uses that same API.
 Operation records are appended to the existing `audit.jsonl`; this is not a
 second logging service. Every tracked change records a synced started event
 before applying the handler and a synced completed/failed event before replying.

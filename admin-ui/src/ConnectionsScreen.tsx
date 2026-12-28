@@ -106,6 +106,12 @@ export default function ConnectionsScreen() {
   const [folderOpen, setFolderOpen] = useState(false);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
+  // The form reads the profiles, so a link to it waits for them once.
+  useEffect(() => {
+    if (loading || loadError || !new URLSearchParams(window.location.hash.split("?")[1] || "").has("new")) return;
+    window.history.replaceState(null, "", "#clients");
+    setNewOpen(true);
+  }, [loading, loadError]);
   const mutationLock = useRef(false);
   const paginationLock = useRef(false);
   const generation = useRef(0);
@@ -340,12 +346,12 @@ export default function ConnectionsScreen() {
 
         <dl className="v2-facts">
           <div><dt>Последний раз заходил</dt><dd>{selected.last_seen_at == null ? neverSeen(selected).toLocaleLowerCase("ru-RU") : <time title={exactTime(selected.last_seen_at * 1000)}>{ago(selected.last_seen_at * 1000)}</time>}</dd></div>
-          {since(selected) ? <div><dt>Подключён</dt><dd>{exactTime(since(selected) * 1000)}</dd></div> : null}
+          {since(selected) ? <div><dt>{selected.token_kind === "oauth" ? "Подключён" : "Создано"}</dt><dd>{exactTime(since(selected) * 1000)}</dd></div> : null}
           {selected.expires_at ? <div><dt>Действует до</dt><dd>{exactTime(selected.expires_at * 1000)}</dd></div> : null}
           <div><dt>Идентификатор</dt><dd><code>{selected.id}</code></dd></div>
         </dl>
         {selected.unfinished && <p className="v2-notice">Приложение зарегистрировалось, но вход никто не подтвердил. Доступа у него нет.</p>}
-        {selected.token_kind !== "oauth" && !isOff(selected) && selected.last_seen_at == null && isNew(selected) && <p className="v2-success">Подключение готово, подтверждать его не нужно. Как только программа обратится к хабу, здесь появится время и её команды.</p>}
+        {selected.token_kind !== "oauth" && !isOff(selected) && selected.last_seen_at == null && isNew(selected) && <p className="v2-success">В панели всё сделано, проверять больше нечего. Дальше на компьютере: вставьте скопированный текст в программу и перезапустите её. До первого запуска здесь так и будет «ещё не заходил», потом появятся время и команды.</p>}
         <RecentCalls key={`calls:${selected.id}`} filter={{ connection: selected.id }} all="Все команды этого подключения" />
         {pending && <div className="v2-card" role="status"><p>Сохранён запрос с неподтверждённым результатом. Проверьте его перед следующим изменением.</p><div className="v2-header-actions"><button className="v2-button v2-primary" type="button" disabled={busy} onClick={() => void recoverPending(false)}>Проверить результат</button><button className="v2-button" type="button" disabled={busy} onClick={() => void recoverPending(true)}>Повторить этот запрос</button></div></div>}
         <div className="v2-card"><h3>Уровень доступа</h3>

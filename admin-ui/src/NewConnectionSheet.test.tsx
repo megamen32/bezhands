@@ -46,10 +46,13 @@ describe("NewConnectionSheet", () => {
     expect(putAccessProfile).not.toHaveBeenCalled();
     expect(props.onIssued).toHaveBeenCalledExactlyOnceWith(token, readonlyProfile);
     expect(props.onClose).not.toHaveBeenCalled();
+    expect(screen.getByText(/В панели больше ничего делать не нужно/)).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Токен подключения" })).toHaveValue(token.access_token);
     expect(screen.getByRole("textbox", { name: "Команда" })).toHaveValue(`claude mcp add --transport http bezhands ${token.mcp_url} --header "Authorization: Bearer ${token.access_token}"`);
     await user.selectOptions(screen.getByRole("combobox", { name: "Какую программу подключаете" }), "Codex");
     expect((screen.getByRole("textbox", { name: "Настройки для программы" }) as HTMLTextAreaElement).value).toContain(`[mcp_servers.bezhands.http_headers]\nAuthorization = "Bearer ${token.access_token}"`);
+    await user.selectOptions(screen.getByRole("combobox", { name: "Какую программу подключаете" }), "OpenCode");
+    expect(JSON.parse((screen.getByRole("textbox", { name: "Настройки для программы" }) as HTMLTextAreaElement).value)).toEqual({ mcp: { bezhands: { type: "remote", url: token.mcp_url, enabled: true, headers: { Authorization: `Bearer ${token.access_token}` } } } });
     await user.selectOptions(screen.getByRole("combobox", { name: "Какую программу подключаете" }), "Другая");
     const configField = screen.getByRole("textbox", { name: "Настройки для программы" }) as HTMLTextAreaElement;
     expect(JSON.parse(configField.value)).toEqual({ mcpServers: { bezhands: { type: "http", url: token.mcp_url, headers: { Authorization: `Bearer ${token.access_token}` } } } });

@@ -7,6 +7,7 @@
 .ov3-periods { display: flex; padding: 2px; border-radius: 9px; background: #e3e3e8; }
 .ov3-periods button { min-height: 36px; border: 0; border-radius: 7px; padding: 6px 14px; color: #3a3a3c; background: transparent; font: 500 13px/1.35 -apple-system, "SF Pro Text", Inter, system-ui, sans-serif; cursor: pointer; }
 .ov3-periods button[aria-pressed="true"] { background: #fff; color: #1d1d1f; box-shadow: 0 1px 3px #0000001f; }
+.ov3-header-controls > .v2-button { min-height: 40px; padding: 8px 16px; font-size: 13px; }
 .ov3-header-controls .ov3-refresh { min-height: 36px; font-size: 13px; }
 .ov3-snapshot-status { margin-top: -14px; margin-bottom: -10px; display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap; font-size: 12px; color: #6e6e73; }
 .ov3-source-error { color: #b42318; overflow-wrap: anywhere; }
