@@ -62,7 +62,7 @@ export default function FailoverScreen() {
     finally { setBusy(false); }
   };
 
-  return <div className="page-shell native-operation-page">
+  return <div className="page-shell">
     <PageHeader title="Резервирование" description="Автоматическое переключение на резервный сервер при сбое." actions={<><button className="button secondary" type="button" disabled={busy} onClick={() => void load()}>Обновить</button><button className="button primary" type="button" disabled={busy} onClick={() => void save()}>Сохранить</button></>} />
     <ErrorNotice message={error} />
     <section className="card failover-main-card">

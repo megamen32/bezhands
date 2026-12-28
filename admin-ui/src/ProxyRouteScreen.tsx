@@ -124,7 +124,7 @@ export default function ProxyRouteScreen({ load, save, action }: ProxyRouteScree
   };
 
   const probe = state?.runtime.last_probe;
-  return <div className="page-shell native-operation-page">
+  return <div className="page-shell">
     <PageHeader title="Прокси через сервер 44" description="Постоянный маршрут для запросов с VUSA через немецкий выход node-44." actions={<StatusBadge state={error ? "error" : state?.runtime.service_state === "active" ? "ready" : "neutral"}>{busy ? "Выполняем…" : state ? serviceLabel(state.runtime.service_state) : "Загружаю…"}</StatusBadge>} />
     <ErrorNotice message={error} />
     {notice && <div className="state-panel card standalone-state compact-notice" role="status">{notice}</div>}

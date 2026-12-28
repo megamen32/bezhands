@@ -47,7 +47,7 @@ export default function ResourcesScreen() {
     finally { setBusy(false); }
   };
 
-  return <div className="page-shell native-operation-page">
+  return <div className="page-shell">
     <PageHeader title="Ресурсы" description="Просмотр ресурсов, которые предоставляет выбранный сервис." />
     <ErrorNotice message={error} />
     <section className="card resource-native-card">

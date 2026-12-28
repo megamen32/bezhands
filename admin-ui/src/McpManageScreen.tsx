@@ -187,7 +187,7 @@ export default function McpManageScreen() {
 
   const hostLabel = useMemo(() => hosts.find((item) => item.server_id === host), [hosts, host]);
 
-  return <div className="page-shell native-operation-page">
+  return <div className="page-shell">
     <PageHeader title="Сервисы MCP" description="Добавление и обслуживание системных сервисов. Обычно менять этот раздел не требуется." actions={<StatusBadge state={error ? "error" : "ready"}>{busy ? "Выполняем…" : hostLabel?.status || "Готово"}</StatusBadge>} />
     <ErrorNotice message={error} />
     {listNotice && <div className="state-panel card standalone-state compact-notice" role="status">{listNotice}</div>}

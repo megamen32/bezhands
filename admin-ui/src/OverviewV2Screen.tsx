@@ -110,6 +110,8 @@ export default function OverviewV2Screen() {
   const mounted = useRef(true);
   const preflight = useRef<AbortController | null>(null);
   const selectedPeriod = periods.find((item) => item.id === period)!;
+  /** Before the first answer nothing is known to be missing yet. */
+  const missing = snapshot ? "нет данных" : "загружаю…";
 
   useEffect(() => {
     mounted.current = true;
@@ -262,29 +264,29 @@ export default function OverviewV2Screen() {
         <button className="v2-text-button ov3-refresh" type="button" disabled={refreshing || mutating} onClick={requestRefresh}>{refreshing ? "Обновляем…" : "Обновить"}</button>
       </div>
     </header>
-    <div className="ov3-snapshot-status" aria-live="polite">{snapshotTime ? `Снимок ${snapshotTime}` : "Загрузка данных…"}{snapshot?.failed.length ? <span className="ov3-source-error" role="alert">Нет данных: {snapshot.failed.join(", ")}</span> : null}</div>
+    <div className="ov3-snapshot-status" aria-live="polite">{snapshotTime ? `Обновлено в ${snapshotTime}` : "Загрузка данных…"}{snapshot?.failed.length ? <span className="ov3-source-error" role="alert">Нет данных: {snapshot.failed.join(", ")}</span> : null}</div>
 
     <section className="ov3-summary" aria-label="Главное">
       <CommandsStat key={`${period}:${revision}`} duration={selectedPeriod.duration} caption={selectedPeriod.caption} />
       <article className="ov3-stat" aria-label="Отказы в доступе">
         <span className="ov3-stat-label">Отказы в доступе <span className="ov3-stat-period">{selectedPeriod.caption}</span></span>
-        <strong className={`ov3-stat-number is-denials ${denials.count === null ? "is-empty" : ""}`}>{metricValue(denials)}</strong>
+        <strong className={`ov3-stat-number is-denials ${denials.count === null ? "is-empty" : ""}`}>{denials.count === null ? missing : metricValue(denials)}</strong>
         {denials.partial && denials.count !== null && <span className="ov3-stat-context">по последним записям журнала</span>}
-        <Series values={denials.series} bars label={`Отказы по интервалам ${selectedPeriod.caption}`} />
+        {snapshot && <Series values={denials.series} bars label={`Отказы по интервалам ${selectedPeriod.caption}`} />}
       </article>
       <article className="ov3-stat ov3-fleet-stat" aria-label="Машины в сети">
         <svg className="ov3-fleet-ring" width="76" height="76" viewBox="0 0 36 36" role="img" aria-label={fleet ? `${fleet.online} из ${fleet.total} машин в сети${fleet.unknown ? `, статус неизвестен у ${fleet.unknown}` : ""}` : "Машины в сети: нет данных"}>
           <circle cx="18" cy="18" r="15.9" fill="none" stroke="#E8E8ED" strokeWidth="3.6" />
           {fleet !== null && fleet.total > 0 && <circle cx="18" cy="18" r="15.9" fill="none" stroke="#34C759" strokeWidth="3.6" strokeDasharray={`${fleet.online / fleet.total * 100} 100`} strokeLinecap="round" transform="rotate(-90 18 18)" />}
         </svg>
-        <div><span className="ov3-stat-label">Машины в сети</span><strong className={`ov3-stat-number ${fleet === null ? "is-empty" : ""}`}>{fleet ? <>{number(fleet.online)}<span className="ov3-stat-total"> / {number(fleet.total)}</span></> : "нет данных"}</strong>{fleet && !knownMachines && <span className="ov3-stat-context">Статус: нет данных у {fleet.unknown}</span>}</div>
+        <div><span className="ov3-stat-label">Машины в сети</span><strong className={`ov3-stat-number ${fleet === null ? "is-empty" : ""}`}>{fleet ? <>{number(fleet.online)}<span className="ov3-stat-total"> / {number(fleet.total)}</span></> : missing}</strong>{fleet && !knownMachines && <span className="ov3-stat-context">Статус: нет данных у {fleet.unknown}</span>}</div>
       </article>
       <article className="ov3-stat ov3-connections-stat" aria-label="Подключения по уровню">
         <span className="ov3-stat-label">Подключения по уровню</span>
         {connections ? <><div className="ov3-level-bar" role="img" aria-label={connections.segments.map((segment) => `${segment.label}: ${segment.count}`).join(", ")}>{connections.segments.filter((segment) => segment.count > 0).map((segment) => <span key={segment.id} style={{ width: `${segment.count / Math.max(1, totalConnections) * 100}%`, backgroundColor: segment.color }} />)}</div>
           <div className="ov3-level-legend">{connections.segments.map((segment) => <span key={segment.id}><i style={{ backgroundColor: segment.color }} aria-hidden="true" />{segment.label} <strong>{number(segment.count)}</strong></span>)}</div>
           {totalConnections === 0 && <span className="ov3-stat-context">Активных подключений нет</span>}</>
-          : <strong className="ov3-stat-number is-empty">нет данных</strong>}
+          : <strong className="ov3-stat-number is-empty">{missing}</strong>}
       </article>
     </section>
 
@@ -317,7 +319,7 @@ export default function OverviewV2Screen() {
         {fleet?.machines.length ? <div className="ov3-machine-grid">{fleet.machines.map((machine) => <a key={machine.id} href={`#agents?machine_id=${encodeURIComponent(machine.id)}`} className={`ov3-machine-card ${machine.status === "online" ? "" : "is-offline"}`} aria-label={`Машина ${machine.name}: ${machineStatusLabel(machine.status)}`}>
           <div className="ov3-machine-title"><span className={`ov3-machine-dot ${machine.status === "online" ? "is-online" : ""}`} aria-hidden="true" /><strong>{machine.name}</strong></div>
           <span className="ov3-machine-meta">{machineStatusLabel(machine.status)}{machine.mcpCount ? ` · MCP: ${number(machine.mcpCount)}` : ""}</span>
-        </a>)}</div> : <p className="ov3-empty">{fleet === null ? "нет данных" : "Машины пока не подключены"}</p>}
+        </a>)}</div> : <p className="ov3-empty">{fleet === null ? missing : "Машины пока не подключены"}</p>}
       </section>
       <section className="ov3-card ov3-running" aria-labelledby="ov3-running-title">
         <div className="ov3-section-heading"><h2 id="ov3-running-title">Сейчас выполняется</h2></div>
@@ -330,7 +332,7 @@ export default function OverviewV2Screen() {
             <a className="ov3-running-link" href={href} aria-label={`Задача ${job.tool}`}><span className="ov3-running-copy"><code title={job.tool}>{job.tool}</code><span>Кто: {job.who ?? "нет данных"}</span><span>Машина: {job.machineName ?? "нет данных"}</span></span>
               <span className="ov3-running-time" aria-label={`Длительность: ${elapsed(job.durationMs)}`}>{elapsed(job.durationMs)}</span></a>
           </div>;
-        })}</div> : <p className="ov3-empty">{running === null ? "нет данных" : runningClient !== null ? "У этого подключения сейчас нет задач" : "Сейчас ничего не выполняется"}</p>}
+        })}</div> : <p className="ov3-empty">{running === null ? missing : runningClient !== null ? "У этого подключения сейчас нет задач" : "Сейчас ничего не выполняется"}</p>}
       </section>
     </div>
   </div>;

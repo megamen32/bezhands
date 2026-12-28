@@ -97,7 +97,7 @@ export default function NewConnectionSheet({ profiles, knownTargets, onClose, on
   }
 
   return (
-    <V2Dialog title={issued ? "Подключение создано" : "Выдать доступ"} onClose={onClose} busy={issuing}>
+    <V2Dialog title={issued ? "Подключение создано" : "Новое подключение"} onClose={onClose} busy={issuing}>
       <div className="new-connection-sheet">
         {error && <p className="new-connection-error" role="alert">{error}</p>}
         {issued ? (

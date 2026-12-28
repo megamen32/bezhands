@@ -230,7 +230,7 @@ export default function AgentsScreen() {
     return () => controller.abort();
   }, [selectedShellId, selected?.status]);
 
-  return <div className="page-shell native-operation-page">
+  return <div className="page-shell">
     <PageHeader title="Серверы" description="Какие серверы работают, какие недоступны и когда они отвечали в последний раз." actions={<><StatusBadge state={error ? "error" : "ready"}>{loading ? "Обновляем…" : `${filtered.length} узлов`}</StatusBadge><button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>Обновить</button><button className="button" type="button" aria-expanded={attachOpen} aria-controls="attach-mcp" onClick={() => setAttachOpen(!attachOpen)}>Подключить MCP</button></>} />
     <ErrorNotice message={error} />
     {attachOpen && <AttachMcpPanel current={selectedShellId} />}

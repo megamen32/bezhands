@@ -104,7 +104,7 @@ export default function ToolsScreen() {
     } finally { setBusy(false); }
   };
 
-  return <div className="page-shell native-operation-page">
+  return <div className="page-shell">
     <PageHeader title="Выполнить вручную" description="Вручную запустить действие на выбранном сервере." />
     <ErrorNotice message={error} />
     <section className="card tool-native-card">

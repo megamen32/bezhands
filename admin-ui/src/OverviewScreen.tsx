@@ -106,7 +106,7 @@ export default function OverviewScreen() {
   };
 
   return (
-    <div className="page-shell overview-page">
+    <div className="page-shell">
       <PageHeader
        
         title="Обзор"

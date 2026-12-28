@@ -35,7 +35,7 @@ describe("NewConnectionSheet", () => {
     const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     const persist = vi.spyOn(Storage.prototype, "setItem");
     const { props } = renderSheet();
-    expect(screen.getByRole("dialog", { name: "Выдать доступ" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Новое подключение" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Только чтение" })).toBeChecked();
     expect(issueMcpToken).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Выдать токен" })).toBeDisabled();

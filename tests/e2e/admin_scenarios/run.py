@@ -22,7 +22,9 @@ from stand import PASSWORD, stand, weather
 DESKTOP, PHONE = {"width": 1360, "height": 900}, {"width": 390, "height": 844}
 PAGES = {"overview": "Обзор", "clients": "Подключения", "secrets": "Секреты", "agents": "Машины и MCP", "calls": "Журнал",
          "activity": "Таймлайн", "capabilities": "Системные настройки", "bootstrap": "Внешние агенты", "security": "Безопасность"}
+SETTLED = "!/загружаю…|считаю…|Загрузка|Читаю|Проверяю|Обновляе|Спрашиваю/i.test(document.querySelector('main').innerText)"
 SCENARIOS = []
+JOURNAL = 15000  # ms: the hub gives a machine that has just gone silent 9 s to answer
 
 
 def scenario(number, title):
@@ -75,7 +77,7 @@ def add_mcp(page, _site, mcp):
     page.keyboard.press("Escape")
     card = page.get_by_role("article", name=re.compile("Погода"))
     expect(card).to_be_visible(timeout=45000)
-    card.get_by_text(re.compile("инструмент")).click()
+    card.locator("summary").click()
     expect(card).to_contain_text("forecast")
 
 
@@ -110,15 +112,15 @@ def rename_connection(page, _site, _mcp):
     menu(page, "Журнал")
     page.get_by_role("textbox", name="Поиск по командам").fill("df")
     page.get_by_role("button", name="Найти").click()
-    expect(page.locator(".calls-row").first).to_be_visible()
+    expect(page.locator(".calls-row").first).to_be_visible(timeout=JOURNAL)
     page.get_by_role("button", name="Сбросить").click()
-    expect(page.locator(".calls-row", has_text="Claude на ноутбуке").first).to_be_visible()
+    expect(page.locator(".calls-row", has_text="Claude на ноутбуке").first).to_be_visible(timeout=JOURNAL)
 
 
 @scenario(6, "Подключить программу на компьютере")
 def new_connection(page, site, _mcp):
     menu(page, "Подключения")
-    page.get_by_role("button", name="Выдать доступ").click()
+    page.get_by_role("button", name="Добавить подключение").click()
     dialog = page.get_by_role("dialog")
     dialog.get_by_label("Название подключения").fill("codex-noutbuk")
     expect(dialog).to_contain_text("Будет работать до")
@@ -170,7 +172,9 @@ def disconnect(page, _site, _mcp):
     detail.get_by_role("button", name="Отключить подключение").click()
     page.get_by_role("dialog").get_by_role("button", name="Подтвердить отключение").click()
     expect(page.get_by_role("dialog")).to_have_count(0)
-    page.reload()
+    # The address of a disconnected connection still opens it, so come back by the menu.
+    menu(page, "Обзор")
+    menu(page, "Подключения")
     listed = page.get_by_role("region", name="Список подключений")
     expect(listed).to_contain_text("ChatGPT")
     expect(listed).not_to_contain_text("Рабочий чат")
@@ -233,6 +237,7 @@ def pictures(browser, site, shots, strict):
         for name in PAGES:
             page.goto(f"{site}/admin/#{name}")
             time.sleep(1.5)
+            page.wait_for_function(SETTLED, timeout=30000)
             if name == "calls" and page.locator(".calls-row").count() > 3:
                 page.locator(".calls-row", has_text="report.txt").first.click()
                 time.sleep(.6)

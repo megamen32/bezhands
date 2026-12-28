@@ -11,7 +11,7 @@ const roleOf = (machine: Machine) => machine.nodeCount ? "хаб с клиент
 function advice(machine: Machine): string {
   if (machine.status === "online") return "";
   if (machine.status === "awaiting_approval") return "Клиент просит подключить его. Одобрите его в «Безопасности», если это ваша машина.";
-  if (["offline", "stale"].includes(machine.status)) return "Машина перестала выходить на связь: выключена, уснула, потеряла интернет или на ней остановлен клиент. Что именно, отсюда не видно. Включите её, и она вернётся в список сама.";
+  if (["offline", "stale"].includes(machine.status)) return "Машина перестала выходить на связь: выключена, уснула, потеряла интернет или на ней остановлен клиент. Причину хаб не знает, в журнале её тоже нет: проверить можно только на самой машине. Когда клиент снова выйдет на связь, она вернётся сама.";
   return "";
 }
 

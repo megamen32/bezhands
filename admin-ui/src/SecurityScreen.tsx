@@ -139,7 +139,7 @@ export default function SecurityScreen() {
     finally { setBusy(false); }
   };
 
-  return <div className="page-shell native-operation-page">
+  return <div className="page-shell">
     <PageHeader title="Безопасность" description="Редкие параметры защиты. Обычные настройки доступа находятся в разделе «Доступ»." actions={<button className="button secondary" type="button" disabled={busy} onClick={() => void load()}>Обновить</button>} />
     <ErrorNotice message={error} />
     <section className="security-native-grid">

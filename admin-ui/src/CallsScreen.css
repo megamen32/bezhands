@@ -1,3 +1,4 @@
+.calls-rows .activity-empty { color: #6e6e73; background: #ffffff; }
 .calls-rows { max-height: 72vh; overflow-y: auto; }
 .calls-row { border: 0; border-bottom: 1px solid #e8e8ed; background: #ffffff; width: 100%; padding: 11px 16px; display: flex; align-items: flex-start; gap: 12px; text-align: left; color: #1d1d1f; min-width: 0; }
 .calls-row:hover, .calls-row.active { background: #f0f0f2; }

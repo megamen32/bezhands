@@ -229,17 +229,17 @@ export default function AttachMcpPanel({ current, initialSource = "url", onBusyC
         <legend>Что подключаем</legend>
         <div className="form-grid">
           <label>Название<input value={name} onChange={(event) => setName(event.target.value)} maxLength={128} placeholder="Например, Погода" required /></label>
-          <label>Имя для агентов<input value={ref} disabled={submitted} onChange={(event) => setRef(event.target.value)} maxLength={64} required /></label>
+          <div><label>Имя для агентов<input value={ref} disabled={submitted} onChange={(event) => setRef(event.target.value)} maxLength={64} aria-describedby="mcp-ref-help" required /></label><small id="mcp-ref-help" className="muted-help">По нему MCP вызывают агенты. Латиницей, можно оставить как есть.</small></div>
           <label>Источник<select value={source} disabled={submitted} onChange={(event) => { setSource(event.target.value as typeof source); clearSecrets(); }}><option value="url">По адресу</option><option value="stdio">Программа на машине</option></select></label>
           {source === "url" ? <>
             <label>URL<input value={url} onChange={(event) => setUrl(event.target.value)} maxLength={2048} required /></label>
             <label>Вход<select value={auth} disabled={submitted} onChange={(event) => { setAuth(event.target.value as Auth); setBearer(""); setVisible(false); }}><option value="none">Не нужен</option><option value="oauth">Через вход на сайте (OAuth)</option><option value="bearer">По ключу или токену</option></select></label>
             {auth === "bearer" && <div><label htmlFor="attach-mcp-bearer">Bearer-токен</label><div className="connect-actions"><input id="attach-mcp-bearer" type={visible ? "text" : "password"} value={bearer} autoComplete="new-password" spellCheck={false} onChange={(event) => setBearer(event.target.value)} maxLength={4096} />
               <button type="button" className="button secondary" aria-label="Показывать Bearer-токен" aria-pressed={visible} aria-controls="attach-mcp-bearer" onClick={() => setVisible(!visible)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>{visible && <path d="m3 3 18 18"/>}</svg></button></div></div>}
-          </> : <label>Программа<input placeholder="Например, npx" value={command} onChange={(event) => setCommand(event.target.value)} maxLength={512} required /></label>}
+          </> : <label>Программа<input placeholder="Команда или путь к файлу" value={command} onChange={(event) => setCommand(event.target.value)} maxLength={512} required /></label>}
         </div>
         {source === "stdio" ? <>
-          <p className="muted-help">Каждый параметр программы пишется отдельно. Например, для «npx -y weather-mcp» программа npx, а параметров два: -y и weather-mcp.</p>
+          <p className="muted-help">Если дали готовый файл, укажите путь к нему, параметры не нужны. Если дали команду, разбейте её на части: в «npx -y weather-mcp» программа npx, а параметров два, -y и weather-mcp.</p>
           {args.map((arg, index) => <div key={arg.id} className="connect-actions"><label>Параметр {index + 1}<input value={arg.value} maxLength={2048} onChange={(event) => setArgs(args.map((row) => row.id === arg.id ? { ...row, value: event.target.value } : row))} /></label><button type="button" className="button secondary" aria-label={`Удалить параметр ${index + 1}`} onClick={() => setArgs(args.filter((row) => row.id !== arg.id))}>Удалить</button></div>)}
           <button type="button" className="text-button" disabled={args.length >= 64} onClick={() => setArgs([...args, { id: ++rowId.current, value: "" }])}>Добавить параметр</button>
         </> : <>

@@ -4,10 +4,10 @@ import { parseMachineOverview, type Machine, type MachineMcp } from "./machineDa
 
 type Slots = Record<string, Record<string, string>>;
 const slots = [
-  { key: "browser_use", name: "Browser Use", providers: ["bezbrowser"] },
-  { key: "computer_use", name: "Computer Use", providers: ["agent-desktop"] },
-  { key: "secrets", name: "Secrets", providers: ["builtin", "edge-autofill", "windows-credential-manager", "windows-hello"] },
-  { key: "memory", name: "Memory", providers: ["GrepMesh"] },
+  { key: "browser_use", name: "Браузер", providers: ["bezbrowser"] },
+  { key: "computer_use", name: "Управление экраном", providers: ["agent-desktop"] },
+  { key: "secrets", name: "Секреты", providers: ["builtin", "edge-autofill", "windows-credential-manager", "windows-hello"] },
+  { key: "memory", name: "Память", providers: ["GrepMesh"] },
   { key: "publish", name: "Публикация ссылок", providers: ["bezhook", "cloudflared", "ngrok"] },
 ];
 
@@ -26,22 +26,20 @@ export default function CapabilityPreferences({ value, onChange, disabled }: { v
   const update = (key: string, choice: string) => onChange({ ...settings, [scope]: { ...group, [key]: choice } });
   const status = (ref: string) => {
     const matches = registered.filter(item => item.ref === ref && (scope === "defaults" || item.parentId === scope));
-    if (!matches.length) return "Доступность не проверена";
-    if (matches.some(item => item.registered && item.status === "online")) return "Зарегистрирован и в сети; готовность устройства не проверена";
-    return matches.some(item => item.registered) ? "Зарегистрирован; доступность не проверена" : "Настроен; регистрация и доступность не проверены";
+    if (!matches.length) return "На машинах не найдена";
+    if (matches.some(item => item.registered && item.status === "online")) return "Подключена и на связи";
+    return matches.some(item => item.registered) ? "Подключена, но сейчас не на связи" : "Настроена, но ещё не подключалась";
   };
-  return <section className="card auth-card"><h2>Возможности</h2>
-    <p>Выбор поставщика и его регистрация не предоставляют доступ: права подключения и разрешённые корни настраиваются отдельно. Готовность протокола не означает доступность устройства. Локальный запрет машины имеет приоритет; настройки машины иначе переопределяют общие.</p>
-    <label>Область настроек <select value={scope} onChange={event => setScope(event.target.value)}><option value="defaults">Общие значения</option>{machines.filter(machine => machine.primaryTarget).map(machine => <option key={machine.id} value={machine.primaryTarget}>{machine.name}</option>)}</select></label>
-    {inventoryError && <p>Список машин не проверен. Общие значения доступны отдельно.</p>}
+  return <section className="card auth-card"><h2>Чем пользуются агенты</h2>
+    <p className="v2-muted">Какую программу агент возьмёт, когда ему понадобится браузер, экран, пароль или память. Прав это не добавляет: их задают в <a href="#clients">подключениях</a>.</p>
+    <label>Для каких машин <select value={scope} onChange={event => setScope(event.target.value)}><option value="defaults">Для всех</option>{machines.filter(machine => machine.primaryTarget).map(machine => <option key={machine.id} value={machine.primaryTarget}>{machine.name}</option>)}</select></label>
+    {inventoryError && <p>Список машин сейчас не прочитан, можно менять только общий выбор.</p>}
     {slots.map(slot => {
       const current = group[slot.key] || (scope === "defaults" ? ({ browser_use: "bezbrowser", computer_use: "agent-desktop", secrets: "builtin", memory: "disabled", publish: "bezhook" } as Record<string, string>)[slot.key] : "inherit");
       const choices = [...slot.providers, ...(slot.key === "memory" && ![...slot.providers, "disabled", "inherit"].includes(current) ? [current] : [])];
-      return <div className="client-row" key={slot.key}><strong>{slot.name}</strong><label>Поставщик <select aria-label={`${slot.name} поставщик`} value={current} disabled={disabled} onChange={event => update(slot.key, event.target.value)}>
-        {scope !== "defaults" && <option value="inherit">Как в общих настройках</option>}<option value="disabled">Выключено</option>{choices.map(choice => <option key={choice} value={choice}>{choice}</option>)}
-      </select></label>{slot.key === "memory" && <label>Другой зарегистрированный MCP <input aria-label="Другой Memory MCP" disabled={disabled} placeholder="Имя регистрации" onBlur={event => { if (event.target.value.trim()) update(slot.key, event.target.value.trim()); }} /></label>}<span>{current === "disabled" ? "Выключено" : current === "inherit" ? "Наследуется; доступность не проверена" : status(current)}</span></div>;
+      return <div className="client-row" key={slot.key}><strong>{slot.name}</strong><label><span className="v2-visually-hidden">{slot.name}: программа</span><select aria-label={`${slot.name}: программа`} value={current} disabled={disabled} onChange={event => update(slot.key, event.target.value)}>
+        {scope !== "defaults" && <option value="inherit">Как у всех</option>}<option value="disabled">Выключено</option>{choices.map(choice => <option key={choice} value={choice}>{choice}</option>)}
+      </select></label>{slot.key === "memory" && <label>Другой MCP для памяти <input aria-label="Другой MCP для памяти" disabled={disabled} placeholder="Имя MCP" onBlur={event => { if (event.target.value.trim()) update(slot.key, event.target.value.trim()); }} /></label>}<span>{current === "disabled" ? "Выключено" : current === "inherit" ? "Выбор берётся из общего" : status(current)}</span></div>;
     })}
-    {["Cloud OS", "GPT-Approval для macOS", "iPhone MCP"].map(name => <div className="client-row" key={name}><strong>{name}</strong><span>{name === "iPhone MCP" ? "iCTRL: " : ""}регистрация и доступность не проверены</span></div>)}
-    <p>Профили полномочий, секретов и инструкций выбираются отдельно в <a href="#clients">подключениях</a>. <a href="#secrets">Управление секретами</a></p>
   </section>;
 }

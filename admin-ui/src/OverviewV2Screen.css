@@ -77,6 +77,7 @@ button.ov3-running-mark { cursor: pointer; }
 .ov3-running-copy code { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0; background: transparent; color: inherit; font: 500 13px/1.4 ui-monospace, "SFMono-Regular", Menlo, monospace; }
 .ov3-running-copy > span { color: #6e6e73; font-size: 11px; overflow-wrap: anywhere; }
 .ov3-running-time { flex: 0 0 auto; max-width: 70px; color: #6e6e73; font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+.ov3-attention > .ov3-empty { padding-inline: 22px; }
 .ov3-empty { padding-block: 14px; color: #6e6e73; font-size: 13px; }
 @media (max-width: 1200px) {
   .ov3-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -92,6 +93,7 @@ button.ov3-running-mark { cursor: pointer; }
   .ov3-fleet-stat { min-height: 120px; }
   .ov3-card { padding: 18px 16px; }
   .ov3-attention { padding: 8px 0; }
+  .ov3-attention > .ov3-empty { padding-inline: 16px; }
   .ov3-page .ov3-attention > h2 { padding: 12px 16px 8px; }
   .ov3-decision-row { padding: 14px 16px; gap: 8px 12px; }
   .ov3-decision-copy { flex-basis: calc(100% - 22px); }

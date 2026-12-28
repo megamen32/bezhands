@@ -308,14 +308,14 @@ export default function ConnectionsScreen() {
   return <div className="v2-page">
     <header className="v2-page-header"><h1>Подключения</h1><div className="v2-header-actions">
       <label className="v2-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg><span className="v2-visually-hidden">Найти подключение</span><input type="search" value={query} disabled={busy} onChange={(event) => search(event.target.value)} placeholder="Найти" /></label>
-      <button className="v2-button v2-primary" type="button" onClick={() => setNewOpen(true)} disabled={loading || Boolean(loadError) || busy}>+ Выдать доступ</button>
+      <button className="v2-button v2-primary" type="button" onClick={() => setNewOpen(true)} disabled={loading || Boolean(loadError) || busy}>+ Добавить подключение</button>
       <button className="v2-icon-button" type="button" aria-label="Обновить подключения" title="Обновить" onClick={() => setRevision((value) => value + 1)} disabled={loading || busy || moreAudit}>↻</button>
     </div></header>
-    <label className="v2-muted"><input type="checkbox" checked={showInactive} disabled={busy || loading} onChange={(event) => setShowInactive(event.target.checked)} />Показать отключённые{showInactive && !loading ? ` · ${clients.filter(isOff).length || "таких нет"}` : ""}</label>
+    <label className="v2-check v2-muted v2-filter"><input type="checkbox" checked={showInactive} disabled={busy || loading} onChange={(event) => setShowInactive(event.target.checked)} />Показать отключённые{showInactive && !loading ? ` · ${clients.filter(isOff).length || "таких нет"}` : ""}</label>
     {loadError && <div className="v2-error" role="alert">{loadError} <button className="v2-text-button" onClick={() => setRevision((value) => value + 1)}>Повторить</button></div>}
     {error && <div className="v2-error" role="alert">{error}{requiresRefresh && <button className="v2-text-button" onClick={() => setRevision((value) => value + 1)}>Обновить состояние</button>}</div>}
     {loading && <div className="v2-card v2-loading" role="status">Загрузка подключений…</div>}
-    {!loading && !loadError && clients.length === 0 && <section className="v2-card"><h2>Подключений пока нет</h2><p className="v2-empty">Выдайте доступ новому агенту или подключите приложение по OAuth.</p></section>}
+    {!loading && !loadError && clients.length === 0 && <section className="v2-card"><h2>Подключений пока нет</h2><p className="v2-empty">Добавьте подключение для новой программы или войдите из ChatGPT и Claude по адресу хаба.</p></section>}
     {!loading && !loadError && clients.length > 0 && <div className="v2-connection-layout">
       <section className="v2-card v2-connection-list" aria-label="Список подключений">
         {visible.map((client) => { const clientLevel = accessLevelForConnection(client, profiles); return <button className={`v2-connection-row ${client.id === selectedId ? "is-selected" : ""} ${isOff(client) ? "is-off" : ""}`} type="button" aria-label={`Открыть подключение ${client.label}`} aria-pressed={client.id === selectedId} key={client.id} onClick={() => chooseClient(client.id)} disabled={busy}>
@@ -327,14 +327,13 @@ export default function ConnectionsScreen() {
         <div className="v2-card v2-selected-client"><ClientMark client={selected} large /><div className="v2-selected-client-copy"><h2>{selected.label}</h2><p className="v2-muted">{[appLabel(selected), ...(isOff(selected) || selected.unfinished ? [lastContact(selected)] : [])].filter(Boolean).join(" · ")}</p></div>
           {undo && <span className="v2-applied" role="status">✓ Применено · <button type="button" disabled={busy || requiresRefresh} onClick={() => void cancelChange()}>Отменить</button></span>}
           {notice && <span className="v2-muted" role="status">{notice}</span>}
+          {selected.capabilities?.can_rename_connection && nameDraft?.id !== selected.id && <button type="button" className="v2-button" disabled={busy || loading || Boolean(pending) || requiresRefresh} onClick={() => setNameDraft({ id: selected.id, value: selected.display?.named === false ? "" : selected.bootstrap_label ?? "" })}>Переименовать</button>}
         </div>
-        {selected.capabilities?.can_rename_connection && (nameDraft?.id === selected.id
-          ? <form className="v2-card" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
-            <label>Название подключения <input type="text" maxLength={80} value={nameDraft.value} onChange={(event) => setNameDraft({ id: selected.id, value: event.target.value })} /></label>
-            <button type="submit" className="v2-button v2-primary" disabled={busy || loading || Boolean(pending) || requiresRefresh || new TextEncoder().encode(nameDraft.value.trim()).length > 80}>Сохранить имя</button>
-            <button type="button" className="v2-button" disabled={busy} onClick={() => setNameDraft(null)}>Отмена</button>
-          </form>
-          : <button type="button" className="v2-button" disabled={busy || loading || Boolean(pending) || requiresRefresh} onClick={() => setNameDraft({ id: selected.id, value: selected.display?.named === false ? "" : selected.bootstrap_label ?? "" })}>Переименовать</button>)}
+        {selected.capabilities?.can_rename_connection && nameDraft?.id === selected.id && <form className="v2-card v2-inline-form" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
+          <label>Название подключения <input type="text" maxLength={80} value={nameDraft.value} onChange={(event) => setNameDraft({ id: selected.id, value: event.target.value })} /></label>
+          <button type="submit" className="v2-button v2-primary" disabled={busy || loading || Boolean(pending) || requiresRefresh || new TextEncoder().encode(nameDraft.value.trim()).length > 80}>Сохранить имя</button>
+          <button type="button" className="v2-button" disabled={busy} onClick={() => setNameDraft(null)}>Отмена</button>
+        </form>}
 
         <dl className="v2-facts">
           <div><dt>Последний раз заходил</dt><dd>{selected.last_seen_at == null ? neverSeen(selected).toLocaleLowerCase("ru-RU") : <time title={exactTime(selected.last_seen_at * 1000)}>{ago(selected.last_seen_at * 1000)}</time>}</dd></div>

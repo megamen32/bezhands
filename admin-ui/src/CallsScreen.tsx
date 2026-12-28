@@ -149,7 +149,7 @@ export default function CallsScreen() {
             <span className="calls-side"><time>{dateLabel(call.at)}</time>
               <small>{[call.state === "completed" ? "" : callStates[call.state] ?? call.state, call.exit_code ? "код " + call.exit_code : "", durationLabel(call.duration_ms)].filter(Boolean).join(" · ")}</small></span>
           </button>)}
-          {!calls.length && !loading && !error && <div className="activity-empty">Записанных команд по этому фильтру нет.</div>}
+          {!calls.length && !error && <div className="activity-empty">{loading ? "Спрашиваю машины…" : "Записанных команд по этому фильтру нет."}</div>}
         </div>
         <div className="activity-footer"><span>{kept.map((entry) => (entry.title || entry.machine) + ": " + sizeLabel(entry.bytes ?? 0) + " из " + sizeLabel(entry.limit_bytes) + (entry.lost ? ", пропущено записей: " + entry.lost : "")).join(" · ")}</span>
           {cursor && <button className="button secondary" type="button" disabled={loading} onClick={() => void load(cursor)}>Показать раньше</button>}</div>
