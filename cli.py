@@ -810,7 +810,7 @@ def _published_full_release():
     for entry in root.findall(ns + 'entry'):
         match = re.fullmatch(r'tag:github[.]com,[0-9]+:Repository/[0-9]+/v([1-9][0-9]*)',
                              entry.findtext(ns + 'id', ''))
-        if match and entry.findtext(ns + 'title') == 'Bez Hands v' + match[1]:
+        if match:
             versions.append(int(match[1]))
     if not versions:
         raise ValueError('No published full release was found')
@@ -1662,7 +1662,7 @@ else:
 
     UNIT_HUB = f"""
 [Unit]
-Description=Bez Hands Server Proxy
+Description=BezHands Server Proxy
 After=network-online.target
 Wants=network-online.target
 
@@ -1679,7 +1679,7 @@ WantedBy={LINUX_WANTED_BY}
 
     UNIT_HUB_STANDBY = f"""
 [Unit]
-Description=Bez Hands Server Standby for zero-downtime handover
+Description=BezHands Server Standby for zero-downtime handover
 After=network-online.target {SYSTEMD_HUB}
 Wants=network-online.target
 
@@ -1700,7 +1700,7 @@ WantedBy={LINUX_WANTED_BY}
 
     UNIT_SHELLMCP = f"""
 [Unit]
-Description=Bez Hands Client Agent
+Description=BezHands Client Agent
 After=network-online.target
 Wants=network-online.target
 
@@ -1716,7 +1716,7 @@ WantedBy={LINUX_WANTED_BY}
 """
 
     GREPMESH_UNIT_TPL = """[Unit]
-Description=Bez Hands GrepMesh search MCP
+Description=BezHands GrepMesh search MCP
 After=network-online.target
 Wants=network-online.target
 
@@ -1732,7 +1732,7 @@ WantedBy={wanted_by}
 """
 
     FRPC_UNIT_TPL = """[Unit]
-Description=FRP client for Bez Hands
+Description=FRP client for BezHands
 BindsTo=gptadmin-hub.service
 After=network-online.target gptadmin-hub.service
 Wants=network-online.target
@@ -1748,7 +1748,7 @@ WantedBy={wanted_by}
 """
 
     CLOUDFLARED_UNIT_TPL = """[Unit]
-Description=Cloudflare Quick Tunnel for Bez Hands Server
+Description=Cloudflare Quick Tunnel for BezHands Server
 After=network-online.target gptadmin-hub.service
 Wants=network-online.target
 
@@ -1765,7 +1765,7 @@ WantedBy={wanted_by}
 
 
     AUTO_UPDATE_SERVICE_TPL = """[Unit]
-Description=Bez Hands automatic update runner
+Description=BezHands automatic update runner
 After=network-online.target
 Wants=network-online.target
 
@@ -1776,7 +1776,7 @@ ExecStart={cli_path} --{install_scope} update --auto --trigger {trigger}
 """
 
     AUTO_UPDATE_TIMER_TPL = """[Unit]
-Description=Run Bez Hands automatic update periodically
+Description=Run BezHands automatic update periodically
 
 [Timer]
 OnBootSec=5min
@@ -2056,7 +2056,7 @@ def frpc_endpoint_specs(env: dict) -> list[dict]:
 
     FRP_SERVER_ENDPOINTS is a comma-separated list:
       name=host:port,host2:port2
-    If unset, Bez Hands uses the public 3-edge defaults for t.gptadmin.
+    If unset, BezHands uses the public 3-edge defaults for t.gptadmin.
     Legacy FRP_SERVER_ADDR/FRP_SERVER_PORT still work when endpoints are set to
     an empty string by packagers/users through FRPC_SERVER_ENDPOINTS_DEFAULT=''.
     """
@@ -2322,7 +2322,7 @@ def _require_reader_origin(env: dict, was_reachable: bool = True):
         print('WARNING: адрес FRP не отвечал до обновления и не отвечает сейчас. '
               'Диагностика: bezhands tunnel logs', file=sys.stderr)
         return
-    die('Bez Hands установлен локально, но адрес FRP не прошёл проверку. Диагностика: bezhands tunnel logs')
+    die('BezHands установлен локально, но адрес FRP не прошёл проверку. Диагностика: bezhands tunnel logs')
 
 
 def _frp_origin_type(env: dict, shared):
@@ -3098,7 +3098,7 @@ def _linger_query_user() -> str:
 
 
 def ensure_user_linger() -> bool:
-    """Keep Bez Hands user units alive with no open session (Linux, user mode); never raises."""
+    """Keep BezHands user units alive with no open session (Linux, user mode); never raises."""
     try:
         if sys.platform != 'linux':
             return False
@@ -3121,7 +3121,7 @@ def ensure_user_linger() -> bool:
                 break
         enabled = read_linger() == 'yes'
         if enabled:
-            print(f'Службы Bez Hands работают и без открытой сессии (linger включён для {user}).')
+            print(f'Службы BezHands работают и без открытой сессии (linger включён для {user}).')
         else:
             print(f'Без открытой сессии (ssh, терминал) службы пользователя останавливаются. Чтобы работали всегда: sudo loginctl enable-linger {user}')
         return enabled
@@ -3706,10 +3706,10 @@ def setup_interactive(args):
         url = f"http://127.0.0.1:{env.get('HUB_PORT', '9001')}" if role == 'node' else env.get('HUB_URL', '')
         receipt = {'install_id': 'desktop', 'role': role, 'hub_url': url}
         (indicator.parent / 'install-result.json').write_text(json.dumps(receipt), encoding='utf-8')
-        print('Bez Hands: bezhands --user indicator show | hide | status')
+        print('BezHands: bezhands --user indicator show | hide | status')
         desktop = os.environ.get('DBUS_SESSION_BUS_ADDRESS') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))
         if fresh_desktop and not silent and desktop and sys.stdin.isatty():
-            choice = input('Show Bez Hands in the notification area? [Y/n] ').strip().lower()
+            choice = input('Show BezHands in the notification area? [Y/n] ').strip().lower()
             if choice in ('', 'y', 'yes'):
                 run_indicator('show')
     if IS_USER_INSTALL and str(CLI_PATH.parent) not in os.environ.get('PATH', '').split(os.pathsep):
@@ -4534,7 +4534,7 @@ def _verify_mcp_catalog_payload(payload: dict) -> None:
     except ImportError:
         raise ValueError(
             'MCP capability catalog verification requires the optional '
-            'Python package "cryptography". Install Bez Hands with its Python '
+            'Python package "cryptography". Install BezHands with its Python '
             'runtime dependencies before using bundled catalog capabilities.'
         ) from None
     try:
@@ -5357,7 +5357,7 @@ def cmd_mcp_import(args):
     _mcp_save(cfg)
     _mcp_refresh_generated_configs(cfg)
     print(f'Imported {n} MCP server(s) from {args.format}: {path}')
-    print(f'Bez Hands config: {MCP_CONFIG_FILE}')
+    print(f'BezHands config: {MCP_CONFIG_FILE}')
     return {'imported': n}
 
 
@@ -5411,7 +5411,7 @@ def maybe_import_and_install_mcp_from_desktop_clients():
     do_it = default in {'1', 'true', 'yes', 'on'}
     if not do_it:
         try:
-            do_it = ask('Найдены MCP servers в Claude. Импортировать и запустить через Bez Hands shellmcp?', 'y').lower().startswith('y')
+            do_it = ask('Найдены MCP servers в Claude. Импортировать и запустить через BezHands shellmcp?', 'y').lower().startswith('y')
         except Exception:
             do_it = False
     if not do_it:
@@ -5528,7 +5528,7 @@ def cmd_autoupdate(args):
     if action == 'status':
         if getattr(args, 'json', False):
             return _machine_autoupdate(env)
-        print_header('Bez Hands Auto-update')
+        print_header('BezHands Auto-update')
         print_autoupdate_status(env)
         return
     if action == 'enable':
@@ -5541,7 +5541,7 @@ def cmd_autoupdate(args):
         env['GPTADMIN_AUTO_UPDATE'] = 'false'
         env_set_many(env)
         svc_autoupdate_disable_stop()
-        print('Bez Hands auto-update disabled.')
+        print('BezHands auto-update disabled.')
         return {'enabled': False}
     if action == 'run':
         args.hub = False
@@ -5626,7 +5626,7 @@ def cmd_version(args):
     if getattr(args, 'json', False):
         return {'version': str(v), 'python': platform.python_version(), 'platform': platform.system(),
                 'architecture': platform.machine(), 'home': str(INSTALL_DIR)}
-    print(f'Bez Hands {c_bold(v)}')
+    print(f'BezHands {c_bold(v)}')
     print(f'  {c_dim("Python:")}    {platform.python_version()}')
     print(f'  {c_dim("Platform:")}  {platform.system()} {platform.machine()}')
     mode = 'user' if _early_install_mode_user() else 'system'
@@ -6054,7 +6054,7 @@ def cmd_doctor(args):
                 'remote_build': _machine_version(report['remote_build']),
                 'checks': [{'name': check['name'], 'status': check['status']} for check in report['checks']]}
 
-    print_header('Bez Hands Doctor')
+    print_header('BezHands Doctor')
     for check in report['checks']:
         message = check['message']
         if check['name'] == 'hub_url' and check['status'] == 'ok':
@@ -6126,7 +6126,7 @@ def cmd_status(args):
         print_warn('Нет установленных сервисов.')
         print_info('Запусти: ' + c_bold('bezhands setup'))
         return
-    print_header('Bez Hands Status')
+    print_header('BezHands Status')
     svc_status_multi(units)
     env = env_read()
     hub_url = env.get('HUB_URL', env.get('PUBLIC_ORIGIN', ''))
@@ -6348,7 +6348,7 @@ def cmd_tokens(args):
                 'clients': {k[9:-11].lower(): bool(v) for k, v in env.items()
                             if k.startswith('GPTADMIN_') and k.endswith('_MCP_BEARER')}}
     show_shell = getattr(args, 'show_shellmcp', False) if hasattr(args, 'show_shellmcp') else False
-    print_header('Bez Hands Connections')
+    print_header('BezHands Connections')
     print(f'  Hub URL              {env.get("HUB_URL", env.get("PUBLIC_ORIGIN", c_dim("(not set)")))}')
     # Never print internal credential names or prefixes in normal status output.
     for k in sorted(env):
@@ -6596,7 +6596,7 @@ def cmd_urls(args):
                 'endpoints': [{**row, 'url': _machine_url(row['url'], True),
                                'status': row.get('status') if row.get('status') in ('online', 'offline', 'unknown') else None}
                               for row in endpoints]}
-    print_header('Bez Hands URLs')
+    print_header('BezHands URLs')
     print(f'  install scope: {payload["install_scope"]}')
     print(f'  env file:      {payload["env_file"]}')
     print(f'  local hub:     {local_hub or "—"}')
@@ -6621,7 +6621,7 @@ def cmd_urls(args):
         print_warn('public hub URL is not configured')
     if servers:
         print()
-        print_header('Per-server MCP via Bez Hands tunnel')
+        print_header('Per-server MCP via BezHands tunnel')
         for item in servers:
             sid = str(item.get('server_id') or item.get('agent_id') or item.get('id') or '')
             meta = item.get('meta') if isinstance(item.get('meta'), dict) else {}
@@ -8464,7 +8464,7 @@ def cmd_update(args):
     saved_auth_material = _capture_persistent_auth_material(env)
     saved_slots = _slot_choices(env, {}, False)
     if not env and not any(p.exists() for p in (UNIT_PATH_HUB, UNIT_PATH_SHELLMCP, CLI_PATH, BIN_DIR / 'gptadmin_hub', BIN_DIR / 'shellmcp')):
-        die('Bez Hands installation was not found. Run: bezhands setup')
+        die('BezHands installation was not found. Run: bezhands setup')
 
     install_hub = (env.get('INSTALL_HUB') == 'true') if 'INSTALL_HUB' in env else bool(UNIT_PATH_HUB.exists() or (BIN_DIR / 'gptadmin_hub').exists())
     install_shellmcp = (env.get('INSTALL_SHELLMCP') == 'true') if 'INSTALL_SHELLMCP' in env else bool(UNIT_PATH_SHELLMCP.exists() or (BIN_DIR / 'shellmcp').exists())
@@ -8479,7 +8479,7 @@ def cmd_update(args):
     if not install_hub and not install_shellmcp:
         die('No installed components detected. Use --hub and/or --shellmcp, or run: bezhands setup')
     if getattr(args, 'auto', False) and not auto_update_enabled(env):
-        print('Bez Hands auto-update is disabled; skipping automatic update.')
+        print('BezHands auto-update is disabled; skipping automatic update.')
         return {'status': 'skipped', 'reason': 'disabled'}
     pkg_all = args.pkg_all or platform_pkg_url_default()
     pkg_hub = args.pkg_hub or platform_pkg_url_default('full')
@@ -8515,7 +8515,7 @@ def cmd_update(args):
                 _require_reader_origin(env)
             _verify_resumed_reader(args)
             print(
-                'Bez Hands already up to date: '
+                'BezHands already up to date: '
                 f"installed build_version={installed_info.get('build_version')} "
                 f"git_commit={installed_info.get('git_commit') or 'unknown'}; "
                 f"latest build_version={remote_info.get('build_version')} "
@@ -8626,7 +8626,7 @@ def cmd_update(args):
         # leave the transactional rollback with nothing to restart.
         if update_fence_required(install_hub, _local_unified_node_enabled(), is_auto):
             enter_update_fence(env, is_auto=is_auto, require_executor=require_executor or requires_executor_gate(env))
-        print('Stopping installed Bez Hands services for safe in-place update...')
+        print('Stopping installed BezHands services for safe in-place update...')
         _mark_update_runtime_started()
         svc_stop_multi(_service_pairs_for_update(install_hub, install_shellmcp, env))
         _active_update_snapshot.begin_replacement(initial)
@@ -8710,7 +8710,7 @@ def cmd_update(args):
         ensure_user_linger()
 
     env = env_read()
-    print('Bez Hands updated in-place.')
+    print('BezHands updated in-place.')
     if install_hub:
         print(f"Hub URL: {env.get('HUB_PUBLIC_URL') or env.get('HUB_URL') or '—'}")
         print(f"OAuth resource: {env.get('MCP_RESOURCE') or env.get('PUBLIC_ORIGIN') or '—'}")
@@ -8983,7 +8983,7 @@ def cmd_mcp_connect(args):
                    for k, v in results.items()}
         return {'clients': clients, 'url': _machine_url(url, True),
                 'ok': 'error' not in clients.values() and 'configured' in clients.values()}
-    print('Bez Hands MCP client install: ' + ', '.join(f'{k}={v}' for k, v in results.items()))
+    print('BezHands MCP client install: ' + ', '.join(f'{k}={v}' for k, v in results.items()))
     print(f'URL: {url}')
     if results.get('zed', '').startswith('error:'):
         raise SystemExit(1)
@@ -9060,7 +9060,7 @@ def _configure_opencode_mcp(url: str, token: str) -> str:
 
 
 def _configure_vscode_mcp(url: str, token: str) -> str:
-    """Register Bez Hands as a global remote MCP server in VS Code."""
+    """Register BezHands as a global remote MCP server in VS Code."""
     if not shutil.which('code'):
         return 'skip: VS Code not found'
     config = {
@@ -9076,7 +9076,7 @@ def _configure_vscode_mcp(url: str, token: str) -> str:
 
 
 def _configure_hermes_mcp(url: str, token: str) -> str:
-    """Register Bez Hands as a remote MCP server in Hermes (Nous/Nous-platform agent).
+    """Register BezHands as a remote MCP server in Hermes (Nous/Nous-platform agent).
 
     Mirrors what claude mcp add does for Claude Code: a non-interactive
     `hermes mcp add <name> --url ... --auth header --env KEY=VAL` call.
@@ -9115,7 +9115,7 @@ def _configure_hermes_mcp(url: str, token: str) -> str:
 
 
 def _configure_openclaw_mcp(url: str, token: str) -> str:
-    """Register Bez Hands as a remote MCP server in OpenClaw (HA add-on assistant).
+    """Register BezHands as a remote MCP server in OpenClaw (HA add-on assistant).
 
     OpenClaw runs as a Home Assistant add-on. Its config is managed via the
     HA Supervisor API (POST /core/api/services/<domain>/<service>). The
@@ -9175,7 +9175,7 @@ def _zed_settings(text: str, entry: dict) -> str:
 
 
 def _configure_zed_mcp(url: str, token: str) -> str:
-    """Register Bez Hands as a remote MCP server in Zed (context_server).
+    """Register BezHands as a remote MCP server in Zed (context_server).
 
     Zed stores MCP servers under "context_servers" in ~/.config/zed/settings.json
     using one entry per server, with an HTTP transport exposing URL + headers.
@@ -9209,7 +9209,7 @@ def _configure_zed_mcp(url: str, token: str) -> str:
 
 
 def _write_agent_mcp_config(path: Path, url: str, token: str, *, yaml_format: bool = False, agent_card: bool = False) -> str:
-    """Update just Bez Hands, retaining peer/model settings and file ownership."""
+    """Update just BezHands, retaining peer/model settings and file ownership."""
     try:
         if yaml_format:
             import yaml
@@ -10486,14 +10486,14 @@ def cmd_uninstall(args):
     # Retire the locked directory only after the last installation mutation.
     safe_rm(ETC_DIR)
     if failures:
-        print('Bez Hands удалён частично, но остались ошибки:', file=sys.stderr)
+        print('BezHands удалён частично, но остались ошибки:', file=sys.stderr)
         for failure in failures:
             print(f' - {failure}', file=sys.stderr)
         if not removed_cli and CLI_PATH.exists():
             print(f'Чтобы удалить CLI, выполните: rm -f {CLI_PATH}', file=sys.stderr)
         raise SystemExit(1)
 
-    print('Bez Hands полностью удалён: службы, конфиги и бинарники.')
+    print('BezHands полностью удалён: службы, конфиги и бинарники.')
     if not removed_cli and CLI_PATH.exists():
         print(f'Чтобы удалить CLI, выполните: rm -f {CLI_PATH}')
 
@@ -11258,7 +11258,7 @@ def _run_install_command(args):
                 schedule = UNIT_PATH_AUTO_UPDATE_TIMER.open('rb')
                 scheduled = os.fstat(schedule.fileno())
             except FileNotFoundError:
-                print('Bez Hands schedule is disabled; skipping automatic update.')
+                print('BezHands schedule is disabled; skipping automatic update.')
                 return {'status': 'skipped', 'reason': 'schedule_disabled'}
         if server_update:
             # Reserve the accepted request before waiting for any other writer.
@@ -11285,7 +11285,7 @@ def _run_install_command(args):
             except FileNotFoundError:
                 current = None
             if current is None or not os.path.samestat(scheduled, current) or scheduled.st_ctime_ns != current.st_ctime_ns:
-                print('Bez Hands schedule changed; skipping automatic update.')
+                print('BezHands schedule changed; skipping automatic update.')
                 return {'status': 'skipped', 'reason': 'schedule_changed'}
         result = _dispatch_install(args)
         # Keep the job bound to this installation through dispatch. The
@@ -11307,7 +11307,7 @@ def _run_install_command(args):
             os.close(request_lock)
         os.close(fd)
     if enable_auto:
-        print('Bez Hands auto-update enabled.')
+        print('BezHands auto-update enabled.')
     return result
 
 
@@ -11516,7 +11516,7 @@ def _main(argv, receipt=None):
                 raise SystemExit(2)
             super().error(message)
 
-    ap = CLIParser(prog='bezhands', description='Bez Hands: Full (Server + Client)')
+    ap = CLIParser(prog='bezhands', description='BezHands: Full (Server + Client)')
     ap.add_argument('--json', action='store_true', help='Non-interactive JSON: exit 0 success, 1 failure, 2 usage; put before MCP command tails')
     ap.add_argument('--user', action='store_true', help='Use per-user install paths/services (default when not root)')
     ap.add_argument('--system', action='store_true', help='Use system install paths/services (default when root)')
@@ -11574,7 +11574,7 @@ def _main(argv, receipt=None):
     ap_setup.add_argument('--shell-transport', choices=['polling', 'webhook', 'websocket'], default='polling', help='Internal hub↔ShellMCP transport; default polling')
     ap_setup.add_argument('--shell-heartbeat', action='store_true', help='Enable optional ShellMCP heartbeat (disabled by default)')
     ap_setup.add_argument('--security-mode', choices=['normal', 'maximum', 'custom'], default=None, help='Process security profile; normal is frictionless by default')
-    ap_setup.add_argument('--pair', help='Reserved one-time pairing token for Bez Hands Cloud installs')
+    ap_setup.add_argument('--pair', help='Reserved one-time pairing token for BezHands Cloud installs')
     ap_setup.add_argument('--user', action='store_true', help='Use per-user install paths/services')
     ap_setup.add_argument('--system', action='store_true', help='Use system install paths/services')
     ap_setup.set_defaults(func=setup_interactive)
@@ -11623,7 +11623,7 @@ def _main(argv, receipt=None):
         ap_security_bearer.add_argument(f'--allow-{key}', dest=dest, action='store_false')
     ap_security_bearer.set_defaults(func=cmd_security_bearer)
 
-    ap_autoupdate = sub.add_parser('auto-update', aliases=['autoupdate'], help='Управление автообновлением Bez Hands')
+    ap_autoupdate = sub.add_parser('auto-update', aliases=['autoupdate'], help='Управление автообновлением BezHands')
     ap_autoupdate.add_argument('action', nargs='?', choices=['status', 'enable', 'disable', 'run'], default='status')
     ap_autoupdate.add_argument('--force', action='store_true', help='For run: reinstall even when already current')
     ap_autoupdate.add_argument('--user', action='store_true', help='Use per-user install paths/services')
@@ -11675,7 +11675,7 @@ def _main(argv, receipt=None):
     ap_logs.add_argument('service', nargs='?', default='all', metavar='service', help='server | client | frpc | cloudflared | all')
     ap_logs.set_defaults(func=cmd_logs)
 
-    ap_tok = sub.add_parser('tokens', help='Показать состояние подключений Bez Hands')
+    ap_tok = sub.add_parser('tokens', help='Показать состояние подключений BezHands')
     ap_tok.add_argument('--show-shellmcp', action='store_true', help='Показать состояние подключения агента; секрет не выводится')
     ap_tok.set_defaults(func=cmd_tokens)
 
@@ -11739,7 +11739,7 @@ def _main(argv, receipt=None):
         command.add_argument('--json', action='store_true')
         command.set_defaults(func=cmd_mesh_pair)
 
-    ap_mcp_connect_top = sub.add_parser('connect-mcp', aliases=['mcp-connect'], help='Подключить Bez Hands как MCP в локальных AI-клиентах')
+    ap_mcp_connect_top = sub.add_parser('connect-mcp', aliases=['mcp-connect'], help='Подключить BezHands как MCP в локальных AI-клиентах')
     ap_mcp_connect_top.add_argument('--client', action='append', choices=['codex', 'claude', 'claude-code', 'opencode', 'vscode', 'fast-agent', 'zcode', 'zed'], help='Кого настроить; можно повторять. По умолчанию все найденные')
     ap_mcp_connect_top.add_argument('--fresh', action='store_true', help='Выпустить новые токены для AI MCP clients')
     ap_mcp_connect_top.set_defaults(func=cmd_mcp_connect)
@@ -11786,7 +11786,7 @@ def _main(argv, receipt=None):
     ap_mcp_token.add_argument('--readonly', action='store_true', help='Только просмотр без shell-команд; найденные секреты скрываются')
     ap_mcp_token.set_defaults(func=cmd_mcp_token)
 
-    ap_mcp_connect = mcp_sub.add_parser('connect', aliases=['self-install', 'install-self'], help='Подключить Bez Hands как MCP в локальных AI-клиентах')
+    ap_mcp_connect = mcp_sub.add_parser('connect', aliases=['self-install', 'install-self'], help='Подключить BezHands как MCP в локальных AI-клиентах')
     ap_mcp_connect.add_argument('--client', action='append', choices=['codex', 'claude', 'claude-code', 'opencode', 'vscode', 'fast-agent', 'zcode', 'zed'])
     ap_mcp_connect.add_argument('--fresh', action='store_true')
     ap_mcp_connect.set_defaults(func=cmd_mcp_connect)
@@ -11851,7 +11851,7 @@ def _main(argv, receipt=None):
         p.add_argument('--path')
         p.add_argument('--user')
         if action_name == 'import':
-            p.add_argument('--force', action='store_true', help='Overwrite existing Bez Hands entries')
+            p.add_argument('--force', action='store_true', help='Overwrite existing BezHands entries')
         p.set_defaults(func=func)
 
     for action_name, func, help_text in [
@@ -11871,8 +11871,8 @@ def _main(argv, receipt=None):
     tun_sub.add_parser('enable', help='Включить туннель').set_defaults(func=cmd_tunnel_enable)
     tun_sub.add_parser('disable', help='Выключить туннель').set_defaults(func=cmd_tunnel_disable)
 
-    sub.add_parser('uninstall', help='Полное удаление Bez Hands и всех сервисов').set_defaults(func=cmd_uninstall)
-    indicator = sub.add_parser('indicator', help='Показать или скрыть значок Bez Hands без перезапуска службы')
+    sub.add_parser('uninstall', help='Полное удаление BezHands и всех сервисов').set_defaults(func=cmd_uninstall)
+    indicator = sub.add_parser('indicator', help='Показать или скрыть значок BezHands без перезапуска службы')
     indicator.add_argument('action', choices=['show', 'hide', 'status'])
 
     args = ap.parse_args(argv)
