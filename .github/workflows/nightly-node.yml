@@ -2,12 +2,20 @@ name: BezHands nightly Linux node regression
 'on':
   schedule:
     - cron: '17 3 * * *'
+  pull_request:
+    paths:
+      - '.github/workflows/nightly-node.yml'
+      - 'tools/ci_nightly_gate.py'
+      - 'tools/ci_nightly_summary.py'
+      - 'tests/e2e/node/**'
+      - 'go-hub/**'
+      - 'VERSION'
   workflow_dispatch: {}
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: nightly-node-release-1279
+  group: nightly-node-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: false
 jobs:
   gate:
@@ -15,10 +23,29 @@ jobs:
     outputs:
       run: ${{ steps.gate.outputs.run }}
       source: ${{ steps.gate.outputs.source }}
+      target: ${{ steps.select.outputs.target }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'release/1279' }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select nightly source branch
+        id: select
+        env:
+          GH_EVENT: ${{ github.event_name }}
+          GH_PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GH_EVENT" == pull_request ]]; then
+            target="$GH_PR_SHA"
+          else
+            target="$(git ls-remote --heads origin 'refs/heads/release/*' | cut -f2 | sed 's#refs/heads/##' | sort -V | tail -n1)"
+            target="${target:-main}"
+          fi
+          printf 'target=%s\n' "$target" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.select.outputs.target }}
           fetch-depth: 0
           persist-credentials: false
       - name: Skip when release has no new commits
@@ -28,7 +55,7 @@ jobs:
           GH_REPOSITORY: ${{ github.repository }}
           GH_WORKFLOW: ${{ github.workflow }}
           GH_RUN_ID: ${{ github.run_id }}
-        run: python3 tools/ci_nightly_gate.py
+          run: python3 tools/ci_nightly_gate.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: steps.gate.outputs.run == 'false'
         with:
@@ -75,25 +102,30 @@ jobs:
         run: python3 tools/build_node.py --platform linux --arch "$ARCH"
       - name: Build native ARM node for the Pi-class memory sample
         if: matrix.arch == 'arm64'
-        run: go build -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node
+        run: |
+          set -euo pipefail
+          (cd go-hub && go build -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node)
+          (cd go-shellmcp && go build -o "$RUNNER_TEMP/shell" ./cmd/shellmcp-go)
       - name: Download the last stable Linux amd64 package
         if: matrix.arch == 'amd64'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
         run: |
+          set -euo pipefail
           current="$(cat VERSION)"
-          tag="$(gh api "repos/$GH_REPOSITORY/releases?per_page=100" --jq \
-            --argjson current "$current" '[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^node-v[1-9][0-9]*-[0-9a-f]{12}$")) | capture("^node-v(?<version>[0-9]+)-(?<sha>[0-9a-f]{12})$") | select((.version|tonumber) < $current)] | sort_by(.version|tonumber) | last | if . then "node-v" + .version + "-" + .sha else empty end')"
+          tag="$(gh api "repos/$GH_REPOSITORY/releases?per_page=100" | jq -r --arg current "$current" \
+            '[.[] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^v[1-9][0-9]*$")) | capture("^v(?<version>[0-9]+)$") | select((.version|tonumber) < ($current|tonumber))] | sort_by(.version|tonumber) | last | if . then "v" + .version else empty end')"
           test -n "$tag"
           gh release download "$tag" --repo "$GH_REPOSITORY" --pattern bezhands-full-linux-amd64.tar.gz --dir "$RUNNER_TEMP/previous"
       - name: Keep a command running during upgrade and rollback
         if: matrix.arch == 'amd64'
-        run: sudo python3 -B tests/e2e/node/update_continuity.py .tmp/node-packages/bezhands-full-linux-amd64.tar.gz "$RUNNER_TEMP/previous/bezhands-full-linux-amd64.tar.gz" | tee continuity.log
+        run: set -euo pipefail; sudo python3 -B tests/e2e/node/update_continuity.py .tmp/node-packages/bezhands-full-linux-amd64.tar.gz "$RUNNER_TEMP/previous/bezhands-full-linux-amd64.tar.gz" | tee continuity.log
       - name: Measure two-NAT relay traffic through isolated peers
         if: matrix.arch == 'amd64'
         timeout-minutes: 15
         run: |
+          set -euo pipefail
           fixture="$RUNNER_TEMP/relay"
           package="$RUNNER_TEMP/package"
           mkdir -p "$fixture"
@@ -113,12 +145,14 @@ jobs:
           if [[ '${{ matrix.arch }}' == amd64 ]]; then
             tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$RUNNER_TEMP"
             node="$RUNNER_TEMP/bin/gptadmin-node"
+            shell="$RUNNER_TEMP/bin/shellmcp"
           else
             node="$RUNNER_TEMP/node"
+            shell="$RUNNER_TEMP/shell"
           fi
           printf '[Slice]\nMemoryMax=1G\n' | sudo tee /run/systemd/system/memoryprobe.slice
           sudo systemctl daemon-reload
-          sudo python3 tests/e2e/node/memory_soak.py "$node" "memory-${{ matrix.arch }}.csv" | tee "memory-${{ matrix.arch }}.log"
+          sudo python3 tests/e2e/node/memory_soak.py "$node" "$shell" "memory-${{ matrix.arch }}.csv" | tee "memory-${{ matrix.arch }}.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
