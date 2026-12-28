@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorNotice, PageHeader, StatusBadge } from "./ui/Primitives";
-import { getTaskReceipt } from "./api";
+import { getTaskReceipt, parseConnectionNames, type ConnectionName } from "./api";
 import "./ActivityScreen.css";
 
 type AuditEntry = { time: string; name: string; fields?: Record<string, unknown> };
@@ -8,7 +8,7 @@ type JobEntry = {
   job_id?: string; server_id?: string; status?: string; tool_name?: string;
   created_at?: number | string; started_at?: number | string; completed_at?: number | string;
 };
-type AuditPage = { events?: AuditEntry[]; total?: number; clients?: Record<string, number> };
+type AuditPage = { events?: AuditEntry[]; total?: number; clients?: Record<string, number>; names?: unknown };
 type JobPage = { recent?: JobEntry[] };
 type Outcome = "ok" | "error" | "running";
 type Operation = {
@@ -49,13 +49,14 @@ function clientOf(event: AuditEntry): string {
   if (connection.startsWith("oauth-connection-")) return connection;
   return field(event, "client_id") || field(event, "actor") || field(event, "subject") || "unattributed";
 }
-// Connections of one service share a default name, so an unnamed one keeps the end of its id.
-function connectionNames(events: AuditEntry[]): Map<string, string> {
-  const names = new Map<string, string>();
+// Callers that are no connection: the owner in this panel and the command line on the Hub machine.
+const actorLabels: Record<string, string> = { admin_session: "Вы, в этой панели", legacy_ctl: "Командная строка хаба", "legacy-ctl": "Командная строка хаба", unattributed: "Без подключения" };
+// The Hub sends today's names; an event keeps the name from the time of the call for connections that are gone.
+function connectionNames(events: AuditEntry[], current: Record<string, ConnectionName>): Map<string, string> {
+  const names = new Map(Object.entries(current).map(([id, value]) => [id, value.name]));
   for (const event of events) {
-    const client = clientOf(event);
-    const name = field(event, "connection_name");
-    if (name && !names.has(client)) names.set(client, name.startsWith("OAuth · ") ? name + " · " + client.slice(-6) : name);
+    const client = clientOf(event), name = field(event, "connection_name");
+    if (name && !names.has(client)) names.set(client, name);
   }
   return names;
 }
@@ -163,6 +164,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [jobs, setJobs] = useState<JobEntry[]>([]);
   const [clients, setClients] = useState<Record<string, number>>({});
+  const [currentNames, setCurrentNames] = useState<Record<string, ConnectionName>>({});
   const [total, setTotal] = useState(0);
   const [now, setNow] = useState(Date.now());
   const [selected, setSelected] = useState<Operation | null>(null);
@@ -206,6 +208,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
       if (signal?.aborted || requestGeneration.current !== generation) return;
       setEntries(Array.isArray(result.events) ? result.events : []);
       setClients(result.clients && typeof result.clients === "object" ? result.clients : {});
+      setCurrentNames(parseConnectionNames(result.names));
       setTotal(typeof result.total === "number" ? result.total : 0);
       setJobs(recentJobs);
       setNow(origin.current);
@@ -269,8 +272,8 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
   const clientChoices = useMemo(() =>
     Object.entries(clients).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
   [clients]);
-  const names = useMemo(() => connectionNames(entries), [entries]);
-  const labelClient = (client: string) => client === "unattributed" ? "Без установленного клиента" : names.get(client) ?? client;
+  const names = useMemo(() => connectionNames(entries, currentNames), [entries, currentNames]);
+  const labelClient = (client: string) => names.get(client) ?? actorLabels[client] ?? client;
   const enabledClients = clientChoices.filter(([name]) => !hidden.includes(name)).length;
   const errorCount = operations.filter((op) => op.outcome === "error").length;
   const related = useMemo(() => {
@@ -408,7 +411,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
         <p className="muted-help">Данные реальной записи журнала Hub</p>
         <dl className="activity-facts">
           <div><dt>Кто вызывает</dt><dd>{labelClient(selected.client)}</dd></div>
-          <div><dt>Подключение при запуске</dt><dd>{field(selected.event,"connection_name") || "Имя не записано"} · {field(selected.event,"connection_id") || "неизвестно"}</dd></div>
+          {field(selected.event,"connection_id") && <div><dt>Подключение</dt><dd><a href={"#clients?client=" + encodeURIComponent(field(selected.event,"connection_id"))}>Открыть: {labelClient(selected.client)}</a></dd></div>}
           <div><dt>Чат (со слов клиента, не проверено)</dt><dd title={field(selected.event,"caller_session")}>{chatOf(selected.event) || "Не сообщён"}</dd></div>
           <div><dt>Имя профиля при запуске</dt><dd>{field(selected.event,"profile_name") || "не записано"}</dd></div>
           {field(selected.event,"pid") && <div><dt>Процесс</dt><dd>{field(selected.event,"server")} · PID {field(selected.event,"pid")} · {dateLabel(Number(field(selected.event,"process_started_at_ms")))}</dd></div>}

@@ -57,11 +57,13 @@ body { background: #F5F5F7; }
 .v2-connection-row { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 12px; border: 0; border-radius: 12px; background: transparent; color: #1D1D1F; text-align: left; }
 .v2-connection-row:hover { background: #F5F5F7; }
 .v2-connection-row.is-selected { background: #E8F1FD; }
+.v2-connection-row.is-off { opacity: .6; }
 .v2-connection-row-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .v2-connection-row-copy strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .v2-connection-row-copy small { color: #6E6E73; font-size: 12px; }
 .v2-client-mark { width: 36px; height: 36px; flex: 0 0 36px; display: grid; place-items: center; border-radius: 10px; background: #5E5CE6; color: white; font-size: 17px; font-weight: 700; }
 .v2-client-mark.is-chatgpt { background: #10A37F; }
+.v2-client-mark.is-claude { background: #C15F3C; }
 .v2-client-mark.is-token { background: #1D1D1F; }
 .v2-client-mark.is-large { width: 56px; height: 56px; flex-basis: 56px; border-radius: 16px; font-size: 24px; }
 .v2-level-badge { font-size: 12px; font-weight: 600; border-radius: 10px; padding: 3px 9px; white-space: nowrap; background: #FFF3D9; color: #8A4500; }
@@ -74,7 +76,17 @@ body { background: #F5F5F7; }
 .v2-selected-client code { color: #6E6E73; font-size: 12px; overflow-wrap: anywhere; }
 .v2-applied { display: inline-flex; align-items: center; gap: 8px; border-radius: 18px; background: #E8F7ED; color: #1B6E32; padding: 3px 12px; font-size: 13px; font-weight: 600; }
 .v2-applied button { border: 0; background: transparent; min-height: 36px; padding: 0; font-size: 13px; color: #0066CC; }
-.v2-level-legend { margin-top: 12px; color: #6E6E73; font-size: 12px; }
+.v2-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 24px; margin: 0; padding: 0 8px; }
+.v2-facts > div { display: block; border: 0; padding: 0; min-width: 0; }
+.v2-facts dt { color: #6E6E73; font-size: 12px; }
+.v2-facts dd { display: block; margin-top: 2px; color: #1D1D1F; font-size: 14px; text-align: left; overflow-wrap: anywhere; }
+.v2-facts code { font-size: 12px; }
+.v2-card-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+.v2-card-heading a, .v2-card a { color: #0066CC; font-size: 13px; text-decoration: none; }
+.v2-recent-calls ul { display: grid; gap: 10px; list-style: none; margin: 0; padding: 0; }
+.v2-recent-calls li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: baseline; gap: 10px; }
+.v2-recent-calls code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.v2-recent-calls small { color: #6E6E73; font-size: 12px; white-space: nowrap; }
 .v2-profile-select { margin-top: 16px; display: grid; gap: 8px; }
 .v2-profile-select label { font-size: 13px; font-weight: 600; }
 .v2-profile-select select, .v2-dialog :is(input:not([type=checkbox]):not([type=radio]), select, textarea) { border: 1px solid #D2D2D7; border-radius: 10px; padding: 10px 12px; color: #1D1D1F; background: #fff; max-width: 100%; font: inherit; }

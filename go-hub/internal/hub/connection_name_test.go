@@ -1,0 +1,72 @@
+package hub
+
+import (
+	"net/http"
+	"net/url"
+	"testing"
+)
+
+func TestConnectionNameSaysWhoItIs(t *testing.T) {
+	const id = "oauth-connection-0123456789abcdef"
+	claude := []string{"https://claude.ai/api/mcp/auth_callback"}
+	for name, c := range map[string]struct {
+		alias, client string
+		redirects     []string
+		want          connectionName
+	}{
+		"site":                      {"", "", claude, connectionName{Name: "Claude · abcdef", App: "Claude", Site: "claude.ai"}},
+		"owner name":                {"Рабочий чат", "Claude", claude, connectionName{Name: "Рабочий чат", App: "Claude", Site: "claude.ai", Named: true}},
+		"default name of 1278":      {"Подключение abcdef", "", claude, connectionName{Name: "Claude · abcdef", App: "Claude", Site: "claude.ai"}},
+		"local program":             {"", "Codex", []string{"http://127.0.0.1:1455/callback"}, connectionName{Name: "Codex · abcdef", App: "Codex", Site: "127.0.0.1"}},
+		"unknown site":              {"", "", []string{"https://app.example/cb"}, connectionName{Name: "app.example · abcdef", App: "app.example", Site: "app.example"}},
+		"a name cannot fake a site": {"", "Claude", []string{"https://chatgpt.com/cb"}, connectionName{Name: "ChatGPT · abcdef", App: "ChatGPT", Site: "chatgpt.com"}},
+		"nothing known":             {"", "", nil, connectionName{Name: "Приложение · abcdef", App: "Приложение"}},
+	} {
+		if got := nameConnection(id, c.alias, c.client, c.redirects); got != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
+	}
+}
+
+// One sign-in is one connection, and it is found by the name of its application.
+func TestConnectionListShowsOneSignInOnce(t *testing.T) {
+	const origin, owner = "https://hub.example", "fixture-owner"
+	const callback = "https://claude.ai/api/mcp/auth_callback"
+	server := authContinuityNodeAt(t, physicalTempDir(t), "writer", "", "connection-name-node")
+	t.Cleanup(func() { _ = server.Close() })
+	for _, id := range []string{"signed-in", "abandoned"} {
+		registerOAuthFixture(server, url.Values{"client_id": {id}, "redirect_uri": {callback}})
+	}
+	server.mu.Lock()
+	abandoned := server.oauthClients["abandoned"]
+	abandoned.FirstGrant = true
+	server.oauthClients["abandoned"] = abandoned
+	err := server.saveOAuthClientsStateLocked()
+	server.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := oauthCode{ClientID: "signed-in", ConnectionID: oauthBindingPrefix + newID(), RedirectURI: callback, Resource: origin + "/mcp", Scope: "gptadmin.read offline_access"}
+	if err := server.completeOAuthConnection(code); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := server.issueOAuthConnectionRefresh(code, origin+"/mcp", callback, nil); err != nil {
+		t.Fatal(err)
+	}
+	w := oauthInventoryRequest(t, server, http.MethodGet, "/admin/api/clients?view=connections&q=claude", owner, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("list: HTTP %d %s", w.Code, w.Body)
+	}
+	rows := map[string]map[string]any{}
+	for _, raw := range sliceValue(decodeJSONObject(t, w.Body.String())["clients"]) {
+		row := mapValue(raw)
+		rows[firstString(row, "id")] = row
+	}
+	if len(rows) != 2 || rows[code.ConnectionID] == nil || rows["abandoned"]["unfinished"] != true || rows[code.ConnectionID]["unfinished"] == true {
+		t.Fatalf("one signed-in connection and one abandoned registration expected: %v", rows)
+	}
+	name := firstString(mapValue(rows[code.ConnectionID]["display"]), "name")
+	if known := server.connectionNames(map[string]bool{code.ConnectionID: true, "gone": true}); len(known) != 1 || known[code.ConnectionID].Name != name || name == "" {
+		t.Fatalf("the journal and the list disagree: %q and %v", name, known)
+	}
+}

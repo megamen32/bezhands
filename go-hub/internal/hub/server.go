@@ -8102,6 +8102,11 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 	if end < total {
 		response["next_offset"] = end
 	}
+	seen := make(map[string]bool, len(clientCounts))
+	for id := range clientCounts {
+		seen[id] = true
+	}
+	response["names"] = s.connectionNames(seen)
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -8394,8 +8399,17 @@ func (s *Server) adminClients(w http.ResponseWriter, r *http.Request) {
 	owner := clientAccessOwnerActor(s.bindingOwnerLocked(r, control), bundle, requestAccessMode(r) == accessModeReadonly, now) != ""
 	writer := s.authContinuityEnabled() && s.authInitialized && !s.authState.Pending && s.authWriteErrorLocked() == nil
 	inventory := operationRegistry[4].clientList(clients, bundle, owner, writer, control, now)
+	registrations := []string{}
+	for id := range registrationsOnly(s.oauthClients, s.managedMCP) {
+		registrations = append(registrations, id)
+	}
 	s.mu.Unlock()
-	writeJSON(w, 200, map[string]any{"clients": inventory, "client_count": len(inventory)})
+	ids := map[string]bool{}
+	for _, record := range clients {
+		ids[record.ID] = true
+	}
+	slices.Sort(registrations)
+	writeJSON(w, 200, map[string]any{"clients": inventory, "client_count": len(inventory), "names": s.connectionNames(ids), "registrations_only": registrations})
 }
 
 func (s *Server) managedMCPClientsLocked() []managedMCPToken {

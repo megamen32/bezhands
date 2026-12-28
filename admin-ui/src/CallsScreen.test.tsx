@@ -15,7 +15,7 @@ function serve() {
     return new Response(JSON.stringify(page), { status: 200 });
   });
 }
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, "", "#overview"); });
 
 it("shows the command itself, who ran it and which machine did not answer", async () => {
   serve();
@@ -35,8 +35,10 @@ it("opens the full request and narrows the list to one connection", async () => 
   const detail = screen.getByRole("complementary", { name: "Подробности вызова" });
   expect(await within(detail).findByText(/echo full/)).toBeInTheDocument();
   expect(within(detail).getByText(/текст уже удалён/)).toBeInTheDocument();
-  await user.click(within(detail).getByRole("button", { name: "Только его вызовы" }));
+  expect(within(detail).getByRole("link", { name: "Codex" })).toHaveAttribute("href", "#clients?client=c1");
+  await user.click(within(detail).getByRole("button", { name: "Только его команды" }));
   await waitFor(() => expect(request.mock.calls.some(([url]) => String(url).includes("connection=c1"))).toBe(true));
+  expect(window.location.hash).toBe("#calls?connection=c1");
 });
 
 it("loads older calls and filters failures", async () => {
@@ -56,4 +58,15 @@ it("says why the journal cannot be read", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ detail: "unauthorized" }), { status: 401 }));
   render(<CallsScreen />);
   expect(await screen.findByRole("alert")).toHaveTextContent("unauthorized");
+});
+
+it("opens the journal of one connection from its address and resets to the whole journal", async () => {
+  window.history.replaceState(null, "", "#calls?connection=c1");
+  const request = serve();
+  render(<CallsScreen />);
+  expect(await screen.findByText("Codex", { selector: "strong" })).toBeInTheDocument();
+  expect(String(request.mock.calls[0][0])).toContain("connection=c1");
+  expect(screen.getByRole("link", { name: "Открыть подключение" })).toHaveAttribute("href", "#clients?client=c1");
+  await userEvent.click(screen.getByRole("button", { name: "Сбросить" }));
+  await waitFor(() => expect(window.location.hash).toBe("#calls"));
 });

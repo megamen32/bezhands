@@ -166,7 +166,7 @@ func TestCallLogNamesRenamedConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	older := oauthCode{ClientID: "gptadmin-older-connection", RedirectURI: callback, Resource: resource, Scope: scope}
-	tokens := map[string]string{"home · chatgpt.com": token(bound), "work · chatgpt.com": token(older)}
+	tokens := map[string]string{"home": token(bound), "work": token(older)}
 
 	current := decodeJSONObject(t, oauthInventoryRequest(t, s, http.MethodGet, "/admin/api/client-access/"+older.ClientID, "fixture-owner", nil).Body.String())["access"].(map[string]any)
 	renamed := oauthInventoryRequest(t, s, http.MethodPut, "/admin/api/client-access/"+older.ClientID, "fixture-owner", map[string]any{

@@ -10,8 +10,8 @@ const otherCustom: AccessProfile = { ...custom, id: "custom-next", name: "Исс
 const worker: AccessProfile = { ...owner, id: "preset-worker", name: "Работник", allowed_targets: ["hub", "shell:one", "file:one", "shell:two", "file:two"] };
 const readonly: AccessProfile = { ...owner, id: "preset-readonly", name: "Только чтение", access_mode: "readonly" };
 const caps: ClientAccessCapabilities = { atomic_access: true, allowed_levels: ["owner", "worker", "readonly", "custom"], available_profiles: [owner, custom, otherCustom, worker, readonly].map(({ id, version }) => ({ id, version })), editable_constraints: ["allowed_targets", "read_roots", "write_roots"], requires_reconnect: false, unavailable_reasons: {}, can_revoke_connection: true, revocation_scope: "connection_access_and_refresh_credentials", running_operations: "already_admitted_operations_continue" };
-const oauth: ClientInventoryItem = { id: "gptadmin-chatgpt", client_id: "gptadmin-chatgpt", token_kind: "oauth", status: "active", role: "client", profile_id: custom.id, access_mode: "full", scope: null, redirect_uris: ["https://chatgpt.com/oauth/callback"], issued_at: null, created_at: null, expires_at: null, revoked_at: null, binding_revision: 3, capabilities: caps, credentials_count: 2, last_seen_at: null, last_seen_coverage: "unavailable" };
-const token: ClientInventoryItem = { ...oauth, id: "bot-token-id", client_id: "automation-bot", token_kind: "managed_jwt", redirect_uris: [], profile_id: worker.id, binding_revision: 1, capabilities: { ...caps, revocation_scope: "this_credential" } };
+const oauth: ClientInventoryItem = { id: "gptadmin-chatgpt", client_id: "gptadmin-chatgpt", token_kind: "oauth", display: { name: "ChatGPT · hatgpt", app: "ChatGPT", site: "chatgpt.com", named: false }, status: "active", role: "client", profile_id: custom.id, access_mode: "full", scope: null, redirect_uris: ["https://chatgpt.com/oauth/callback"], issued_at: null, created_at: null, expires_at: null, revoked_at: null, binding_revision: 3, capabilities: caps, credentials_count: 2, last_seen_at: null, last_seen_coverage: "unavailable" };
+const token: ClientInventoryItem = { ...oauth, id: "bot-token-id", client_id: "automation-bot", display: { name: "automation-bot", app: "Токен", named: true }, token_kind: "managed_jwt", redirect_uris: [], profile_id: worker.id, binding_revision: 1, capabilities: { ...caps, revocation_scope: "this_credential" } };
 const targets = ["hub", "shell:one", "file:one", "control:one", "mcp:shell:one:git", "shell:two", "file:two", "control:two", "mcp:shell:two:git"];
 const json = (body: unknown, status = 200, headers: HeadersInit = {}) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 type Write = { path: string; method: string; body: Record<string, unknown> | null };
@@ -22,7 +22,7 @@ function fixture(options: Options = {}) {
   const reads: string[] = [];
   const profiles = new Map((options.profiles || [owner, custom, otherCustom, worker, readonly]).map((p) => [p.id, structuredClone(p)]));
   let clients = [structuredClone({ ...oauth, ...options.selected }), structuredClone(token)];
-  if (options.extraInactive) clients.push({ ...token, id: "old-token", client_id: "old-bot", status: "revoked", revoked_at: 1700000000 });
+  if (options.extraInactive) clients.push({ ...token, id: "old-token", client_id: "old-bot", display: { name: "old-bot", app: "Токен", named: true }, status: "revoked", revoked_at: 1700000000 });
   const receipts = new Map<string, Record<string, unknown>>();
   let recoveryBlocked = Boolean(options.recoveryBlocked);
   const auditOffsets: number[] = [];
@@ -50,6 +50,10 @@ function fixture(options: Options = {}) {
       const body = JSON.parse(String(init?.body));
       return body.action === "attach_targets" ? json({ machines: [{ target: "shell:one", name: "Первый", state: "online", reachable: true, local: true }, { target: "shell:two", name: "Второй", state: "online", reachable: true, local: false }] })
         : json({ ok: true, response: { complete: true, servers: targets.map((server_id) => ({ server_id, status: "online" })) } });
+    }
+    if (url.pathname === "/admin/api/calls") {
+      if (options.optionalFailures) return json({ detail: "машины не отвечают" }, 503);
+      return json({ calls: [{ id: "t1", at: Date.now() - 300_000, machine: "one", target: "shell:one", tool: "shell_exec", state: "failed", request: "make test of " + url.searchParams.get("connection") }], machines: [] });
     }
     if (path.startsWith("/admin/api/audit?")) {
       if (options.optionalFailures) return json({ detail: "Журнал временно недоступен" }, 503);
@@ -111,7 +115,7 @@ function fixture(options: Options = {}) {
 }
 async function ready() {
   const view = render(<ConnectionsScreen />);
-  await screen.findByRole("heading", { name: "ChatGPT · chatgpt" });
+  await screen.findByRole("heading", { name: "ChatGPT · hatgpt" });
   await waitFor(() => expect(screen.getByRole("radio", { name: "Владелец" })).toBeEnabled());
   return view;
 }
@@ -128,7 +132,7 @@ describe("ConnectionsScreen atomic access workflows", () => {
   });
 
   it("renames one OAuth connection without changing its identity or access", async () => {
-    const { writes } = fixture({ selected: { bootstrap_label: "Work", capabilities: { ...caps, can_rename_connection: true } } });
+    const { writes } = fixture({ selected: { bootstrap_label: "Work", display: { name: "Work", app: "ChatGPT", site: "chatgpt.com", named: true }, capabilities: { ...caps, can_rename_connection: true } } });
     render(<ConnectionsScreen />);
     await screen.findByRole("heading", { name: "Work" });
     await userEvent.click(screen.getByRole("button", { name: "Переименовать" }));
@@ -246,7 +250,7 @@ describe("ConnectionsScreen atomic access workflows", () => {
   it("uses server capabilities to disable escalation while retaining connection revoke", async () => {
     fixture({ selected: { capabilities: { ...caps, allowed_levels: ["readonly", "custom"], requires_reconnect: true, unavailable_reasons: { owner: "readonly_credential_requires_reconnect", worker: "readonly_credential_requires_reconnect" } } } });
     render(<ConnectionsScreen />);
-    await screen.findByRole("heading", { name: "ChatGPT · chatgpt" });
+    await screen.findByRole("heading", { name: "ChatGPT · hatgpt" });
     expect(screen.getByRole("radio", { name: "Владелец" })).toBeDisabled();
     expect(screen.getByRole("radio", { name: "Работник" })).toBeDisabled();
     expect(screen.getByRole("radio", { name: "Только чтение" })).toBeEnabled();
@@ -255,7 +259,7 @@ describe("ConnectionsScreen atomic access workflows", () => {
 
   it("loads credential history on demand and never substitutes issuance for last contact", async () => {
     const { reads, writes } = fixture(); await ready();
-    expect(screen.getByText("Последний контакт: нет данных")).toBeInTheDocument();
+    expect(screen.getByText("давно, в журнале этого уже нет")).toBeInTheDocument();
     expect(reads.some((url) => url.includes("view=credentials"))).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: /История credentials/ }));
     await screen.findByText("refresh-old");
@@ -266,7 +270,7 @@ describe("ConnectionsScreen atomic access workflows", () => {
 
   it("pages credential history for the automatically selected connection without a deep link", async () => {
     window.history.replaceState(null, "", "#clients");
-    const { reads, writes } = fixture({ pageSize: 1 }); await ready();
+    const { reads, writes } = fixture({ pageSize: 1, selected: { last_seen_at: 1797055500 } }); await ready();
     expect(window.location.hash).toBe("#clients");
     await userEvent.click(screen.getByRole("button", { name: /История credentials/ }));
     await screen.findByText("refresh-new");
@@ -277,17 +281,32 @@ describe("ConnectionsScreen atomic access workflows", () => {
     expect(writes).toEqual([]);
   });
 
-  it("pages connections with inactive credentials hidden until requested", async () => {
-    const { reads } = fixture({ extraInactive: true, pageSize: 1 }); await ready();
+  it("shows the whole list whatever its length, disconnected ones only when asked", async () => {
+    fixture({ extraInactive: true, pageSize: 1 }); await ready();
+    expect(screen.getByRole("button", { name: "Открыть подключение automation-bot" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Открыть подключение old-bot" })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Ещё подключения" }));
-    await screen.findByRole("button", { name: "Открыть подключение automation-bot" });
-    await userEvent.click(screen.getByRole("checkbox", { name: "Показать неактивные" }));
-    await waitFor(() => expect(reads.some((url) => url.includes("state=all"))).toBe(true));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Ещё подключения" })).toBeEnabled());
-    await userEvent.click(screen.getByRole("button", { name: "Ещё подключения" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Ещё подключения" }));
-    await screen.findByRole("button", { name: "Открыть подключение old-bot" });
+    await userEvent.click(screen.getByRole("checkbox", { name: "Показать отключённые" }));
+    expect(await screen.findByRole("button", { name: "Открыть подключение old-bot" })).toHaveTextContent("Отключено");
+  });
+
+  it("finds a connection by its application and says when nothing matches", async () => {
+    fixture({ selected: { display: { name: "Рабочий чат", app: "Claude", site: "claude.ai", named: true }, last_seen_at: Math.floor(Date.now() / 1000) - 300 } });
+    render(<ConnectionsScreen />);
+    const search = await screen.findByRole("searchbox", { name: "Найти подключение" });
+    expect(await screen.findByRole("button", { name: "Открыть подключение Рабочий чат" })).toHaveTextContent("Claude · claude.ai · 5 минут назад");
+    await userEvent.type(search, "claude");
+    expect(screen.queryByRole("button", { name: "Открыть подключение automation-bot" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Открыть подключение Рабочий чат" })).toBeInTheDocument();
+    await userEvent.type(search, " никого");
+    expect(screen.getByText(/ничего не нашлось/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Показать все" }));
+    expect(screen.getByRole("button", { name: "Открыть подключение automation-bot" })).toBeInTheDocument();
+  });
+
+  it("shows what the connection was doing and leads to its whole journal", async () => {
+    fixture(); await ready();
+    expect(await screen.findByText("make test of gptadmin-chatgpt")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Все команды этого подключения/ })).toHaveAttribute("href", "#calls?connection=gptadmin-chatgpt");
   });
 
   it("does not claim no denials for a partial audit and pages it independently", async () => {

@@ -246,11 +246,19 @@ func (s *Server) adminCalls(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": err.Error()})
 		return
 	}
+	ids := map[string]bool{}
+	for _, row := range result.Rows {
+		ids[row.Connection] = true
+	}
+	names := s.connectionNames(ids)
 	rows := make([]map[string]any, 0, len(result.Rows))
 	for _, row := range result.Rows {
 		item := map[string]any{"id": row.ID, "at": row.At, "machine": row.machine, "target": row.target(), "tool": row.toolName(), "state": row.State,
 			"request": row.requestText(), "arguments": row.Args, "shortened_bytes": row.Cut,
 			"connection": row.Connection, "connection_name": row.Name, "client": row.Client, "session": row.Session, "account": row.Account}
+		if known, ok := names[row.Connection]; ok {
+			item["connection_name"], item["connection_app"] = known.Name, known.App
+		}
 		row.outcomeFields(item)
 		rows = append(rows, item)
 	}
