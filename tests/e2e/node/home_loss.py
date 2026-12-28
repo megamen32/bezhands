@@ -361,5 +361,12 @@ if __name__ == '__main__':
     binary, mesh = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
     os.environ['GPTADMIN_QA_LEAF_ENTRY'] = '1'
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
-        main(Path(tmp), resources, binary, mesh, member_recovery=True, third_member=True,
-             direct=True, standby=True, update=exercise)
+        try:
+            main(Path(tmp), resources, binary, mesh, member_recovery=True, third_member=True,
+                 direct=True, standby=True, update=exercise)
+        except BaseException:
+            resources.close()  # stop the processes, so the logs are complete
+            for log in sorted(Path(tmp).rglob('*.log')):
+                lines = log.read_text(errors='replace').splitlines()
+                print(f'--- {log.relative_to(tmp)} (last 40 of {len(lines)})', *lines[-40:], sep='\n', flush=True)
+            raise

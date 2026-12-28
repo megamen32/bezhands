@@ -116,8 +116,10 @@ func (s *Server) offerStandby(id, known string) connectionRightsBundle {
 	s.mu.Lock()
 	bundle.Profiles = cloneAccessProfiles(s.accessProfiles)
 	s.mu.Unlock()
-	// Only the public decisions and profile restrictions cross this boundary.
-	// The distinct hash forces a first download after switching roles.
+	// Only the public decisions, profile restrictions and the approved machines
+	// cross this boundary. The distinct hash forces a first download after
+	// switching roles.
+	bundle.Machines = s.signedMachines(bundle.Key)
 	raw, _ := json.Marshal(bundle)
 	bundle.Revision = sha256Hex(raw)
 	d := &c.delivery

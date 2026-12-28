@@ -4196,6 +4196,9 @@ func shellIdentityFromMap(values map[string]any) map[string]string {
 }
 
 func (s *Server) shellIdentityApprovedLocked(agentID string, identity map[string]string) bool {
+	if s.localStandby() {
+		return s.standbyMachineApproved(agentID, identity)
+	}
 	if len(identity) == 0 {
 		return true
 	}
@@ -5547,6 +5550,10 @@ func (s *Server) mcpRelayCall(w http.ResponseWriter, r *http.Request) {
 	}
 	if status := s.reserveInstallOwner(r, target, toolName, args); status != http.StatusOK {
 		writeJSON(w, status, map[string]any{"detail": "personal MCP ownership reservation failed", "executed": false})
+		return
+	}
+	if refusal := s.standbyTargetRefusal(target); refusal != "" {
+		writeJSON(w, http.StatusConflict, standbyFailure(target, refusal))
 		return
 	}
 	if s.forwardNodePeerCall(w, r, target, originalBody.Bytes()) {

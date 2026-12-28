@@ -15,6 +15,12 @@ func TestStandbyRefusesOldHomeMembers(t *testing.T) {
 	for _, name := range []string{"old-home", "old-plain", "old-leaf", "outside-a"} {
 		s.standbyVerifiers.Store(name, true) // the refusal must not depend on this
 	}
+	s.mu.Lock()
+	for name, key := range map[string]deviceKey{"old-home": outsideKey, "old-plain": outsideKey, "old-leaf": leafKey, "outside-a": outsideKey} {
+		s.agents["shell:"+name] = &Agent{AgentID: "shell:" + name, Kind: "virtual_shell", Status: "online",
+			Meta: map[string]any{"server_id": key.id, "public_key": key.public, "fingerprint": key.fingerprint}}
+	}
+	s.mu.Unlock()
 	r, err := standbyRequest(t, s, standbyToken)
 	if err != nil {
 		t.Fatal(err)

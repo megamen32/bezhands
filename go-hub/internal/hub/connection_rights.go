@@ -269,6 +269,9 @@ type connectionRightsBundle struct {
 	Issuers       []string                      `json:"issuers,omitempty"`
 	Resources     []string                      `json:"resources,omitempty"`
 	Records       []connectionrights.Record     `json:"records,omitempty"`
+	// Machines are the machines the owner approved at home, signed with Key.
+	// Only a standby receives them; see standby_machines.go.
+	Machines *connectionrights.MachineList `json:"approved_machines,omitempty"`
 }
 
 func (b connectionRightsBundle) withRecords(records connectionRecords) connectionRightsBundle {

@@ -33,6 +33,7 @@ const (
 	standbyHomeMachine   = "home is unreachable; this spare node does not send commands to machines at home"
 	standbyHomeUnknown   = "home is unreachable; this spare node cannot tell whether this machine is at home, so it does not send it commands"
 	standbyUnverified    = "this machine does not check signed access, so this spare node does not send it commands"
+	standbyUnapproved    = "home did not approve this machine with the key it reports, so this spare node does not send it commands"
 	standbySecretRefusal = "home is unreachable; this spare node does not handle secrets"
 	standbyChangeRefusal = "home is unreachable; this spare node cannot issue access, revoke it or change settings"
 )
@@ -176,6 +177,15 @@ func (s *Server) standbyShellRefusal(server string, secrets bool) string {
 		return standbyHomeMachine
 	case placeUnknown:
 		return standbyHomeUnknown
+	}
+	s.mu.Lock()
+	var identity map[string]string
+	if a := s.agents["shell:"+server]; a != nil {
+		identity = shellIdentityFromMap(a.Meta)
+	}
+	s.mu.Unlock()
+	if !s.standbyMachineApproved(server, identity) {
+		return standbyUnapproved
 	}
 	if _, verifies := s.standbyVerifiers.Load(server); !verifies {
 		return standbyUnverified

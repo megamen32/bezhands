@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,9 @@ import (
 
 	"github.com/megamen32/gptadmin/go-shellmcp/connectionrights"
 )
+
+// The device keys of the machines home approved in spareNode.
+var outsideKey, leafKey = newDeviceKey("id-outside-a", 1), newDeviceKey("id-old-leaf", 3)
 
 const (
 	standbyToken = "gptk_outside_secret-value-that-home-knows"
@@ -54,7 +58,12 @@ func spareNode(t *testing.T) (*Server, ed25519.PublicKey, *time.Time) {
 	}
 	s := New(Config{PollMaxTimeout: 1, DefaultTimeout: 1, ConfigDir: t.TempDir(), PublicOrigin: "https://hub.example", MCPResource: "https://hub.example", Now: func() time.Time { return clock }})
 	public := signer.Public().(ed25519.PublicKey)
-	s.connectionRights.install(connectionRightsBundle{Key: connectionrights.EncodeKey(public)}, public, records, clock)
+	// Home approved two machines outside home, each with its own device key.
+	machines, err := connectionrights.SignMachines(signer, []connectionrights.Machine{outsideKey.machine("outside-a"), leafKey.machine("old-leaf")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.connectionRights.install(connectionRightsBundle{Key: connectionrights.EncodeKey(public), Machines: &machines}, public, records, clock)
 	threeDaysAgo := clock.Add(-72 * time.Hour).Unix()
 	roster := verifiedRoster{Domain: "fixture", Serial: 7, Issued: threeDaysAgo - 86400, Expires: threeDaysAgo, MaxStaleness: 86400,
 		members: map[string]bool{"home-node": true},
@@ -88,7 +97,8 @@ func TestStandbyServesWhileHomeIsLost(t *testing.T) {
 	// The executor polled once with its credential and asked for signed access.
 	s.cfg.ShellToken = "shell-secret"
 	poll = httptest.NewRecorder()
-	authed := httptest.NewRequest(http.MethodGet, "/queue/outside-a?connection_rights=1&timeout=0", nil)
+	authed := httptest.NewRequest(http.MethodGet, "/queue/outside-a?connection_rights=1&timeout=0&server_id="+outsideKey.id+
+		"&public_key="+outsideKey.public+"&fingerprint="+url.QueryEscape(outsideKey.fingerprint), nil)
 	authed.Header.Set("Authorization", "Bearer shell-secret")
 	s.Handler().ServeHTTP(poll, authed)
 	if _, marked := s.standbyVerifiers.Load("outside-a"); !marked {
@@ -122,7 +132,12 @@ func TestStandbyServesWhileHomeIsLost(t *testing.T) {
 		t.Fatal("a node without the key signed an offer")
 	}
 
-	for name, refusal := range map[string]string{"home-a": standbyHomeMachine, "silent-b": standbyUnverified} {
+	// old-leaf is approved at home but has never asked this node for signed access.
+	s.mu.Lock()
+	s.agents["shell:old-leaf"] = &Agent{AgentID: "shell:old-leaf", Kind: "virtual_shell", Status: "online",
+		Meta: map[string]any{"server_id": leafKey.id, "public_key": leafKey.public, "fingerprint": leafKey.fingerprint}}
+	s.mu.Unlock()
+	for name, refusal := range map[string]string{"home-a": standbyHomeMachine, "silent-b": standbyUnapproved, "old-leaf": standbyUnverified} {
 		got := s.callShellToolWithReceiptTargetForRequest(r, "shell:"+name, "", "shell_exec", map[string]any{"cmd": "true"}, true, time.Second, "", "", nil, nil)
 		if got["code"] != standbyRefusalCode || got["error"] != refusal {
 			t.Errorf("%s: %v", name, got)
