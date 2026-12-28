@@ -1,5 +1,13 @@
 # Agent Herder in the GPTAdmin catalog
 
+Command marks are off by default. In full, set `BEZHANDS_COMMAND_HERDER_REF`
+to the exact trusted shared child ref to opt in. This shares raw commands
+(possibly including literal secrets) over its existing authenticated streamable
+HTTP session with HTTPS or loopback HTTP. Both `resource_command` and
+`resource_lease_release` must be allowed. The hub never queues these calls
+as ordinary child jobs. Warnings go to stderr. After a restart or a lost
+connection, abandoned marks expire in Herder after 15 minutes.
+
 The node-100 child `AgentHerder` connects to the existing Herder service at
 `http://127.0.0.1:18787/mcp` using `streamable-http` and its authorized Bearer
 header. Do not launch `agent-herder/dist/index.js` as another stdio instance:

@@ -109,6 +109,14 @@ func (m *taskMutation) commit() error {
 		m.rollback()
 		return err
 	}
+	for _, id := range m.ids {
+		if mark := m.s.commandMarks[id]; mark != nil {
+			if job := m.s.shellJobs[id]; job == nil || taskTerminal(job.Status) {
+				delete(m.s.commandMarks, id)
+				go mark.release()
+			}
+		}
+	}
 	return nil
 }
 func taskCommitRPCError(err error) map[string]any {
