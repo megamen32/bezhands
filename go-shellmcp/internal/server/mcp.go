@@ -452,7 +452,8 @@ func (s *Server) callMCPTool(ctx context.Context, name string, args map[string]a
 
 func (s *Server) callHubTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
 	if fileTool(name) {
-		return fileStep(s, func() (map[string]any, error) { return s.runMCPTool(ctx, name, args) })
+		out, err := fileStep(s, func() (map[string]any, error) { return s.runMCPTool(ctx, name, args) })
+		return out, s.explainFileRights(err)
 	}
 	return s.runMCPTool(ctx, name, args)
 }

@@ -123,6 +123,15 @@ func TestRootDoorFilesNeedTheRightsOfTheOrdinaryUser(t *testing.T) {
 	}
 }
 
+func TestRootDoorTellsTheAgentTheWay(t *testing.T) {
+	f := newRootDoorFixture(t)
+	f.hubSays(true)
+	_, err := f.callHubTool(context.Background(), "file_editor", map[string]any{"action": "view", "path": f.secret})
+	if err == nil || !strings.Contains(err.Error(), "run_as_user") {
+		t.Fatalf("the agent reads only: %v", err)
+	}
+}
+
 func TestRootDoorOrdinaryFilesStillWork(t *testing.T) {
 	f := newRootDoorFixture(t)
 	// Root has left its copies here, as every client before this version did.

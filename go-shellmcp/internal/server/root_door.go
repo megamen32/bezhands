@@ -148,6 +148,14 @@ func fileStep[T any](s *Server, step func() (T, error)) (out T, err error) {
 	return out, err
 }
 
+// explainFileRights tells an agent the one way to a file of root.
+func (s *Server) explainFileRights(err error) error {
+	if !errors.Is(err, os.ErrPermission) || !s.root.asks.Load() || !s.root.privileged {
+		return err
+	}
+	return fmt.Errorf("%w: files here open with the rights of %s; for a file of root send shell_exec with run_as_user \"root\", the owner is asked", err, s.cfg.DefaultUser)
+}
+
 // copiesHome is the folder for backups and checkpoints.
 func (s *Server) copiesHome() string {
 	if s.root.asks.Load() && s.root.privileged {
