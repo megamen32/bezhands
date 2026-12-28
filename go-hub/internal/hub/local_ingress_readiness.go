@@ -58,8 +58,7 @@ func (s *Server) withLocalIngressReadiness(next http.Handler) http.Handler {
 			return
 		}
 		s.mu.Lock()
-		ready := !s.taskRuntimeClosed && (!s.authContinuityEnabled() ||
-			s.authInitialized && !s.authState.Pending && s.authState.Generation != 0)
+		ready := s.ingressReadyLocked()
 		s.mu.Unlock()
 		status := http.StatusOK
 		if !ready {
@@ -67,4 +66,9 @@ func (s *Server) withLocalIngressReadiness(next http.Handler) http.Handler {
 		}
 		writeJSON(w, status, map[string]any{"service": "gptadmin", "ready": ready})
 	})
+}
+
+func (s *Server) ingressReadyLocked() bool {
+	return !s.taskRuntimeClosed && (!s.authContinuityEnabled() ||
+		s.authInitialized && !s.authState.Pending && s.authState.Generation != 0)
 }
