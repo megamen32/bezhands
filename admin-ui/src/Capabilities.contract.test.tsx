@@ -15,7 +15,7 @@ it("shows distinct capability choices without treating preferences as grants", a
     return Response.json({});
   });
   render(<App />);
-  await screen.findByText("Возможности");
-  for (const name of ["Browser Use", "Computer Use", "Secrets", "Memory", "Cloud OS", "GPT-Approval для macOS", "iPhone MCP"]) expect(screen.getByText(name)).toBeTruthy();
-  expect(screen.getByText(/не предоставляют доступ/i)).toBeTruthy();
+  await screen.findByText("Чем пользуются агенты");
+  for (const name of ["Браузер", "Управление экраном", "Секреты", "Память", "Публикация ссылок"]) expect(screen.getByRole("combobox", { name: `${name}: программа` })).toBeTruthy();
+  expect(screen.getByText(/Прав это не добавляет/)).toBeTruthy();
 });

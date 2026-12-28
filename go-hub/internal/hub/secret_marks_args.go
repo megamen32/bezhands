@@ -37,13 +37,14 @@ func rewriteShellArgMarks(args map[string]any, windows bool) (shellMarkArgs, err
 
 	out := cloneMap(args)
 	merged := map[string]string{}
-	var notes []string
+	var notes, heredoc []string
 	first := 1
 	if hasCmd {
 		scan := scanShellMarks(cmd, reserved, first, true)
 		out[cmdKey] = scan.out
 		mergeMarkEnv(merged, scan.env)
 		notes = append(notes, scan.left...)
+		heredoc = append(heredoc, scan.here...)
 		first = scan.next
 	}
 	if argvMarks {
@@ -59,6 +60,7 @@ func rewriteShellArgMarks(args map[string]any, windows bool) (shellMarkArgs, err
 			out["stdin"] = scan.out
 			mergeMarkEnv(merged, scan.env)
 			notes = append(notes, scan.left...)
+			heredoc = append(heredoc, scan.here...)
 			first = scan.next
 		} else {
 			notes = append(notes, plainMarkNotes(stdin, markNoteStdin)...)
@@ -82,7 +84,7 @@ func rewriteShellArgMarks(args map[string]any, windows bool) (shellMarkArgs, err
 		notes = append(notes, plainMarkNotes(text, func(key string) string { return markNoteEnvValue(name, key) })...)
 	}
 	if len(merged) == 0 && len(moved) == 0 {
-		return shellMarkArgs{args: args, notes: dedupeStrings(notes)}, nil
+		return shellMarkArgs{args: args, notes: dedupeStrings(notes), heredoc: heredoc}, nil
 	}
 	if secretEnvPresent && !secretEnvIsMap {
 		return shellMarkArgs{}, errSecretMarkEnvironment
@@ -103,7 +105,7 @@ func rewriteShellArgMarks(args map[string]any, windows bool) (shellMarkArgs, err
 	if hasCmd && out[cmdKey] != cmd {
 		display = cmd
 	}
-	return shellMarkArgs{args: out, env: merged, display: display, displayArgs: shellDisplayArguments(args), notes: dedupeStrings(notes), changed: true}, nil
+	return shellMarkArgs{args: out, env: merged, display: display, displayArgs: shellDisplayArguments(args), notes: dedupeStrings(notes), heredoc: heredoc, changed: true}, nil
 }
 
 // shellDisplayKeys are the shell_exec arguments that a rewrite can change.

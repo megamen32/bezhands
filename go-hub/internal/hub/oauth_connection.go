@@ -31,11 +31,7 @@ func (s *Server) oauthConnectionOptions(registration string, form url.Values) st
 	var out strings.Builder
 	out.WriteString(`<details><summary>Выберите существующее подключение</summary>`)
 	for _, id := range ids {
-		record := s.oauthClients[id]
-		label := record.Alias
-		if label == "" {
-			label = "Существующее подключение"
-		}
+		label := nameOAuthConnection(id, s.oauthClients).Name
 		query := copyOAuthForm(form)
 		query.Set("connection_id", id)
 		query.Del("connection_alias")
@@ -159,9 +155,6 @@ func normalizeOAuthConnectionAlias(value, id string) (string, error) {
 	if len(value) > 80 {
 		return "", errors.New("connection name is too long")
 	}
-	if value == "" {
-		suffix := id[max(0, len(id)-6):]
-		return "Подключение " + suffix, nil
-	}
-	return value, nil
+	// Without a name the owner sees the application and the end of the id.
+	return connectionAlias(id, value), nil
 }

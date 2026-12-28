@@ -37,9 +37,16 @@ def test_reader_connections_share_source_budget_not_identity(tmp_path):
             deadline = time.monotonic() + 3
             while True:
                 try:
-                    conn = stack.enter_context(socket.create_connection(address, 3, (source, 0)))
+                    conn = stack.enter_context(socket.socket())
+                    conn.settimeout(3)
+                    conn.bind((source, 0))
+                    # Linux can connect a socket to itself before nginx binds.
+                    if conn.getsockname() == address:
+                        raise ConnectionRefusedError('loopback self-connect')
+                    conn.connect(address)
                     break
                 except ConnectionRefusedError:
+                    conn.close()
                     if proc.poll() is not None or time.monotonic() >= deadline:
                         raise
                     time.sleep(.02)

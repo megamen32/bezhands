@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
 	shell "github.com/megamen32/gptadmin/go-shellmcp/runtime"
 )
 
@@ -12,7 +13,7 @@ import (
 // this test host and use the authenticated Machines HTTP projection. A hostname
 // is an observation, not the proof that these installations share a host.
 func TestAdminMachineMultipleInstallationsAcrossHostnameRename(t *testing.T) {
-	if localPhysicalMachineID() == "" {
+	if machineid.ID() == "" {
 		t.Skip("operating system does not expose a physical grouping observation")
 	}
 	root := t.TempDir()

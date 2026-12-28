@@ -131,7 +131,7 @@ export default function BootstrapLinks() {
 
   return <>
     <header className="topbar">
-      <div><span className="eyebrow">ПОДКЛЮЧЕНИЕ ПО ССЫЛКЕ</span><h1>Внешние агенты</h1></div>
+      <div><h1>Внешние агенты</h1></div>
       <button className="button secondary topbar-action" type="button" disabled={loading || busy !== null} onClick={() => void load()}>
         {loading ? "Загружаем…" : "Обновить"}
       </button>
@@ -143,7 +143,7 @@ export default function BootstrapLinks() {
       {notice && <div className="bootstrap-notice" role="status">{notice}</div>}
 
       <section className="card bootstrap-card" aria-labelledby="bootstrap-create-title">
-        <div className="card-heading"><div><p className="section-kicker">НОВОЕ ПОДКЛЮЧЕНИЕ</p><h2 id="bootstrap-create-title">Создать временную ссылку</h2></div></div>
+        <div className="card-heading"><div><h2 id="bootstrap-create-title">Создать временную ссылку</h2></div></div>
         <form onSubmit={(event) => void create(event)}>
           <fieldset className="bootstrap-fields" disabled={loading || busy !== null}>
             <label className="bootstrap-field" htmlFor="bootstrap-label">
@@ -173,7 +173,7 @@ export default function BootstrapLinks() {
 
       {created && effectiveStatus(created.link) === "active" && <section className="card bootstrap-card bootstrap-issued" aria-labelledby="bootstrap-issued-title">
         <div className="card-heading">
-          <div><p className="section-kicker">ГОТОВО К ОТПРАВКЕ</p><h2 id="bootstrap-issued-title">Сообщение для агента</h2></div>
+          <div><h2 id="bootstrap-issued-title">Сообщение для агента</h2></div>
           <span className="bootstrap-expiry">До {formatTimestamp(created.link.expires_at)}</span>
         </div>
         <label className="bootstrap-field" htmlFor="bootstrap-prompt">
@@ -193,7 +193,7 @@ export default function BootstrapLinks() {
 
       <section className="card bootstrap-card" aria-labelledby="bootstrap-list-title">
         <div className="card-heading">
-          <div><p className="section-kicker">ВЫДАННЫЕ ПОДКЛЮЧЕНИЯ</p><h2 id="bootstrap-list-title">Временные ссылки</h2></div>
+          <div><h2 id="bootstrap-list-title">Временные ссылки</h2></div>
           <span className="bootstrap-count">{items.length}</span>
         </div>
         {loading && <p className="bootstrap-hint" role="status">Загрузка подключений…</p>}

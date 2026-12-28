@@ -475,6 +475,9 @@ func (s *Server) maskOutput(r *http.Request, v any, internal bool) any {
 	m, err := s.outputMask(r, internal)
 	if err == nil {
 		if out, e := m.value(v); e == nil {
+			if r != nil && !internal {
+				out = s.hideFoundKeysIn(r, out)
+			}
 			return out
 		}
 	}

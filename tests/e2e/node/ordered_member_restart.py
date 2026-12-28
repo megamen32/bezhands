@@ -38,7 +38,9 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
             return dict(status=error.code, error=error.read()[:300].decode())
 
     def start(command):
-        return run(WRITER, 'return await mcp.call(%s, "shell_exec", {cmd: %s, run_as_user: "root", background: true});'
+        # A bare running answer names the task only inside its next_call.
+        return run(WRITER, 'const r = await mcp.call(%s, "shell_exec", {cmd: %s, run_as_user: "root", background: true});'
+                           ' return {status: r.status, job_id: r.job_id};'
                    % (json.dumps(target), json.dumps(command)))
 
     def task():

@@ -118,7 +118,7 @@ func TestDownshiftKeepsTheEnvironmentOutOfArgv(t *testing.T) {
 		Cmd:       `printf '%s' "$GPTADMIN_WEBHOOK_VALUE_0"`,
 		RunAsUser: "admin",
 		Env:       map[string]string{"GPTADMIN_WEBHOOK_VALUE_0": secretValue},
-	})
+	}, nil)
 	arguments := strings.Join(command.Args, " ")
 	if strings.Contains(arguments, "--preserve-env") || strings.Contains(arguments, secretValue) {
 		t.Fatalf("environment value leaked into argv: %q", arguments)

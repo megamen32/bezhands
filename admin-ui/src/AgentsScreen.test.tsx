@@ -159,7 +159,7 @@ it("polls an admitted resource job by its existing id and renders measured value
   });
   render(<AgentsScreen />);
 
-  await userEvent.click(await screen.findByRole("button", { name: /Shell: host-a/ }));
+  await userEvent.click(await screen.findByRole("button", { name: /host-a/ }));
 
   expect(await screen.findByText(/12,5 % · 8 ядер/)).toBeInTheDocument();
   expect(screen.getByText(/10 ГиБ из 16 ГиБ/)).toBeInTheDocument();
@@ -168,7 +168,7 @@ it("polls an admitted resource job by its existing id and renders measured value
   expect(fetchMock).toHaveBeenCalledWith("/admin/api/tasks/resource-job-1", expect.anything());
 });
 
-it("shows only the live ShellMCP's reported build and marks stale or missing observations", async () => {
+it("shows only the live client's reported build and marks stale or missing observations", async () => {
   const now = Date.now() / 1000;
   stubOverview([
     { server_id: "shell:live-shell", name: "live-shell", status: "online", kind: "virtual_shell", last_seen: now, meta: { build_version: "1261" } },
@@ -177,13 +177,13 @@ it("shows only the live ShellMCP's reported build and marks stale or missing obs
     { server_id: "hub", name: "BezHands Server", status: "online", last_seen: now, meta: { build_version: 9999 } },
   ]);
   render(<AgentsScreen />);
-  expect((await screen.findByRole("button", { name: /live-shell/ })).textContent).toContain("ShellMCP: 1261");
-  expect(screen.getByRole("button", { name: /stale-shell/ }).textContent).toContain("ShellMCP: 1251 (последняя известная)");
-  expect(screen.getByRole("button", { name: /unknown-shell/ }).textContent).toContain("ShellMCP: версия неизвестна");
-  expect(screen.getByRole("button", { name: /BezHands Server/ }).textContent).not.toContain("ShellMCP:");
+  expect((await screen.findByRole("button", { name: /live-shell/ })).textContent).toContain("Клиент 1261");
+  expect(screen.getByRole("button", { name: /stale-shell/ }).textContent).toContain("Клиент 1251, когда отвечала в последний раз");
+  expect(screen.getByRole("button", { name: /unknown-shell/ }).textContent).toContain("Клиент неизвестной версии");
+  expect(screen.getByRole("button", { name: /BezHands Server/ }).textContent).not.toContain("Клиент");
 });
 
-it("reports the responding Hub build separately from ShellMCP and marks stale or missing Hub versions", async () => {
+it("reports the responding Hub build separately from the client and marks stale or missing Hub versions", async () => {
   const shells = [{ server_id: "shell:mixed-1261", name: "mixed-1261", status: "online", kind: "virtual_shell", last_seen: Date.now() / 1000, meta: { build_version: 1261 } }];
   let reply = 0;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -197,12 +197,12 @@ it("reports the responding Hub build separately from ShellMCP and marks stale or
     }
   });
   render(<AgentsScreen />);
-  expect(await screen.findByText("Отвечающий Hub: 1260")).toBeTruthy();
-  expect(screen.getByText("ShellMCP: 1261")).toBeTruthy();
+  expect(await screen.findByText("Хаб 1260")).toBeTruthy();
+  expect(screen.getByText("Клиент 1261")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Обновить" }));
-  expect(await screen.findByText("Отвечающий Hub: 1260 (последняя известная)")).toBeTruthy();
-  expect(screen.getByText("ShellMCP: 1261 (последняя известная)")).toBeTruthy();
+  expect(await screen.findByText("Хаб 1260, когда отвечала в последний раз")).toBeTruthy();
+  expect(screen.getByText("Клиент 1261, когда отвечала в последний раз")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Обновить" }));
-  expect(await screen.findByText("Отвечающий Hub: версия неизвестна")).toBeTruthy();
-  expect(screen.getByText("ShellMCP: 1261")).toBeTruthy();
+  expect(await screen.findByText("Хаб неизвестной версии")).toBeTruthy();
+  expect(screen.getByText("Клиент 1261")).toBeTruthy();
 });
