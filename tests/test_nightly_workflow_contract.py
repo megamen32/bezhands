@@ -116,6 +116,7 @@ def test_release_download_chooses_latest_stable_v_tag_with_fake_gh(tmp_path):
 
 def test_scheduled_source_is_latest_release_branch_and_falls_back_to_main(tmp_path):
     workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    assert 'pull_request' not in workflow['on']
     gate = next(step for step in workflow['jobs']['gate']['steps'] if step.get('id') == 'gate')
     assert gate['run'] == 'python3 tools/ci_nightly_gate.py'
     assert 'run' not in gate['env']
@@ -127,11 +128,11 @@ def test_scheduled_source_is_latest_release_branch_and_falls_back_to_main(tmp_pa
     fake_git = fake_bin / 'git'
     fake_git.write_text('#!/bin/sh\nprintf "%s\\n" "$FAKE_REFS"\n')
     fake_git.chmod(0o755)
-    def selected(refs, event='schedule', pr_sha=''):
+    def selected(refs):
         output = tmp_path / 'output'
         output.unlink(missing_ok=True)
         env = {**os.environ, 'PATH': f'{fake_bin}:{os.environ["PATH"]}',
-               'FAKE_REFS': refs, 'GH_EVENT': event, 'GH_PR_SHA': pr_sha,
+               'FAKE_REFS': refs,
                'GITHUB_OUTPUT': str(output)}
         result = subprocess.run(['bash', '-e', '-c', script], env=env,
                                  capture_output=True, text=True)
@@ -139,7 +140,6 @@ def test_scheduled_source_is_latest_release_branch_and_falls_back_to_main(tmp_pa
         return output.read_text().strip()
     assert selected('aaa\trefs/heads/release/1278\nbbb\trefs/heads/release/1279\n') == 'target=release/1279'
     assert selected('') == 'target=main'
-    assert selected('', 'pull_request', 'pr-head-sha') == 'target=pr-head-sha'
 
 
 def test_report_job_has_repository_files_for_summary_script():
