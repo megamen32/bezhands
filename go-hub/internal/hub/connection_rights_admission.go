@@ -13,6 +13,54 @@ import (
 
 var errConnectionRevoked = errors.New("OAuth connection is unavailable or revoked")
 
+func checksConnectionRights(r *http.Request) bool {
+	return r.URL.Query().Get(connectionrights.Capability) == "1"
+}
+
+const homeKeyProblem = "no verified path to the current home key; set OAUTH_CLIENT_SECRET_PREVIOUS on the leading Hub"
+const homeFileProblem = "executor cannot read or validate connection-home.pub; check file permissions or repair with set-home-key"
+
+func (s *Server) homeProblemLocked(id string) string {
+	if a := s.agents[id]; a != nil && a.Meta["home_key_unreadable"] == true {
+		return homeFileProblem
+	}
+	if s.homeKeyBlocked[id] {
+		return homeKeyProblem
+	}
+	return ""
+}
+
+// Finish negotiation before leasing anything. Older clients never ask.
+func (s *Server) offerHomeKey(w http.ResponseWriter, r *http.Request, name string) bool {
+	id := "shell:" + name
+	if a := s.agents[id]; a != nil {
+		delete(a.Meta, "home_key_unreadable")
+	}
+	delete(s.homeKeyBlocked, id)
+	pinned := r.URL.Query().Get("home_key")
+	if pinned == "" {
+		return false
+	}
+	b, _ := s.connectionRights.current()
+	if b.Key == "" || pinned == b.Key || pinned == "learn" && len(b.Records) == 0 {
+		return false
+	}
+	w.Header().Set(connectionrights.HomeHeader, b.Key)
+	if pinned != "learn" {
+		if !connectionrights.HasPath(pinned, b.Key, b.Transitions) {
+			if s.homeKeyBlocked == nil {
+				s.homeKeyBlocked = make(map[string]bool)
+			}
+			s.homeKeyBlocked[id] = true
+		} else {
+			proof, _ := json.Marshal(b.Transitions)
+			w.Header().Set(connectionrights.RotationHeader, string(proof))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
+	return true
+}
+
 type signedAdmission int
 
 const (
@@ -157,7 +205,7 @@ func (s *Server) ensureConnectionRights(r *http.Request, claims map[string]any) 
 	bundle, records := s.connectionRights.current()
 	subject := claimsSubject(claims)
 	record, known := records[subject]
-	if known && !connectionrights.Expired(record, s.now()) && (connectionrights.Grants(record, machines) || !s.signsConnectionRights()) {
+	if known && !connectionrights.Expired(record, s.now()) && (connectionrights.NamesMachines(record, machines) || !s.signsConnectionRights()) {
 		return
 	}
 	// An identity that the access state does not list, or a profile that cannot
@@ -192,8 +240,8 @@ func (s *Server) announceRevocations(settings map[string]any) {
 
 // idleExecutorSettingsLocked answers a poll that found no work. An executor may
 // run without heartbeats, so one that checks rights learns revocations here too.
-func (s *Server) idleExecutorSettingsLocked(r *http.Request) map[string]any {
-	settings := s.shellRuntimeSettingsLocked()
+func (s *Server) idleExecutorSettingsLocked(r *http.Request, name string) map[string]any {
+	settings := s.executorSettingsLocked(name)
 	if r != nil && r.URL.Query().Get(connectionrights.Capability) == "1" {
 		s.announceRevocations(settings)
 	}
@@ -211,5 +259,9 @@ func (s *Server) attachConnectionRights(payload map[string]any, job *shellJob, r
 func (s *Server) addConnectionRights(payload map[string]any, job *shellJob) {
 	if record := s.connectionRights.recordFor(connectionSubject(job.Caller)); record != nil {
 		payload[connectionrights.Field] = slices.Clone(record)
+		// Always signed, so that a decision may start to require it at any time.
+		if signer, err := connectionrights.SigningKey(s.cfg.OAuthClientSecret); err == nil {
+			payload[connectionrights.OfferField] = connectionrights.SignOffer(signer, job.Server, job.ID)
+		}
 	}
 }

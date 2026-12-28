@@ -47,8 +47,8 @@ export default function ResourcesScreen() {
     finally { setBusy(false); }
   };
 
-  return <div className="page-shell native-operation-page">
-    <PageHeader eyebrow="РАСШИРЕННЫЙ РЕЖИМ" title="Ресурсы" description="Просмотр ресурсов, которые предоставляет выбранный сервис." />
+  return <div className="page-shell">
+    <PageHeader title="Ресурсы" description="Просмотр ресурсов, которые предоставляет выбранный сервис." />
     <ErrorNotice message={error} />
     <section className="card resource-native-card">
       <div className="resource-native-controls"><select value={target} onChange={(event) => setTarget(event.target.value)}>{servers.map((server) => <option value={server.server_id} key={server.server_id}>{server.server_id} ({server.status || "—"})</option>)}</select><button className="button secondary" type="button" disabled={busy || !target} onClick={() => void run("list")}>Показать ресурсы</button><input value={uri} onChange={(event) => setUri(event.target.value)} placeholder="resource://..." /><button className="button primary" type="button" disabled={busy || !uri.trim()} onClick={() => void run("read")}>Открыть ресурс</button></div>

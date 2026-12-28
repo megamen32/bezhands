@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -14,6 +15,8 @@ const (
 	orderedAuthorityInterval = 500 * time.Millisecond
 	orderedAuthorityRetry    = 100 * time.Millisecond
 	orderedTakeoverStep      = 1000
+	// Neighbours give a silent coordinator up only after a longer silence.
+	orderedAuthorityGap = 5 * time.Second
 )
 
 // authorityRecheck is how old the majority's consent to a change may be when
@@ -86,13 +89,19 @@ func (s *Server) finishAuthorityChangeLocked(change authorityChange, previous, n
 // node owns the coordinator role.
 //
 // The role alone is not enough. Another node may have led while this one was
-// away, so a node that has just started or lost the role reads like any other
-// until a majority confirms that its rights are the latest.
+// away, so a node that has just started, lost the role or lost sight of the
+// majority reads like any other until a majority confirms that its rights are
+// the latest. A node that was cut off never sees itself lose the role.
 func (s *Server) reconcileOrderedAuthority() error {
 	if s.ordered == nil || !s.authContinuityEnabled() {
 		return nil
 	}
-	if owner := s.ordered.view().Roles["coordinator"].Owner; owner != s.ordered.id {
+	view := s.ordered.view()
+	if s.ordered.mesh != nil && (s.ordered.doubted.Swap(false) || view.outnumbered() || s.outranked()) && !s.rightsUnconfirmed.Swap(true) {
+		log.Printf("this node may have been replaced as coordinator, its rights need a new confirmation")
+	}
+	if owner := view.Roles["coordinator"].Owner; owner != s.ordered.id {
+		s.connectionRights.delivery.reset()
 		if owner != "" && s.ordered.mesh != nil {
 			s.rightsUnconfirmed.Store(true)
 		}
@@ -136,6 +145,17 @@ func (s *Server) reconcileOrderedAuthority() error {
 	return nil
 }
 
+// outranked follows up a vote that one member refused while the others agreed.
+// Only newer rights count: a member that refuses for its own reasons must not
+// keep the coordinator from leading.
+func (s *Server) outranked() bool {
+	if !s.ordered.questioned.Swap(false) || s.rightsUnconfirmed.Load() {
+		return false
+	}
+	_, newer, err := s.newerVoter(context.Background())
+	return err == nil && newer
+}
+
 // catchUp reports whether this node was behind another voter, and installs that
 // voter's rights if so.
 func (s *Server) catchUp() (bool, error) {
@@ -149,6 +169,7 @@ func (s *Server) catchUp() (bool, error) {
 // takeOverRightsLocked makes the rights received here the network's current
 // ones, under the source id they came with.
 func (s *Server) takeOverRightsLocked() error {
+	s.connectionRights.delivery.reset()
 	next := s.authState
 	if next.ControlSource = s.networkSource(); next.ControlSource == "" {
 		next.ControlSource = next.WriterID
@@ -225,6 +246,7 @@ func (s *Server) followOrderedAuthority(ctx context.Context) {
 		} else {
 			retry, said = orderedAuthorityRetry, ""
 		}
+		looked := time.Now()
 		select {
 		case <-ctx.Done():
 			return
@@ -232,5 +254,20 @@ func (s *Server) followOrderedAuthority(ctx context.Context) {
 			return
 		case <-time.After(pause):
 		}
+		if s.ordered.mesh != nil && time.Since(looked) > pause+orderedAuthorityGap {
+			s.ordered.doubted.Store(true) // the whole machine stood still, its neighbours did not
+		}
 	}
+}
+
+// outnumbered: this node sees no majority, so the others may lead without it.
+func (view meshRoleView) outnumbered() bool {
+	dead := 0
+	for _, raw := range view.Candidates {
+		var member struct{ Status string }
+		if json.Unmarshal(raw, &member) == nil && member.Status == "dead" {
+			dead++
+		}
+	}
+	return len(view.Candidates) >= 3 && 2*dead >= len(view.Candidates)
 }

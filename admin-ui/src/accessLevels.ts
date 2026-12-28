@@ -3,11 +3,11 @@ import type { AccessMode, AccessProfile, ClientInventoryItem } from "./api";
 export type AccessLevel = "owner" | "worker" | "readonly" | "custom";
 export type AccessRole = "owner" | "client";
 
-export const ACCESS_LEVELS: readonly { id: AccessLevel; label: string }[] = [
-  { id: "owner", label: "Владелец" },
-  { id: "worker", label: "Работник" },
-  { id: "readonly", label: "Только чтение" },
-  { id: "custom", label: "Свой" },
+export const ACCESS_LEVELS: readonly { id: AccessLevel; label: string; grants: string }[] = [
+  { id: "owner", label: "Владелец", grants: "Всё, включая секреты и настройки хаба" },
+  { id: "worker", label: "Работник", grants: "Команды и файлы на машинах, без управления хабом" },
+  { id: "readonly", label: "Только чтение", grants: "Смотрит файлы и состояние, ничего не меняет" },
+  { id: "custom", label: "Свой", grants: "Как задано в выбранном профиле" },
 ];
 
 export const BUILTIN_PROFILE_IDS = ["owner-superuser", "preset-worker", "preset-readonly"] as const;

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -36,8 +37,26 @@ func Enable() error {
 		return fmt.Errorf("Node budget requires a delegated cgroup v2 service")
 	}
 	base := filepath.Join("/sys/fs/cgroup", group)
+	var info syscall.Sysinfo_t
+	if err := syscall.Sysinfo(&info); err != nil {
+		return err
+	}
+	ram := int64(info.Totalram) * int64(info.Unit)
 	// A quota on the service or its slice throttles both leaves together.
 	for dir := base; dir != "/sys/fs/cgroup"; dir = filepath.Dir(dir) {
+		if dir != base { // The service ceiling includes commands, not machine RAM.
+			raw, err := os.ReadFile(filepath.Join(dir, "memory.max"))
+			if err != nil {
+				return err
+			}
+			if value := strings.TrimSpace(string(raw)); value != "max" {
+				ceiling, err := strconv.ParseInt(value, 10, 64)
+				if err != nil {
+					return err
+				}
+				ram = min(ram, ceiling)
+			}
+		}
 		quota, err := os.ReadFile(filepath.Join(dir, "cpu.max"))
 		if err != nil {
 			return err
@@ -45,6 +64,15 @@ func Enable() error {
 		if !strings.HasPrefix(string(quota), "max ") {
 			return fmt.Errorf("shared CPU quota on %s; migrate the Node service before starting", dir)
 		}
+	}
+	soft, hard := MemoryBudget(ram)
+	if value := os.Getenv("GPTADMIN_HUB_MEMORY_MIB"); value != "" {
+		mib, err := strconv.ParseInt(value, 10, 32)
+		if err != nil || mib < 1 || mib > 1024 {
+			return fmt.Errorf("GPTADMIN_HUB_MEMORY_MIB must be in 1..1024")
+		}
+		hard = mib << 20
+		soft = min(soft, hard*5/8)
 	}
 	cores, err := leafCores(os.Getenv("GOMAXPROCS"), os.Getenv("GPTADMIN_NODE_WORK_CPUS"))
 	if err != nil {
@@ -59,17 +87,23 @@ func Enable() error {
 		{"hub/cgroup.procs", "0"}, {"cgroup.subtree_control", "+cpu +memory"},
 		{"hub/cpu.max", cpuQuota(cores.hub)}, {"work/cpu.max", cpuQuota(cores.work)},
 		{"hub/cpu.weight", "1000"},
-		{"hub/memory.max", "1073741824"}, {"hub/memory.swap.max", "0"},
+		{"hub/memory.max", strconv.FormatInt(hard, 10)}, {"hub/memory.swap.max", "0"},
 	} {
 		if err := os.WriteFile(filepath.Join(base, step.file), []byte(step.value), 0); err != nil {
 			return err
 		}
 	}
-	if limit := debug.SetMemoryLimit(-1); limit > 640<<20 {
-		debug.SetMemoryLimit(640 << 20)
+	// Older managed units export 640MiB even when the owner set nothing.
+	if value := os.Getenv("GOMEMLIMIT"); value == "" || value == "640MiB" {
+		debug.SetMemoryLimit(soft)
 	}
 	work, err = os.Open(filepath.Join(base, "work"))
 	return err
+}
+
+// MemoryBudget returns Go's target and the hub leaf ceiling in bytes.
+func MemoryBudget(ram int64) (int64, int64) {
+	return min(ram/64*5, 640<<20), min(ram/4, 1024<<20)
 }
 
 // CLONE_INTO_CGROUP places the child before its first instruction or allocation.

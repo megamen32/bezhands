@@ -40,7 +40,7 @@ export default function PairConfirmationPanel({ revision }: { revision: number }
     setOpen(event.currentTarget.open);
     if (!event.currentTarget.open) setState("Загрузка…");
   }}>
-    <summary>Прямое подключение MCP · Сверить три слова</summary>
+    <summary>Сверка трёх слов для прямой связи двух устройств</summary>
     <div role="status" style={{ overflowWrap: "anywhere" }}>
       {typeof state === "string" ? <p>{state}</p> : <>
         <p>Запрос от <bdi>{state.peer}</bdi> для <strong><bdi>{state.target}</bdi></strong></p>

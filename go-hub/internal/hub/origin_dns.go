@@ -163,16 +163,7 @@ func (c originTLSConfig) solveDNS(ctx context.Context, client *acme.Client, host
 			return err
 		}
 		hook := func(ctx context.Context, action string) error {
-			cmd := exec.CommandContext(ctx, c.DNSHook, action, "_acme-challenge."+host, value)
-			cmd.Env = []string{"PATH=/usr/bin:/bin"}
-			if c.dnsWriter != nil {
-				writer, reason := c.dnsWriter(ctx)
-				if writer == "" {
-					return errors.New("DNS writer unavailable: " + reason)
-				}
-				cmd.Env = append(cmd.Env, "GPTADMIN_DNS_WRITER="+writer)
-			}
-			return cmd.Run()
+			return c.runDNSHook(ctx, action, host, value)
 		}
 		defer func() {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
@@ -191,4 +182,46 @@ func (c originTLSConfig) solveDNS(ctx context.Context, client *acme.Client, host
 		return err
 	}
 	return errors.New("CA did not offer DNS-01")
+}
+
+func (c originTLSConfig) runDNSHook(ctx context.Context, action, host, value string) error {
+	cmd := exec.CommandContext(ctx, c.DNSHook, action, "_acme-challenge."+host, value)
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin"}, c.dnsHookEnv...)
+	if !hasDNSHookSetting(cmd.Env, "GPTADMIN_ORIGIN_TLS_DNS_ZONE", "GPTADMIN_FRP_DNS_ZONE") {
+		return errors.New("DNS hook requires GPTADMIN_ORIGIN_TLS_DNS_ZONE or GPTADMIN_FRP_DNS_ZONE")
+	}
+	provider := dnsHookSetting(cmd.Env, "GPTADMIN_ORIGIN_TLS_DNS_PROVIDER")
+	if provider == "exec" {
+		if dnsHookSetting(cmd.Env, "GPTADMIN_ORIGIN_TLS_DNS_EXEC") == "" {
+			return errors.New("DNS hook requires GPTADMIN_ORIGIN_TLS_DNS_EXEC")
+		}
+	} else if !hasDNSHookSetting(cmd.Env, "GPTADMIN_FRP_DNS_SPACEWEB_CREDENTIALS_FILE", "GPTADMIN_FRP_DNS_CREDENTIALS_FILE", "GPTADMIN_ORIGIN_TLS_DNS_CREDENTIALS_FILE") {
+		return errors.New("DNS hook requires GPTADMIN_FRP_DNS_SPACEWEB_CREDENTIALS_FILE, GPTADMIN_FRP_DNS_CREDENTIALS_FILE, or GPTADMIN_ORIGIN_TLS_DNS_CREDENTIALS_FILE")
+	}
+	if c.dnsWriter != nil {
+		writer, reason := c.dnsWriter(ctx)
+		if writer == "" {
+			return errors.New("DNS writer unavailable: " + reason)
+		}
+		cmd.Env = append(cmd.Env, "GPTADMIN_DNS_WRITER="+writer)
+	}
+	return cmd.Run()
+}
+
+func dnsHookSetting(env []string, name string) string {
+	for _, item := range env {
+		if strings.HasPrefix(item, name+"=") {
+			return strings.TrimPrefix(item, name+"=")
+		}
+	}
+	return ""
+}
+
+func hasDNSHookSetting(env []string, names ...string) bool {
+	for _, name := range names {
+		if dnsHookSetting(env, name) != "" {
+			return true
+		}
+	}
+	return false
 }

@@ -20,17 +20,21 @@ type clientAccessInventoryRow struct {
 	CredentialsCount int                           `json:"credentials_count"`
 	LastSeenAt       *int64                        `json:"last_seen_at"`
 	LastSeenCoverage string                        `json:"last_seen_coverage"`
+	Display          connectionName                `json:"display"`
+	// Unfinished marks an application that registered but was never let in.
+	Unfinished bool `json:"unfinished,omitempty"`
 }
 type clientAccessPageOptions struct {
 	State, Query, Cursor string
 	Limit                int
 }
 type clientAccessPage struct {
-	Clients    []clientAccessInventoryRow `json:"clients"`
-	Total      int                        `json:"total"`
-	TotalExact bool                       `json:"total_exact"`
-	Snapshot   string                     `json:"snapshot"`
-	NextCursor string                     `json:"next_cursor,omitempty"`
+	StandbyWarning string                     `json:"standby_warning,omitempty"`
+	Clients        []clientAccessInventoryRow `json:"clients"`
+	Total          int                        `json:"total"`
+	TotalExact     bool                       `json:"total_exact"`
+	Snapshot       string                     `json:"snapshot"`
+	NextCursor     string                     `json:"next_cursor,omitempty"`
 }
 type clientAccessCursor struct {
 	Snapshot string `json:"snapshot"`
@@ -95,7 +99,11 @@ func clientAccessInventory(bundle authSnapshot, owner, writer, canInspect bool, 
 		key := "managed:" + record.ID
 		if record.TokenKind == "oauth" {
 			row.CredentialsCount = history[record.ID]
+			row.Display = nameOAuthConnection(record.ID, bundle.Clients.Clients)
+			row.Unfinished = bundle.Clients.Clients[record.ID].FirstGrant && row.CredentialsCount == 0
 			key = "oauth:" + record.ID
+		} else {
+			row.Display = nameManagedConnection(record)
 		}
 		if at, ok := seen[key]; ok {
 			row.LastSeenAt = &at
@@ -108,8 +116,11 @@ func clientAccessInventory(bundle authSnapshot, owner, writer, canInspect bool, 
 			appendRow(record)
 		}
 	}
+	registered := registrationsOnly(bundle.Clients.Clients, bundle.Tokens.Tokens)
 	for id, client := range bundle.Clients.Clients {
-		appendRow(oauthClientInventory(client, id))
+		if !registered[id] {
+			appendRow(oauthClientInventory(client, id))
+		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 	return rows
@@ -137,7 +148,7 @@ func paginateClientAccess(rows []clientAccessInventoryRow, options clientAccessP
 		if options.State == "active" && inactive || options.State == "inactive" && !inactive {
 			continue
 		}
-		if query != "" && !strings.Contains(strings.ToLower(row.ID+" "+row.ClientID+" "+row.BootstrapLabel), query) {
+		if query != "" && !strings.Contains(strings.ToLower(row.ID+" "+row.ClientID+" "+row.Display.Name+" "+row.Display.App+" "+row.Display.Site), query) {
 			continue
 		}
 		filtered = append(filtered, row)
@@ -222,6 +233,7 @@ func (s *Server) adminLogicalConnections(w http.ResponseWriter, r *http.Request)
 		writeClientAccessFailure(w, failure, "")
 		return
 	}
+	page.StandbyWarning = s.standbyNotice()
 	writeJSON(w, 200, page)
 }
 

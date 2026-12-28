@@ -40,8 +40,8 @@ func nextRosterPayload(r verifiedRoster, now int64, nodeID, name, role string) (
 	fields["issued_at"] = orderedJSON(now)
 	fields["expires_at"] = orderedJSON(now + ttl)
 	if nodeID != "" {
-		if role != "candidate" && role != "leaf" {
-			return nil, errors.New("ordered_role must be candidate or leaf")
+		if role != "candidate" && role != "leaf" && role != standbyRole {
+			return nil, errors.New("ordered_role must be candidate, leaf or standby")
 		}
 		if name == "" || r.nodes[nodeID].ID != "" || slices.Contains(r.Revoked, nodeID) {
 			return nil, errors.New("invalid, existing or revoked ordered node")
@@ -112,7 +112,7 @@ func (o *orderedControl) publishRoster(ctx context.Context, base verifiedRoster,
 	// Never hold the file or snapshot locks while confirming: witnesses and
 	// liveElection both read the current roster. Fence that vote below.
 	if nodeID != "" {
-		if role == "leaf" {
+		if role == "leaf" || role == standbyRole {
 			if err := o.requireRoleSupport(ctx, base); err != nil {
 				return verifiedRoster{}, err
 			}

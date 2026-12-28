@@ -46,7 +46,7 @@ type rosterNode struct {
 func (n rosterNode) leaf() bool { return slices.Contains(n.Roles, "leaf") }
 
 func (n rosterNode) candidate() bool {
-	return slices.Contains(n.Roles, "candidate") && !n.leaf()
+	return slices.Contains(n.Roles, "candidate") && !n.leaf() && !n.standby()
 }
 
 func decodeVerifiedRoster(raw []byte) (verifiedRoster, error) {
@@ -115,6 +115,11 @@ func (r verifiedRoster) state(self string, now int64) controlstore.RosterState {
 	// a local re-read nor a peer replay may extend it.
 	limited := !r.members[self] || !r.fresh(now)
 	return controlstore.RosterState{Serial: r.Serial, ConfirmedAt: r.Issued, ExpiresAt: r.Expires, Members: r.members, Limited: limited}
+}
+
+// listed also covers a leaf: it holds no vote, but it follows the signed list.
+func (r verifiedRoster) listed(id string) bool {
+	return r.members[id] || r.nodes[id].ID != ""
 }
 
 func (r verifiedRoster) fresh(now int64) bool {
@@ -445,11 +450,14 @@ func bindOrderedRoster(ctx context.Context, control *orderedControl, cfg ordered
 	if _, err := refresh(); err != nil {
 		return err
 	}
-	if current.nodes[cfg.NodeID].leaf() {
-		return errors.New("leaf must run the client executor without a Hub")
-	}
 	control.rosterDomain = current.Domain
 	control.rosterFiles, control.signedRoster = f, refresh
+	if current.nodes[cfg.NodeID].leaf() {
+		if control.OrderedLwwStore != nil {
+			return errors.New("leaf must run the client executor without a Hub")
+		}
+		return nil
+	}
 	control.BindRoster(func() controlstore.RosterState {
 		r, _ := refresh()
 		return r.state(cfg.NodeID, time.Now().Unix())

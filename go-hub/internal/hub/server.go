@@ -38,6 +38,7 @@ import (
 	"github.com/megamen32/gptadmin/go-hub/internal/meshlink"
 	"github.com/megamen32/gptadmin/go-hub/internal/meshroute"
 	"github.com/megamen32/gptadmin/go-shellmcp/effectschema"
+	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
 	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
 	"github.com/megamen32/gptadmin/go-shellmcp/partialwire"
 	"github.com/megamen32/gptadmin/go-shellmcp/receiptredaction"
@@ -61,7 +62,6 @@ type Config struct {
 
 	OperationSequenceV1 bool
 	BezHookEnabled      string
-	ApprovalInbox       bool
 	Addr                string
 	ConfigDir           string
 	MeshMode            string
@@ -132,6 +132,7 @@ type Config struct {
 	LegacyPublicOrigins []string
 	AdminPassword       string
 	OAuthClientSecret   string
+	PreviousSecret      string
 	OAuthKeyID          string
 	EnvFile             string
 	// OAuthAllowedRedirects contains exact, operator-provisioned HTTPS callbacks.
@@ -213,7 +214,6 @@ func FromEnv() Config {
 	}
 	cfg := Config{
 		BezHookEnabled:             os.Getenv("GPTADMIN_BEZHOOK_ENABLED"),
-		ApprovalInbox:              env("GPTADMIN_APPROVAL_INBOX", "") == "1",
 		Addr:                       host + ":" + port,
 		ConfigDir:                  cfgDir,
 		MeshMode:                   env("GPTADMIN_MESH_MODE", "ordered"),
@@ -255,6 +255,7 @@ func FromEnv() Config {
 		LegacyPublicOrigins:        parsePublicURLList(env("GPTADMIN_LEGACY_PUBLIC_ORIGINS", "")),
 		AdminPassword:              env("ADMIN_PASSWORD", ""),
 		OAuthClientSecret:          env("OAUTH_CLIENT_SECRET", ""),
+		PreviousSecret:             env("OAUTH_CLIENT_SECRET_PREVIOUS", ""),
 		OAuthKeyID:                 env("GPTADMIN_JWT_KEY_ID", defaultJWTKeyID),
 		EnvFile:                    env("GPTADMIN_ENV_FILE", "/etc/gptadmin/gptadmin.env"),
 		OAuthAllowedRedirects:      parseExplicitOAuthRedirects(env("GPTADMIN_OAUTH_ALLOWED_REDIRECTS", "")),
@@ -433,7 +434,7 @@ type agentTombstone struct {
 func intPtr(v int) *int { return &v }
 
 var hubSettingRegistry = []hubSettingDefinition{
-	{Key: "preferred_slots", Type: "object", Category: "mcp_registry", Title: "Preferred providers", Description: "Global defaults and per-shell overrides. Preferences grant no permissions.", Default: map[string]any{}, Order: 3},
+	{Key: "preferred_slots", Type: "object", Category: "mcp_registry", Title: "Кто выполняет возможности", Description: "Какой инструмент брать для браузера, экрана, секретов и памяти: общий выбор и отдельный для машины. Прав это не даёт.", Default: map[string]any{}, Order: 3},
 	{Key: meshCommandRoutesKey, Type: "object", Category: "transport", Title: "Команды через meshd", Description: "Соответствие shell:<имя> и mesh-идентификатора узла. Команды такому исполнителю идут через meshd (напрямую или через релей); если поток не открылся, используется прежний маршрут WebSocket или HTTPS. Пустой объект выключает маршрут.", Default: map[string]any{}, Advanced: true, Order: 45},
 	{Key: "public_app_bindings", Type: "object", Category: "mcp_registry", Title: "Public app bindings", Description: "Map public slugs to exact child MCP IDs; edit using the native settings_set API with expected_revision.", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 4},
 	{Key: connectionToolListsSetting, Type: "object", Category: "mcp_registry", Title: "Tool list per connection", Description: "Shorten tools/list for one connection: {\"<connection id from access_clients list>\": [\"discover\", \"schema\", \"exec\", \"job\"]}. Presentation only; permissions do not change. Edit with settings_set and expected_revision; {} restores the full list everywhere.", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 5},
@@ -451,20 +452,20 @@ var hubSettingRegistry = []hubSettingDefinition{
 	{Key: "receipt_string_max_bytes", Type: "integer", Category: "transport", Title: "Durable receipt string maximum", Description: "Maximum legacy durable receipt string tail.", Default: persistedStringLimit, Minimum: intPtr(1), Maximum: intPtr(contentMaxSourceBytes), Unit: "bytes", Advanced: true, Order: 60},
 	{Key: "receipt_spill_preview_bytes", Type: "integer", Category: "transport", Title: "Durable spilled preview", Description: "Maximum per-stream spilled output preview in legacy receipts.", Default: persistedSpillPreviewLimit, Minimum: intPtr(1), Maximum: intPtr(contentMaxSourceBytes), Unit: "bytes", Advanced: true, Order: 61},
 	{Key: "context_hints_disabled", Type: "string", Category: "transport", Title: "Отключённые контекстные подсказки", Description: "Список имён plugin через запятую, для которых Hub не доставляет контекстные подсказки.", Default: "", RestartRequired: false, Advanced: true, Order: 52},
-	{Key: "mcp_auto_cleanup_enabled", Type: "boolean", Category: "mcp_registry", Title: "Автоочистка stale MCP", Description: "Автоматически удалять stale non-shell MCP по retention policy.", Default: true, RestartRequired: false, Order: 5},
-	{Key: "stale_mcp_retention_days", Type: "integer", Category: "mcp_registry", Title: "Удаление stale MCP", Description: "Удалять stale non-shell MCP из registry после указанного срока.", Default: defaultStaleMCPRetentionDays, Minimum: intPtr(1), Maximum: intPtr(3650), Unit: "days", RestartRequired: false, Order: 10},
-	{Key: "mcp_offline_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Порог offline", Description: "Считать агент offline, если Hub не видел poll/heartbeat дольше этого времени.", Default: 90, Minimum: intPtr(15), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 10},
-	{Key: "mcp_stale_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Порог stale", Description: "Переводить offline агент в stale после этого возраста last_seen. Должен быть не меньше offline threshold.", Default: 3600, Minimum: intPtr(60), Maximum: intPtr(2592000), Unit: "seconds", RestartRequired: false, Order: 20},
-	{Key: "completed_job_retention_hours", Type: "integer", Category: "jobs", Title: "Хранение завершённых jobs", Description: "Сколько часов сохранять завершённые shell/MCP jobs в persisted task state.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 10},
-	{Key: "orphan_shell_job_min_age_seconds", Type: "integer", Category: "jobs", Title: "Минимальный возраст orphan shell job", Description: "Running shell job переводится в failed только после max(этого порога, requested timeout + 300 секунд).", Default: 900, Minimum: intPtr(300), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 20},
+	{Key: "mcp_auto_cleanup_enabled", Type: "boolean", Category: "mcp_registry", Title: "Убирать неработающие MCP", Description: "Автоматически убирать MCP, которые давно не на связи. Машин это не касается.", Default: true, RestartRequired: false, Order: 5},
+	{Key: "stale_mcp_retention_days", Type: "integer", Category: "mcp_registry", Title: "Через сколько дней убирать MCP", Description: "Сколько дней MCP может не выходить на связь, прежде чем его уберут из списка.", Default: defaultStaleMCPRetentionDays, Minimum: intPtr(1), Maximum: intPtr(3650), Unit: "days", RestartRequired: false, Order: 10},
+	{Key: "mcp_offline_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Когда машина считается не на связи", Description: "Сколько секунд хаб ждёт сигнала от машины, прежде чем показать «Не в сети».", Default: 90, Minimum: intPtr(15), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 10},
+	{Key: "mcp_stale_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Когда связь считается давно потерянной", Description: "Через сколько секунд без сигнала машина считается давно пропавшей. Не меньше предыдущего срока.", Default: 3600, Minimum: intPtr(60), Maximum: intPtr(2592000), Unit: "seconds", RestartRequired: false, Order: 20},
+	{Key: "completed_job_retention_hours", Type: "integer", Category: "jobs", Title: "Хранение завершённых задач", Description: "Сколько часов хранить завершённые задачи.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 10},
+	{Key: "orphan_shell_job_min_age_seconds", Type: "integer", Category: "jobs", Title: "Когда потерянная команда считается сорвавшейся", Description: "Если машина перестала сообщать о команде, хаб отметит её ошибкой не раньше этого срока и не раньше её собственного срока плюс 5 минут.", Default: 900, Minimum: intPtr(300), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 20},
 	{Key: "audit_max_events", Type: "integer", Category: "audit", Title: "Audit events в памяти", Description: "Максимальное число последних audit events, удерживаемых Hub в памяти.", Default: 500, Minimum: intPtr(100), Maximum: intPtr(50000), Unit: "events", RestartRequired: false, Advanced: true, Order: 10},
 	{Key: "audit_security_events", Type: "integer", Category: "audit", Title: "События безопасности в журнале", Description: "Сколько последних входов, открытий секретов и изменений защиты просматривает журнал. Сам файл не обрезается.", Default: 5000, Minimum: intPtr(100), Maximum: intPtr(20000), Unit: "events", RestartRequired: false, Advanced: true, Order: 12},
 	{Key: "vault_outbox_max_events", Type: "integer", Category: "audit", Title: "Secret audit backlog", Description: "Максимум ожидающих операций аудита секретов; при заполнении новые операции не выдаются исполнителю до освобождения места.", Default: 10000, Minimum: intPtr(1), Maximum: intPtr(100000), Unit: "events", RestartRequired: false, Advanced: true, Order: 11},
-	{Key: "shell_queue_long_poll_seconds", Type: "integer", Category: "transport", Title: "Shell queue long-poll", Description: "Long-poll timeout для ShellMCP; явный MCP_RELAY_POLL_MAX_TIMEOUT сохраняется как дополнительный потолок и передаётся исполнителю при конфликте.", Default: 55, Minimum: intPtr(5), Maximum: intPtr(120), Unit: "seconds", RestartRequired: false, Order: 10},
-	{Key: "file_transfer_chunk_bytes", Type: "integer", Category: "transport", Title: "File transfer chunk", Description: "Maximum bytes per transfer chunk for compatible executors.", Default: transferlimits.DefaultChunkBytes, Minimum: intPtr(transferlimits.MinChunkBytes), Maximum: intPtr(transferlimits.MaxChunkBytes), Unit: "bytes", RestartRequired: false, Order: 50},
-	{Key: "file_transfer_concurrency", Type: "integer", Category: "transport", Title: "Concurrent file transfers", Description: "Maximum open file transfers per compatible executor.", Default: transferlimits.DefaultConcurrency, Minimum: intPtr(1), Maximum: intPtr(transferlimits.MaxConcurrency), RestartRequired: false, Order: 60},
-	{Key: "file_transfer_expiry_seconds", Type: "integer", Category: "transport", Title: "File transfer expiry", Description: "Lifetime of newly opened transfers on compatible executors.", Default: transferlimits.DefaultExpirySeconds, Minimum: intPtr(transferlimits.MinExpirySeconds), Maximum: intPtr(transferlimits.MaxExpirySeconds), Unit: "seconds", RestartRequired: false, Order: 70},
-	{Key: "shell_queue_retry_seconds", Type: "integer", Category: "transport", Title: "Retry после ошибки poll", Description: "Пауза ShellMCP после ошибки long-poll до следующей попытки.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(300), Unit: "seconds", RestartRequired: false, Order: 20},
+	{Key: "shell_queue_long_poll_seconds", Type: "integer", Category: "transport", Title: "Ожидание команды на машине", Description: "Сколько секунд клиент держит один запрос за следующей командой. Переменная MCP_RELAY_POLL_MAX_TIMEOUT остаётся верхней границей.", Default: 55, Minimum: intPtr(5), Maximum: intPtr(120), Unit: "seconds", RestartRequired: false, Order: 10},
+	{Key: "file_transfer_chunk_bytes", Type: "integer", Category: "transport", Title: "Размер части файла", Description: "Сколько байт передаётся за один раз.", Default: transferlimits.DefaultChunkBytes, Minimum: intPtr(transferlimits.MinChunkBytes), Maximum: intPtr(transferlimits.MaxChunkBytes), Unit: "bytes", RestartRequired: false, Order: 50},
+	{Key: "file_transfer_concurrency", Type: "integer", Category: "transport", Title: "Одновременных передач файлов", Description: "Сколько передач одна машина ведёт сразу.", Default: transferlimits.DefaultConcurrency, Minimum: intPtr(1), Maximum: intPtr(transferlimits.MaxConcurrency), RestartRequired: false, Order: 60},
+	{Key: "file_transfer_expiry_seconds", Type: "integer", Category: "transport", Title: "Срок передачи файла", Description: "Сколько действует начатая передача.", Default: transferlimits.DefaultExpirySeconds, Minimum: intPtr(transferlimits.MinExpirySeconds), Maximum: intPtr(transferlimits.MaxExpirySeconds), Unit: "seconds", RestartRequired: false, Order: 70},
+	{Key: "shell_queue_retry_seconds", Type: "integer", Category: "transport", Title: "Повтор после потери связи", Description: "Через сколько секунд клиент снова обращается к хабу после ошибки.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(300), Unit: "seconds", RestartRequired: false, Order: 20},
 	{Key: connectionRightsTTLSetting, Type: "integer", Category: "agent_lifecycle", Title: "Отозванный доступ без связи с ведущим", Description: "Сколько часов узел, отрезанный от ведущего, ещё может принимать отозванное за это время подключение. При связи отзыв доходит примерно за минуту. Для OAuth не дольше срока токена (12 часов); для постоянных токенов срок проверяет исполнитель узла. Задаётся на каждом узле, который может стать ведущим.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 30},
 	{Key: "shell_spool_retention_hours", Type: "integer", Category: "storage", Title: "Хранение spool/output", Description: "Срок ответов до 64 KB. Более длинный ответ хранится меньше: 1 MB 18 часов при сроке 72 часа, 50 MB 2,5 часа, но не меньше часа. Отметка о выполненной команде остаётся на весь срок.", Default: 72, Minimum: intPtr(1), Maximum: intPtr(2160), Unit: "hours", RestartRequired: false, Order: 10},
 	{Key: "shell_storage_max_mb", Type: "integer", Category: "storage", Title: "Максимум ShellMCP storage", Description: "Общий лимит spool/outbox/audit/backups. 0 = автоматически min(5% filesystem, 500 MB). Пятая часть всегда остаётся резервным копиям файлов, две пятых истории команд. Журнал вызовов считается отдельно.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(10240), Unit: "MB", RestartRequired: false, Advanced: true, Order: 20},
@@ -472,7 +473,7 @@ var hubSettingRegistry = []hubSettingDefinition{
 	{Key: "call_journal_max_mb", Type: "integer", Category: "storage", Title: "Размер журнала вызовов на машине", Description: "Сжатые файлы сверх этого размера удаляются, начиная со старых. 0 = автоматически 250 MB, на маленьком диске 2,5% его объёма. Своя папка и размер для одной машины: SHELLMCP_CALL_JOURNAL_DIR и SHELLMCP_CALL_JOURNAL_MAX_MB.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(1 << 20), Unit: "MB", RestartRequired: false, Order: 22},
 	{Key: "shell_outbox_backoff_base_seconds", Type: "integer", Category: "transport", Title: "Outbox backoff base", Description: "Базовая задержка экспоненциального retry отправки результатов ShellMCP.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(600), Unit: "seconds", RestartRequired: false, Advanced: true, Order: 30},
 	{Key: "shell_outbox_backoff_cap_seconds", Type: "integer", Category: "transport", Title: "Outbox backoff cap", Description: "Максимальная задержка retry outbox ShellMCP.", Default: 600, Minimum: intPtr(1), Maximum: intPtr(3600), Unit: "seconds", RestartRequired: false, Advanced: true, Order: 40},
-	{Key: "fleet_auto_update_enabled", Type: "boolean", Category: "self_repair", Title: "Fleet self-repair", Description: "Разрешить ShellMCP автоматически выравниваться до desired GitHub release через Hub policy.", Default: true, RestartRequired: false, Order: 10},
+	{Key: "fleet_auto_update_enabled", Type: "boolean", Category: "self_repair", Title: "Обновлять машины вместе с хабом", Description: "Клиенты на машинах сами ставят ту же версию, что и у хаба.", Default: true, RestartRequired: false, Order: 10},
 	{Key: "fleet_desired_build_version", Type: "integer", Category: "self_repair", Title: "Desired fleet build", Description: "Желаемый build_version ShellMCP. 0 = текущая release-версия Hub.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(1000000000), Unit: "build", RestartRequired: false, Advanced: true, Order: 20},
 }
 
@@ -587,6 +588,11 @@ type shellJob struct {
 	ApprovalActor             string               `json:"-"`
 	ApprovalProfileID         string               `json:"-"`
 	FilesystemACL             *filesystemACLPolicy `json:"filesystem_acl,omitempty"`
+	releasedAt                float64              // when the owner allowed it, zero without a question
+	rootStored                bool                 // it waits for the owner in a file of its own
+	RootAllowed               bool                 `json:"root_allowed,omitempty"` // the owner was asked and stands behind root here
+	rootOnce                  bool                 // they answered for this very command, so a closed permission does not matter
+	rootActor, rootChat       string               // who asked, for a second question; see rootQuestionLocked
 	ParentTaskID              string               `json:"parent_task_id,omitempty"`
 }
 
@@ -597,7 +603,6 @@ type auditEvent struct {
 }
 
 type approvalRequest struct {
-	inboxAction     string
 	ID              string    `json:"approval_id"`
 	ProfileID       string    `json:"profile_id"`
 	Actor           string    `json:"actor"`
@@ -666,6 +671,7 @@ type managedMCPToken struct {
 	CreatedAt           int64    `json:"created_at,omitempty"`
 	ExpiresAt           int64    `json:"expires_at"`
 	RevokedAt           int64    `json:"revoked_at,omitempty"`
+	BootstrapUsedAt     int64    `json:"bootstrap_used_at,omitempty"`
 }
 
 type managedMCPTokenState struct {
@@ -697,7 +703,9 @@ type idempotencyEntry struct {
 }
 
 type Server struct {
-	vaultListSeen map[string]int64 // sessions whose opening of the secret list is recorded this hour
+	commandHerder             func(context.Context, string, map[string]any) map[string]any
+	commandMarks              map[string]*commandMark
+	vaultListSeen             map[string]int64 // sessions whose opening of the secret list is recorded this hour
 	originalSenders           map[string]*originalSender
 	durableProbeDiagnostic    durableProbeDiagnostic
 	sequenceAdmissionBindings *sequenceAdmissionSnapshot
@@ -775,6 +783,7 @@ type Server struct {
 	nodeBearerAdmissionSlots  chan struct{}
 	nodeBearerCache           nodeBearerCache
 	connectionRights          connectionRightsState
+	homeKeyBlocked            map[string]bool
 	nodeConns                 *nodeConnRegistry
 	membershipMu              sync.Mutex
 	membershipStopOnce        sync.Once
@@ -784,6 +793,9 @@ type Server struct {
 	memberAuthRefreshDone     chan struct{}
 	membershipLoadErr         error
 	nodeIdentity              *nodeIdentity
+	memberProblem             atomic.Pointer[string]
+	memberCandidate           string // membership loop only
+	memberRoute               string // guarded by mu
 	membership                *nodeMembershipState
 	membershipView            *nodeMembershipView
 	membershipRoutes          map[string]nodePeerRoute
@@ -826,7 +838,7 @@ type Server struct {
 	securityPath              string
 	webauthnState             webAuthnState
 	credentialWrite           sync.Mutex
-	push                      inboxPush
+	root                      rootGate
 	webauthnPath              string
 	webauthnSessions          map[string]webAuthnSession
 	telemetry                 telemetryState
@@ -836,6 +848,7 @@ type Server struct {
 	secretStoreErr            error
 	bitwarden                 *bitwardenSync
 	typedSecrets              typedSecrets
+	foundKeys                 foundKeys
 	audit                     []auditEvent
 	authRate                  map[string]authRateWindow
 	failover                  FailoverConfig
@@ -1045,6 +1058,11 @@ func New(cfg Config) *Server {
 		} else if err := s.loadTypedSecrets(); err != nil {
 			s.typedSecrets.unreadable = err
 			log.Printf("SECURITY passwords typed in the browser before this start are not masked in output: %v", err)
+		}
+		if secretStoreErr == nil {
+			if err := s.loadFoundKeys(); err != nil {
+				log.Printf("marks of keys found in output before this start no longer work: %v", err)
+			}
 		}
 	}
 	s.cond = sync.NewCond(&s.mu)
@@ -2226,16 +2244,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/admin/api/operations", s.requireCtl(s.adminOperations))
 	mux.HandleFunc("/admin/api/connection-debug", s.requireCtl(s.connectionDebug))
 	mux.HandleFunc("/admin/api/approvals", s.requireCtl(s.adminApprovals))
-	if s.cfg.ApprovalInbox {
-		mux.HandleFunc("GET /admin/inbox/{$}", func(w http.ResponseWriter, r *http.Request) {
-			if s.cfg.AdminPassword != "" && !s.adminSessionValid(r) {
-				http.Redirect(w, r, "/admin/login?next=%2Fadmin%2Finbox%2F", http.StatusFound)
-				return
-			}
-			s.requireCtl(s.adminInbox)(w, r)
-		})
-		mux.HandleFunc("/admin/inbox/", s.requireCtl(s.adminInbox))
-	}
+	mux.HandleFunc("/admin/root/", s.rootPage)
 	mux.HandleFunc("/admin/api/approvals/", s.requireCtl(s.adminApproval))
 	mux.HandleFunc("/admin/api/client-roles/", s.requireCtl(s.trackAccessOperation(s.adminClientRole)))
 	mux.HandleFunc("/admin/api/clients", s.requireCtl(s.adminClients))
@@ -2498,6 +2507,9 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 			writerID = nodeID
 		}
 		response := map[string]any{"ok": true, "mesh_mode": "ordered", "node_id": nodeID, "role": role, "writer_id": writerID, "ordered": orderedHealth}
+		if source := s.networkSource(); role == "writer" && source != "" {
+			response["control_source"] = source
+		}
 		response["local_executor_gate_supported"] = true
 		// Task persistence can hold mu across disk I/O. This diagnostic is immutable.
 		if dangling := s.danglingAccessProfiles.Load(); dangling != nil && len(*dangling) > 0 {
@@ -2510,6 +2522,9 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := map[string]any{"ok": true}
+	if problem := s.memberProblem.Load(); problem != nil {
+		response["membership_problem"] = *problem
+	}
 	if rights := s.connectionRightsHealth(); rights != nil {
 		response["connection_rights"] = rights
 	}
@@ -3527,6 +3542,9 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	localToken := s.localExecutorTokens[agentID]
 	if !s.localExecutorMatchesLocked(agentID, identity) || (localToken != "" && !tokenMatches(r, localToken)) {
+		if localToken != "" && tokenMatches(r, localToken) {
+			s.memberTroubles.note(agentID, troubleShell, refusedIdentity, 0, s.now())
+		}
 		s.mu.Unlock()
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "local executor identity mismatch"})
 		return
@@ -3548,6 +3566,11 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		approved = approved && truthyAny(known.Meta["approved"])
 	}
 	meta["approved"] = approved
+	if approved {
+		s.memberTroubles.clear(agentID, troubleShell)
+	} else if s.pendingShellEnrollmentAllowedLocked(name, r) {
+		s.memberTroubles.note(agentID, troubleShell, refusedAccess, 0, s.now())
+	}
 	status := "online"
 	if !approved {
 		status = "awaiting_approval"
@@ -3578,7 +3601,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if err := s.saveFailoverStateBundleLocked(); err != nil {
 		log.Printf("failover state save failed: %v", err)
 	}
-	runtimeSettings := s.shellRuntimeSettingsLocked()
+	runtimeSettings := s.executorSettingsLocked(name)
 	s.mu.Unlock()
 	s.announceRevocations(runtimeSettings)
 	s.refreshSearchCatalogHeartbeat(agentID)
@@ -3586,6 +3609,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if !approved {
 		responseStatus = "awaiting_approval"
 	}
+	s.announceNetwork(w)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "agent_id": agentID, "status": responseStatus, "runtime_settings": runtimeSettings})
 }
 
@@ -3761,7 +3785,14 @@ func shellQueueResponseLimit(r *http.Request) int {
 
 type embeddedQueueKey struct{}
 
+func (s *Server) announceNetwork(w http.ResponseWriter) {
+	if id := s.machineNetwork(); id != "" {
+		w.Header().Set(machineid.NetworkHeader, id)
+	}
+}
+
 func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name string) {
+	s.announceNetwork(w)
 	// Executor authentication precedes dispatch; idle polls must not pin auth.
 	releaseAuthAdmission(r)
 	// A reader-mode ordered member whose identity file lost the hub list
@@ -3789,7 +3820,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 	if !embedded {
 		localWindow = s.pollWindowLocked(localWindow)
 	}
-	pollStarted, generation := time.Now(), s.pollGeneration
+	pollStarted, generation, rootModes := time.Now(), s.pollGeneration, s.root.modeChanges
 	deadline := pollStarted.Add(localWindow)
 	var fairUntil time.Time
 	if !s.executorOwnsQueueCredentialLocked(r, name) {
@@ -3818,12 +3849,15 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "unauthorized"})
 			return
 		}
-		if (s.stoppingPolls || s.pollGeneration != generation) && !embedded {
-			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+		if (s.stoppingPolls || s.pollGeneration != generation) && !embedded || s.root.modeChanges != rootModes {
+			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 			return
 		}
 		if !s.touchShellPollLocked(name, r) {
 			writeJSON(w, http.StatusOK, map[string]any{"server_id": "shell:" + name, "status": "awaiting_approval"})
+			return
+		}
+		if s.offerHomeKey(w, r, name) {
 			return
 		}
 		if r.URL.Query().Get("task_history") == "1" && s.offerHistoryLocked(w, r, name) {
@@ -3891,10 +3925,16 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if job.RequestKey != "" && r.URL.Query().Get("durable_accept") != "1" {
 					return nil, false, errDurableAcceptanceCapability
 				}
-				if expired, err := s.expireQueuedRequestLocked(id, job.CreatedAt); err != nil {
+				if expired, err := s.expireQueuedRequestLocked(id, job.waitingSince()); err != nil {
 					readError = err
 					return nil, false, err
 				} else if expired {
+					return nil, false, nil
+				}
+				if stopped, err := s.stopClosedRootLocked(job); err != nil {
+					readError = err
+					return nil, false, err
+				} else if stopped {
 					return nil, false, nil
 				}
 				// Keyed offers can already have been delivered while still
@@ -3928,11 +3968,11 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if choice.NeedsDurableAcceptance {
 					writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "executor requires recoverable acceptance support", "retryable": true, "executed": false})
 				} else if choice.NeedsReceiptRedaction {
-					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r), "required_receipt_redaction": 1})
+					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name), "required_receipt_redaction": 1})
 				} else if choice.Oversized {
 					writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"detail": "queue payload exceeds agent response limit; job remains queued; update agent"})
 				} else {
-					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 				}
 				return
 			}
@@ -3967,7 +4007,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			// A cancelled task or pending work still gets this last second.
 			remaining = min(remaining, time.Until(pollStarted.Add(time.Second)))
 			if remaining <= 0 {
-				writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+				writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 				return
 			}
 		}
@@ -3987,7 +4027,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			if !embedded && s.localExecutors["shell:"+name] == nil {
 				s.markIdleQueueRouteLocked(w, r)
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 			return
 		}
 		waitCond(s.cond, minDuration(remaining, time.Second))
@@ -4012,9 +4052,10 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 		"transport_role":        firstNonEmpty(r.URL.Query().Get("transport_role"), "shellmcp_transport_layer"),
 		"backend":               firstNonEmpty(r.URL.Query().Get("backend"), "local"),
 		"poll_heartbeat":        true,
+		"connection_rights":     checksConnectionRights(r),
 		"heartbeat_best_effort": true,
 	}
-	for _, key := range []string{"server_id", "public_key", "fingerprint", "hostname", "base_url", "os", "arch", "git_commit", "default_user", "default_home", "default_cwd", "self_repair_state"} {
+	for _, key := range []string{"server_id", "public_key", "fingerprint", "hostname", "base_url", "os", "arch", "git_commit", "default_user", "default_home", "default_cwd", "self_repair_state", "physical_machine_id"} {
 		if v := strings.TrimSpace(r.URL.Query().Get(key)); v != "" {
 			meta[key] = v
 		}
@@ -4023,6 +4064,10 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 	// announcement, including an executor rollback to an older binary.
 	meta["file_transfer_version"] = intFromString(r.URL.Query().Get("file_transfer_version"))
 	meta["slot_choices"] = r.URL.Query().Get("slot_choices")
+	// The same holds for root: a client that no longer keeps its tools away from
+	// root must not go on looking protected.
+	meta[rootDoorMeta] = intFromString(r.URL.Query().Get(rootDoorMeta))
+	meta[rootRunsAsMeta], meta[rootChildrenMeta] = r.URL.Query().Get(rootRunsAsMeta), r.URL.Query().Get(rootChildrenMeta)
 	if s.localExecutors[agentID] != nil && s.fileShareExecutor != nil {
 		meta["file_stream_version"] = 1
 	}
@@ -4296,6 +4341,15 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 			return
 		}
 		if job.Status == "queued" {
+			if stopped, err := s.stopClosedRootLocked(job); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task state unavailable; retry"})
+				return
+			} else if stopped && job.Status == taskAwaitingRoot {
+				writeJSON(w, http.StatusConflict, map[string]any{"detail": "root waits for the owner"})
+				return
+			}
+		}
+		if job.Status == "queued" {
 			if !s.commitShellQueueDispatchLocked(w, job) {
 				return
 			}
@@ -4406,7 +4460,7 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 	s.partials.forget(job.ID)
 	job.DoneAt = nowFloat()
 	job.Status = "completed"
-	job.Result = res.Result
+	job.Result = withCommandWarnings(res.Result, s.commandMarks[job.ID])
 	job.Error = res.Error
 	if res.Error != nil {
 		job.Status = "failed"
@@ -4804,6 +4858,7 @@ func (s *Server) publicServersLockedWithDetail(r *http.Request, detail bool) []m
 		if !detail {
 			server = compactServer(server)
 		}
+		s.memberTroubles.showRefusal(server, a.AgentID, s.now())
 		servers = append(servers, server)
 	}
 	return servers
@@ -5007,7 +5062,10 @@ func (s *Server) publicAgentsLocked(r *http.Request) []Agent {
 				freshCatalog = route.CatalogFresh
 			}
 		}
-		if problem := s.memberTroubles.text(cp.AgentID, s.now()); problem != "" {
+		if problem := s.homeProblemLocked(cp.AgentID); problem != "" {
+			cp.Meta = cloneMap(cp.Meta)
+			cp.Meta["connection_problem"] = problem
+		} else if problem := s.memberTroubles.text(cp.AgentID, s.now()); problem != "" {
 			cp.Meta = cloneMap(cp.Meta)
 			cp.Meta["connection_problem"] = problem
 		}
@@ -5312,6 +5370,10 @@ func (s *Server) mcpRelayTools(w http.ResponseWriter, r *http.Request) {
 	}
 	target = selectedTarget
 	if target == "hub" {
+		if req["children"] == true {
+			writeJSON(w, http.StatusOK, s.childSchemaList(r))
+			return
+		}
 		s.writeTokenSchema(w, r, req, withActionToolHints(s.withSchemaContractMetadata(map[string]any{"server_id": target, "status": "completed", "response": map[string]any{"tools": toolsForRequest(r, target, s.hubToolsForRequest(r))}}), target))
 		return
 	}
@@ -5337,12 +5399,16 @@ func (s *Server) mcpRelayTools(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if isChild && isChildMCPAgent(child) {
 		r = s.personalChildRequest(r, child)
-		result, err := s.agentToolsListForRequest(r, child)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"server_id": target, "status": "failed", "error": err})
+		if !catalogChildAllowed(r, child) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "access denied"})
 			return
 		}
-		s.writeTokenSchema(w, r, req, withActionToolHints(s.withSchemaContractMetadata(map[string]any{"server_id": target, "status": "completed", "response": result}), target))
+		result := s.directChildSchemaForRequest(r, child)
+		if result["status"] != "completed" {
+			writeJSON(w, http.StatusOK, result)
+			return
+		}
+		s.writeTokenSchema(w, r, req, withActionToolHints(s.withSchemaContractMetadata(result), target))
 		return
 	}
 	if requestAccessMode(r) == accessModeReadonly {
@@ -5601,6 +5667,9 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 	var markNotes []string
 	r = withVaultUses(r, target, toolName)
 	if toolName == "shell_exec" {
+		if r != nil && !offlineShellMCP(r) {
+			r = r.WithContext(context.WithValue(r.Context(), commandInputKey{}, originalCommand(args)))
+		}
 		marked, err := s.markShellArgs(r, target, args)
 		if err != nil {
 			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
@@ -5616,16 +5685,31 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 		if err := validateShellQueueEnvironment(resolvedArgs["env"]); err != nil {
 			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusBadRequest
 		}
-		args = resolvedArgs
-		secretValues = resolvedSecrets
+		filledArgs, foundValues, notes, err := s.fillFoundShellText(r, marked, resolvedArgs)
+		if err != nil {
+			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
+			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
+		}
+		if len(foundValues) > 0 && !marked.changed {
+			r = withShellMarkDisplay(r, shellDisplayArguments(marked.args))
+		}
+		args, markNotes = filledArgs, notes
+		secretValues = append(resolvedSecrets, foundValues...)
 		r = withCallRequest(r, callRequest{Secrets: secretEnvTexts(marked.args["secret_env"])})
 	} else if target != "hub" && target != "control:hub" {
+		filledArgs, foundValues, err := s.fillFoundArgs(r, args, mapFileStrings)
+		if err != nil {
+			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
+			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
+		}
+		args, secretValues = filledArgs, foundValues
 		markedArgs, firstKey, err := s.markToolArgs(r, args)
 		if err != nil {
 			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
 			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
 		}
 		args = markedArgs
+		markNotes = foundMarkNotes(args)
 		if containsSecretPlaceholder(args) {
 			resolvedArgs, resolvedSecrets, err := s.substituteSecretArgsForRequest(r, args)
 			if errors.Is(err, ErrSecretNotFound) {
@@ -5639,7 +5723,7 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 				return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
 			}
 			args = resolvedArgs
-			secretValues = resolvedSecrets
+			secretValues = append(resolvedSecrets, foundValues...)
 		}
 		r = withCallRequest(r, callRequest{Arguments: callArgs})
 	}
@@ -5748,6 +5832,13 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 			return response, http.StatusOK
 		}
 		return s.waitRelay(jobID, timeout), http.StatusOK
+	}
+	if toolName != "shell_exec" && len(markNotes) > 0 {
+		call := operation
+		operation = func() (map[string]any, int) {
+			response, status := call()
+			return withSecretMarkNotes(response, markNotes), status
+		}
 	}
 	_, virtual := virtualMCPDefinitions[target]
 	clientOperation := r != nil && !offlineShellMCP(r) && target != "hub" && target != "control:hub" && !virtual
@@ -5962,29 +6053,12 @@ func (s *Server) approvalGate(r *http.Request, target, toolName string, args map
 		ArgumentsDigest: digest, CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute), Status: "pending",
 	}
 	s.mu.Lock()
-	if s.cfg.ApprovalInbox && s.localShellIdentityLocked(target) != nil {
-		if len(digestBytes) > 16384 {
-			s.mu.Unlock()
-			return map[string]any{"status": "failed", "error": "action too large for approval inbox"}, true
-		}
-		approval.inboxAction = string(digestBytes)
-	}
-	if approval.inboxAction != "" {
-		for id, old := range s.approvals {
-			if old.inboxAction != "" && !now.Before(old.ExpiresAt) {
-				delete(s.approvals, id)
-			}
-		}
-	}
 	if len(s.approvals) >= 256 {
 		s.mu.Unlock()
 		return map[string]any{"status": "failed", "error": "approval queue is full"}, true
 	}
 	s.approvals[approval.ID] = approval
 	s.mu.Unlock()
-	if approval.inboxAction != "" {
-		s.notifyInbox()
-	}
 	return map[string]any{
 		"status": "approval_required", "approval_id": approval.ID,
 		"expires_at": approval.ExpiresAt, "target": target, "tool": toolName,
@@ -6503,6 +6577,9 @@ func shellJobResponse(job *shellJob) map[string]any {
 	}
 	if job.Error != nil {
 		out["error"] = redactSecretValues(job.Error, job.SecretValues)
+	}
+	if job.Status == taskAwaitingRoot {
+		out["message"] = rootWaitMessage
 	}
 	return out
 }
@@ -7023,7 +7100,17 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 			return unavailableExecutorQueue("ordered writer changed before queue admission")
 		}
 	}
+	mark := s.takeCommandMark(r, job)
+	defer func() {
+		if mark != nil {
+			go mark.release()
+		}
+	}()
 	s.mu.Lock()
+	if problem := s.homeProblemLocked("shell:"+server); problem != "" {
+		s.mu.Unlock()
+		return map[string]any{"server_id": target, "status": "failed", "error": problem, "executed": false}
+	}
 	attach := r != nil && r.Context().Value(adminMCPAttachKey{}) != nil
 	if attach {
 		if state, status := s.adminMCPMachineStateLocked("shell:" + server); status != http.StatusOK {
@@ -7083,6 +7170,18 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		failure["executed"] = false
 		return failure
 	}
+	question, rootErr := s.rootQuestionLocked(r, job)
+	if rootErr == nil && question != nil && sequenced {
+		rootErr = errRootInOrder
+	}
+	if rootErr != nil {
+		releaseMember()
+		s.mu.Unlock()
+		return map[string]any{"server_id": target, "status": "failed", "error": rootErr.Error(), "executed": false}
+	}
+	if question != nil {
+		job.Status = taskAwaitingRoot
+	}
 	change := s.beginTaskMutationLocked(job.ID)
 	s.shellJobs[job.ID] = job
 	fields := map[string]any{"server": server, "job_id": job.ID}
@@ -7097,6 +7196,20 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		releaseMember()
 		s.mu.Unlock()
 		return taskEnqueueFailure(err)
+	}
+	if question != nil {
+		s.holdForRootLocked(job, *question)
+		releaseMember()
+		s.recordVaultUsesLocked(r, job.ID)
+		s.mu.Unlock()
+		return rootWaitResponse(target, job)
+	}
+	if mark != nil {
+		if s.commandMarks == nil {
+			s.commandMarks = make(map[string]*commandMark)
+		}
+		s.commandMarks[job.ID] = mark
+		mark = nil
 	}
 	s.shellQueues[server] = append(s.shellQueues[server], job.ID)
 	releaseMember()
@@ -7527,7 +7640,11 @@ func (s *Server) adminClientsRevokeAll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked_count": revoked})
+	reply := map[string]any{"ok": true, "revoked_count": revoked}
+	if revoked > 0 {
+		s.revokeReply(reply)
+	}
+	writeJSON(w, http.StatusOK, reply)
 }
 
 func (s *Server) adminClientDelete(w http.ResponseWriter, r *http.Request) {
@@ -7570,7 +7687,7 @@ func (s *Server) adminClientDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked": true, "token_id": id})
+	writeJSON(w, http.StatusOK, s.revokeReply(map[string]any{"ok": true, "revoked": true, "token_id": id}))
 }
 
 func (s *Server) adminMCPResourcesList(w http.ResponseWriter, r *http.Request) {
@@ -8110,6 +8227,11 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 	if end < total {
 		response["next_offset"] = end
 	}
+	seen := make(map[string]bool, len(clientCounts))
+	for id := range clientCounts {
+		seen[id] = true
+	}
+	response["names"] = s.connectionNames(seen)
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -8133,7 +8255,7 @@ func (s *Server) adminApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	approval, ok := s.approvals[id]
-	if ok && (approval.Status == "pending" || approval.inboxAction != "" && approval.Status == "approved") && !s.now().Before(approval.ExpiresAt) {
+	if ok && approval.Status == "pending" && !s.now().Before(approval.ExpiresAt) {
 		approval.Status = "expired"
 	}
 	if !ok {
@@ -8151,11 +8273,6 @@ func (s *Server) adminApproval(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		w.Header().Set("Allow", "GET, POST")
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"detail": "method not allowed"})
-		return
-	}
-	if approval.inboxAction != "" {
-		s.mu.Unlock()
-		http.Error(w, "request-specific passkey required", http.StatusForbidden)
 		return
 	}
 	var req struct {
@@ -8192,7 +8309,7 @@ func (s *Server) approvalSnapshotLocked() []approvalRequest {
 	items := make([]approvalRequest, 0, len(s.approvals))
 	now := s.now()
 	for _, approval := range s.approvals {
-		if (approval.Status == "pending" || approval.inboxAction != "" && approval.Status == "approved") && !now.Before(approval.ExpiresAt) {
+		if approval.Status == "pending" && !now.Before(approval.ExpiresAt) {
 			approval.Status = "expired"
 		}
 		items = append(items, *approval)
@@ -8402,8 +8519,26 @@ func (s *Server) adminClients(w http.ResponseWriter, r *http.Request) {
 	owner := clientAccessOwnerActor(s.bindingOwnerLocked(r, control), bundle, requestAccessMode(r) == accessModeReadonly, now) != ""
 	writer := s.authContinuityEnabled() && s.authInitialized && !s.authState.Pending && s.authWriteErrorLocked() == nil
 	inventory := operationRegistry[4].clientList(clients, bundle, owner, writer, control, now)
+	registered := registrationsOnly(s.oauthClients, s.managedMCP)
 	s.mu.Unlock()
-	writeJSON(w, 200, map[string]any{"clients": inventory, "client_count": len(inventory)})
+	response := map[string]any{"clients": inventory, "client_count": len(inventory)}
+	if notice := s.standbyNotice(); notice != "" {
+		response["standby_warning"] = notice
+	}
+	// Names are for a person in the panel. An agent reads the same list through
+	// exec, whose answer is limited in size, so it gets them only on request.
+	if r.URL.Query().Get("names") == "1" {
+		ids, registrations := make(map[string]bool, len(clients)), []string{}
+		for _, record := range clients {
+			ids[record.ID] = true
+			if registered[record.ID] {
+				registrations = append(registrations, record.ID)
+			}
+		}
+		slices.Sort(registrations)
+		response["names"], response["registrations_only"] = s.connectionNames(ids), registrations
+	}
+	writeJSON(w, 200, response)
 }
 
 func (s *Server) managedMCPClientsLocked() []managedMCPToken {
@@ -8517,67 +8652,6 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminLogout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: adminSessionCookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: isSecureRequest(r) || strings.HasPrefix(s.origin(r), "https://"), SameSite: http.SameSiteLaxMode})
 	http.Redirect(w, r, "/admin/login", http.StatusFound)
-}
-
-func (s *Server) renderAdminLogin(w http.ResponseWriter, r *http.Request, errMsg string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'")
-	next := safeAdminNext(r.URL.Query().Get("next"))
-	if r.Method == http.MethodPost && strings.HasPrefix(r.PostForm.Get("next"), "/oauth/authorize?") {
-		next = safeAdminNext(r.PostForm.Get("next"))
-	}
-	if next == "/admin/login" || next == "/admin/logout" {
-		next = "/admin/"
-	}
-	errHTML := ""
-	if errMsg != "" {
-		errHTML = `<div class="err">` + html.EscapeString(errMsg) + `</div>`
-	}
-	mfaHTML := ""
-	if s.securityRequiresMFA() {
-		passkeyEnrolled := s.webAuthnEnrolled()
-		mfaRequired := " required"
-		if passkeyEnrolled {
-			mfaRequired = ""
-		}
-		mfaHTML = `<label for="mfa_code">MFA-код</label><input id="mfa_code" name="mfa_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}"` + mfaRequired + `>`
-		if passkeyEnrolled {
-			mfaHTML += `<button id="webauthn-login" type="button">Войти с passkey</button><div id="webauthn-status" class="foot" role="status" aria-live="polite"></div><script>
-(function () {
-  const form = document.getElementById('login-form');
-  const button = document.getElementById('webauthn-login');
-  const status = document.getElementById('webauthn-status');
-  const decode = (value) => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4)), (char) => char.charCodeAt(0));
-  const encode = (value) => { let binary = ''; new Uint8Array(value).forEach((byte) => { binary += String.fromCharCode(byte); }); return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, ''); };
-  const fail = (error) => { status.textContent = error instanceof Error ? error.message : 'Passkey не подтверждён'; button.disabled = false; };
-  button.addEventListener('click', async () => {
-    button.disabled = true;
-    status.textContent = 'Подтвердите passkey в браузере';
-    try {
-      if (!window.PublicKeyCredential || !navigator.credentials) throw new Error('Этот браузер не поддерживает passkey');
-      const begin = await fetch('/admin/api/security/mfa/webauthn/login/begin', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-      if (!begin.ok) throw new Error('Не удалось начать проверку passkey');
-      const options = (await begin.json()).publicKey;
-      options.challenge = decode(options.challenge);
-      if (options.allowCredentials) options.allowCredentials = options.allowCredentials.map((item) => ({ ...item, id: decode(item.id) }));
-      const credential = await navigator.credentials.get({ publicKey: options });
-      if (!credential) throw new Error('Passkey не выбран');
-      const response = credential.response;
-      const finish = await fetch('/admin/api/security/mfa/webauthn/login/finish', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: credential.id, rawId: encode(credential.rawId), response: { clientDataJSON: encode(response.clientDataJSON), authenticatorData: encode(response.authenticatorData), signature: encode(response.signature), userHandle: response.userHandle ? encode(response.userHandle) : null }, type: credential.type }) });
-      if (!finish.ok) throw new Error('Сервер отклонил passkey');
-      document.getElementById('mfa_code').required = false;
-      form.submit();
-    } catch (error) { fail(error); }
-  });
-}());
-</script>`
-		}
-	}
-	page := `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BezHands Login</title><style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at 20% 0,#1d2b64 0,#090d18 36%,#05070c 100%);color:#e5eefc;font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.card{width:min(460px,calc(100vw - 32px));padding:30px;border:1px solid rgba(148,163,184,.24);border-radius:26px;background:rgba(15,23,42,.86);box-shadow:0 24px 80px rgba(0,0,0,.42);backdrop-filter:blur(16px)}h1{margin:0 0 8px;font-size:28px}.muted{margin:0 0 22px;color:#94a3b8;line-height:1.45}.hint{margin:0 0 18px;padding:12px 14px;border-radius:16px;background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.18);color:#cbd5e1;line-height:1.45}.hint code{color:#fff}.err{margin:0 0 14px;padding:10px 12px;border-radius:14px;background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.35);color:#fecaca}label{display:block;margin-bottom:8px;color:#cbd5e1;font-size:14px}input,button{width:100%;padding:14px 15px;border-radius:16px;font-size:16px}input{border:1px solid #334155;background:#0b1220;color:#fff;outline:none}input:focus{border-color:#38bdf8;box-shadow:0 0 0 3px rgba(56,189,248,.16)}button{margin-top:14px;border:0;background:linear-gradient(135deg,#7c3aed,#06b6d4);color:white;font-weight:800;cursor:pointer}.foot{margin-top:16px;color:#64748b;font-size:12px;text-align:center}</style></head><body><main class="card"><h1>BezHands</h1><p class="muted">Введите пароль администратора вашей установки. Если BezHands устанавливали не вы, запросите пароль у администратора. При стандартной установке Linux/macOS пароль хранится в защищённом файле настроек, а Windows-установщик показывает его в конце установки. Пароля по умолчанию нет.</p><div class="hint"><a href="https://became.bezrabotnyi.com/#/docs/CONFIGURATION" target="_blank" rel="noopener">Где найти пароль и как задать его в настройках</a></div>` + errHTML + `<form id="login-form" method="post" action="/admin/login"><input type="hidden" name="next" value="` + html.EscapeString(next) + `"><label for="password">Пароль администратора</label><input id="password" name="password" type="password" autocomplete="current-password" autofocus required>` + mfaHTML + `<button type="submit">Войти</button></form><div class="foot">session cookie · 12h</div></main></body></html>`
-	_, _ = io.WriteString(w, page)
 }
 
 func (s *Server) adminSessionValid(r *http.Request) bool {
@@ -11815,7 +11889,11 @@ func (s *Server) mcpTaskResultFromPayload(payload any, params map[string]any) ma
 		if updated <= 0 {
 			updated = j.CreatedAt
 		}
-		return mcpCreateTaskResult(j.ID, j.CreatedAt, updated, j.Status)
+		out := mcpCreateTaskResult(j.ID, j.CreatedAt, updated, j.Status)
+		if j.Status == taskAwaitingRoot {
+			out["statusMessage"] = rootWaitMessage
+		}
+		return out
 	}
 	if j := s.relayJobs[jobID]; j != nil {
 		updated := j.StartedAt
@@ -12066,6 +12144,9 @@ func (s *Server) detailedShellTask(j *shellJob) map[string]any {
 	out["statusMessage"] = taskReceiptBrand(s.cfg.BrandedInstructions) + " shell operation " + mcpTaskStatus(j.Status)
 	if text := s.partials.text(j.ID); text != "" && j.Status == "running" {
 		out["statusMessage"] = text
+	}
+	if j.Status == taskAwaitingRoot {
+		out["statusMessage"] = rootWaitMessage
 	}
 	out["launcher"] = launcherSummary(j.Caller)
 	out["executor_node"] = j.Server
@@ -12325,9 +12406,15 @@ func (s *Server) appsSDKCallRawForRequest(r *http.Request, name string, args map
 	}
 	if name == "discover" || name == "list_mcp_servers" || name == "listMcpServers" {
 		exposeAllowed := name == "discover" && s.exposeOffered(r) && exposeDiscoveryQuery(firstString(args, "query")) && s.requestHasAdminRole(r) && profileAllowsTool(r, exposeToolName)
+		_, scoped := AccessProfileFromRequest(r)
+		inventory := r != nil && !scoped && s.canManageMachineInventory(r)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		result := map[string]any{"servers": s.publicServersLockedWithDetail(r, true)}
+		servers := s.publicServersLockedWithDetail(r, true)
+		if inventory {
+			servers = s.memberTroubles.includeUnrouted(servers, s.now())
+		}
+		result := map[string]any{"servers": servers}
 		// Compact and filtered responses discard topology. Don't wait on heartbeat I/O under the Hub lock.
 		full := args["detail"] == "full" || ((args["detail"] == nil || args["detail"] == "") && s.hubSettingBoolLocked("tool_output_verbose"))
 		if full && firstString(args, "query", "status") == "" {

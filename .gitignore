@@ -92,8 +92,6 @@ deploy/systemd/*
 !deploy/systemd/gptadmin-auto-update-disabled.conf
 !deploy/systemd/gptadmin-hub.service
 !deploy/systemd/gptadmin-hub-server100-budget.conf
-!deploy/systemd/gptadmin-ci-autofix.service
-!deploy/systemd/gptadmin-ci-autofix.timer
 !deploy/systemd/gptadmin-tgc-mcp-http.service
 .playwright-mcp/
 

@@ -19,7 +19,7 @@ const rosterPullKey = "ordered-roster-v2"
 // a reader has it the two agree on no writer. So no wait may outlast the moment
 // the renewal is due.
 func rosterPollInterval(r verifiedRoster, self string, now int64) time.Duration {
-	if r.state(self, now).Limited || r.renewalDue(self, now) {
+	if !r.listed(self) || !r.fresh(now) || r.renewalDue(self, now) {
 		return time.Second
 	}
 	window := min(uint64(r.Expires-r.Issued), r.MaxStaleness)
@@ -36,7 +36,7 @@ func (o *orderedControl) rosterReply(peer string, serial uint64) ([]byte, bool) 
 		return nil, false
 	}
 	r, err := o.signedRoster()
-	if err != nil || r.Serial == 0 || !r.members[peer] || !r.members[o.id] {
+	if err != nil || r.Serial == 0 || !r.listed(peer) || !r.members[o.id] {
 		return nil, false
 	}
 	if serial >= r.Serial {
@@ -94,7 +94,7 @@ func (o *orderedControl) receiveRoster(ctx context.Context, peer string, data []
 		return
 	}
 	current, err := o.signedRoster()
-	if err != nil || hint.Serial <= current.Serial || !current.members[peer] || !current.members[o.id] {
+	if err != nil || hint.Serial <= current.Serial || !current.members[peer] || !current.listed(o.id) {
 		return
 	}
 	f := o.rosterFiles
@@ -112,7 +112,7 @@ func (o *orderedControl) receiveRoster(ctx context.Context, peer string, data []
 			return err
 		}
 		base, err := f.verify(ctx, raw)
-		if err != nil || base.Serial >= next.Serial || !base.members[peer] || !base.members[o.id] {
+		if err != nil || base.Serial >= next.Serial || !base.members[peer] || !base.listed(o.id) {
 			return err
 		}
 		_, err = f.acceptLocked(ctx, next.envelope, true, "")
@@ -141,7 +141,7 @@ func (s *Server) followRosterMesh(ctx context.Context) {
 		case <-tick.C:
 			r, err := o.signedRoster()
 			tick.Reset(rosterPollInterval(r, o.id, time.Now().Unix()))
-			if err != nil || !r.members[o.id] {
+			if err != nil || !r.listed(o.id) {
 				continue
 			}
 			for peer := range r.members {

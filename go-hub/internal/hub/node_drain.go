@@ -196,7 +196,7 @@ func (s *Server) unfinishedExecutionCount() int {
 		ownerID = s.taskOwner.id
 	}
 	for _, job := range s.shellJobs {
-		if job != nil && !taskTerminal(job.Status) && s.drainOwnedLocallyLocked(job.OwnerID, ownerID) && !detached[job.ID] && !s.durablePendingShellLocked(job) {
+		if job != nil && !taskTerminal(job.Status) && s.drainOwnedLocallyLocked(job.OwnerID, ownerID) && !detached[job.ID] && !job.rootStored && !s.durablePendingShellLocked(job) {
 			count++
 		}
 	}

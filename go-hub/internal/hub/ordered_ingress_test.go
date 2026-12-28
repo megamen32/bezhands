@@ -541,16 +541,17 @@ func TestOrderedIngressIndependentResourceReceipt(t *testing.T) {
 	s.localExecutors = map[string]map[string]string{"shell:c": {"server_id": "id", "public_key": "key", "fingerprint": "pin"}}
 	s.localExecutorTokens = map[string]string{"shell:c": "local"}
 	s.shellJobs = map[string]*shellJob{
-		"sample": {ID: "sample", Server: "c", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:c"},
-		"remote": {ID: "remote", Server: "a", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:a"},
-		"other":  {ID: "other", Server: "c", ToolName: "shell_exec", ReceiptTarget: "shell:c"},
+		"sample":  {ID: "sample", Server: "c", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:c"},
+		"remote":  {ID: "remote", Server: "a", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:a"},
+		"command": {ID: "command", Server: "c", ToolName: "shell_exec", ReceiptTarget: "shell:c"},
+		"other":   {ID: "other", Server: "c", ToolName: "mcp_call", ReceiptTarget: "shell:c"},
 	}
 	local, _ := encodeOwnerHandle("task", "c", "local")
 	foreign, _ := encodeOwnerHandle("task", "a", "foreign")
 	for _, id := range []string{local, foreign} {
 		s.shellJobs[id] = &shellJob{ID: id, Server: "c", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:c"}
 	}
-	for _, suffix := range []string{local, foreign, "sample?detail=full", "sample?ack=1", "remote", "other", "unknown"} {
+	for _, suffix := range []string{local, foreign, "sample?detail=full", "sample?ack=1", "command", "remote", "other", "unknown"} {
 		path := "/mcp-relay/job/" + suffix
 		if admit(s, path).Header().Get("X-GPTAdmin-Writer") != "independent" {
 			t.Fatal("no independent receipt route")
@@ -560,7 +561,7 @@ func TestOrderedIngressIndependentResourceReceipt(t *testing.T) {
 		w := httptest.NewRecorder()
 		s.withLocalIngressReadiness(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })).ServeHTTP(w, r)
 		want := http.StatusServiceUnavailable
-		if suffix == local || suffix == "sample?detail=full" {
+		if suffix == local || suffix == "sample?detail=full" || suffix == "command" {
 			want = http.StatusNoContent
 		}
 		if w.Code != want {

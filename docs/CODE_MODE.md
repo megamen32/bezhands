@@ -317,4 +317,4 @@ are contract references only; no unrun competitor savings are claimed.
 
 ## Release evidence and exact file/content contracts
 
-See `EXEC_CONTEXT_20261022.md` for short bound file methods, source-scoped search/read, limits, source-contract comparisons and the reproducible direct-MCP token benchmark.
+Keep file methods short and bounded, search/read source-scoped, and report only measured token or latency comparisons; do not claim savings without a reproducible direct-MCP benchmark.

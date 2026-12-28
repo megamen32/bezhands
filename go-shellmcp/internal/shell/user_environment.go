@@ -26,7 +26,8 @@ func withUserEnvironment(argv []string) []string {
 
 // userEnvironmentLine is the shell line that sets environment. It holds no line
 // break of its own: one inside a value is written as a variable of the reader.
-func userEnvironmentLine(environment map[string]string) string {
+// first is a folder that goes before every other one in PATH.
+func userEnvironmentLine(environment map[string]string, first string) string {
 	names := make([]string, 0, len(environment))
 	for name := range environment {
 		names = append(names, name)
@@ -36,6 +37,9 @@ func userEnvironmentLine(environment map[string]string) string {
 	var line strings.Builder
 	for _, name := range names {
 		line.WriteString("export " + name + "='" + quote.Replace(environment[name]) + "'; ")
+	}
+	if first != "" {
+		line.WriteString("export PATH='" + quote.Replace(first) + `':"$PATH"; `)
 	}
 	return line.String() + "\n"
 }

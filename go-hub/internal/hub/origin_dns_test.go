@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,6 +35,7 @@ func TestCandidateDuringElection(t *testing.T) {
 		want       int
 	}{
 		{"/mcp", `{"method":"tools/call","params":{"name":"exec","arguments":{}}}`, 204},
+		{"/mcp", `{"method":"tools/call","params":{"name":"job","arguments":{"id":"x"}}}`, 204},
 		{"/mcp-relay/call", `{"target":"shell:c","tool":"shell_exec","arguments":{"argv":["true"]}}`, 204},
 		{"/mcp-relay/call", `{"target":"shell:c","tool":"shell_exec","arguments":{}}`, 503},
 		{"/mcp", `{"method":"tools/call","params":{"name":"approve_pending_server"}}`, 503},
@@ -54,6 +56,7 @@ func TestOriginDNSRenewal(t *testing.T) {
 	hook := dir + "/dns"
 	if err := os.WriteFile(hook, []byte(`#!/bin/sh
 echo "$@" >> "$0.log"
+env | sort > "$0.env"
 `), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +131,8 @@ echo "$@" >> "$0.log"
 		}
 	}))
 	defer ca.Close()
-	env := map[string]string{"GPTADMIN_ORIGIN_TLS_HOSTS": "hub.example", "GPTADMIN_ORIGIN_TLS_ACME_TERMS": "accepted", "GPTADMIN_ORIGIN_TLS_ACME_DIRECTORY": ca.URL, "GPTADMIN_ORIGIN_TLS_DNS_HOOK": hook}
+	env := map[string]string{"GPTADMIN_ORIGIN_TLS_HOSTS": "hub.example", "GPTADMIN_ORIGIN_TLS_ACME_TERMS": "accepted", "GPTADMIN_ORIGIN_TLS_ACME_DIRECTORY": ca.URL, "GPTADMIN_ORIGIN_TLS_DNS_HOOK": hook,
+		"GPTADMIN_ORIGIN_TLS_DNS_ZONE": "example", "GPTADMIN_ORIGIN_TLS_DNS_PROVIDER": "spaceweb", "GPTADMIN_FRP_DNS_SPACEWEB_CREDENTIALS_FILE": "/fake/credentials", "UNRELATED_SECRET": "must-not-leak"}
 	cfg, err := originTLSFromEnv(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
@@ -151,8 +155,47 @@ echo "$@" >> "$0.log"
 		}
 	}
 	log, _ := os.ReadFile(hook + ".log")
+	childEnv, _ := os.ReadFile(hook + ".env")
+	if !strings.Contains(string(childEnv), "GPTADMIN_ORIGIN_TLS_DNS_ZONE=example") || !strings.Contains(string(childEnv), "GPTADMIN_ORIGIN_TLS_DNS_PROVIDER=spaceweb") || !strings.Contains(string(childEnv), "GPTADMIN_FRP_DNS_SPACEWEB_CREDENTIALS_FILE=/fake/credentials") || strings.Contains(string(childEnv), "UNRELATED_SECRET") {
+		t.Fatalf("unexpected hook environment: %s", childEnv)
+	}
 	lines := strings.Split(strings.TrimSpace(string(log)), "\n")
 	if len(lines) != 4 || lines[1] != "cleanup"+strings.TrimPrefix(lines[0], "present") || lines[3] != "cleanup"+strings.TrimPrefix(lines[2], "present") {
 		t.Fatal("TXT cleanup mismatch")
+	}
+}
+
+func TestOriginDNSHookGetsOnlyItsConfiguredEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "provider-env")
+	transport := filepath.Join(dir, "transport")
+	if err := os.WriteFile(transport, []byte("#!/bin/sh\nenv > '"+seen+"'\nprintf '%s\\n' '{\"result\":[]}'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"GPTADMIN_ORIGIN_TLS_DNS_ZONE": "example", "GPTADMIN_ORIGIN_TLS_DNS_PROVIDER": "spaceweb",
+		"GPTADMIN_ORIGIN_TLS_DNS_TRANSPORT": transport, "GPTADMIN_FRP_DNS_SPACEWEB_CREDENTIALS_FILE": "/fake/creds",
+		"UNRELATED_SECRET": "must-not-leak",
+	}
+	cfg := &originTLSConfig{DNSHook: filepath.Join("..", "..", "..", "scripts", "gptadmin_origin_dns.py")}
+	for name, value := range env {
+		if name != "UNRELATED_SECRET" {
+			cfg.dnsHookEnv = append(cfg.dnsHookEnv, name+"="+value)
+		}
+	}
+	if err := cfg.runDNSHook(t.Context(), "cleanup", "hub.example", "challenge"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"GPTADMIN_ORIGIN_TLS_DNS_ZONE=example", "GPTADMIN_ORIGIN_TLS_DNS_PROVIDER=spaceweb", "GPTADMIN_FRP_DNS_SPACEWEB_CREDENTIALS_FILE=/fake/creds"} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("hook provider did not receive %q", want)
+		}
+	}
+	if strings.Contains(string(got), "UNRELATED_SECRET") {
+		t.Fatal("unrelated environment leaked into DNS provider")
 	}
 }
