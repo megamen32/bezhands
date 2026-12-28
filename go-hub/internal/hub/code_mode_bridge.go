@@ -354,6 +354,7 @@ type codeModeBridge struct {
 	logs                  []any
 	logBytes              int
 	lastReceipt           map[string]any
+	explicitWaitReceipt   bool
 	completedReceipts     []map[string]any
 	completedReceiptBytes int
 	completedOmitted      int
@@ -1275,8 +1276,14 @@ func (b *codeModeBridge) runCallData(args map[string]any, admitted bool) (any, e
 
 	shellHelper := truthy(args["__shell"]) && strings.HasPrefix(target, "shell:") && tool == "shell_exec"
 	callWait := remaining
+	seconds := intFromAny(resolvedArgs["timeout"])
+	commandWait := tool == "shell_exec" && seconds > 0
 	if !b.limits.timeoutExplicit {
-		callWait = min(callWait, codeModeDefaultCallWait)
+		if !commandWait {
+			callWait = min(callWait, codeModeDefaultCallWait)
+		} else if seconds <= int(remaining/time.Second) {
+			callWait = time.Duration(seconds) * time.Second
+		}
 	}
 	// Every dispatch can return a durable running handle. Reserve time for
 	// QuickJS to collect it before the actual caller/run deadline closes it.
@@ -1298,6 +1305,7 @@ func (b *codeModeBridge) runCallData(args map[string]any, admitted bool) (any, e
 		// Retain the accepted job even if the caller cancels before JS polls it.
 		b.mu.Lock()
 		b.lastReceipt = receipt
+		b.explicitWaitReceipt = b.limits.timeoutExplicit || commandWait
 		b.mu.Unlock()
 		return receipt, nil
 	}
