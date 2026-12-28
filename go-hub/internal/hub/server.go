@@ -3782,6 +3782,9 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 		tokenMatches(r, s.localExecutorTokens["shell:"+name]) {
 		localWindow, remoteSeconds = memberFallbackPollWindows(timeout)
 	}
+	if !embedded {
+		localWindow = s.pollWindowLocked(localWindow)
+	}
 	pollStarted, generation := time.Now(), s.pollGeneration
 	deadline := pollStarted.Add(localWindow)
 	var fairUntil time.Time
@@ -4598,7 +4601,7 @@ func (s *Server) mcpRelayPoll(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	timeout := boundedQueryDuration(r, "timeout", s.shellQueuePollMaxLocked())
-	deadline, generation := time.Now().Add(timeout), s.pollGeneration
+	deadline, generation := time.Now().Add(s.pollWindowLocked(timeout)), s.pollGeneration
 	for {
 		if s.stoppingPolls || s.pollGeneration != generation {
 			writeJSON(w, http.StatusOK, map[string]any{})

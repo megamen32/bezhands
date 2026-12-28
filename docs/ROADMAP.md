@@ -5,7 +5,7 @@ What's built, what's coming, and the open-core split.
 ## MCP and context sources — owner priorities, 2026-11-08
 
 The optional schema-resource server implementation is present; release and
-client acceptance remain separate checkpoints in the existing Bez Hands fullcycle.
+client acceptance remain separate checkpoints in the existing BezHands fullcycle.
 Remote Full SSH/Telnet remains paused. Continue in this order:
 
 1. **Optional active MCP schema resources — implemented in source.** In the same resource picker as
@@ -48,7 +48,7 @@ MCP resources are **application-driven**: the host may use explicit selection,
 heuristics or model selection. Publishing a resource does not itself put its
 contents in every prompt; once attached, its contents can consume context tokens.
 A resource containing a tool schema is documentation, not tool registration or
-an execution grant. Keep Bez Hands's compact execution facade.
+an execution grant. Keep BezHands's compact execution facade.
 
 Specification references checked 2026-11-08:
 [Resources](https://modelcontextprotocol.io/specification/2026-07-28/server/resources),
@@ -84,7 +84,7 @@ Specification references checked 2026-11-08:
 
 ## Open-core model
 
-Bez Hands is **open-core** under AGPL-3.0.
+BezHands is **open-core** under AGPL-3.0.
 
 ### Free forever (this repo)
 

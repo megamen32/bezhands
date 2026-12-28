@@ -103,7 +103,7 @@ after you roll back to such a build and return.
 
 ### MCP startup instructions
 
-Bez Hands supplies generic system-administration guidance in the MCP `initialize`
+BezHands supplies generic system-administration guidance in the MCP `initialize`
 result. To customize it persistently, create
 `$GPTADMIN_CONFIG_DIR/startup_instructions.md` (normally
 `$GPTADMIN_ROOT/config/startup_instructions.md`). The file must be a regular file
@@ -143,7 +143,7 @@ See [Client → Environment variables](./SHELLMCP.md#environment-variables).
 
 ## Auth model
 
-Bez Hands has **three** auth mechanisms — they're different, don't mix them up.
+BezHands has **three** auth mechanisms — they're different, don't mix them up.
 
 ### 1. Legacy `CTL_TOKEN` (temporary compatibility only)
 
@@ -246,13 +246,13 @@ disconnect and recreate the MCP connection when its saved metadata is stale.
 
 ### Where to find the admin password
 
-There is no default admin password. Bez Hands setup generates `ADMIN_PASSWORD`
+There is no default admin password. BezHands setup generates `ADMIN_PASSWORD`
 unless the installer or operator supplied one. On Linux/macOS, the installer
 saves it in the protected `gptadmin.env` configuration file: by default this is
 `/etc/gptadmin/gptadmin.env` for a system install or
 `~/.config/gptadmin/gptadmin.env` for a user install. Windows setup displays
 the generated password when installation finishes. If someone else installed
-Bez Hands, ask that administrator for access to the password. Do not share the
+BezHands, ask that administrator for access to the password. Do not share the
 configuration file contents; it also contains other secrets.
 
 To change the password, an operator can set `ADMIN_PASSWORD` in the Server's

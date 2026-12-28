@@ -1,6 +1,6 @@
 # Security
 
-Bez Hands gives AI agents access to your servers. Security is the top priority.
+BezHands gives AI agents access to your servers. Security is the top priority.
 
 ## Trust boundaries and independent verification
 
@@ -13,7 +13,7 @@ Bez Hands gives AI agents access to your servers. Security is the top priority.
 
 ## Auth model (summary)
 
-Bez Hands has three auth mechanisms — see [Configuration → Auth model](./CONFIGURATION.md#auth-model)
+BezHands has three auth mechanisms — see [Configuration → Auth model](./CONFIGURATION.md#auth-model)
 for details:
 
 1. **`CTL_TOKEN`** (Bearer, legacy migration only) — existing admin API + web panel installs; do not use it for new Custom GPT setup.
@@ -78,7 +78,7 @@ The secure defaults are:
 
 Back up the key and encrypted store together using the existing protected
 backup procedure. If the key is lost or invalid, restore it from a protected
-backup or recreate the request; Bez Hands never falls back to plaintext files
+backup or recreate the request; BezHands never falls back to plaintext files
 or environment variables. Rotate the key only with a planned migration that
 re-encrypts records before removing the old key.
 
@@ -117,14 +117,14 @@ rotate to be safe.
 
 ## Gateway mode for MCP servers
 
-When Bez Hands is used as a secure proxy/relay, external clients should connect to Bez Hands, not directly to private stdio or LAN-only MCP servers. Prefer per-server URLs when the client only needs one capability:
+When BezHands is used as a secure proxy/relay, external clients should connect to BezHands, not directly to private stdio or LAN-only MCP servers. Prefer per-server URLs when the client only needs one capability:
 
 ```text
 /server/{slug}/mcp
 /server/{slug}/actions/openapi.yaml
 ```
 
-This keeps the upstream MCP server private while Bez Hands applies HTTPS, bearer/OAuth auth, audit logging, routing and queue handling. Use the full `/server/hub/mcp` surface only for trusted clients that need cross-server relay/admin capabilities.
+This keeps the upstream MCP server private while BezHands applies HTTPS, bearer/OAuth auth, audit logging, routing and queue handling. Use the full `/server/hub/mcp` surface only for trusted clients that need cross-server relay/admin capabilities.
 
 ## Production hardening checklist
 

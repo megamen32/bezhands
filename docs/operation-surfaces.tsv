@@ -224,7 +224,7 @@ HTTP	go-hub/internal/hub	GET /connect/callback	s.browserOAuthCallback)	browser_o
 HTTP	go-hub/internal/hub	GET /internal/ordered/sync	s.orderedSync)	ordered_control.go:orderedSync	4b5ee37fd6ad0546	no verified counterpart
 HTTP	go-hub/internal/hub	GET /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	69cab2bad2071089	no verified counterpart
 HTTP	go-hub/internal/hub	GET /mcp-relay/grepmesh	s.requireCtl(s.mcpRelayGrepMeshTopology))	grepmesh_topology.go:mcpRelayGrepMeshTopology	c1353bb425b8d6fd	no verified counterpart
-HTTP	go-hub/internal/hub	GET /mcp-relay/poll/	s.mcpRelayPoll)	server.go:mcpRelayPoll	c8a4fdd6f0271172	no verified counterpart
+HTTP	go-hub/internal/hub	GET /mcp-relay/poll/	s.mcpRelayPoll)	server.go:mcpRelayPoll	7ecb29bf2695ea9a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /metrics	s.hubMetrics)	hub_metrics.go:hubMetrics	8f2b0ac82dd3416a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /oauth/authorize	s.oauthAuthorize)	server.go:oauthAuthorize	a19fa349b4fd2b52	alias: authorization
 HTTP	go-hub/internal/hub	GET /oauth/child-callback/	s.childOAuthCallback)	child_oauth_callback.go:childOAuthCallback	9021d19c4cf3b068	no verified counterpart
@@ -233,7 +233,7 @@ HTTP	go-hub/internal/hub	GET /proxy-agent/public-key	s.networkProxyOfferPublicKe
 HTTP	go-hub/internal/hub	GET /proxy-control/v1/status	s.requireCtl(s.networkProxyStatusHTTP))	network_proxy.go:networkProxyStatusHTTP	4e4a5b6fb25f9451	related: proxy status; published: GET /proxy-control/v1/status
 HTTP	go-hub/internal/hub	GET /queue/{executor}	s.requireShell(s.queue))	server.go:queue	d45d2c81e3884c36	no verified counterpart
 HTTP	go-hub/internal/hub	GET /queue/{executor}/durable-capability	s.requireShell(s.queue))	server.go:queue	d45d2c81e3884c36	no verified counterpart
-HTTP	go-hub/internal/hub	GET /secret-input/	s.secretIngress)	secret_ingress.go:secretIngress	ee55e948e1be9d76	no verified counterpart
+HTTP	go-hub/internal/hub	GET /secret-input/	s.secretIngress)	secret_ingress.go:secretIngress	5273ac6afd65f7f3	no verified counterpart
 HTTP	go-hub/internal/hub	GET /server/	s.serverMCPEndpoint)	server.go:serverMCPEndpoint	0e989aa1a35f71b0	no verified counterpart
 HTTP	go-hub/internal/hub	GET /servers	s.requireCtl(s.serversList))	server.go:serversList	72506d56abcb909c	no verified counterpart
 HTTP	go-hub/internal/hub	GET /tasks/	s.requireCtl(s.tasksEndpoint))	server.go:tasksEndpoint	ba3131d1dc3a7b49	no verified counterpart
@@ -339,7 +339,7 @@ HTTP	go-hub/internal/hub	POST /queue/{executor}/progress	s.requireShell(s.queue)
 HTTP	go-hub/internal/hub	POST /queue/{executor}/reject	s.requireShell(s.queue))	server.go:queue	d45d2c81e3884c36	no verified counterpart
 HTTP	go-hub/internal/hub	POST /queue/{executor}/result	s.requireShell(s.queue))	server.go:queue	d45d2c81e3884c36	no verified counterpart
 HTTP	go-hub/internal/hub	POST /register	s.oauthRegister)	server.go:oauthRegister	86cd81d947ec05fa	no verified counterpart
-HTTP	go-hub/internal/hub	POST /secret-input/	s.secretIngress)	secret_ingress.go:secretIngress	ee55e948e1be9d76	no verified counterpart
+HTTP	go-hub/internal/hub	POST /secret-input/	s.secretIngress)	secret_ingress.go:secretIngress	5273ac6afd65f7f3	no verified counterpart
 HTTP	go-hub/internal/hub	POST /server/	s.serverMCPEndpoint)	server.go:serverMCPEndpoint	0e989aa1a35f71b0	no verified counterpart
 HTTP	go-hub/internal/hub	POST /tasks/	s.requireCtl(s.tasksEndpoint))	server.go:tasksEndpoint	ba3131d1dc3a7b49	no verified counterpart
 HTTP	go-hub/internal/hub	POST /token	s.oauthToken)	server.go:oauthToken	cccb3924c0a3ad55	alias: token exchange
@@ -459,7 +459,7 @@ MCP	hub	resource_receipt	target/profile/action filtered	uri!{"minLength": 1}	514
 MCP	hub	ro	target/profile/action filtered	call,check,code{"maxLength": 1048576, "minLength": 1},context,draft,draft_delete,draft_read,include_partial_results,max_calls{"maximum": 1000, "minimum": 1},max_output_bytes{"maximum": 1048576, "minimum": 256},query,reuse,timeout_ms{"minimum": 100},verbose	180902c3c2e99550	related: routed call
 MCP	hub	schema	target/profile/action filtered	context,detail{"enum": ["compact", "full"]},target!,tool	2768eca8a3078933	related: local vs relay discovery
 MCP	hub	search	target/profile/action filtered	detail{"enum": ["compact", "full"]},kind{"enum": ["tool", "machine"]},limit{"maximum": 20, "minimum": 1},query!{"maxLength": 256, "minLength": 1},status,target	e5b89e1f7421ad55	related: local vs relay discovery
-MCP	hub	secret_request	target/profile/action filtered	account,env_name,generate,idempotency_key,label{"minLength": 1},name,promote,remember,scope,single_use,ttl_seconds{"maximum": 3600, "minimum": 60}	b9b674a1e1de831a	no verified counterpart
+MCP	hub	secret_request	target/profile/action filtered	account,env_name,generate,idempotency_key,label{"minLength": 1},name,owner_login,promote,remember,scope,single_use,ttl_seconds{"maximum": 3600, "minimum": 60}	91fc0eb7d0a387b9	no verified counterpart
 MCP	hub	secret_status	target/profile/action filtered	account,forget,name,query,scope,secret_ref	43ef0c83621e08b8	no verified counterpart
 MCP	hub	settings_get	target/profile/action filtered		fdca8d9bd184204b	related: settings read
 MCP	hub	settings_history	target/profile/action filtered		fdca8d9bd184204b	related: settings history
@@ -497,7 +497,7 @@ MCP	root	job	target/profile/action filtered	ack,detail{"enum": ["compact", "full
 MCP	root	ro	target/profile/action filtered	call,check,code{"maxLength": 1048576, "minLength": 1},context,draft,draft_delete,draft_read,include_partial_results,max_calls{"maximum": 1000, "minimum": 1},max_output_bytes{"maximum": 1048576, "minimum": 256},query,reuse,timeout_ms{"minimum": 100},verbose	97b69d8ecd801932	related: routed call
 MCP	root	schema	target/profile/action filtered	context,detail{"enum": ["compact", "full"]},target!,tool	2768eca8a3078933	related: local vs relay discovery
 MCP	root	search	target/profile/action filtered	detail{"enum": ["compact", "full"]},kind{"enum": ["tool", "machine"]},limit{"maximum": 20, "minimum": 1},query!{"maxLength": 256, "minLength": 1},status,target	e5b89e1f7421ad55	related: local vs relay discovery
-MCP	root	secret_request	target/profile/action filtered	account,env_name,generate,idempotency_key,label{"minLength": 1},name,promote,remember,scope,single_use,ttl_seconds{"maximum": 3600, "minimum": 60}	b9b674a1e1de831a	no verified counterpart
+MCP	root	secret_request	target/profile/action filtered	account,env_name,generate,idempotency_key,label{"minLength": 1},name,owner_login,promote,remember,scope,single_use,ttl_seconds{"maximum": 3600, "minimum": 60}	91fc0eb7d0a387b9	no verified counterpart
 MCP	shell:filesystem-acl	file_editor batch_edit	target/profile/action filtered	action!,content,end_line{"minimum": 1},max_bytes{"maximum": 67108864, "minimum": 1},new_text,old_text,operations{"maxItems": 50},path!,raw,replace_all,start_line{"minimum": 1}	9e1d16b87ec31161	no verified counterpart
 MCP	shell:filesystem-acl	file_editor create	target/profile/action filtered	action!,content,end_line{"minimum": 1},max_bytes{"maximum": 67108864, "minimum": 1},new_text,old_text,operations{"maxItems": 50},path!,raw,replace_all,start_line{"minimum": 1}	9e1d16b87ec31161	no verified counterpart
 MCP	shell:filesystem-acl	file_editor delete	target/profile/action filtered	action!,content,end_line{"minimum": 1},max_bytes{"maximum": 67108864, "minimum": 1},new_text,old_text,operations{"maxItems": 50},path!,raw,replace_all,start_line{"minimum": 1}	9e1d16b87ec31161	no verified counterpart
