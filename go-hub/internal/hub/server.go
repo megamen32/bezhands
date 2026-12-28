@@ -793,6 +793,7 @@ type Server struct {
 	membership                *nodeMembershipState
 	membershipView            *nodeMembershipView
 	standbyVerifiers          sync.Map // executors that polled this standby asking for signed access
+	standbyAccess             standbyAccess
 	membershipRoutes          map[string]nodePeerRoute
 	membershipRouteMeta       map[string]map[string]any
 	authMu                    sync.RWMutex

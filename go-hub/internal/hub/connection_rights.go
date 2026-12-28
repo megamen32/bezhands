@@ -259,14 +259,16 @@ type connectionRightsBundle struct {
 	Schema   int                      `json:"schema"`
 	Revision string                   `json:"revision"`
 	// Generation is the access state these decisions were made from.
-	Generation  uint64                        `json:"generation,omitempty"`
-	Unchanged   bool                          `json:"unchanged,omitempty"`
-	Key         string                        `json:"key,omitempty"`
-	Transitions []connectionrights.Transition `json:"home_transitions,omitempty"`
-	TokenKID    string                        `json:"token_kid,omitempty"`
-	Issuers     []string                      `json:"issuers,omitempty"`
-	Resources   []string                      `json:"resources,omitempty"`
-	Records     []connectionrights.Record     `json:"records,omitempty"`
+	Generation uint64 `json:"generation,omitempty"`
+	Unchanged  bool   `json:"unchanged,omitempty"`
+	// StandbyAccess confirms that the leader journaled the reported sign-ins.
+	StandbyAccess bool                          `json:"standby_access_received,omitempty"`
+	Key           string                        `json:"key,omitempty"`
+	Transitions   []connectionrights.Transition `json:"home_transitions,omitempty"`
+	TokenKID      string                        `json:"token_kid,omitempty"`
+	Issuers       []string                      `json:"issuers,omitempty"`
+	Resources     []string                      `json:"resources,omitempty"`
+	Records       []connectionrights.Record     `json:"records,omitempty"`
 }
 
 func (b connectionRightsBundle) withRecords(records connectionRecords) connectionRightsBundle {

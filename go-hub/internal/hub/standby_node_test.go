@@ -170,20 +170,6 @@ func TestStandbyServesWhileHomeIsLost(t *testing.T) {
 	}
 }
 
-func TestStandbyAccessAppearsInOwnerSecurityAudit(t *testing.T) {
-	s, _, _ := spareNode(t)
-	if _, err := s.verifyStandbyBearer(standbyToken); err != nil {
-		t.Fatal(err)
-	}
-	events := auditNamed(t, s, "standby_access")
-	if len(events) != 1 || events[0]["client_id"] != "outside" {
-		t.Fatalf("standby sign-in is not identifiable in the owner audit: %v", events)
-	}
-	if len(auditPage(t, s, "security=1")) != 1 {
-		t.Fatal("standby sign-in is not in the owner security view")
-	}
-}
-
 func TestEntryPrefersCandidates(t *testing.T) {
 	now := time.Now().Unix()
 	r := verifiedRoster{Serial: 1, Issued: now - 10, Expires: now + 600, MaxStaleness: 600,

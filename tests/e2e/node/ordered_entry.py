@@ -14,7 +14,8 @@ import threading
 from ordered_mesh import main, stop, wait
 
 
-def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
+def start_leaf(root, stack, binary, mesh, nodes):
+    """The public entry on 127.0.0.1:443; it learns the nodes from the signed list."""
     leaf = root/'leaf'
     settings = dict(listen='127.0.0.1:443', sites=['localhost'], addresses=[])
     env = dict(PATH=os.environ['PATH'], HOME=str(leaf), GPTADMIN_CONFIG_DIR=str(leaf),
@@ -27,6 +28,11 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
     wait('first leaf configuration', generated.exists)
     assert nodes[1]['node_id'] not in generated.read_text()
     wait('signed roster pulled from first candidate', lambda: nodes[1]['node_id'] in generated.read_text())
+    return generated
+
+
+def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
+    start_leaf(root, stack, binary, mesh, nodes)
 
     # Capture both the public TCP socket and mesh UDP on the leaf.
     capture = stack.enter_context(socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3)))

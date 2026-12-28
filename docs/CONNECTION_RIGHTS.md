@@ -50,7 +50,8 @@ whole lifetime, decisions expire and commands are refused until a leader returns
 ## Using a standby outside home
 
 Choose a machine outside the home network and add it to the signed node roster
-with the `standby` role. It must not also be an entry, hold
+with the `standby` role: install it with a join grant from home and
+`--ordered-role standby` (the writer must be 1279 or later). It must not also be an entry, hold
 `OAUTH_CLIENT_SECRET`, or run on an address used by the entry. The entry tries
 all candidates first and the standby only after them. Every client that may use
 the standby must verify signed connection rights on its executor; otherwise the
@@ -66,10 +67,18 @@ connection rights expire. Commands already started are not stopped. To disable
 the standby, remove its role from the signed roster; it stops being selected
 after the roster update reaches the entry. This does not replace revocation:
 if home disappears before a revocation reaches the standby, the old grant can
-remain usable until its signed expiry (up to seven days). The owner can review
-successful standby sign-ins in the admin Journal's security-only filter and
-replace only those client tokens; BezHands does not revoke or replace them
-automatically.
+remain usable until its signed expiry (up to seven days). The standby keeps
+the first and last sign-in of each connection in `standby-access.json` and
+hands them to the leader when home is back. They then appear in the admin
+Journal's security-only filter as «Вход через запасной узел» with the client,
+the times and the standby. Replace only those client tokens; BezHands does not
+revoke or replace them automatically.
+
+Checked end to end in `tests/e2e/node/home_loss.py` (GitHub only): all three
+candidates go away, the standby runs an allowed command on an outside machine,
+refuses a revoked connection, home machines and any new access; home returns
+under load, the entry routes home again, no command runs twice and the
+Journal lists only the connection that used the standby.
 
 A revocation has to reach one more node before the leader is lost. If the leader
 dies within that heartbeat, the next leader does not know of it, and access stays
