@@ -16,11 +16,12 @@ func TestAdminMachineMultipleInstallationsAcrossHostnameRename(t *testing.T) {
 		t.Skip("operating system does not expose a physical grouping observation")
 	}
 	root := t.TempDir()
-	hub := New(Config{CtlToken: "compact-admin", ConfigDir: filepath.Join(root, "hub")})
+	hub := New(Config{CtlToken: "compact-admin", PublicOrigin: "https://hub.example", ConfigDir: filepath.Join(root, "hub")})
 	defer hub.Close()
 	type identities struct {
 		machine   [2]string
 		physical  [2]string
+		hints     [2]string
 		instances [2]string
 	}
 	run := func(hostname string) identities {
@@ -52,6 +53,7 @@ func TestAdminMachineMultipleInstallationsAcrossHostnameRename(t *testing.T) {
 			row := machineByTarget(t, view, route)
 			result.machine[i] = firstString(row, "machine_id")
 			result.physical[i] = firstString(row, "physical_machine_id")
+			result.hints[i] = firstString(row, "machine_fingerprint")
 			if result.machine[i] == "" || firstString(row, "hostname") != hostname {
 				t.Fatalf("missing ID or hostname observation for %s", route)
 			}
@@ -60,6 +62,9 @@ func TestAdminMachineMultipleInstallationsAcrossHostnameRename(t *testing.T) {
 	}
 	before := run("host-before")
 	after := run("host-after")
+	if before.hints != after.hints || after.hints[0] == "" || after.hints[0] != after.hints[1] {
+		t.Fatal("network fingerprint changed across installations or restart")
+	}
 	if before.instances[0] == before.instances[1] || before.instances != after.instances {
 		t.Fatalf("independent installation identities were missing or changed across restart: %v -> %v", before.instances, after.instances)
 	}

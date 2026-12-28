@@ -7,7 +7,11 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/machinehint"
 )
+
+var localPhysicalMachineID = machinehint.LocalPhysicalID
 
 // Machine identity is an observation of the existing enrolled physical pin.
 // It never grants access and never invents a child relationship from a name.
@@ -136,6 +140,9 @@ func machineCatalogKnown(meta map[string]any) bool {
 func machineAgentCopy(a Agent) Agent {
 	out := a
 	out.Meta = map[string]any{}
+	if hint, ok := a.Meta["machine_fingerprint"].(string); ok && machinehint.Valid(hint) {
+		out.Meta["machine_fingerprint"] = hint
+	}
 	for _, key := range []string{"approved", "server_id", "fingerprint", "hostname", "parent_server_id", "child_ref", "enabled", "membership_catalog_status", "build_version"} {
 		if value, present := a.Meta[key]; present {
 			out.Meta[key] = value
@@ -197,6 +204,7 @@ func (s *Server) machineObservationsWithPhysicalID(physicalID string) ([]machine
 	// Membership and runtime have different locks. Copy membership first, and
 	// never hold both while projecting the inventory.
 	members := []nodeMember{}
+	origin := firstNonEmpty(s.cfg.PublicOrigin, s.cfg.NodePublicURL)
 	s.membershipMu.Lock()
 	copyMember := func(m *nodeMember) {
 		if m != nil {
@@ -207,10 +215,14 @@ func (s *Server) machineObservationsWithPhysicalID(physicalID string) ([]machine
 		}
 	}
 	if s.membership != nil {
+		origin = firstNonEmpty(s.membership.WriterURL, origin)
 		for _, m := range s.membership.Nodes {
 			copyMember(m)
 		}
 	} else if s.membershipView != nil {
+		if s.nodeIdentity != nil {
+			origin = firstNonEmpty(s.nodeIdentity.WriterURL, origin)
+		}
 		for _, m := range s.membershipView.Nodes {
 			copyMember(m)
 		}
@@ -241,6 +253,7 @@ func (s *Server) machineObservationsWithPhysicalID(physicalID string) ([]machine
 		pin := s.localExecutors[copy.AgentID]
 		if localMachinePinMatches(a, pin) {
 			localPhysicalID = physicalID
+			copy.Meta["machine_fingerprint"] = machinehint.Fingerprint(origin, physicalID)
 			hubBuild = machineBuild(BuildVersion)
 		}
 		observations = append(observations, machineObservation{Agent: copy, Source: "registry", Lifecycle: copy.Status, PhysicalID: localPhysicalID, HubBuild: hubBuild, CatalogObserved: known || catalogStatus == "incomplete", CatalogComplete: complete, CatalogFresh: complete && copy.Status == "online"})
@@ -263,6 +276,7 @@ func (s *Server) machineObservationsWithPhysicalID(physicalID string) ([]machine
 			m.HubBuildVersion = machineBuild(BuildVersion)
 			meta["build_version"] = localMachineShellBuild(s.agents[m.Name], pin)
 		}
+		meta["machine_fingerprint"] = m.MachineFingerprint
 		meta["server_id"], meta["fingerprint"] = m.LocalID, m.LocalFingerprint
 		meta["approved"] = m.KeyHash != "" && m.State != nodeStateJoining && m.LocalID != "" && m.LocalFingerprint != ""
 		if m.ExecutorCatalogSet {
@@ -482,6 +496,12 @@ func projectAdminMachines(observations []machineObservation, registered map[stri
 		}
 		row := map[string]any{"machine_id": id, "name": firstNonEmpty(host.Name, firstString(host.Meta, "hostname"), strings.TrimPrefix(host.AgentID, "shell:")), "hostname": firstString(host.Meta, "hostname"), "identity_verified": verified[id], "identity_source": "approved_physical_pin", "primary_target": host.AgentID, "primary_available": available, "aliases": aliases, "targets": targets, "node_ids": nodes, "status": host.Status, "status_source": current.Source, "lifecycle": current.Lifecycle, "last_seen": host.LastSeen, "observed_at": now, "children": sources, "counts": counts, "counts_complete": countsComplete, "catalog": map[string]any{"complete": validCatalog, "fresh": catalogFresh, "source": catalog.Source, "observed_at": catalog.Agent.LastSeen}}
 		row["hub_build_version"] = machineBuildOrNull(current.HubBuild)
+		for _, o := range candidates {
+			if hint := firstString(o.Agent.Meta, "machine_fingerprint"); o.Agent.AgentID == host.AgentID && hint != "" {
+				row["machine_fingerprint"] = hint
+				break
+			}
+		}
 		row["shell_build_version"] = machineBuildOrNull(host.Meta["build_version"])
 		row["status_reason"] = machineStatusReason(current, available)
 		if !verified[id] {

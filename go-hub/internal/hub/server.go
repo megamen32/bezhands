@@ -4019,6 +4019,9 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 			meta[key] = v
 		}
 	}
+	if v := r.URL.Query().Get("machine_fingerprint"); len(v) == 64 {
+		meta["machine_fingerprint"] = v
+	}
 	// Capability absence on a fresh authenticated poll must clear a previous
 	// announcement, including an executor rollback to an older binary.
 	meta["file_transfer_version"] = intFromString(r.URL.Query().Get("file_transfer_version"))
@@ -4080,6 +4083,9 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 		}
 		for k, v := range meta {
 			a.Meta[k] = v
+		}
+		if meta["machine_fingerprint"] == nil {
+			delete(a.Meta, "machine_fingerprint")
 		}
 		if recordedIdentity != nil {
 			syncShellIdentityRecord(a.Meta, recordedIdentity)

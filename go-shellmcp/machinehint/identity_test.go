@@ -1,9 +1,20 @@
-package hub
+package machinehint
 
 import (
 	"strings"
 	"testing"
 )
+
+func TestMachineFingerprint(t *testing.T) {
+	system := physicalIDFromObservation("darwin", `"IOPlatformUUID" = "91721A55-253F-4F62-A754-6B3327A83347"`)
+	user := physicalIDFromObservation("darwin", `"IOPlatformUUID" = "91721a55-253f-4f62-a754-6b3327a83347"`)
+	clone := physicalIDFromObservation("darwin", `"IOPlatformUUID" = "81721a55-253f-4f62-a754-6b3327a83347"`)
+	const origin = "https://hub.example"
+	id := Fingerprint(origin, system)
+	if !Valid(id) || id != Fingerprint("https://HUB.example:443/", user) || id == Fingerprint(origin, clone) || id == Fingerprint("https://other.example", system) || Fingerprint(origin, "") != "" {
+		t.Fatal("machine or network scope")
+	}
+}
 
 func TestPhysicalIDFromObservation(t *testing.T) {
 	const uuid = "91721A55-253F-4F62-A754-6B3327A83347"

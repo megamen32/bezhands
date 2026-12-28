@@ -21,6 +21,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/machinehint"
 )
 
 // Node mesh membership. One writer owns the authoritative membership state;
@@ -93,6 +95,7 @@ type nodeMember struct {
 	LastSeen           time.Time                `json:"last_seen"`
 	LeaseExpires       time.Time                `json:"lease_expires"`
 	Build              string                   `json:"build,omitempty"`
+	MachineFingerprint string                   `json:"machine_fingerprint,omitempty"`
 	HubBuildVersion    int                      `json:"hub_build_version,omitempty"`
 	SnapshotRev        uint64                   `json:"snapshot_revision,omitempty"`
 	LocalID            string                   `json:"local_id,omitempty"`
@@ -1111,6 +1114,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		Revision              uint64            `json:"revision"`
 		State                 string            `json:"state"`
 		Build                 string            `json:"build"`
+		MachineFingerprint    string            `json:"machine_fingerprint"`
 		HubBuildVersion       int               `json:"hub_build_version"`
 		StorageOK             bool              `json:"storage_ok"`
 		SnapshotRev           uint64            `json:"snapshot_revision"`
@@ -1274,6 +1278,13 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		current.Build = strings.TrimSpace(request.Build)
 	}
 	current.SnapshotRev = request.SnapshotRev
+	if !machinehint.Valid(request.MachineFingerprint) {
+		request.MachineFingerprint = ""
+	}
+	if current.MachineFingerprint != request.MachineFingerprint {
+		current.MachineFingerprint = request.MachineFingerprint
+		changed = true
+	}
 	// Like executor metadata, publish build transitions to readers. An older
 	// binary omitting this field no longer confirms the previous Hub build.
 	if build := machineBuild(request.HubBuildVersion); current.HubBuildVersion != build {
@@ -1869,6 +1880,9 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		"hub_build_version": machineBuild(BuildVersion),
 		"outbound_ws":       true, "storage_ok": true, "snapshot_revision": generation,
 		"endpoint": s.cfg.NodePublicURL, "local_name": localName, "local_id": localID, "local_fingerprint": localFingerprint,
+	}
+	if hint := machinehint.Fingerprint(writer, localPhysicalMachineID()); hint != "" {
+		payload["machine_fingerprint"] = hint
 	}
 	if executorMeta != nil {
 		payload["executor_meta"] = executorMeta

@@ -36,6 +36,7 @@ import (
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/sshexec"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/supervisor"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/system"
+	"github.com/megamen32/gptadmin/go-shellmcp/machinehint"
 	"github.com/megamen32/gptadmin/go-shellmcp/receiptredaction"
 	"github.com/megamen32/gptadmin/go-shellmcp/transferlimits"
 )
@@ -1452,6 +1453,7 @@ func (s *Server) sendHeartbeat(ctx context.Context) {
 
 func (s *Server) newBeat() hub.Beat {
 	beat := hub.NewBeat(s.identity, s.cfg.BaseURL, s.cfg.Mode, parseBuildVersion(BuildVersion))
+	beat.MachineFingerprint = machinehint.Fingerprint(s.cfg.HubURL, machinehint.LocalPhysicalID())
 	beat.Hostname = s.displayHostname
 	beat.GitCommit = GitCommit
 	beat.DefaultUser = s.cfg.DefaultUser

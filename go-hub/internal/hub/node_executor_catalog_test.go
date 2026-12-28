@@ -11,6 +11,29 @@ import (
 	"time"
 )
 
+func TestMachineFingerprintHeartbeat(t *testing.T) {
+	s := membershipWriterNode(t, "writer")
+	key := strings.Repeat("cd", 32)
+	grant := membershipIssueGrant(t, s, "shell:peer")
+	if membershipJoin(t, s, grant, strings.Repeat("ab", 16), key, "shell:peer", "http://peer.example")["__status"] != 200 {
+		t.Fatal("join")
+	}
+	for _, id := range []string{"", strings.Repeat("a", 64), ""} {
+		body := map[string]string{"state": "joining"}
+		if id != "" {
+			body["machine_fingerprint"] = id
+		}
+		raw, _ := json.Marshal(body)
+		if membershipHTTP(s, http.MethodPost, "/admin/api/nodes/heartbeat", key, raw).Code != 200 {
+			t.Fatal("heartbeat")
+		}
+		row := machineByTarget(t, adminMachinesHTTP(t, s), "shell:peer")
+		if firstString(row, "machine_fingerprint") != id {
+			t.Fatal("wrong machine fingerprint")
+		}
+	}
+}
+
 func TestMembershipExecutorCatalogHTTP(t *testing.T) {
 	s := membershipWriterNode(t, "writer")
 	key := strings.Repeat("cd", 32)

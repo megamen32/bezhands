@@ -1,9 +1,10 @@
-package hub
+package machinehint
 
 import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 
 // This ID is presentation-only. Never use it to authenticate a registration,
 // route a command, or change the machine pin recorded on a task or workspace.
-var localPhysicalMachineID = sync.OnceValue(func() string {
+var LocalPhysicalID = sync.OnceValue(func() string {
 	if runtime.GOOS == "linux" {
 		for _, path := range []string{"/etc/machine-id", "/var/lib/dbus/machine-id"} {
 			raw, err := os.ReadFile(path)
@@ -75,7 +76,7 @@ func physicalIDFromObservation(platform, value string) string {
 		return ""
 	}
 	value = strings.ToLower(strings.ReplaceAll(value, "-", ""))
-	if len(value) != 32 || value == strings.Repeat("0", 32) {
+	if len(value) != 32 || value == strings.Repeat("0", 32) || value == strings.Repeat("f", 32) {
 		return ""
 	}
 	if _, err := hex.DecodeString(value); err != nil {
@@ -83,4 +84,26 @@ func physicalIDFromObservation(platform, value string) string {
 	}
 	sum := sha256.Sum256([]byte("gptadmin-ui-physical-machine-v1\x00" + platform + "\x00" + value))
 	return "p" + hex.EncodeToString(sum[:])
+}
+
+// Fingerprint scopes the OS observation to the network's advertised hub origin.
+func Fingerprint(origin, physical string) string {
+	u, err := url.Parse(origin)
+	if err != nil || u.Hostname() == "" || physical == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return ""
+	}
+	port := u.Port()
+	if port == "443" && u.Scheme == "https" || port == "80" && u.Scheme == "http" {
+		port = ""
+	}
+	sum := sha256.Sum256([]byte("bezhands-machine-v1\x00" + u.Scheme + "\x00" + strings.ToLower(u.Hostname()) + "\x00" + port + "\x00" + physical))
+	return hex.EncodeToString(sum[:])
+}
+
+func Valid(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
 }

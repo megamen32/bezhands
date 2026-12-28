@@ -143,6 +143,7 @@ func configuredRootCAs() *x509.CertPool {
 }
 
 type Beat struct {
+	MachineFingerprint   string           `json:"machine_fingerprint,omitempty"`
 	SlotChoices          string           `json:"slot_choices,omitempty"`
 	Hostname             string           `json:"hostname,omitempty"`
 	Name                 string           `json:"name"`
@@ -338,6 +339,9 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	}
 	if beat.ServerID != "" {
 		q.Set("server_id", beat.ServerID)
+	}
+	if beat.MachineFingerprint != "" {
+		q.Set("machine_fingerprint", beat.MachineFingerprint)
 	}
 	if beat.Hostname != "" {
 		q.Set("hostname", beat.Hostname)

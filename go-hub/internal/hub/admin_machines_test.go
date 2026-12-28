@@ -12,7 +12,7 @@ import (
 func adminMachinesHTTP(t *testing.T, s *Server) map[string]any {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodGet, "/admin/api/machines", nil)
-	r.Header.Set("Authorization", "Bearer compact-admin")
+	r.Header.Set("Authorization", "Bearer "+s.cfg.CtlToken)
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
