@@ -335,6 +335,10 @@ func (s *Server) nodeConnectionRightsHTTP(w http.ResponseWriter, r *http.Request
 		return
 	}
 	peer, standby, allowed := s.rightsPeer(member)
+	if !allowed && member.OrderedRole == standbyRole && member.OrderedNodeID == "" {
+		writeJSON(w, 403, map[string]any{"detail": "standby record has no roster key; enroll the standby again"})
+		return
+	}
 	if !allowed {
 		writeJSON(w, 403, map[string]any{"detail": "signed roster membership required"})
 		return

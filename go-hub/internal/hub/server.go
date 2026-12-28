@@ -38,6 +38,7 @@ import (
 	"github.com/megamen32/gptadmin/go-hub/internal/meshlink"
 	"github.com/megamen32/gptadmin/go-hub/internal/meshroute"
 	"github.com/megamen32/gptadmin/go-shellmcp/effectschema"
+	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
 	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
 	"github.com/megamen32/gptadmin/go-shellmcp/partialwire"
 	"github.com/megamen32/gptadmin/go-shellmcp/receiptredaction"
@@ -790,6 +791,9 @@ type Server struct {
 	memberAuthRefreshDone     chan struct{}
 	membershipLoadErr         error
 	nodeIdentity              *nodeIdentity
+	memberProblem             atomic.Pointer[string]
+	memberCandidate           string // membership loop only
+	memberRoute               string // guarded by mu
 	membership                *nodeMembershipState
 	membershipView            *nodeMembershipView
 	standbyVerifiers          sync.Map // executors that polled this standby asking for signed access
@@ -2503,6 +2507,9 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 			writerID = nodeID
 		}
 		response := map[string]any{"ok": true, "mesh_mode": "ordered", "node_id": nodeID, "role": role, "writer_id": writerID, "ordered": orderedHealth}
+		if source := s.networkSource(); role == "writer" && source != "" {
+			response["control_source"] = source
+		}
 		response["local_executor_gate_supported"] = true
 		// Task persistence can hold mu across disk I/O. This diagnostic is immutable.
 		if dangling := s.danglingAccessProfiles.Load(); dangling != nil && len(*dangling) > 0 {
@@ -2515,6 +2522,9 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := map[string]any{"ok": true}
+	if problem := s.memberProblem.Load(); problem != nil {
+		response["membership_problem"] = *problem
+	}
 	if rights := s.connectionRightsHealth(); rights != nil {
 		response["connection_rights"] = rights
 	}
@@ -3599,6 +3609,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if !approved {
 		responseStatus = "awaiting_approval"
 	}
+	s.announceNetwork(w)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "agent_id": agentID, "status": responseStatus, "runtime_settings": runtimeSettings})
 }
 
@@ -3778,7 +3789,14 @@ func shellQueueResponseLimit(r *http.Request) int {
 
 type embeddedQueueKey struct{}
 
+func (s *Server) announceNetwork(w http.ResponseWriter) {
+	if id := s.machineNetwork(); id != "" {
+		w.Header().Set(machineid.NetworkHeader, id)
+	}
+}
+
 func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name string) {
+	s.announceNetwork(w)
 	// Executor authentication precedes dispatch; idle polls must not pin auth.
 	releaseAuthAdmission(r)
 	// A reader-mode ordered member whose identity file lost the hub list

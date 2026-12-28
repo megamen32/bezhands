@@ -36,10 +36,12 @@ func (s *Server) localStandby() bool {
 	return err == nil && r.nodes[s.ordered.id].standby()
 }
 
+// rightsPeer names the roster entry of a member and tells whether it is a
+// standby and whether it may read the signed rights.
 func (s *Server) rightsPeer(member *nodeMember) (string, bool, bool) {
 	id := member.OrderedNodeID
 	if id == "" {
-		id = member.NodeID
+		return s.legacyRightsPeer(member)
 	}
 	if s.ordered == nil || s.ordered.signedRoster == nil {
 		return id, false, member.OrderedRole != standbyRole
@@ -47,6 +49,21 @@ func (s *Server) rightsPeer(member *nodeMember) (string, bool, bool) {
 	r, ok := s.deliveryRoster()
 	node := r.nodes[id]
 	return id, node.standby(), ok && member.State != nodeStateDisabled && (node.standby() || node.candidate() && member.OrderedRole != standbyRole)
+}
+
+// legacyRightsPeer serves members enrolled before 1279. They never stored the
+// roster key, and their node_id is not one, so the roster cannot place them:
+// they stay ordinary nodes, as before. A standby always enrolls with a roster
+// key, so a standby record without one is refused, and a node_id the roster
+// does list as standby is treated as that standby.
+func (s *Server) legacyRightsPeer(member *nodeMember) (string, bool, bool) {
+	if member.OrderedRole == standbyRole {
+		return member.NodeID, false, false
+	}
+	if r, ok := s.deliveryRoster(); ok && r.nodes[member.NodeID].standby() {
+		return member.NodeID, true, member.State != nodeStateDisabled
+	}
+	return member.NodeID, false, member.State != nodeStateDisabled
 }
 
 // A revision is an opaque hash. Remember the last offer covering all pending

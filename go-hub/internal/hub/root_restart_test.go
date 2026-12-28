@@ -162,6 +162,43 @@ func TestRootRequestThatCannotBeRead(t *testing.T) {
 	}
 }
 
+// A key or a disk that is away for a moment does not cost the owner a question.
+func TestRootRequestIsKeptWhileItCannotBeOpened(t *testing.T) {
+	f := newRootFixture(t, t.TempDir())
+	token := f.connect("claude-client")
+	o := readyOwner(f, "window")
+	id := f.mustWait("root", token, "chat", rootCommand("id"))
+	file := f.waitingFiles()[0]
+
+	load := func(broken error) {
+		f.hub.mu.Lock()
+		defer f.hub.mu.Unlock()
+		before := f.hub.secretStoreErr
+		f.hub.secretStoreErr = broken
+		f.hub.loadRootRequestsLocked()
+		f.hub.secretStoreErr = before
+	}
+	load(errors.New("the key is away"))
+	if files := f.waitingFiles(); len(files) != 1 || files[0] != file {
+		t.Fatalf("the question is lost with the key: %v", files)
+	}
+	f.restart()
+	o.mustConfirm(o.allow(id, "once"))
+	if job := f.poll(); firstString(job, "cmd") != "id" {
+		t.Fatalf("the kept question started %v", job)
+	}
+
+	f.mustWait("a second one", f.connect("claude-again"), "chat", rootCommand("id"))
+	old := time.Now().Add(-rootRequestTTL)
+	if err := os.Chtimes(f.waitingFiles()[0], old, old); err != nil {
+		t.Fatal(err)
+	}
+	load(errors.New("the key is gone"))
+	if files := f.waitingFiles(); len(files) != 0 {
+		t.Fatalf("an old file stays for ever: %v", files)
+	}
+}
+
 // docs/ROOT_FROM_PHONE.md promises this way back to an owner without a passkey.
 func TestRootAnswersToANewPhoneAfterTheOldKeyIsRemoved(t *testing.T) {
 	f := newRootFixture(t, t.TempDir())

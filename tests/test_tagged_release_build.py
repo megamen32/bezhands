@@ -28,7 +28,7 @@ def _minimal_build_repo(tmp_path: Path, *, include_shellmcp: bool = False) -> Pa
         shutil.copy2(REPO_ROOT / "tools" / helper, repo / "tools" / helper)
     shutil.copy2(REPO_ROOT / "cli.py", repo / "cli.py")
     (repo / "scripts").mkdir()
-    for helper in ("gptadmin_node_manage.py", "gptadmin_node_probe.py", "gptadmin_node_autoupdate.py"):
+    for helper in ("gptadmin_node_manage.py", "gptadmin_node_probe.py", "gptadmin_node_autoupdate.py", "gptadmin_origin_dns.py"):
         shutil.copy2(REPO_ROOT / "scripts" / helper, repo / "scripts" / helper)
     if include_shellmcp:
         shutil.copytree(REPO_ROOT / "go-hub", repo / "go-hub")

@@ -18,7 +18,10 @@ func TestFromObservation(t *testing.T) {
 		{"darwin", ` "IOPlatformUUID" = "` + uuid + `"`, "", false},
 		{"windows", "    MachineGuid    REG_SZ    " + uuid + "\r\n", "", false},
 	} {
-		left, right := fromObservation(tc.platform, tc.left), fromObservation(tc.platform, tc.right)
+		left, right := scopedID("one", fromObservation(tc.platform, tc.left)), scopedID("one", fromObservation(tc.platform, tc.right))
+		if left == scopedID("two", fromObservation(tc.platform, tc.left)) || scopedID("", fromObservation(tc.platform, tc.left)) != "" {
+			t.Fatal("missing network separation")
+		}
 		if !Valid(left) || (left == right) != tc.equivalent || strings.Contains(left, a) {
 			t.Errorf("wrong observation behavior for %s", tc.platform)
 		}

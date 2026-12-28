@@ -75,7 +75,7 @@ func (s *Server) machineTitles() map[string]string {
 	if path == "" || readAccessStateJSON(path, machineDisplayLimit, &state) != nil || len(state.Aliases) == 0 {
 		return nil
 	}
-	observations, registered := s.machineObservationsWithPhysicalID(machineid.ID())
+	observations, registered := s.machineObservationsWithPhysicalID(machineid.ID(s.machineNetwork()))
 	rows, _ := projectAdminMachines(observations, registered, nowFloat())
 	applyMachineDisplay(rows, state)
 	titles := map[string]string{}
@@ -198,7 +198,7 @@ func (s *Server) adminMachineDisplay(w http.ResponseWriter, r *http.Request) {
 		}
 		group = "p" + hex.EncodeToString(key[:])
 	}
-	obs, registered := s.machineObservationsWithPhysicalID(machineid.ID())
+	obs, registered := s.machineObservationsWithPhysicalID(machineid.ID(s.machineNetwork()))
 	rows, _ := projectAdminMachines(obs, registered, nowFloat())
 	byID := map[string]map[string]any{}
 	for _, row := range rows {

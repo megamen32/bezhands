@@ -103,52 +103,11 @@ revision binding. An open subscription rechecks the SSO grant, token and
 fingerprint before returning each receipt. Revocation, profile narrowing or
 binding changes prevent reuse of cached browser handles and Task receipts.
 
-## Recorded acceptance
-
-The [sanitized acceptance evidence](grepmesh-browser-acceptance-20261108.json)
-records 39 successful checks from a real isolated HTTP run completed at
-2026-11-08T02:47:56Z. The native runner task was
-`516df23f8ab50580f0180aa5cd7decae`, with return code 0.
-
-The run used two real isolated non-admin SSO accounts, distinct read-only native
-profiles, exact GrepMesh child targets, and no shell grants. It covered native
-state persistence over Node restart, search, SSE, match/document reads, foreign
-handles, forged identity and transport policy, profile narrowing, site-grant
-removal and restoration, and token revocation. The SSO implementation was the
-deployed implementation operating on isolated private state.
-
-The tested Node source was `10d9145c65af981192af32458d4b38883ef76011`.
-Its executable SHA256 and the exact GrepMesh/SSO hashes are preserved in the
-evidence. Production was untouched; private QA state was removed and the
-isolated processes stopped. Deployment acceptance is recorded separately.
-
-Source integration also preserves origin/main commit
-`f1f36a5b53ee6ef91ae76e7b30ddc9471644d2d8`. Its two added Code Mode byte-bridge
-tests passed on the integrated source without skips. The unchanged browser
-suite and HTTP acceptance were not replayed for the documentation/version change.
-
-## Task owner topology boundary (2026-11-08 integration)
-
-Supported dispatch designs are the browser endpoint on the executor-owning local
-Node, and the coordinator queue polled by the enrolled executor.
-BrowserSubject and BrowserBinding are persisted in the ingress task ledger before
-queue publication; receipt reads/cancellation/subscriptions authorize that ledger.
-This source-level support statement is not a new installed acceptance result.
-
-Standalone remote browser Tasks via an HTTP/Node peer are currently unsupported.
-A known remote route/connection without a pinned local owner or coordinator
-queue returns HTTP 503 browser_task_owner_unavailable before creating a task.
-The browser guard is not delegated through peer HTTP. This guard prevents false
-acceptance into an ingress queue; it does not implement remote task execution,
-remote receipt routing, cancellation or subscriptions. Deploying browser admission
-on the actual owner requires that Node's own verified SSO/binding configuration.
-Existing legacy poll-only operation is unchanged.
-
-The guard applies only to browser tools/call admission. Ordinary remote shell,
-file and control routes remain independent. Focused BrowserGrepMesh, TypedPeerRoute
-and NodePeers tests passed in integration (12.641s); these are fixture/source
-checks, not installed remote proof. See fullcycle evidence/integration-20261108/
-browser-peer-review.md. No full remote browser path is claimed.
+Browser Tasks are supported only on the executor-owning local Node or through
+the enrolled executor's coordinator queue. Standalone HTTP/Node peer routing
+without a pinned local owner or coordinator queue is unsupported and returns
+HTTP 503 before task creation; ordinary remote shell, file and control routes
+remain independent.
 
 ## Persisted browser ownership boundary
 
@@ -158,5 +117,5 @@ assigning the same token to another SSO subject cannot read or cancel the origin
 task. Old browser receipts without these fields fail closed for browser clients.
 Restoring exactly the original subject and binding restores identity equality;
 this is not a monotonic binding-generation or permanent-revocation mechanism.
-Source TDD receipts are in the fullcycle integration-20261108 evidence directory;
-no new installed SSO/Node acceptance is implied.
+Source regressions cover the persisted identity binding; they do not imply a new
+installed SSO/Node acceptance.
