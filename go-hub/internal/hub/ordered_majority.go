@@ -200,7 +200,12 @@ func (o *orderedControl) confirmWriteAs(parent context.Context, change string, a
 			continue
 		}
 		go func() {
-			request := meshcore.SendRequest{Peer: peer, Service: "gptadmin-control", TaskID: newRequestTraceID(), Body: map[string]any{orderedVoteKey: vote}}
+			key := orderedVoteKey
+			// Older witnesses must never acknowledge a diagnosis they cannot check.
+			if strings.HasPrefix(change, "entry:") {
+				key = "ordered-entry-write-v1"
+			}
+			request := meshcore.SendRequest{Peer: peer, Service: "gptadmin-control", TaskID: newRequestTraceID(), Body: map[string]any{key: vote}}
 			reply, err := o.mesh.Send(probe, request)
 			var ack orderedWriteAck
 			answers <- err == nil && json.Unmarshal(reply, &ack) == nil && ack.Node == peer && ack.Vote == vote
@@ -259,6 +264,9 @@ func (s *Server) witnessOrderedWrite(peer string, vote orderedWriteVote) bool {
 // lookAtOrderedWrite judges a vote once. busy means that this Hub is changing
 // its own state right now and has no opinion yet.
 func (s *Server) lookAtOrderedWrite(ctx context.Context, peer string, vote orderedWriteVote) (yes, busy bool) {
+	if strings.HasPrefix(vote.Change, "entry:") && !s.ordered.acceptEntry(vote.Change, time.Now().Unix()) {
+		return false, false
+	}
 	group, writer, reason := s.ordered.liveElection(ctx)
 	if reason != "" || writer != peer || (len(group.ids) < 3 && !strings.HasPrefix(vote.Change, "entry:")) || group.fingerprint != vote.Roster {
 		return false, false

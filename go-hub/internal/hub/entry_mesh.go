@@ -6,16 +6,18 @@ import (
 	"errors"
 	"log"
 	"os"
-	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
 )
 
 type entryWatch struct {
-	Directory, Site, Listen, Service string
-	Nodes, Addresses                 []string
+	Site, Listen, Service string
+	local                 atomic.Pointer[EntryRows]
+	checked               int64
+	Nodes, Addresses      []string
 }
 
 // Generate a separate daemon config so disabling the watcher restores the original.
@@ -32,7 +34,7 @@ func prepareEntryWatch(cfg *orderedConfig) (*entryWatch, error) {
 	if err = json.Unmarshal(data, &w); err != nil {
 		return nil, err
 	}
-	if cfg.ObserverConfig == "" || cfg.MeshSocket == "" || !filepath.IsAbs(w.Directory) || w.Site == "" || len(w.Nodes) == 0 || w.Listen == "" || w.Service == "" || len(w.Addresses) == 0 || len(w.Addresses) > 64 {
+	if cfg.ObserverConfig == "" || cfg.MeshSocket == "" || w.Site == "" || (len(w.Nodes) == 0) != (w.Listen == "") || w.Service == "" || len(w.Addresses) == 0 || len(w.Addresses) > 64 {
 		return nil, errors.New("invalid entry watcher configuration")
 	}
 	var addresses []string
@@ -46,7 +48,11 @@ func prepareEntryWatch(cfg *orderedConfig) (*entryWatch, error) {
 	if err != nil {
 		return nil, err
 	}
-	extra, err := toml.Marshal(map[string]any{"https_entry": map[string]any{"listen": w.Listen, "service": w.Service, "nodes": w.Nodes, "sites": []string{w.Site}, "addresses": addresses}})
+	section := map[string]any{"service": w.Service, "sites": []string{w.Site}, "addresses": addresses}
+	if w.Listen != "" {
+		section["listen"], section["nodes"] = w.Listen, w.Nodes
+	}
+	extra, err := toml.Marshal(map[string]any{"https_entry": section})
 	if err != nil {
 		return nil, err
 	}
@@ -104,18 +110,86 @@ func (o *orderedControl) observeEntries(ctx context.Context, w *entryWatch) erro
 	if len(results) != len(w.Addresses) {
 		return errors.New("unexpected meshd entry checks")
 	}
+	rows := w.snapshot(o.id).Rows.Record(time.Now().Unix(), results, slow)
+	w.local.Store(&rows)
 	group, writer, reason := o.liveElection(ctx)
 	if reason != "" || !slices.Contains(group.ids, o.id) {
 		return errors.New("entry election unavailable: " + reason)
 	}
-	var authorize func(string) error
-	if writer == o.id {
-		authorize = func(change string) error {
-			if len(group.ids) < 2 {
-				return errors.New("entry changes require another candidate")
+	if writer != o.id {
+		w.checked = 0
+		return nil
+	}
+	history := map[string]EntryRows{o.id: rows}
+	probe, cancel := context.WithTimeout(ctx, orderedWitnessTimeout)
+	defer cancel()
+	replies := make(chan entrySnapshot, len(group.ids))
+	for _, peer := range group.ids {
+		if peer == o.id {
+			continue
+		}
+		go func() {
+			var r entrySnapshot
+			raw, e := o.sendMesh(probe, peer, "ordered-entry-v1")
+			if e != nil || json.Unmarshal(raw, &r) != nil || r.Node != peer || r.Site != w.Site || !slices.Equal(r.Order, w.Addresses) {
+				r = entrySnapshot{}
 			}
-			return o.confirmWriteContext(ctx, change)
+			replies <- r
+		}()
+	}
+	for i := 1; i < len(group.ids); i++ {
+		r := <-replies
+		if r.Node != "" {
+			history[r.Node] = r.Rows
 		}
 	}
-	return EntryTick(ctx, w.Directory, w.Site, w.Addresses, o.id, time.Now(), results, slow, group.ids, authorize)
+	d, err := o.entryDecision()
+	if err != nil {
+		return err
+	}
+	checked, err := EntryTick(ctx, w.Site, w.Addresses, time.Now().Unix(), history, d, w.checked, func(change string, next EntryDecision) error {
+		if err := o.confirmWriteContext(ctx, change); err != nil {
+			return err
+		}
+		if next != d {
+			changes, err := orderedChanges("entry-selection", nil, map[string]EntryDecision{w.Site: next})
+			if err != nil {
+				return err
+			}
+			if err = o.ApplyBatch(ctx, changes); err != nil {
+				return err
+			}
+			o.sync.kick()
+			d = next
+		}
+		return nil
+	})
+	w.checked = checked
+	return err
+}
+
+type entrySnapshot struct {
+	Node, Site string
+	Order      []string
+	Rows       EntryRows
+}
+
+func (w *entryWatch) snapshot(id string) entrySnapshot {
+	r := entrySnapshot{id, w.Site, w.Addresses, nil}
+	if rows := w.local.Load(); rows != nil {
+		r.Rows = *rows
+	}
+	return r
+}
+func (o *orderedControl) entryDecision() (EntryDecision, error) {
+	values := map[string]EntryDecision{}
+	err := overlayOrdered(o, "entry-selection", values)
+	return values[o.entry.Site], err
+}
+func (o *orderedControl) acceptEntry(change string, now int64) bool {
+	if o.entry == nil {
+		return false
+	}
+	d, err := o.entryDecision()
+	return err == nil && o.entry.snapshot(o.id).Rows.Accept(change, o.entry.Site, o.entry.Addresses, d, now)
 }

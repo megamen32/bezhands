@@ -36,6 +36,7 @@ const (
 )
 
 type orderedControl struct {
+	entry *entryWatch
 	*controlstore.OrderedLwwStore
 	sequencePromotion func() error
 	admission         func() *orderedObservation
@@ -365,6 +366,7 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.ordered.entry = watch
 	if cfg.ObserverConfig != "" {
 		s.superviseOrdered(ctx, cfg)
 	}
@@ -603,6 +605,13 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 	if !s.ordered.rosterPeer(request.Peer) {
 		return
 	}
+	if string(request.Body) == `"ordered-entry-v1"` {
+		o := s.ordered
+		if o.entry != nil && o.currentPeer(context.Background(), request.Peer) {
+			_, _ = conn.Write(orderedJSON(o.entry.snapshot(o.id)))
+		}
+		return
+	}
 	if string(request.Body) == `"ordered-roles-v1"` {
 		r := s.ordered.RosterState()
 		if !r.Limited && r.Allows(request.Peer) && r.Allows(s.ordered.id) {
@@ -612,6 +621,7 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 	}
 	if len(request.Body) > 0 && request.Body[0] == '{' {
 		var vote struct {
+			Entry  *orderedWriteVote     `json:"ordered-entry-write-v1"`
 			Write  *orderedWriteVote     `json:"ordered-write-v1"`
 			Renew  *renewalProposal      `json:"ordered-renew-v2"`
 			Rights *orderedRightsRequest `json:"ordered-rights-v1"`
@@ -628,6 +638,12 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 				_, _ = conn.Write(orderedJSON(vote.Renew))
 			}
 			return
+		}
+		if vote.Entry != nil {
+			if !strings.HasPrefix(vote.Entry.Change, "entry:") {
+				return
+			}
+			vote.Write = vote.Entry
 		}
 		if vote.Write != nil {
 			if s.witnessOrderedWrite(request.Peer, *vote.Write) {

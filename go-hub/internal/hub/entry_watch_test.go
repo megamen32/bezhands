@@ -2,10 +2,12 @@ package hub_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"github.com/megamen32/gptadmin/go-hub/internal/hub"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 )
@@ -35,23 +37,77 @@ else:
 	}
 	now := time.Unix(1800000000, 0)
 	ips := []string{"192.0.2.1", "192.0.2.2"}
+	const site = "pool.example.test"
+	ctx := context.Background()
+	stores := map[string]*controlstore.OrderedLwwStore{}
+	rows := map[string]hub.EntryRows{"one": nil, "two": nil, "three": nil}
+	for id := range rows {
+		store, err := controlstore.OpenOrderedLwwStore(filepath.Join(t.TempDir(), "rights"), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stores[id] = store
+	}
+	read := func(id string) (d hub.EntryDecision) {
+		r, ok, err := stores[id].Get(ctx, "entry-selection", site)
+		if err != nil || ok && json.Unmarshal(r.Value, &d) != nil {
+			t.Fatal("decision read", err)
+		}
+		return
+	}
+	leader := "one"
+	var checked int64
+	interrupted := errors.New("leader lost before removal")
+	rejected := false
 	tick := func(a, b bool, both bool) {
 		now = now.Add(20 * time.Second)
-		var wg sync.WaitGroup
-		for _, id := range []string{"one", "two"} {
-			if !both && id == "two" {
-				continue
-			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				err := hub.EntryTick(context.Background(), dir, "pool.example.test", ips, id, now, map[string]bool{ips[0]: a, ips[1]: b}, nil, []string{"one", "two"}, func(string) error { return nil })
-				if err != nil {
-					t.Error(err)
-				}
-			}()
+		for id := range rows {
+			rows[id] = rows[id].Record(now.Unix(), map[string]bool{ips[0]: a || !both && id != "one", ips[1]: b}, nil)
 		}
-		wg.Wait()
+		d := read(leader)
+		var err error
+		checked, err = hub.EntryTick(ctx, site, ips, now.Unix(), rows, d, checked, func(change string, next hub.EntryDecision) error {
+			if next != d && d.Current != "" {
+				healthy := hub.EntryRows(nil).Record(now.Unix(), map[string]bool{ips[0]: true, ips[1]: true}, nil)
+				if healthy.Accept(change, site, ips, d, now.Unix()) {
+					t.Fatal("healthy witness approved failure")
+				}
+				rejected = true
+			}
+			witness := "three"
+			if !rows[witness].Accept(change, site, ips, read(witness), now.Unix()) {
+				t.Fatal("missing independent confirmation", change)
+			}
+			if d != next {
+				raw, _ := json.Marshal(next)
+				r, e := stores[leader].Put(ctx, "entry-selection", site, raw, 0)
+				if e != nil {
+					return e
+				}
+				for id := range rows {
+					if id != leader {
+						if e = stores[id].Merge(ctx, []controlstore.ControlRecord{r}); e != nil {
+							return e
+						}
+					}
+				}
+				d = next
+			}
+			if data, _ := os.ReadFile(pool); leader == "one" && string(data) == ips[0]+" "+ips[1] {
+				return interrupted
+			}
+			return nil
+		})
+		if err == interrupted {
+			delete(rows, leader)
+			delete(stores, leader)
+			leader = "two"
+			if got := read(leader); got.Current != ips[1] || got.Moved != now.Unix() {
+				t.Fatal("lost selection", got)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
 	}
 	check := func(i int) {
 		data, _ := os.ReadFile(pool)
@@ -60,6 +116,9 @@ else:
 		}
 	}
 	tick(true, true, true)
+	if _, err := os.Stat(filepath.Join(dir, "watch.lock")); !os.IsNotExist(err) {
+		t.Fatal("watcher still requires a shared lock")
+	}
 	for range 4 {
 		tick(false, true, false)
 	}
@@ -67,6 +126,10 @@ else:
 	for range 3 {
 		tick(false, true, true)
 	}
+	if leader != "two" || !rejected {
+		t.Fatal("missing takeover or witness rejection")
+	}
+	tick(false, true, true)
 	check(1)
 	for range 4 {
 		tick(false, false, true)
