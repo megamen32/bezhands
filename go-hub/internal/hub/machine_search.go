@@ -184,6 +184,9 @@ func machineCardFromRow(row map[string]any, match string) map[string]any {
 	if label != "" {
 		card["label"] = label
 	}
+	if checks, ok := mapValue(row["meta"])["connection_rights"].(bool); ok {
+		card["connection_rights"] = checks
+	}
 	if problem := firstString(mapValue(row["meta"]), "connection_problem"); problem != "" {
 		card["problem"] = problem
 	}

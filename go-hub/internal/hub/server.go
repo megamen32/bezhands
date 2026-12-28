@@ -697,7 +697,7 @@ type idempotencyEntry struct {
 }
 
 type Server struct {
-	vaultListSeen map[string]int64 // sessions whose opening of the secret list is recorded this hour
+	vaultListSeen             map[string]int64 // sessions whose opening of the secret list is recorded this hour
 	originalSenders           map[string]*originalSender
 	durableProbeDiagnostic    durableProbeDiagnostic
 	sequenceAdmissionBindings *sequenceAdmissionSnapshot
@@ -3818,6 +3818,9 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "unauthorized"})
 			return
 		}
+		if s.offerHomeKey(w, r) {
+			return
+		}
 		if (s.stoppingPolls || s.pollGeneration != generation) && !embedded {
 			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
 			return
@@ -4012,6 +4015,7 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 		"transport_role":        firstNonEmpty(r.URL.Query().Get("transport_role"), "shellmcp_transport_layer"),
 		"backend":               firstNonEmpty(r.URL.Query().Get("backend"), "local"),
 		"poll_heartbeat":        true,
+		"connection_rights":     checksConnectionRights(r),
 		"heartbeat_best_effort": true,
 	}
 	for _, key := range []string{"server_id", "public_key", "fingerprint", "hostname", "base_url", "os", "arch", "git_commit", "default_user", "default_home", "default_cwd", "self_repair_state", "physical_machine_id"} {

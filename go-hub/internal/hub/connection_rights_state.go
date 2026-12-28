@@ -2,6 +2,7 @@ package hub
 
 import (
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -242,6 +243,12 @@ func (s *Server) refreshConnectionRights(dry bool) (bool, error) {
 			return a.Record.Version == b.Record.Version || connectionrights.Revoked(a) == connectionrights.Revoked(b) && connectionrights.SameMachines(a, b)
 		}), partial
 	}
+	if s.cfg.ConfigDir != "" {
+		bundle.Rotation, err = homeRotation(filepath.Join(s.cfg.ConfigDir, "connection-home.private"), signer)
+		if err != nil {
+			return false, errors.Join(partial, err)
+		}
+	}
 	if bundle = bundle.withRecords(records); bundle.Revision == before.Revision {
 		return false, partial
 	}
@@ -251,6 +258,34 @@ func (s *Server) refreshConnectionRights(dry bool) (bool, error) {
 	}
 	s.connectionRights.install(bundle, key, records, now)
 	return true, partial
+}
+
+// Keep only the current derived seed and the public transition together.
+// Retrying after a crash must return the same proof, even after a restart.
+func homeRotation(path string, signer ed25519.PrivateKey) (string, error) {
+	type state struct {
+		Seed  []byte
+		Proof string
+	}
+	var prior state
+	raw, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	next := state{Seed: signer.Seed()}
+	if json.Unmarshal(raw, &prior) == nil && len(prior.Seed) == ed25519.SeedSize {
+		old := ed25519.NewKeyFromSeed(prior.Seed)
+		if old.Equal(signer) {
+			return prior.Proof, nil
+		}
+		key := connectionrights.EncodeKey(signer.Public().(ed25519.PublicKey))
+		next.Proof = base64.RawURLEncoding.EncodeToString(ed25519.Sign(old, []byte(connectionrights.RotationDomain+key)))
+	}
+	data, err := json.Marshal(next)
+	if err != nil {
+		return "", err
+	}
+	return next.Proof, writeFileAtomic(path, data, 0600)
 }
 
 // updateConnectionRights is the maintenance entry. A changed decision first

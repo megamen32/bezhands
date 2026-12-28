@@ -13,6 +13,28 @@ import (
 
 var errConnectionRevoked = errors.New("OAuth connection is unavailable or revoked")
 
+func checksConnectionRights(r *http.Request) bool {
+	return r.URL.Query().Get(connectionrights.Capability) == "1"
+}
+
+// Finish negotiation before leasing anything. Older clients never ask.
+func (s *Server) offerHomeKey(w http.ResponseWriter, r *http.Request) bool {
+	pinned := r.URL.Query().Get("home_key")
+	if pinned == "" {
+		return false
+	}
+	b, _ := s.connectionRights.current()
+	if b.Key == "" || pinned == b.Key || len(b.Records) == 0 {
+		return false
+	}
+	w.Header().Set(connectionrights.HomeHeader, b.Key)
+	if b.Rotation != "" {
+		w.Header().Set(connectionrights.RotationHeader, b.Rotation)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+	return true
+}
+
 type signedAdmission int
 
 const (

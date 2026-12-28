@@ -26,7 +26,10 @@ import (
 
 const (
 	// Capability is the poll parameter of an executor that enforces rights.
-	Capability = "connection_rights"
+	Capability     = "connection_rights"
+	HomeHeader     = "BezHands-Home-Key"
+	RotationHeader = "BezHands-Home-Rotation"
+	RotationDomain = "bezhands-home-key-v1\n"
 	// Field carries one record in a queue offer.
 	Field = "connection_rights"
 	// UpdatesField carries recent revocations in a heartbeat reply, each as

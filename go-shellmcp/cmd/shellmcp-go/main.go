@@ -9,10 +9,20 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/hub"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/server"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "set-home-key" {
+		if len(os.Args) != 3 {
+			log.Fatal("usage: shellmcp-go set-home-key PUBLIC_KEY")
+		}
+		if err := hub.SetHome(server.FromEnv().IdentityDir, os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	// A question about the version must never start a second executor.
 	if server.VersionRequested(os.Args[1:]) {
 		fmt.Println(server.VersionLine("shellmcp-go"))

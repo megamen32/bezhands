@@ -34,6 +34,7 @@ type Client struct {
 	OperationSequenceV1  bool
 	OriginalCommandReady func() bool
 	ConnectionRights     bool
+	Home                 *Home
 	CallJournal          bool
 	LocalFilter          bool
 	BaseURL              string
@@ -144,43 +145,43 @@ func configuredRootCAs() *x509.CertPool {
 }
 
 type Beat struct {
-	SlotChoices          string           `json:"slot_choices,omitempty"`
-	Hostname             string           `json:"hostname,omitempty"`
-	Name                 string           `json:"name"`
-	ServerID             string           `json:"server_id"`
-	PublicKey            string           `json:"public_key"`
-	Fingerprint          string           `json:"fingerprint"`
-	PhysicalMachineID    string           `json:"physical_machine_id,omitempty"`
-	BaseURL              string           `json:"base_url"`
-	Arch                 string           `json:"arch,omitempty"`
-	Cores                int              `json:"cores"`
-	MemMB                int64            `json:"mem_mb"`
-	Time                 int64            `json:"time"`
-	Mode                 string           `json:"mode"`
-	TransportRole        string           `json:"transport_role"`
-	Backend              string           `json:"backend"`
-	OS                   string           `json:"os"`
-	BuildVersion         int              `json:"build_version"`
-	FileTransferVersion  int              `json:"file_transfer_version,omitempty"`
-	FilesystemACLVersion int              `json:"filesystem_acl_version,omitempty"`
-	GitCommit            string           `json:"git_commit"`
-	DefaultUser          string           `json:"default_user,omitempty"`
-	DefaultHome          string           `json:"default_home,omitempty"`
-	DefaultCwd           string           `json:"default_cwd,omitempty"`
+	SlotChoices          string `json:"slot_choices,omitempty"`
+	Hostname             string `json:"hostname,omitempty"`
+	Name                 string `json:"name"`
+	ServerID             string `json:"server_id"`
+	PublicKey            string `json:"public_key"`
+	Fingerprint          string `json:"fingerprint"`
+	PhysicalMachineID    string `json:"physical_machine_id,omitempty"`
+	BaseURL              string `json:"base_url"`
+	Arch                 string `json:"arch,omitempty"`
+	Cores                int    `json:"cores"`
+	MemMB                int64  `json:"mem_mb"`
+	Time                 int64  `json:"time"`
+	Mode                 string `json:"mode"`
+	TransportRole        string `json:"transport_role"`
+	Backend              string `json:"backend"`
+	OS                   string `json:"os"`
+	BuildVersion         int    `json:"build_version"`
+	FileTransferVersion  int    `json:"file_transfer_version,omitempty"`
+	FilesystemACLVersion int    `json:"filesystem_acl_version,omitempty"`
+	GitCommit            string `json:"git_commit"`
+	DefaultUser          string `json:"default_user,omitempty"`
+	DefaultHome          string `json:"default_home,omitempty"`
+	DefaultCwd           string `json:"default_cwd,omitempty"`
 	// Sent even when empty: an absent list means the machine did not say, and
 	// the hub would never know that it has no MCP servers.
-	MCPAgents            []map[string]any `json:"mcp_agents"`
-	SpoolBytes           int64            `json:"spool_bytes,omitempty"`
-	StorageBytes         int64            `json:"storage_bytes,omitempty"`
-	OutboxDepth          int              `json:"outbox_depth,omitempty"`
-	OutboxRetryAttempts  int              `json:"outbox_retry_attempts,omitempty"`
-	QueuePollCount       int64            `json:"queue_poll_count,omitempty"`
-	QueuePollErrors      int64            `json:"queue_poll_errors,omitempty"`
-	QueuePollLatencyMS   int64            `json:"queue_poll_latency_ms,omitempty"`
-	OutboxRetryFailures  int64            `json:"outbox_retry_failures,omitempty"`
-	OutboxDelivered      int64            `json:"outbox_delivered,omitempty"`
-	SelfRepairDesired    int              `json:"self_repair_desired,omitempty"`
-	SelfRepairState      string           `json:"self_repair_state,omitempty"`
+	MCPAgents           []map[string]any `json:"mcp_agents"`
+	SpoolBytes          int64            `json:"spool_bytes,omitempty"`
+	StorageBytes        int64            `json:"storage_bytes,omitempty"`
+	OutboxDepth         int              `json:"outbox_depth,omitempty"`
+	OutboxRetryAttempts int              `json:"outbox_retry_attempts,omitempty"`
+	QueuePollCount      int64            `json:"queue_poll_count,omitempty"`
+	QueuePollErrors     int64            `json:"queue_poll_errors,omitempty"`
+	QueuePollLatencyMS  int64            `json:"queue_poll_latency_ms,omitempty"`
+	OutboxRetryFailures int64            `json:"outbox_retry_failures,omitempty"`
+	OutboxDelivered     int64            `json:"outbox_delivered,omitempty"`
+	SelfRepairDesired   int              `json:"self_repair_desired,omitempty"`
+	SelfRepairState     string           `json:"self_repair_state,omitempty"`
 }
 
 type QueueJob struct {
@@ -336,7 +337,14 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 			}
 		}
 	}
-	if c.ConnectionRights {
+	if c.Home != nil {
+		if key := c.Home.Key(); key != "" {
+			q.Set("home_key", key)
+			q.Set(connectionrights.Capability, "1")
+		} else {
+			q.Set("home_key", "learn")
+		}
+	} else if c.ConnectionRights {
 		q.Set(connectionrights.Capability, "1")
 	}
 	if timeout > 0 {
@@ -459,6 +467,15 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return QueueJob{}, false, fmt.Errorf("queue poll HTTP %d: %s", resp.StatusCode, string(body))
+	}
+	if c.Home != nil && resp.Header.Get(connectionrights.HomeHeader) != "" {
+		origin, err := url.Parse(c.BaseURL)
+		if err != nil || origin.Scheme != "https" || resp.TLS == nil || len(resp.TLS.VerifiedChains) == 0 || resp.Request == nil || resp.Request.URL.Host != origin.Host {
+			return QueueJob{}, false, fmt.Errorf("unverified home connection")
+		}
+		if err := c.Home.accept(resp.Header.Get(connectionrights.HomeHeader), resp.Header.Get(connectionrights.RotationHeader)); err != nil {
+			return QueueJob{}, false, err
+		}
 	}
 	return decodeQueueReply(body)
 }

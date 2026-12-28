@@ -55,7 +55,7 @@ decisions with the next commands.
 | Setting | Where | Default | Purpose |
 |---|---|---|---|
 | `revoked_access_max_hours` | Hub settings, on every Hub that can lead | `24` | Longest time a cut off node can accept a connection revoked meanwhile, 1 to 720 hours. Decisions are signed for this long and renewed about hourly, sooner for short values. No restart is needed. |
-| `SHELLMCP_CONNECTION_RIGHTS_KEY` | environment of a separate executor (`shellmcp`) | empty | Public key of the leading nodes. Empty keeps the previous admission. An unusable value refuses queued commands. A node does not use it. |
+| `SHELLMCP_CONNECTION_RIGHTS_KEY` | environment of a separate executor (`shellmcp`) | empty | Explicit public key, overriding automatic trust. An unusable value refuses queued commands. A node does not use it. |
 
 A shorter time takes effect as earlier decisions run out. It also shortens the
 time that allowed commands keep working when no node can lead.
@@ -73,11 +73,20 @@ asks the leader as before. The log says
 `signed connection rights required for queued commands key_id=…`. On Windows a
 node's executor does not check, because its files have no owner-only mode.
 
-**A separate executor** reaches its Hub over the network and does not take a key
-from it. Set `SHELLMCP_CONNECTION_RIGHTS_KEY` to `connection_rights.key` from
-`/healthz` and restart it. Every Hub that queues its commands must be 1277 or
-newer. An older one sends no decisions, and the executor refuses its commands
-with `access_rights_missing`. To go back, remove the variable and restart.
+**A separate executor** learns its first key on a verified HTTPS poll to its
+configured home Hub once signed decisions are available. Start it at home
+before moving it to a spare. Windows skips automatic learning. A missing or
+malformed `connection-home.pub` in the identity directory repeats enrollment.
+Until enrollment, older Hubs keep the previous behavior. The `discover` card's
+`connection_rights` reports the last poll's verification capability.
+
+The signing Hub keeps the current derived signing seed in `connection-home.private`
+in its configuration directory (owner only). Keep it private; only the public
+transition goes to replicas. If the previous seed was lost or the client missed
+multiple rotations, compare the proposed key with `connection_rights.key` on
+the trusted home `/healthz`. On the client, as the service user with its identity
+directory environment, run `shellmcp-go set-home-key PUBLIC_KEY`. The next
+negotiation picks it up. A manual environment override still takes priority.
 
 ## A node that cannot sign
 

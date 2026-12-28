@@ -261,6 +261,7 @@ type connectionRightsBundle struct {
 	Generation uint64                    `json:"generation,omitempty"`
 	Unchanged  bool                      `json:"unchanged,omitempty"`
 	Key        string                    `json:"key,omitempty"`
+	Rotation   string                    `json:"home_rotation,omitempty"`
 	TokenKID   string                    `json:"token_kid,omitempty"`
 	Issuers    []string                  `json:"issuers,omitempty"`
 	Resources  []string                  `json:"resources,omitempty"`
