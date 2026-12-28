@@ -791,6 +791,10 @@ type Server struct {
 	accessFiles               accessFileCache
 	admissionState            atomic.Pointer[orderedObservation]
 	admissionCommitting       atomic.Pointer[orderedObservation]
+	rightsUnconfirmed         atomic.Bool
+	memberTroubles            memberTroubles
+	controlSource             atomic.Pointer[string]
+	followedSource            atomic.Pointer[string]
 	stateLocks                lockWatch
 	taskWriter                atomic.Pointer[taskWriter]
 	authInitialized           bool
@@ -2468,11 +2472,11 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		}
 		orderedHealth := s.ordered.healthContext(r.Context())
 		writerID, _ := orderedHealth["coordinator"].(string)
-		if writerID == "" && s.cfg.AuthSourceID != "" {
+		if writerID == "" && s.authSource() != "" {
 			// An enrolled reader may start before mesh-node has published its
 			// local owner view. The authenticated control source is still the
 			// authoritative writer identity for health and ingress routing.
-			writerID = s.cfg.AuthSourceID
+			writerID = s.authSource()
 		}
 		role := "reader"
 		// A legacy-auth node has no auth continuity to promote: it writes
@@ -4993,6 +4997,10 @@ func (s *Server) publicAgentsLocked(r *http.Request) []Agent {
 				recovered = true
 				freshCatalog = route.CatalogFresh
 			}
+		}
+		if problem := s.memberTroubles.text(cp.AgentID, s.now()); problem != "" {
+			cp.Meta = cloneMap(cp.Meta)
+			cp.Meta["connection_problem"] = problem
 		}
 		// An old child catalog is never made fresh by shell liveness alone.
 		// A complete independently authenticated membership catalog may

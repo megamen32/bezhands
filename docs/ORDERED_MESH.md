@@ -98,11 +98,22 @@ A stopped disk is different: the Hub keeps answering its peers from memory while
 every request that needs its state hangs. Each member therefore measures how long
 its own state locks have been unavailable. Past 5 seconds a coordinator answers
 that it is not writable, so the entry serves the `independent` subset and refuses
-the rest at once. MeshD still names it coordinator: the role does not move until
-its Hub or machine is gone. Requests that were already inside it wait for the
-disk, because their effect is unknown. The entry logs `writer_stalled`, and the
-coordinator logs once per stall which lock is held and which of its functions
-wait for the disk, then how long it lasted.
+the rest at once. Requests that were already inside it wait for the disk, because
+their effect is unknown. The entry logs `writer_stalled`, and the coordinator logs
+once per stall which lock is held and which of its functions wait for the disk,
+then how long it lasted.
+
+Past 10 seconds the Hub asks its MeshD to withdraw the node from the succession
+(`POST /v1/withdraw`). Every member learns it from the next probe and the role
+goes to the next candidate, which still needs its majority before it writes. The
+withdrawal ends 5 minutes after the last sign of a stopped disk, so a series of
+pauses moves the role once. Shorter pauses never move it. While any live member
+runs a MeshD without this call, the role stays where it is.
+
+A change of rights that takes longer than a second asks the majority again before
+it counts. When the role moved meanwhile, the former coordinator puts its previous
+authority back and answers with an error. Its late write therefore never competes
+with a generation of its successor, and it catches up as an ordinary member.
 
 Half way through its validity one member renews the signed list of members.
 Until a member has the new revision it agrees with the renewing one on no writer
@@ -187,6 +198,30 @@ counts the traffic of three idle members and times one change. Add
 `ordered_slow_commit.py` beside it, run the same way, slows one member's disk while
 rights change and fails on any refusal at the public entry. With `--freeze 40` the
 coordinator's disk stops instead, and it fails on any request that hangs.
+
+## A coordinator that comes back
+
+The role returns by priority, but another node may have changed rights
+meanwhile. A Node that has just started, or has lost the role, therefore acts as
+a reader. It asks the other voters what they hold. If one holds a newer
+generation, the Node takes that voter's rights directly over the signed mesh, in
+parts of 512 KiB, and checks them against the digest the voter stated. Only then,
+and only with the consent of the majority, does it write again. Its log says
+`rights are not confirmed yet` with the reason while it waits.
+
+The first change a successor makes skips 1000 generations. The former
+coordinator may have made a few that reached only some members, and those would
+refuse other rights under the same number.
+
+`tests/e2e/node/ordered_source_change.py` moves the role away from a network's
+first coordinator and back. A plain client, running or asleep, must keep its
+commands and receive the rights issued by each of them.
+
+## A client that is refused
+
+A client that has not taken the network's current rights for ten minutes, or has
+been denied its command queue for as long, carries `problem` with the reason in
+`discover`. A client that is simply switched off does not.
 
 ## Commands while the writer is unavailable
 
