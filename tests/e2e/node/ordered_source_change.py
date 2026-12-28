@@ -3,8 +3,10 @@
 A member trusts one control source, the coordinator it was enrolled with. The
 successor must keep that name, or the member refuses it as a foreign server and
 its queue closes. No installation pin is set here: the network keeps the name.
+With --lost-entry the shared address stops answering first. The member then has
+to find the coordinator at the address each candidate states for itself.
 Run inside a fresh network namespace:
-sudo unshare -n python3 ordered_source_change.py NODE MESH_BIN_DIR [--asleep]
+sudo unshare -n python3 ordered_source_change.py NODE MESH_BIN_DIR [--asleep | --lost-entry]
 """
 import argparse
 from contextlib import ExitStack
@@ -20,6 +22,8 @@ from ordered_mesh import main, stop, wait
 
 ENTRY = 'https://localhost:4444'
 TARGET = 'shell:m'
+# The addresses of a, b and c themselves, past the shared entry.
+OWN = 'https://localhost:4450', 'https://localhost:4445', 'https://localhost:4446'
 
 
 def explain(root):
@@ -40,7 +44,7 @@ def exercise(root, *rest):
 
 
 def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
-    from gptadmin_node_manage import http_json, perform_join
+    from gptadmin_node_manage import RuntimeFailure, http_json, perform_join
     home = root / 'm'
     home.mkdir(mode=0o700)
     control = configs[0]['CTL_TOKEN']
@@ -64,11 +68,17 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     fixed = 'location / { proxy_pass http://192.0.2.2:4300; }'
     text = config.read_text()
     assert text.count(fixed) == 1
-    config.write_text(text.replace(fixed, 'location / { proxy_pass http://192.0.2.3:4447; }'))
+    shared = 'location / { proxy_pass http://192.0.2.3:4447; }'
+    text = text.replace(fixed, shared).replace('events {', 'worker_shutdown_timeout 1s;\nevents {', 1)
+    first = (f'  server {{ listen 127.0.0.1:4450 ssl; ssl_certificate {root}/nginx.crt;'
+             f' ssl_certificate_key {root}/nginx.key;\n    {fixed} }}\n')
+    end = text.rindex('}')
+    text = text[:end] + first + text[end:]
+    config.write_text(text)
     sp.run(['nginx', '-c', str(config), '-s', 'reload'], check=True)
     # Like the live location, this one also carries the members' WebSockets.
     inner = root / 'writer.conf'
-    wait('ordered entry', (root / 'writer.pid').exists)
+    wait('ordered entry', lambda: (root / 'writer.pid').read_text().strip())  # nginx makes the file before it writes the number
     inner.write_text(inner.read_text().replace('proxy_next_upstream off;', '''proxy_next_upstream off;
       proxy_http_version 1.1;
       proxy_set_header Host $http_host;
@@ -76,12 +86,14 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
       proxy_set_header Connection $http_connection;'''))
     sp.run([*namespaces[1][0], 'nginx', '-c', str(inner), '-s', 'reload'], check=True)
     for i, env in enumerate(configs):
-        env.update(GPTADMIN_NODE_PUBLIC_URL=ENTRY)
+        env.update(GPTADMIN_NODE_PUBLIC_URL=OWN[i] if args.lost_entry else ENTRY)
         stop(processes[i][1])
         start_hub(i)
 
+    asked = [ENTRY]
+
     def ask(path, body=None, bearer=control):
-        return http_json('GET' if body is None else 'POST', ENTRY + path, token=bearer, body=body, timeout=8)
+        return http_json('GET' if body is None else 'POST', asked[0] + path, token=bearer, body=body, timeout=8)
 
     grants = []
 
@@ -91,7 +103,20 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
         return grants[-1]
     wait('the entry works', lambda: ask('/admin/api/nodes')[0] == 200)
     wait('the entry grants enrollment', grant)
-    joined = perform_join(ENTRY, grants[-1], home / 'node-identity.json', 'm', ['https://localhost:4999'], None, None)
+    joins = []
+
+    def join():
+        # The voters have just restarted: the entry may refuse one request, without
+        # a body, while they agree on the coordinator. Such a request reached no node.
+        try:
+            joins.append(perform_join(ENTRY, grants[-1], home / 'node-identity.json', 'm', ['https://localhost:4999'], None, None))
+        except RuntimeFailure as error:
+            if not str(error).endswith('HTTP 503 None'):
+                raise
+            print('the entry refused the join for a moment', flush=True)
+        return joins
+    wait('the member joins', join)
+    joined = joins[-1]
     assert joined['writer_id'] == source, joined['writer_id']
     env = {key: value for key, value in configs[1].items() if not key.startswith(('GPTADMIN_LEGACY', 'GPTADMIN_NODE_PEERS', 'GPTADMIN_MESH', 'GPTADMIN_ORDERED'))}
     env.update(HOME=str(home), GPTADMIN_ROOT=str(home), GPTADMIN_CONFIG_DIR=str(home), GPTADMIN_HUB_HOST='127.0.0.1',
@@ -114,8 +139,8 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
 
     def state():
         status, answer = ask('/admin/api/nodes')
-        row = next((r for r in answer.get('nodes', []) if r['name'] == TARGET), {})
-        return {key: row.get(key) for key in ('state', 'routing_ready')} if status == 200 else status
+        row = next((r for r in (answer or {}).get('nodes', []) if r['name'] == TARGET), {})
+        return {key: row.get(key) for key in ('state', 'routing_ready')} if status == 200 and answer else status
 
     def rights():
         saved = json.loads((home / 'auth-continuity' / 'state.json').read_text())
@@ -157,11 +182,24 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     wait('member serves commands', lambda: command() == 'ran')
     observe('before', 4)
     assert new_rights('before')
+    if args.lost_entry:
+        saved = json.loads((home / 'node-identity.json').read_text())
+        print('the member knows', saved['writer_url'], 'and', saved.get('writer_candidates'), flush=True)
+        assert saved['writer_url'] == ENTRY
+        config.write_text(text.replace(shared, 'location / { return 502; }'))
+        sp.run(['nginx', '-c', str(config), '-s', 'reload'], check=True)
+        asked[0] = OWN[0]
+        observe('entry lost', args.observe, not args.report)
+        kept = new_rights('entry-lost')
+        print(f'rights issued without the entry reached the member: {kept}', flush=True)
+        assert kept or args.report
     if args.asleep:
         stop(member)
     for process in processes[0]:
         stop(process)
     wait('the successor coordinates', coordinates(2, (1, 2)))
+    if args.lost_entry:
+        asked[0] = OWN[2]
     wait('the entry follows it', lambda: ask('/healthz')[0] == 200)
     if args.asleep:
         time.sleep(3)
@@ -172,6 +210,8 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     kept = new_rights('successor')
     print(f'rights issued by the successor reached the member: {kept}', flush=True)
     assert kept or args.report
+    if args.lost_entry:
+        return
     (root / 'a' / 'core.sock').unlink(missing_ok=True)
     mesh = start('a', [args.mesh / 'meshd', '--config', root / 'a' / 'meshd.toml'], configs[0], namespaces[0][0])
     wait('restarted observer', (root / 'a' / 'core.sock').exists)
@@ -194,6 +234,7 @@ if __name__ == '__main__':
     parser.add_argument('mesh', type=Path)
     parser.add_argument('--voter-binary', type=Path, help='the three voters run this release, the member runs NODE')
     parser.add_argument('--asleep', action='store_true', help='the member is off while the role moves')
+    parser.add_argument('--lost-entry', action='store_true', help='the shared address stops answering before the role moves')
     parser.add_argument('--observe', type=float, default=40)
     parser.add_argument('--report', action='store_true', help='print what happens instead of failing')
     args = parser.parse_args()

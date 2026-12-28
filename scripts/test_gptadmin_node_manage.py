@@ -430,14 +430,15 @@ class TestEnvFile(BaseTempCase):
         self.assertEqual(merged['GPTADMIN_NODE_PEERS'], '[{"url":"https://new-peer"}]')  # empty was replaced
 
     def test_unit_template_renders_layout_paths(self):
-        text = mgr.render_unit_template(self.layout)
+        with patch.object(mgr, 'machine_mib', return_value=8192):
+            text = mgr.render_unit_template(self.layout)
         self.assertIn(f'EnvironmentFile={self.layout.config_root}/%i/gptadmin.env', text)
         self.assertIn(f'ExecStart={self.layout.opt_root}/current/bin/gptadmin-node', text)
         self.assertIn('Description=BezHands Full %i', text)
         self.assertIn('MemoryHigh=3072M', text)
         self.assertIn('MemoryMax=6144M', text)
         self.assertIn('MemorySwapMax=0', text)
-        self.assertIn('Environment=GOMEMLIMIT=640MiB', text)
+        self.assertNotIn('GOMEMLIMIT=', text)  # the binary sizes Go from the machine's memory
         self.assertIn('KillSignal=SIGTERM', text)
         self.assertIn('TimeoutStopSec=120', text)
         self.assertIn('WantedBy=multi-user.target', text)

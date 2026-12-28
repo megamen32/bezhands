@@ -7,6 +7,7 @@
 .ov3-periods { display: flex; padding: 2px; border-radius: 9px; background: #e3e3e8; }
 .ov3-periods button { min-height: 36px; border: 0; border-radius: 7px; padding: 6px 14px; color: #3a3a3c; background: transparent; font: 500 13px/1.35 -apple-system, "SF Pro Text", Inter, system-ui, sans-serif; cursor: pointer; }
 .ov3-periods button[aria-pressed="true"] { background: #fff; color: #1d1d1f; box-shadow: 0 1px 3px #0000001f; }
+.ov3-header-controls > .v2-button { min-height: 40px; padding: 8px 16px; font-size: 13px; }
 .ov3-header-controls .ov3-refresh { min-height: 36px; font-size: 13px; }
 .ov3-snapshot-status { margin-top: -14px; margin-bottom: -10px; display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap; font-size: 12px; color: #6e6e73; }
 .ov3-source-error { color: #b42318; overflow-wrap: anywhere; }
@@ -62,8 +63,6 @@
 .ov3-machine-title strong { min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .ov3-machine-dot { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; background: #aeaeb2; }
 .ov3-machine-dot.is-online { background: #34c759; }
-.ov3-cpu-track { height: 6px; overflow: hidden; border-radius: 3px; background: #e8e8ed; }
-.ov3-cpu-track > span { display: block; height: 6px; border-radius: 3px; }
 .ov3-machine-meta { font-size: 11px; line-height: 1.5; color: #6e6e73; }
 .ov3-running-list { display: flex; flex-direction: column; gap: 6px; }
 .ov3-running-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 0; }
@@ -79,6 +78,7 @@ button.ov3-running-mark { cursor: pointer; }
 .ov3-running-copy code { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0; background: transparent; color: inherit; font: 500 13px/1.4 ui-monospace, "SFMono-Regular", Menlo, monospace; }
 .ov3-running-copy > span { color: #6e6e73; font-size: 11px; overflow-wrap: anywhere; }
 .ov3-running-time { flex: 0 0 auto; max-width: 70px; color: #6e6e73; font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+.ov3-attention > .ov3-empty { padding-inline: 22px; }
 .ov3-empty { padding-block: 14px; color: #6e6e73; font-size: 13px; }
 @media (max-width: 1200px) {
   .ov3-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -94,6 +94,7 @@ button.ov3-running-mark { cursor: pointer; }
   .ov3-fleet-stat { min-height: 120px; }
   .ov3-card { padding: 18px 16px; }
   .ov3-attention { padding: 8px 0; }
+  .ov3-attention > .ov3-empty { padding-inline: 16px; }
   .ov3-page .ov3-attention > h2 { padding: 12px 16px 8px; }
   .ov3-decision-row { padding: 14px 16px; gap: 8px 12px; }
   .ov3-decision-copy { flex-basis: calc(100% - 22px); }

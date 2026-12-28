@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import PairConfirmationPanel from "./PairConfirmationPanel";
 import {
-  ApiError, getAccessAudit, getAccessInventory, getAccessProfiles, getClientAccess, getConnectionPage, getConnectionCredentialsPage,
+  ApiError, getAccessAudit, getAccessInventory, getAccessProfiles, getClientAccess, getAllConnections, getConnectionPage, getConnectionCredentialsPage,
   type AccessAuditEvent, type AccessProfile, type ConnectionPage,
 } from "./api";
-import { logicalConnections, type Connection } from "./connections";
+import { appLabel, logicalConnections, renamed, type Connection } from "./connections";
+import { ago, exactTime } from "./when";
+import RecentCalls from "./RecentCalls";
 import {
   accessLevelForConnection, accessLevelLabel, isBuiltinProfile, parseFolderRoots, toggleMachineTargets,
   type AccessLevel, type ConnectionProfilePatch,
@@ -24,22 +26,30 @@ function errorText(error: unknown): string { return error instanceof Error ? err
 function selectedFromHash(): string { return new URLSearchParams(window.location.hash.split("?")[1] || "").get("client") || ""; }
 function capabilityReason(code: string | undefined): string {
   const reasons: Record<string, string> = {
-    delegated_profile_revision_is_pinned: "Профиль закреплён в выданных credentials. Для изменения доступа нужно переподключение.",
+    delegated_profile_revision_is_pinned: "Доступ закреплён в выданном ключе. Чтобы его изменить, создайте новое подключение.",
     owner_confirmed_reconnect_required: "Уровень «Владелец» требует нового подтверждённого подключения.",
-    readonly_credential_requires_reconnect: "Эти credentials выданы только для чтения. Для расширения доступа нужно переподключение.",
+    readonly_credential_requires_reconnect: "Доступ выдан только для чтения. Чтобы дать больше, создайте новое подключение.",
     authority_readonly: "Изменения временно недоступны на этой ноде.",
     owner_required: "Для изменения подключения нужен доступ владельца.",
     connection_inactive: "Подключение неактивно.",
   };
   return code ? reasons[code] || "Это действие недоступно для выбранного подключения." : "";
 }
-function contactText(at: number | null | undefined): string {
-  return at == null ? "Последний контакт: нет данных" : "Последний наблюдавшийся контакт: " + new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" }).format(new Date(at * 1000));
+const isOff = (client: Connection) => Boolean(client.revoked_at) || ["revoked", "expired"].includes(client.status);
+/** The journal reaches back about a week, so silence of a new connection means it was never used. */
+const since = (client: Connection) => client.created_at || client.issued_at || 0;
+const isNew = (client: Connection) => Date.now() - since(client) * 1000 < 7 * 86_400_000;
+const neverSeen = (client: Connection) => isNew(client) ? "Ещё не заходил" : "Давно не заходил";
+
+function lastContact(client: Connection): string {
+  if (!client.registered || isOff(client)) return connectionStatus(client);
+  if (client.unfinished) return "Вход не завершён";
+  return client.last_seen_at == null ? neverSeen(client) : ago(client.last_seen_at * 1000);
 }
 
 function ClientMark({ client, large = false }: { client: Connection; large?: boolean }) {
-  const isChatGPT = client.label.startsWith("ChatGPT ·");
-  return <span aria-hidden="true" className={`v2-client-mark ${isChatGPT ? "is-chatgpt" : client.token_kind === "oauth" ? "" : "is-token"} ${large ? "is-large" : ""}`}>{client.label.slice(0, 1).toLocaleUpperCase("ru-RU")}</span>;
+  const app = client.display?.app;
+  return <span aria-hidden="true" className={`v2-client-mark ${app === "ChatGPT" ? "is-chatgpt" : app === "Claude" ? "is-claude" : client.token_kind === "oauth" ? "" : "is-token"} ${large ? "is-large" : ""}`}>{(client.token_kind === "oauth" && app || client.label).slice(0, 1).toLocaleUpperCase("ru-RU")}</span>;
 }
 
 function FolderSheet({ profile, busy, onClose, onSave }: { profile: AccessProfile; busy: boolean; onClose: () => void; onSave: (patch: ConnectionProfilePatch) => Promise<void> }) {
@@ -74,13 +84,7 @@ export default function ConnectionsScreen() {
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
   const [query, setQuery] = useState("");
-  const [appliedQuery, setAppliedQuery] = useState("");
   const [showInactive, setShowInactive] = useState(false);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [pageSnapshot, setPageSnapshot] = useState("");
-  const [totalClients, setTotalClients] = useState(0);
-  const [moreClients, setMoreClients] = useState(false);
-  const [pageError, setPageError] = useState("");
   const [credentialsOpen, setCredentialsOpen] = useState(false);
   const [credentialsPage, setCredentialsPage] = useState<ConnectionPage | null>(null);
   const [credentialsError, setCredentialsError] = useState("");
@@ -98,39 +102,55 @@ export default function ConnectionsScreen() {
   const [requiresRefresh, setRequiresRefresh] = useState(false);
   const [undo, setUndo] = useState<AccessSnapshot | null>(null);
   const [notice, setNotice] = useState("");
+  const [delivery, setDelivery] = useState("");
+  useEffect(() => {
+    if (!delivery) return;
+    const controller = new AbortController();
+    let timer: number;
+    async function check() {
+      try {
+        const page = await getConnectionPage({ limit: 1, signal: controller.signal });
+        if (!controller.signal.aborted) setDelivery(page.standby_warning ?? "");
+      } catch { /* Keep the warning while the writer is unreachable. */ }
+      if (!controller.signal.aborted) timer = window.setTimeout(check, 3000);
+    }
+    timer = window.setTimeout(check, 2000);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [delivery]);
   const [customOpen, setCustomOpen] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
+  // The form reads the profiles, so a link to it waits for them once.
+  useEffect(() => {
+    if (loading || loadError || !new URLSearchParams(window.location.hash.split("?")[1] || "").has("new")) return;
+    window.history.replaceState(null, "", "#clients");
+    setNewOpen(true);
+  }, [loading, loadError]);
   const mutationLock = useRef(false);
   const paginationLock = useRef(false);
   const generation = useRef(0);
-  const clientsLock = useRef(false);
   const credentialsLock = useRef(false);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setAppliedQuery(query.trim()), 250);
-    return () => window.clearTimeout(timer);
-  }, [query]);
 
   useEffect(() => {
     const controller = new AbortController();
     const current = ++generation.current;
-    setLoading(true); setLoadError(""); setPageError(""); setError(""); setUndo(null); setNotice(""); setNextCursor(null);
+    setLoading(true); setLoadError(""); setError(""); setUndo(null); setNotice("");
     setInventory(null); setInventoryError(""); setAudit(null); setAuditError("");
     const until = Date.now();
     const since = until - 86_400_000;
-    void Promise.all([getConnectionPage({ state: showInactive ? "all" : "active", query: appliedQuery, signal: controller.signal }), getAccessProfiles(controller.signal)]).then(async ([page, profileRows]) => {
-      let next = logicalConnections(page.clients);
+    void Promise.all([getAllConnections(showInactive ? "all" : "active", controller.signal, setDelivery), getAccessProfiles(controller.signal)]).then(async ([rows, profileRows]) => {
+      let next = logicalConnections(rows);
       const focus = selectedFromHash();
       // A direct link and an unresolved operation remain reviewable even if
-      // that connection is inactive or lies beyond the current first page.
-      if (focus && !appliedQuery && !next.some((client) => client.id === focus)) {
+      // that connection is inactive.
+      if (focus && !next.some((client) => client.id === focus)) {
         const focused = await getConnectionPage({ state: "all", query: focus, limit: 200, signal: controller.signal });
         const exact = logicalConnections(focused.clients).find((client) => client.id === focus);
         if (exact) next = [exact, ...next];
       }
       if (controller.signal.aborted) return;
-      setClients(next); setProfiles(profileRows); setNextCursor(page.next_cursor); setPageSnapshot(page.snapshot); setTotalClients(page.total);
+      setClients(next); setProfiles(profileRows);
       setSelectedId((id) => next.some((client) => client.id === id) ? id : next.find(canManageConnection)?.id || next[0]?.id || "");
       setRequiresRefresh(false);
     }).catch((failure) => { if (!controller.signal.aborted) setLoadError(errorText(failure)); })
@@ -141,7 +161,7 @@ export default function ConnectionsScreen() {
       if (!controller.signal.aborted) setAudit({ ...page, since, until });
     }).catch((failure) => { if (!controller.signal.aborted) setAuditError(errorText(failure)); });
     return () => { controller.abort(); if (generation.current === current) generation.current += 1; };
-  }, [revision, appliedQuery, showInactive]);
+  }, [revision, showInactive]);
 
   const row = clients.find((client) => client.id === selectedId) || null;
   const [nameDraft, setNameDraft] = useState<{ id: string; value: string } | null>(null);
@@ -151,18 +171,26 @@ export default function ConnectionsScreen() {
     if (!row || loading || row.capabilities?.unavailable_reasons.change !== "authority_readonly") return;
     let active = true;
     void getClientAccess(row.id).then(({ access, capabilities }) => {
-      if (active) setAuthority({ row, current: { ...row, ...(typeof access.alias === "string" ? { bootstrap_label: access.alias, label: access.alias } : {}), capabilities, role: access.role, profile_id: access.profile_id || null,
+      if (active) setAuthority({ row, current: { ...row, ...(typeof access.alias === "string" ? renamed(row, access.alias) : {}), capabilities, role: access.role, profile_id: access.profile_id || null,
         access_mode: access.access_mode, binding_revision: access.binding_revision, status: access.state } });
     }).catch((failure) => { if (active) setError(errorText(failure)); });
     return () => { active = false; };
   }, [row, loading]);
   const selected = authority && authority.row === row ? authority.current : row;
+  const closedLevels = [...new Set((["owner", "worker", "readonly"] as const).filter((id) => !selected?.capabilities?.allowed_levels.includes(id)).map((id) => capabilityReason(selected?.capabilities?.unavailable_reasons[id])))].filter(Boolean);
   const profile = profiles.find((item) => item.id === selected?.profile_id);
   const level = selected ? accessLevelForConnection(selected, profiles) : "custom";
   const pending = selected ? pendingAccessChange(selected.id) : null;
   const canManage = Boolean(selected && canManageConnection(selected)) && !pending && !requiresRefresh && !loading && !loadError;
   const canScope = canManage && Boolean(selected?.capabilities?.editable_constraints.length);
-  const visible = clients.filter((client) => `${client.label} ${client.id} ${accessLevelLabel(accessLevelForConnection(client, profiles))}`.toLocaleLowerCase("ru-RU").includes(query.trim().toLocaleLowerCase("ru-RU")));
+  const matches = (client: Connection, text: string) => `${client.label} ${client.display?.app ?? ""} ${client.display?.site ?? ""} ${client.id} ${accessLevelLabel(accessLevelForConnection(client, profiles))}`.toLocaleLowerCase("ru-RU").includes(text.trim().toLocaleLowerCase("ru-RU"));
+  const visible = clients.filter((client) => matches(client, query));
+  // The card beside the list always shows one of the found connections.
+  const search = (text: string) => {
+    setQuery(text);
+    const found = clients.filter((client) => matches(client, text));
+    if (found.length && !found.some((client) => client.id === selectedId)) chooseClient(found[0].id);
+  };
   const customProfiles = profiles.filter((item) => !isBuiltinProfile(item) && selected?.capabilities?.available_profiles.some((available) => available.id === item.id && available.version === item.version));
   const denials = audit && selected ? connectionDenials(audit.events, selected, audit.since, audit.until) : [];
   const auditComplete = audit !== null && audit.total_exact === true && audit.total !== null && audit.events.length === audit.total;
@@ -203,7 +231,7 @@ export default function ConnectionsScreen() {
     try {
       const updated = await renameOAuthConnection(selected, nameDraft.value);
       setClients((items) => items.map((item) => item.id === updated.id
-        ? { ...item, ...updated, label: updated.bootstrap_label || item.label } : item));
+        ? renamed({ ...item, ...updated }, updated.bootstrap_label ?? "") : item));
       setNameDraft(null); setNotice("Имя сохранено.");
     } catch (failure) { recordFailure(failure); }
     finally { mutationLock.current = false; setBusy(false); }
@@ -254,6 +282,7 @@ export default function ConnectionsScreen() {
     mutationLock.current = true; setBusy(true); setError("");
     try {
       const revoked = await revokeAccessConnection(selected);
+      if (revoked.standby_warning) setDelivery(revoked.standby_warning);
       setClients((items) => items.map((item) => item.id === selected.id ? { ...item, ...revoked } : item));
       setDisconnectOpen(false); setUndo(null); setNotice("Подключение отключено");
     } catch (failure) { setDisconnectOpen(false); recordFailure(failure); }
@@ -266,7 +295,7 @@ export default function ConnectionsScreen() {
     try {
       const result = await (retry ? retryAccessChange(selected.id) : recoverAccessChange(selected.id));
       const current = accessResultConnection(selected, result);
-      setClients((items) => items.map((item) => item.id === current.id ? { ...item, ...current, label: current.bootstrap_label || item.label } : item));
+      setClients((items) => items.map((item) => item.id === current.id ? { ...item, ...current } : item));
       if (result.profile) setProfiles((items) => [...items.filter((item) => item.id !== result.profile!.id), result.profile!]);
       const changedAgain = result.current_access.binding_revision !== result.access.binding_revision;
       setUndo(!changedAgain && pending.action === "change" && !pending.request.undo_of && pending.request.alias === undefined ? undoSnapshot(result) : null);
@@ -275,20 +304,6 @@ export default function ConnectionsScreen() {
       setNotice(changedAgain ? "Операция выполнена, затем доступ изменился ещё раз. Обновите данные." : "Результат операции восстановлен");
     } catch (failure) { recordFailure(failure); }
     finally { mutationLock.current = false; setBusy(false); }
-  }
-
-  async function loadMoreClients() {
-    if (!nextCursor || clientsLock.current || busy) return;
-    clientsLock.current = true; setMoreClients(true); setPageError("");
-    const current = generation.current;
-    try {
-      const page = await getConnectionPage({ state: showInactive ? "all" : "active", query: appliedQuery, cursor: nextCursor });
-      if (generation.current !== current) return;
-      if (page.snapshot !== pageSnapshot) throw new Error("Список подключений изменился. Обновите его.");
-      setClients((items) => [...items, ...logicalConnections(page.clients).filter((row) => !items.some((item) => item.id === row.id))]);
-      setNextCursor(page.next_cursor); setTotalClients(page.total);
-    } catch (failure) { if (generation.current === current) setPageError(errorText(failure)); }
-    finally { clientsLock.current = false; setMoreClients(false); }
   }
 
   async function loadMoreCredentials() {
@@ -317,44 +332,48 @@ export default function ConnectionsScreen() {
 
   return <div className="v2-page">
     <header className="v2-page-header"><h1>Подключения</h1><div className="v2-header-actions">
-      <label className="v2-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg><span className="v2-visually-hidden">Найти подключение</span><input type="search" value={query} disabled={busy} onChange={(event) => setQuery(event.target.value)} placeholder="Найти" /></label>
-      <button className="v2-button v2-primary" type="button" onClick={() => setNewOpen(true)} disabled={loading || Boolean(loadError) || busy}>+ Выдать доступ</button>
+      <label className="v2-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6E6E73" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg><span className="v2-visually-hidden">Найти подключение</span><input type="search" value={query} disabled={busy} onChange={(event) => search(event.target.value)} placeholder="Найти" /></label>
+      <button className="v2-button v2-primary" type="button" onClick={() => setNewOpen(true)} disabled={loading || Boolean(loadError) || busy}>+ Добавить подключение</button>
       <button className="v2-icon-button" type="button" aria-label="Обновить подключения" title="Обновить" onClick={() => setRevision((value) => value + 1)} disabled={loading || busy || moreAudit}>↻</button>
     </div></header>
-    <PairConfirmationPanel revision={revision} />
-    <label className="v2-muted"><input type="checkbox" checked={showInactive} disabled={busy || loading || moreClients} onChange={(event) => setShowInactive(event.target.checked)} />Показать неактивные</label>
+    <label className="v2-check v2-muted v2-filter"><input type="checkbox" checked={showInactive} disabled={busy || loading} onChange={(event) => setShowInactive(event.target.checked)} />Показать отключённые{showInactive && !loading ? ` · ${clients.filter(isOff).length || "таких нет"}` : ""}</label>
+    {delivery && <div role="status">{delivery}</div>}
     {loadError && <div className="v2-error" role="alert">{loadError} <button className="v2-text-button" onClick={() => setRevision((value) => value + 1)}>Повторить</button></div>}
     {error && <div className="v2-error" role="alert">{error}{requiresRefresh && <button className="v2-text-button" onClick={() => setRevision((value) => value + 1)}>Обновить состояние</button>}</div>}
     {loading && <div className="v2-card v2-loading" role="status">Загрузка подключений…</div>}
-    {!loading && !loadError && clients.length === 0 && <section className="v2-card"><h2>Подключений пока нет</h2><p className="v2-empty">Выдайте доступ новому агенту или подключите приложение по OAuth.</p></section>}
+    {!loading && !loadError && clients.length === 0 && <section className="v2-card"><h2>Подключений пока нет</h2><p className="v2-empty">Добавьте подключение для новой программы или войдите из ChatGPT и Claude по адресу хаба.</p></section>}
     {!loading && !loadError && clients.length > 0 && <div className="v2-connection-layout">
       <section className="v2-card v2-connection-list" aria-label="Список подключений">
-        {visible.map((client) => { const clientLevel = accessLevelForConnection(client, profiles); return <button className={`v2-connection-row ${client.id === selectedId ? "is-selected" : ""}`} type="button" aria-label={`Открыть подключение ${client.label}`} aria-pressed={client.id === selectedId} key={client.id} onClick={() => chooseClient(client.id)} disabled={busy}>
-          <ClientMark client={client} /><span className="v2-connection-row-copy"><strong>{client.label}</strong><small>{connectionStatus(client)}</small></span><span className={`v2-level-badge v2-level-badge--${clientLevel}`}>{accessLevelLabel(clientLevel)}</span>
+        {visible.map((client) => { const clientLevel = accessLevelForConnection(client, profiles); return <button className={`v2-connection-row ${client.id === selectedId ? "is-selected" : ""} ${isOff(client) ? "is-off" : ""}`} type="button" aria-label={`Открыть подключение ${client.label}`} aria-pressed={client.id === selectedId} key={client.id} onClick={() => chooseClient(client.id)} disabled={busy}>
+          <ClientMark client={client} /><span className="v2-connection-row-copy"><strong>{client.label}</strong><small>{[appLabel(client), lastContact(client)].filter(Boolean).join(" · ")}</small></span><span className={`v2-level-badge v2-level-badge--${clientLevel}`}>{accessLevelLabel(clientLevel)}</span>
         </button>; })}
-        {visible.length === 0 && <p className="v2-empty">Подключений не найдено</p>}
-        <p className="v2-muted">Найдено: {totalClients}</p>
-        {nextCursor && <button className="v2-text-button" type="button" disabled={moreClients || busy} onClick={() => void loadMoreClients()}>{moreClients ? "Загружаем…" : "Ещё подключения"}</button>}
-        {pageError && <p className="v2-error" role="alert">{pageError}</p>}
+        {visible.length === 0 && <p className="v2-empty">По запросу «{query.trim()}» ничего не нашлось. <button className="v2-text-button" type="button" onClick={() => setQuery("")}>Показать все</button></p>}
       </section>
       {selected && <section className="v2-connection-detail" aria-label="Выбранное подключение" aria-busy={busy}>
-        <div className="v2-card v2-selected-client"><ClientMark client={selected} large /><div className="v2-selected-client-copy"><h2>{selected.label}</h2><code>{selected.id}</code></div>
+        <div className="v2-card v2-selected-client"><ClientMark client={selected} large /><div className="v2-selected-client-copy"><h2>{selected.label}</h2><p className="v2-muted">{[appLabel(selected), ...(isOff(selected) || selected.unfinished ? [lastContact(selected)] : [])].filter(Boolean).join(" · ")}</p></div>
           {undo && <span className="v2-applied" role="status">✓ Применено · <button type="button" disabled={busy || requiresRefresh} onClick={() => void cancelChange()}>Отменить</button></span>}
           {notice && <span className="v2-muted" role="status">{notice}</span>}
+          {selected.capabilities?.can_rename_connection && nameDraft?.id !== selected.id && <button type="button" className="v2-button" disabled={busy || loading || Boolean(pending) || requiresRefresh} onClick={() => setNameDraft({ id: selected.id, value: selected.display?.named === false ? "" : selected.bootstrap_label ?? "" })}>Переименовать</button>}
         </div>
-        {selected.capabilities?.can_rename_connection && (nameDraft?.id === selected.id
-          ? <form className="v2-card" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
-            <label>Название подключения <input type="text" maxLength={80} value={nameDraft.value} onChange={(event) => setNameDraft({ id: selected.id, value: event.target.value })} /></label>
-            <button type="submit" className="v2-button v2-primary" disabled={busy || loading || Boolean(pending) || requiresRefresh || new TextEncoder().encode(nameDraft.value.trim()).length > 80}>Сохранить имя</button>
-            <button type="button" className="v2-button" disabled={busy} onClick={() => setNameDraft(null)}>Отмена</button>
-          </form>
-          : <button type="button" className="v2-button" disabled={busy || loading || Boolean(pending) || requiresRefresh} onClick={() => setNameDraft({ id: selected.id, value: selected.bootstrap_label ?? "" })}>Переименовать</button>)}
+        {selected.capabilities?.can_rename_connection && nameDraft?.id === selected.id && <form className="v2-card v2-inline-form" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
+          <label>Название подключения <input type="text" maxLength={80} value={nameDraft.value} onChange={(event) => setNameDraft({ id: selected.id, value: event.target.value })} /></label>
+          <button type="submit" className="v2-button v2-primary" disabled={busy || loading || Boolean(pending) || requiresRefresh || new TextEncoder().encode(nameDraft.value.trim()).length > 80}>Сохранить имя</button>
+          <button type="button" className="v2-button" disabled={busy} onClick={() => setNameDraft(null)}>Отмена</button>
+        </form>}
 
-        <p className="v2-muted">{contactText(selected.last_seen_at)}</p>
+        <dl className="v2-facts">
+          <div><dt>Последний раз заходил</dt><dd>{selected.last_seen_at == null ? neverSeen(selected).toLocaleLowerCase("ru-RU") : <time title={exactTime(selected.last_seen_at * 1000)}>{ago(selected.last_seen_at * 1000)}</time>}</dd></div>
+          {since(selected) ? <div><dt>{selected.token_kind === "oauth" ? "Подключён" : "Создано"}</dt><dd>{exactTime(since(selected) * 1000)}</dd></div> : null}
+          {selected.expires_at ? <div><dt>Действует до</dt><dd>{exactTime(selected.expires_at * 1000)}</dd></div> : null}
+          <div><dt>Идентификатор</dt><dd><code>{selected.id}</code></dd></div>
+        </dl>
+        {selected.unfinished && <p className="v2-notice">Приложение зарегистрировалось, но вход никто не подтвердил. Доступа у него нет.</p>}
+        {selected.token_kind !== "oauth" && !isOff(selected) && selected.last_seen_at == null && isNew(selected) && <p className="v2-success">В панели всё сделано, проверять больше нечего. Дальше на компьютере: вставьте скопированный текст в программу и перезапустите её. До первого запуска здесь так и будет «ещё не заходил», потом появятся время и команды.</p>}
+        <RecentCalls key={`calls:${selected.id}`} filter={{ connection: selected.id }} all="Все команды этого подключения" />
         {pending && <div className="v2-card" role="status"><p>Сохранён запрос с неподтверждённым результатом. Проверьте его перед следующим изменением.</p><div className="v2-header-actions"><button className="v2-button v2-primary" type="button" disabled={busy} onClick={() => void recoverPending(false)}>Проверить результат</button><button className="v2-button" type="button" disabled={busy} onClick={() => void recoverPending(true)}>Повторить этот запрос</button></div></div>}
         <div className="v2-card"><h3>Уровень доступа</h3>
           <AccessLevelPicker value={customOpen ? "custom" : level} onChange={(next) => void applyLevel(next)} disabled={busy || !canManage} allowedLevels={selected.capabilities?.allowed_levels ?? []} unavailableReasons={Object.fromEntries(Object.entries(selected.capabilities?.unavailable_reasons ?? {}).map(([key, code]) => [key, capabilityReason(code)]))} />
-          <p className="v2-level-legend">Точки: вызывать · писать · shell · секреты · админка</p>
+          {canManage && closedLevels.map((reason) => <p className="v2-muted" key={reason}>{reason}</p>)}
           {selected.capabilities?.requires_reconnect && <p className="v2-notice">{capabilityReason(selected.capabilities.unavailable_reasons.change || selected.capabilities.unavailable_reasons.owner)}</p>}
           {!canManage && !requiresRefresh && !pending && <p className="v2-notice">{!selected.registered ? "Регистрация отсутствует. История токенов доступна для просмотра." : !selected.role ? "Роль подключения: нет данных. Изменение доступа недоступно." : ["revoked", "expired"].includes(selected.status) ? "Подключение неактивно." : capabilityReason(selected.capabilities?.unavailable_reasons.change) || "Для этого подключения изменение доступа недоступно."}</p>}
           {(customOpen || level === "custom") && canManage && <div className="v2-profile-select"><label htmlFor="connection-custom-profile">Свой профиль</label><select id="connection-custom-profile" value={level === "custom" && profile && !isBuiltinProfile(profile) ? profile.id : ""} disabled={busy} onChange={(event) => { if (event.target.value) void applyLevel("custom", event.target.value); }}><option value="">Выберите профиль</option>{customProfiles.map((item) => <option value={item.id} key={item.id}>{item.name || item.id}</option>)}</select>
@@ -371,22 +390,23 @@ export default function ConnectionsScreen() {
           {inventoryError && <p className="v2-muted">{inventoryError}</p>}
           {inventory && !inventory.complete && <p className="v2-muted">Каталог неполный. Изменение списка машин недоступно.</p>}
           <div className="v2-folder-summary"><span>Папки: <strong>{profile ? foldersSummary(profile) : "нет данных"}</strong></span><button className="v2-text-button" type="button" onClick={() => setFolderOpen(true)} disabled={!profile || !canScope || busy}>{profile && foldersSummary(profile) !== "все" ? "Изменить" : "Сузить"}</button></div>
-        </div><div className="v2-card"><h3>Видит наверху</h3>{profile?.root_tools == null ? <p className="v2-muted">нет данных</p> : profile.root_tools.length === 0 ? <p className="v2-muted">Нет инструментов</p> : <div className="v2-chip-list">{profile.root_tools.map((tool) => <code className="v2-tool-chip" key={tool}>{tool}</code>)}</div>}</div></div>
+        </div>{profile?.root_tools != null && <div className="v2-card"><h3>Инструменты, которые агент видит сразу</h3>{profile.root_tools.length === 0 ? <p className="v2-muted">Нет инструментов</p> : <div className="v2-chip-list">{profile.root_tools.map((tool) => <code className="v2-tool-chip" key={tool}>{tool}</code>)}</div>}</div>}</div>
         <div className="v2-card v2-denial-list"><h3>Отказы за сутки</h3>
           {!audit && <p className="v2-empty">{auditError ? "нет данных" : "Загрузка журнала…"}</p>}
-          {audit && denials.length === 0 && <p className="v2-empty">{auditComplete ? "Отказов нет" : "В загруженной части отказов нет"}</p>}
+          {audit && denials.length === 0 && <p className="v2-empty">{auditHasMore ? "В загруженной части отказов нет" : "Отказов нет"}</p>}
           {denials.map((denial) => <div className="v2-denial-row" key={JSON.stringify([denial.target, denial.tool, denial.reason])}><span className="v2-denial-count">×{denial.count}</span><code>{denial.target}{denial.tool ? ` · ${denial.tool}` : ""}</code><span>{denial.reason}</span></div>)}
           {auditError && <p className="v2-muted">{auditError}</p>}
-          {audit && !auditComplete && <div className="v2-denial-pagination"><span className="v2-muted">Часть журнала: {audit.events.length}{audit.total === null ? " событий" : ` из ${audit.total}`}</span>{auditHasMore && <button className="v2-text-button" type="button" disabled={moreAudit} onClick={() => void loadMoreAudit()}>{moreAudit ? "Загружаем…" : "Загрузить ещё"}</button>}</div>}
+          {auditHasMore && <div className="v2-denial-pagination"><span className="v2-muted">Просмотрено записей: {audit.events.length} из {audit.total}</span><button className="v2-text-button" type="button" disabled={moreAudit} onClick={() => void loadMoreAudit()}>{moreAudit ? "Загружаем…" : "Загрузить ещё"}</button></div>}
         </div>
-        <div className="v2-detail-actions"><a href="#activity">История вызовов →</a><button type="button" className="v2-text-button v2-danger" onClick={() => setDisconnectOpen(true)} disabled={!canRevoke || busy || requiresRefresh}>Отключить подключение</button></div>
-        {selected.token_kind === "oauth" && <div className="v2-card"><button className="v2-text-button" type="button" aria-expanded={credentialsOpen} disabled={busy} onClick={() => setCredentialsOpen((value) => !value)}>История credentials{selected.credentials_count !== undefined ? " · " + selected.credentials_count : ""}</button>
-          {credentialsOpen && <div>{credentialsPage?.clients.map((credential) => <p key={credential.id}><code>{credential.id}</code> · {connectionStatus({ ...selected, ...credential })}</p>)}{credentialsPage?.total === 0 && <p className="v2-muted">История пуста.</p>}{credentialsBusy && <p className="v2-muted">Загрузка истории…</p>}{credentialsError && <p className="v2-error" role="alert">{credentialsError}</p>}{credentialsPage?.next_cursor && <button className="v2-text-button" type="button" disabled={credentialsBusy} onClick={() => void loadMoreCredentials()}>Ещё credentials</button>}<p className="v2-muted">История доступна только для просмотра. Для отключения всех credentials отзовите подключение.</p></div>}
+        <div className="v2-detail-actions"><button type="button" className="v2-text-button v2-danger" onClick={() => setDisconnectOpen(true)} disabled={!canRevoke || busy || requiresRefresh}>Отключить подключение</button></div>
+        {selected.token_kind === "oauth" && <div className="v2-card"><button className="v2-text-button" type="button" aria-expanded={credentialsOpen} disabled={busy} onClick={() => setCredentialsOpen((value) => !value)}>История входов{selected.credentials_count !== undefined ? " · " + selected.credentials_count : ""}</button>
+          {credentialsOpen && <div>{credentialsPage?.clients.map((credential) => <p key={credential.id}>{credential.created_at ? exactTime(credential.created_at * 1000) : <code>{credential.id}</code>} · {connectionStatus({ ...selected, ...credential })}</p>)}{credentialsPage?.total === 0 && <p className="v2-muted">История пуста.</p>}{credentialsBusy && <p className="v2-muted">Загрузка истории…</p>}{credentialsError && <p className="v2-error" role="alert">{credentialsError}</p>}{credentialsPage?.next_cursor && <button className="v2-text-button" type="button" disabled={credentialsBusy} onClick={() => void loadMoreCredentials()}>Показать ещё</button>}<p className="v2-muted">Здесь видно, сколько раз приложение входило заново. Чтобы закрыть ему доступ, нажмите «Отключить подключение».</p></div>}
         </div>}
       </section>}
     </div>}
+    <PairConfirmationPanel revision={revision} />
     {folderOpen && profile && <FolderSheet key={`${selectedId}-${profile.id}`} profile={profile} busy={busy} onClose={() => setFolderOpen(false)} onSave={saveScope} />}
-    {disconnectOpen && selected && <V2Dialog title="Отключить подключение?" busy={busy} onClose={() => setDisconnectOpen(false)}><p><strong>{selected.label}</strong></p><p className="v2-muted">{selected.token_kind === "oauth" ? "Все access и refresh credentials этого подключения перестанут приниматься. Для повторного доступа потребуется новое подключение." : "Эти credentials перестанут приниматься. Для повторного подключения потребуются новые."} Уже принятые операции продолжат выполнение.</p>{error && <p className="v2-error" role="alert">{error}</p>}<div className="v2-dialog-actions"><button className="v2-button" disabled={busy} type="button" onClick={() => setDisconnectOpen(false)}>Отмена</button><button className="v2-button v2-danger" disabled={busy} type="button" onClick={() => void disconnect()}>{busy ? "Отключаем…" : "Подтвердить отключение"}</button></div></V2Dialog>}
+    {disconnectOpen && selected && <V2Dialog title="Отключить подключение?" busy={busy} onClose={() => setDisconnectOpen(false)}><p><strong>{selected.label}</strong></p><p className="v2-muted">{selected.token_kind === "oauth" ? "Приложение сразу потеряет доступ. Чтобы вернуть его, нужно будет подключиться заново." : "Программа сразу потеряет доступ. Чтобы вернуть его, понадобится новый токен."} Уже принятые операции продолжат выполнение.</p>{error && <p className="v2-error" role="alert">{error}</p>}<div className="v2-dialog-actions"><button className="v2-button" disabled={busy} type="button" onClick={() => setDisconnectOpen(false)}>Отмена</button><button className="v2-button v2-danger" disabled={busy} type="button" onClick={() => void disconnect()}>{busy ? "Отключаем…" : "Подтвердить отключение"}</button></div></V2Dialog>}
     {newOpen && <NewConnectionSheet profiles={profiles} knownTargets={inventory?.complete ? inventory.targets : undefined} onClose={() => setNewOpen(false)} onUnknown={() => setRevision((value) => value + 1)} onIssued={(token, issuedProfile) => { setProfiles((items) => [...items.filter((item) => item.id !== issuedProfile.id), issuedProfile]); setSelectedId(token.token_id); setRevision((value) => value + 1); }} />}
   </div>;
 }

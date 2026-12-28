@@ -48,9 +48,9 @@ it("protects bearer and custom secrets through confirmation and partial failure,
   const user = userEvent.setup();
   render(<AttachMcpPanel current={null} />);
   await user.click(await screen.findByRole("checkbox", { name: /Fixture Peer/ }));
-  await user.type(screen.getByLabelText("Ref"), "fixture");
+  await user.type(screen.getByLabelText("Название"), "fixture");
   await user.type(screen.getByLabelText("URL", { exact: true }), "https://example.test/mcp");
-  await user.selectOptions(screen.getByLabelText("Авторизация"), "bearer");
+  await user.selectOptions(screen.getByLabelText("Вход"), "bearer");
   const token = screen.getByLabelText("Bearer-токен");
   const eye = screen.getByRole("button", { name: "Показывать Bearer-токен" });
   expect(token).toHaveAttribute("type", "password");
@@ -79,7 +79,7 @@ it("protects bearer and custom secrets through confirmation and partial failure,
   await confirm();
 
   const results = await screen.findByRole("list", { name: "Результаты подключения" });
-  expect(within(results).getByText("Fixture Local").parentElement).toHaveTextContent("Применено");
+  expect(within(results).getByText("Fixture Local").parentElement).toHaveTextContent("Подключён");
   expect(within(results).getByText("Fixture Peer").parentElement).toHaveTextContent("Ошибка");
   expect(results).not.toHaveTextContent(/test-bearer|cust-secret/);
   expect(screen.getByLabelText("Bearer-токен")).toHaveAttribute("type", "password");
@@ -98,16 +98,16 @@ it("sends literal stdio argument boundaries without remote settings", async () =
   const calls = api((request) => json({ response: { ref: request.ref, protocol_health: "ready" } }));
   render(<AttachMcpPanel current={null} />);
   await screen.findByRole("checkbox", { name: /Fixture Local/ });
-  await userEvent.type(screen.getByLabelText("Ref"), "stdio-test");
+  await userEvent.type(screen.getByLabelText("Название"), "stdio-test");
   await userEvent.selectOptions(screen.getByLabelText("Источник"), "stdio");
-  expect(screen.queryByLabelText("Авторизация")).not.toBeInTheDocument();
-  await userEvent.type(screen.getByLabelText("Исполняемый файл"), "/bin/fixture");
-  await userEvent.click(screen.getByRole("button", { name: "Добавить аргумент" }));
-  await userEvent.type(screen.getByLabelText("Аргумент 1"), "a b;$literal");
-  await userEvent.click(screen.getByRole("button", { name: "Добавить аргумент" }));
+  expect(screen.queryByLabelText("Вход")).not.toBeInTheDocument();
+  await userEvent.type(screen.getByLabelText("Программа"), "/bin/fixture");
+  await userEvent.click(screen.getByRole("button", { name: "Добавить параметр" }));
+  await userEvent.type(screen.getByLabelText("Параметр 1"), "a b;$literal");
+  await userEvent.click(screen.getByRole("button", { name: "Добавить параметр" }));
   await submit();
   await confirm();
-  expect(calls[1]).toEqual({ action: "upsert", target: local.target, name: "", ref: "stdio-test", command: "/bin/fixture", args: ["a b;$literal", ""] });
+  expect(calls[1]).toEqual({ action: "upsert", target: local.target, name: "stdio-test", ref: "stdio-test", command: "/bin/fixture", args: ["a b;$literal", ""] });
 });
 
 it("starts native OAuth, renders its link and refreshes the existing authorization state", async () => {
@@ -120,14 +120,14 @@ it("starts native OAuth, renders its link and refreshes the existing authorizati
   });
   render(<AttachMcpPanel current={null} />);
   await screen.findByRole("checkbox", { name: /Fixture Local/ });
-  await userEvent.type(screen.getByLabelText("Ref"), "oauth-test");
+  await userEvent.type(screen.getByLabelText("Название"), "oauth-test");
   await userEvent.type(screen.getByLabelText("URL", { exact: true }), "https://example.test/mcp");
-  expect(screen.getByLabelText("Авторизация")).toHaveValue("none");
-  await userEvent.selectOptions(screen.getByLabelText("Авторизация"), "oauth");
+  expect(screen.getByLabelText("Вход")).toHaveValue("none");
+  await userEvent.selectOptions(screen.getByLabelText("Вход"), "oauth");
   await submit();
   await confirm();
   expect(await screen.findByRole("link", { name: "Авторизовать OAuth" })).toHaveAttribute("href", "https://example.test/authorize");
-  expect(await screen.findByText(/Ожидает OAuth/)).toBeVisible();
+  expect(await screen.findByText(/Ждёт входа/)).toBeVisible();
   expect(calls.map(({ action }) => action).slice(1)).toEqual(["upsert", "oauth_start", "oauth_state"]);
   authorized = true;
   await userEvent.click(screen.getByRole("button", { name: "Обновить состояние" }));

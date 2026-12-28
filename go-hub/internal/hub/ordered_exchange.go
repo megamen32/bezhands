@@ -30,6 +30,7 @@ const (
 type orderedSyncNote struct {
 	Fingerprint string `json:"fingerprint"`
 	Pulled      string `json:"pulled,omitempty"`
+	URL         string `json:"url,omitempty"` // the sender's own public address
 }
 
 // orderedPeerSync is what this Hub knows about one peer's replica.
@@ -39,6 +40,8 @@ type orderedPeerSync struct {
 	pulled       string // the peer's fingerprint this Hub has read up to
 	confirmed    string // this Hub's fingerprint the peer has read up to
 	checked      time.Time
+	met          bool   // the peer has sent or answered a note
+	url          string // the public address it named, if any
 }
 
 // due decides whether the pair needs an exchange now. A settled pair stays
@@ -50,6 +53,7 @@ func (p orderedPeerSync) due(local string, roster uint64, now time.Time) bool {
 // heard applies the note a peer sent or answered with. It reports whether this
 // Hub still has to read that peer's records.
 func (p *orderedPeerSync) heard(local string, note orderedSyncNote) bool {
+	p.met, p.url = true, note.URL
 	if note.Fingerprint == local {
 		p.pulled, p.confirmed = local, local
 	} else if note.Pulled == local {
@@ -135,7 +139,7 @@ func (s *Server) exchangeOrdered(ctx context.Context, peer string, send orderedS
 		known = *p
 	})
 	local := o.Fingerprint()
-	raw, err := send(ctx, peer, map[string]orderedSyncNote{orderedSyncKey: {Fingerprint: local, Pulled: known.pulled}})
+	raw, err := send(ctx, peer, map[string]orderedSyncNote{orderedSyncKey: {Fingerprint: local, Pulled: known.pulled, URL: s.cfg.NodePublicURL}})
 	if err != nil {
 		return err
 	}
@@ -205,7 +209,7 @@ func decodeOrderedNote(raw []byte) (orderedSyncNote, bool) {
 // that the sender holds something new schedules this Hub's own read.
 func (s *Server) answerOrderedNote(peer string, note orderedSyncNote) map[string]orderedSyncNote {
 	local := s.ordered.Fingerprint()
-	reply := orderedSyncNote{Fingerprint: local}
+	reply := orderedSyncNote{Fingerprint: local, URL: s.cfg.NodePublicURL}
 	behind := false
 	s.ordered.sync.with(peer, func(p *orderedPeerSync) {
 		behind = p.heard(local, note)

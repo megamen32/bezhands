@@ -200,6 +200,85 @@ func TestReturningCoordinatorCatchesUpBeforeItLeads(t *testing.T) {
 	}
 }
 
+// A cut-off coordinator keeps the role in its own view. Others lead meanwhile,
+// so it may not go on by its old rights, neither while it is alone nor after.
+func TestCutOffCoordinatorConfirmsItsRightsAgain(t *testing.T) {
+	const slow, refuse, slowA = 1, 2, 3
+	dead := func(ids ...string) func(*testing.T, *ingressMesh, *Server) {
+		return func(_ *testing.T, m *ingressMesh, _ *Server) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.dead = map[string]bool{}
+			for _, id := range ids {
+				m.dead[id] = true
+			}
+		}
+	}
+	unconfirmed := func(t *testing.T, _ *ingressMesh, s *Server) {
+		if s.ordered.writable() == nil {
+			t.Error("a write without a majority was confirmed")
+		}
+	}
+	// Member a agrees after b has refused, so the vote itself succeeds.
+	refusedBy := func(generation uint64, digest string) func(*testing.T, *ingressMesh, *Server) {
+		return func(t *testing.T, m *ingressMesh, s *Server) {
+			m.mu.Lock()
+			same := orderedObservation{Writer: "c", Generation: 7, Digest: "digest", Receipts: "receipts"}
+			a, b := same, same
+			a.Node, b.Node, b.Generation, b.Digest = "a", "b", generation, digest
+			m.observations = map[string]orderedObservation{"a": a, "b": b}
+			m.mu.Unlock()
+			if err := s.ordered.writable(); err != nil {
+				t.Error("a majority must be enough", err)
+			}
+			if err := s.reconcileOrderedAuthority(); err != nil && generation == 7 {
+				t.Error(err)
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		answer  int32
+		happens func(*testing.T, *ingressMesh, *Server)
+		doubt   bool
+	}{
+		"one member is down":                 {0, dead("a"), false},
+		"no majority in sight":               {0, dead("a", "b"), true},
+		"members refuse":                     {refuse, unconfirmed, true},
+		"members do not answer":              {slow, unconfirmed, false},
+		"one member knows newer rights":      {slowA, refusedBy(9, "digest"), true},
+		"one member refuses without a cause": {slowA, refusedBy(7, "other"), false},
+		"another member writes": {0, func(_ *testing.T, _ *ingressMesh, s *Server) {
+			s.witnessOrderedWrite("b", orderedWriteVote{Writer: "b", Challenge: "x"})
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var answer atomic.Int32
+			mesh := &ingressMesh{coordinator: "c", roster: ingressRoster, answer: func(peer string, body json.RawMessage) []byte {
+				switch answer.Load() {
+				case slow:
+					time.Sleep(orderedIngressBudget)
+				case slowA:
+					if peer == "a" {
+						time.Sleep(200 * time.Millisecond)
+					}
+					return nil
+				}
+				return []byte("false")
+			}}
+			s := ingressServer(t, mesh, "c", 7)
+			s.ordered.admission = s.admissionState.Load
+			answer.Store(c.answer)
+			c.happens(t, mesh, s)
+			// Nobody confirms anything now, so a doubt stays visible.
+			answer.Store(refuse)
+			_ = s.reconcileOrderedAuthority()
+			if doubt := s.effectiveAuthMode() != "writer"; doubt != c.doubt {
+				t.Fatalf("reads again = %t, want %t", doubt, c.doubt)
+			}
+		})
+	}
+}
+
 func TestLongRefusalShowsOnTheClientCard(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0)
 	beats := func(m *memberTroubles, minutes int, mark func(int) uint64) time.Time {

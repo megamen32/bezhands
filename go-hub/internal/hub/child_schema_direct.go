@@ -35,6 +35,7 @@ func (s *Server) directChildSchemaForRequest(r *http.Request, candidate Agent) m
 	result := map[string]any{"server_id": target, "status": "failed"}
 	// Preserve only fixed-category diagnostics. Never serialize upstream error text,
 	// bodies, connection arguments or credentials into client receipts or logs.
+	var reported string
 	fail := func(message, stage, reasonCode string, upstreamStatus int) map[string]any {
 		var nonce [12]byte
 		correlation := "unavailable"
@@ -47,10 +48,13 @@ func (s *Server) directChildSchemaForRequest(r *http.Request, candidate Agent) m
 		if upstreamStatus >= 100 && upstreamStatus <= 599 {
 			diagnostic["upstream_status"] = upstreamStatus
 		}
-		result["error"] = map[string]any{
-			"code": "child_schema_unavailable", "message": message,
-			"diagnostic": diagnostic,
+		reason := childFailureReason(candidate, reasonCode, upstreamStatus)
+		failure := childFailure(candidate, reason, message)
+		failure["diagnostic"] = diagnostic
+		if reason == "catalog_stale" && r != nil && catalogChildAllowed(r, candidate) {
+			failure["last_successful_refresh"] = s.childLastRefresh(r, candidate, reported)
 		}
+		result["error"] = failure
 		log.Printf("child_schema_failure correlation_id=%s stage=%s reason_code=%s upstream_status=%d",
 			correlation, stage, reasonCode, upstreamStatus)
 		return result
@@ -123,19 +127,31 @@ func (s *Server) directChildSchemaForRequest(r *http.Request, candidate Agent) m
 			}
 			return fail("direct child schema transport unavailable", "remote_owner", reason, 0)
 		}
+		reply, parsed := childSchemaParseOwnerReply(recorder.Body.Bytes())
+		remoteError := mapValue(reply["error"])
+		reported = firstString(remoteError, "last_successful_refresh")
+		if reported == "" {
+			reported = firstString(reply, "last_successful_refresh")
+		}
 		if recorder.Code >= http.StatusBadRequest {
 			reason := childSchemaRemoteResponseReason(recorder.Code, recorder.Body.Bytes())
 			message := "direct child schema owner unavailable"
 			if reason == "upstream_http_failure" {
-				message = fmt.Sprintf("Child catalog request returned HTTP %d. To list tools, call mcp_tools on %q with ref %q.", recorder.Code, parentID, ref)
+				message = fmt.Sprintf("mcp_tools on %q with ref %q returned HTTP %d.", parentID, ref, recorder.Code)
 			}
 			return fail(message, "remote_owner", reason, recorder.Code)
 		}
-		reply, parsed := childSchemaParseOwnerReply(recorder.Body.Bytes())
 		if !parsed {
 			return fail("direct child schema owner unavailable", "remote_owner", "malformed_response", recorder.Code)
 		}
 		if firstString(reply, "status") != "completed" {
+			if reason := childOwnerReaderReason(remoteError); reason != "" {
+				return fail("child schema unavailable", "remote_owner", reason, recorder.Code)
+			}
+			switch reason := firstString(remoteError, "reason"); reason {
+			case "catalog_stale", "access_denied", "machine_offline", "server_stopped", "invalid_response":
+				return fail("child schema unavailable", "remote_owner", reason, recorder.Code)
+			}
 			return fail("direct child schema owner unavailable", "remote_owner", "owner_status_unavailable", recorder.Code)
 		}
 		response := mapValue(reply["response"])
@@ -208,7 +224,7 @@ func (s *Server) legacyChildSchemaForRequest(r *http.Request, child Agent) (map[
 		response, found := s.childSchemaJobForRequest(r, id)
 		if !found {
 			return map[string]any{"server_id": child.AgentID, "status": "failed",
-				"error": map[string]any{"code": "child_schema_unavailable", "message": "legacy schema receipt unavailable"}}, true
+				"error": childFailure(child, "unavailable", "legacy schema receipt unavailable")}, true
 		}
 		if taskTerminal(firstString(response, "status")) {
 			return response, true
@@ -218,7 +234,7 @@ func (s *Server) legacyChildSchemaForRequest(r *http.Request, child Agent) (map[
 			// Keep the same pending read-only receipt for the next cold search.
 			// No caller-owned input is replayed and no background waiter survives.
 			response["status"] = "failed"
-			response["error"] = map[string]any{"code": "child_schema_unavailable", "message": "legacy schema pending; reuse existing receipt"}
+			response["error"] = childFailure(child, "unavailable", "legacy schema pending; reuse existing receipt")
 			return response, true
 		case <-ticker.C:
 		}
@@ -301,6 +317,17 @@ func childSchemaParseOwnerReply(body []byte) (map[string]any, bool) {
 	return reply, true
 }
 
+func childOwnerReaderReason(data map[string]any) string {
+	diag := mapValue(data["diagnostic"])
+	if data["code"] == "child_schema_unavailable" && diag["stage"] == "local_reader" {
+		switch reason := firstString(diag, "reason_code"); reason {
+		case "child_authorization_required", "admission_expired", "connector_changed", "connection_closed", "connection_capacity", "timeout", "cancelled", "notification_limit", "reader_unavailable":
+			return reason
+		}
+	}
+	return ""
+}
+
 // Propagate only our fixed reason vocabulary. Arbitrary upstream strings,
 // credentials and bodies must never enter public diagnostics or search.
 func childSchemaRemoteResponseReason(status int, body []byte) string {
@@ -308,12 +335,11 @@ func childSchemaRemoteResponseReason(status int, body []byte) string {
 	if ok {
 		if status == http.StatusBadGateway {
 			data := mapValue(mapValue(reply["error"])["data"])
-			diag := mapValue(data["diagnostic"])
-			if data["code"] == "child_schema_unavailable" && diag["stage"] == "local_reader" {
-				switch reason := firstString(diag, "reason_code"); reason {
-				case "child_authorization_required", "admission_expired", "connector_changed", "connection_closed", "connection_capacity", "timeout", "cancelled", "notification_limit", "reader_unavailable":
-					return reason
-				}
+			if reason := childOwnerReaderReason(data); reason != "" {
+				return reason
+			}
+			if firstString(mapValue(data["diagnostic"]), "reason_code") == "invalid_tools" {
+				return "invalid_tools"
 			}
 		}
 		code := firstString(reply, "code")

@@ -47,15 +47,12 @@ func TestCodeModeExplicitWaitPreservesRunningHandle(t *testing.T) {
 				"timeout_ms": tc.runMS,
 			})
 			running := mapValue(result["result"])
-			id := firstString(running, "job_id", "task_id")
-			if status != http.StatusOK || firstString(running, "status") != "running" || id == "" {
+			next := mapValue(mapValue(running["next_call"])["arguments"])
+			if status != http.StatusOK || firstString(running, "status") != "running" || !strings.Contains(firstString(next, "code"), "mcp.tasks.wait") {
 				t.Fatalf("lost original running receipt: %d %v", status, result)
 			}
 			finish()
-			done, status := codeModeRun(t, host.server, originalRequest, map[string]any{
-				"code":       fmt.Sprintf("return await mcp.tasks.wait(%q,{timeout_ms:5000});", id),
-				"timeout_ms": 10000,
-			})
+			done, status := codeModeRun(t, host.server, originalRequest, next)
 			if status != http.StatusOK || !strings.Contains(string(mustJSON(t, done)), "original-job-done") {
 				t.Fatalf("original job could not be collected: %d %v", status, done)
 			}

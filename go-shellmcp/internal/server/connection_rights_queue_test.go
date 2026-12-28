@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,7 @@ type rightsHub struct {
 	idle    map[string]any
 	results map[string]map[string]any
 	polls   []string
+	home    string
 	server  *httptest.Server
 }
 
@@ -45,6 +47,16 @@ func (h *rightsHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/durable-capability"):
 		_, _ = w.Write([]byte(`{"durable_accept":1}`))
 	case r.Method == http.MethodGet:
+		if pin := r.URL.Query().Get("home_key"); pin != "" {
+			if h.home == "" {
+				h.t.Error("unexpected home_key")
+			}
+			if pin == "learn" && h.home != "" {
+				w.Header().Set(connectionrights.HomeHeader, h.home)
+				_, _ = w.Write([]byte(`{"runtime_settings":{}}`))
+				return
+			}
+		}
 		h.polls = append(h.polls, r.URL.Query().Get(connectionrights.Capability))
 		if len(h.offers) == 0 {
 			time.Sleep(5 * time.Millisecond)
@@ -107,6 +119,19 @@ func newRightsFixture(t *testing.T) *rightsFixture {
 func (f *rightsFixture) start(key string) (stop func()) {
 	f.t.Helper()
 	state := filepath.Join(f.dir, "state")
+	if key == "home" || key == "" && f.source == nil {
+		if key == "home" {
+			f.hub.home = f.key()
+		}
+		f.hub.server.Close()
+		f.hub.server = httptest.NewTLSServer(f.hub)
+		f.t.Cleanup(f.hub.server.Close)
+		cert := filepath.Join(f.dir, "ca.pem")
+		if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.hub.server.Certificate().Raw}), 0600); err != nil {
+			f.t.Fatal(err)
+		}
+		f.t.Setenv("SSL_CERT_FILE", cert)
+	}
 	s := New(Config{Name: "machine-a", HubURL: f.hub.server.URL, QueueEnabled: true, QueueTimeout: 1, ExecTimeout: 10, LogLimit: 4096,
 		IdentityDir: state, SpillDir: filepath.Join(f.dir, "spill"), OutboxDir: filepath.Join(f.dir, "outbox"),
 		DefaultCwd: f.dir, DefaultHome: f.dir, DisableSelfUpdate: true, ConnectionRightsKey: key, ConnectionRightsSource: f.source})
@@ -136,8 +161,16 @@ func (f *rightsFixture) record(version uint64, until time.Duration, machines ...
 // run sends one marker command and reports its error code and whether it ran.
 func (f *rightsFixture) run(id string, durable bool, record any) (string, bool) {
 	f.t.Helper()
+	return f.runWith(id, durable, record, nil)
+}
+
+func (f *rightsFixture) runWith(id string, durable bool, record any, extra map[string]any) (string, bool) {
+	f.t.Helper()
 	marker := filepath.Join(f.dir, id)
 	fields := map[string]any{"cmd": "echo run >> " + marker}
+	for key, value := range extra {
+		fields[key] = value
+	}
 	if record != nil {
 		fields[connectionrights.Field] = record
 	}
@@ -226,11 +259,24 @@ func TestIdleExecutorLearnsRevocation(t *testing.T) {
 	f.expect("job-0002", true, granted, "access_revoked")
 }
 
+func TestHomeExecutorChecksRevocation(t *testing.T) {
+	f := newRightsFixture(t)
+	f.start("home")
+	f.expect("job-0001", true, f.record(1, time.Hour, "machine-a"), "")
+	f.expect("job-0002", true, f.record(2, time.Hour), "access_revoked")
+	if data, err := os.ReadFile(filepath.Join(f.dir, "state", "connection-home.pub")); err != nil || string(data) != f.key() {
+		t.Fatalf("home enrollment: %v", err)
+	}
+}
+
 func TestExecutorWithoutKeyKeepsPreviousAdmission(t *testing.T) {
 	f := newRightsFixture(t)
 	f.start("")
 	f.expect("job-0001", true, nil, "")
 	f.expect("job-0002", true, f.record(1, time.Hour), "")
+	if _, err := os.Stat(filepath.Join(f.dir, "state", "connection-home.pub")); !os.IsNotExist(err) {
+		t.Fatal("unexpected home file", err)
+	}
 	f.hub.mu.Lock()
 	defer f.hub.mu.Unlock()
 	for _, capability := range f.hub.polls {

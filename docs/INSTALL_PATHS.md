@@ -56,6 +56,21 @@ curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install
 iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 ```
 
+### Give an existing client root rights
+
+A client that already runs in user-mode becomes the system one with a single
+command. The person who uses that client runs it and types the sudo password
+once:
+
+```bash
+curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | sudo GPTADMIN_INSTALL_ROLE=client bash
+```
+
+The machine keeps its name, its key and its server, so nobody approves it again.
+Ordinary commands and child servers keep the rights of that person. The old
+client is switched off and its files stay. If the new client does not keep
+running, the old one is started again. A user-mode Full install is not converted.
+
 ## What the installer does
 
 1. Downloads the CLI (`gptadmin.py`) and packages

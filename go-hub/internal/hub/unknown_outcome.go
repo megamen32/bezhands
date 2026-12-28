@@ -77,6 +77,10 @@ func waitedTaskView(task map[string]any, hint ownerHint) map[string]any {
 		encoded, _ := json.Marshal(args)
 		out = cloneMap(out)
 		out["next_action"], out["next_call"] = taskStillRunning, readCall("return await mcp.tasks.wait("+string(encoded)+")")
+		if firstString(out, "statusMessage") == rootWaitMessage {
+			out["next_action"] = rootWaitMessage
+			delete(out, "next_call")
+		}
 	case "failed":
 		if failure := mapValue(out["error"]); outcomeUnknown(map[string]any{"error": failure["data"]}, "") {
 			out = cloneMap(out)

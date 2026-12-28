@@ -65,9 +65,10 @@ func newFRPDNSHelper(provider, helper, name, creds string, args, env []string) (
 }
 
 type frpDNSHelperResponse struct {
-	OK     bool     `json:"ok"`
-	Value  string   `json:"value"`
-	Values []string `json:"values"`
+	Changed *bool    `json:"changed"`
+	OK      bool     `json:"ok"`
+	Value   string   `json:"value"`
+	Values  []string `json:"values"`
 }
 
 type frpDNSHelperOutput struct{ buffer bytes.Buffer }
@@ -86,6 +87,10 @@ func (p frpDNSHelper) call(ctx context.Context, action, address string) (frpDNSH
 	case <-ctx.Done():
 		return frpDNSHelperResponse{}, p.unresolved
 	}
+	return p.callLocked(ctx, action, address)
+}
+
+func (p frpDNSHelper) callLocked(ctx context.Context, action, address string) (frpDNSHelperResponse, error) {
 	request := struct {
 		Action string `json:"action"`
 		Name   string `json:"name"`

@@ -73,12 +73,25 @@ func (s *Server) orderedJoinPreflight(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "ordered domain pin unavailable"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ordered": true, "ordered_domain_pubkey": pin})
+	// Fail before spending the grant. Publication repeats the probe against
+	// the exact roster it is about to sign.
+	if req.OrderedRole == "leaf" {
+		if s.ordered == nil || s.ordered.signedRoster == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": errRoleSupport.Error()})
+			return
+		}
+		base, err := s.ordered.signedRoster()
+		if err != nil || s.ordered.requireRoleSupport(r.Context(), base) != nil {
+			writeJSON(w, http.StatusConflict, map[string]any{"detail": errRoleSupport.Error()})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ordered": true, "ordered_domain_pubkey": pin, "ordered_roles": true})
 }
 
 func orderedJoinBinding(member *nodeMember, req nodeJoinRequest) string {
 	return hashNodeSecret(string(orderedJSON([]any{member.Generation, req.NodeID, req.Name,
-		hashNodeSecret(req.NodeKey), req.OrderedNodeID, req.OrderedRoot})))
+		hashNodeSecret(req.NodeKey), req.OrderedNodeID, req.OrderedRoot, req.OrderedRole})))
 }
 
 func pendingOrderedJoin(g *nodeJoinGrant, member *nodeMember, req nodeJoinRequest) bool {
@@ -107,7 +120,7 @@ func (s *Server) finishOrderedJoin(w http.ResponseWriter, r *http.Request, req n
 		s.writeNodeJoinResponse(w, member, writerID, writerURL, revision, "")
 		return
 	}
-	invitation, err := s.orderedInvitation(r.Context(), req.OrderedNodeID, member.Name)
+	invitation, err := s.orderedInvitation(r.Context(), req.OrderedNodeID, member.Name, req.OrderedRole)
 	if err != nil || invitation == "" {
 		s.membershipMu.Lock()
 		g := s.membership.Grants[nodeGrantIndex(bearer, false)]
@@ -118,7 +131,11 @@ func (s *Server) finishOrderedJoin(w http.ResponseWriter, r *http.Request, req n
 			retryable = s.setInvitationRetryLocked(g, orderedJoinBinding(member, req)) == nil
 		}
 		s.membershipMu.Unlock()
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "membership saved but ordered invitation unavailable", "membership_revision": revision, "retryable": retryable})
+		detail := "membership saved but ordered invitation unavailable"
+		if errors.Is(err, errRoleSupport) {
+			detail = err.Error()
+		}
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": detail, "membership_revision": revision, "retryable": retryable})
 		return
 	}
 	s.writeNodeJoinResponse(w, member, writerID, writerURL, revision, invitation)

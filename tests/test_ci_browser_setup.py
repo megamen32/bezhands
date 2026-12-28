@@ -16,6 +16,7 @@ WORKFLOW = OVERLAY if OVERLAY.is_file() else ROOT / '.github/workflows/public-ci
 FILES = {
     'tests/test_admin_passkey_browser.py',
     'tests/test_custom_gpt_browser_contract.py',
+    'tests/test_root_page_browser.py',
     'tests/test_userscript_autoplay_browser.py',
 }
 
@@ -28,7 +29,7 @@ class BrowserSetupTests(unittest.TestCase):
                 self.assertFalse(shards.browser_needed(index, count, ''))
                 self.assertEqual(shards.browser_needed(index, count, '1'), index in expected)
         self.assertEqual(set(shards.BROWSER_TEST_FILES), FILES)
-        self.assertEqual({i for i in range(6) if shards.browser_needed(i, 6, '1')}, {0, 2, 5})
+        self.assertEqual({i for i in range(6) if shards.browser_needed(i, 6, '1')}, {0, 1, 2, 5})
 
     def test_workflow_no_unconditional_install_and_explicit_browser_receipt(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']
@@ -56,7 +57,8 @@ class BrowserSetupTests(unittest.TestCase):
         self.assertIn('browser-acceptance', jobs['ci-gate']['needs'])
         self.assertNotIn('continue-on-error', job)
         self.assertLessEqual(job['timeout-minutes'], 15)
-        step = job['steps'][-1]
+        [step] = [s for s in job['steps'] if 'BROWSER_TEST_FILES' in s.get('run', '')]
+        self.assertNotIn('if', step)
         # The switch is fixed here: a repository variable cannot turn it off.
         self.assertEqual(step['env'], {'GPTADMIN_BROWSER_TESTS': '1'})
         self.assertIn('BROWSER_TEST_FILES', step['run'])

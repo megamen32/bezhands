@@ -26,6 +26,9 @@ env:
   CARGO_BUILD_JOBS: '1'
   NODE_OPTIONS: --max-old-space-size=1536
   GOTOOLCHAIN: local
+  # A fetch from GitHub that stands still ends after a minute; actions/checkout then tries again.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
 jobs:
   new-source-size:
     name: New program source size
@@ -103,6 +106,16 @@ jobs:
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-1-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-0-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
       id: go-cache
+    - name: Fetch the Go modules, again after a network failure
+      shell: bash
+      run: |
+        for module in go-hub go-shellmcp; do
+          for try in 1 2 3 4; do
+            go -C "$module" mod download && break
+            test "$try" -lt 4
+            sleep $((try * 15))
+          done
+        done
     - name: Install and verify bubblewrap
       if: runner.os == 'Linux'
       run: |
@@ -110,6 +123,11 @@ jobs:
         sudo apt-get -o Acquire::Retries=3 update
         sudo apt-get -o Acquire::Retries=3 install -y bubblewrap
         bwrap --unshare-user --unshare-net --uid 0 --gid 0 --cap-drop ALL --ro-bind / / --dev /dev python3 -c 'import socket; socket.socket().bind(("127.0.0.1", 18443))'
+    - name: Resume 1 GiB file_share between two nodes
+      if: runner.os == 'Linux' && matrix.shard == 0
+      run: |
+        go -C go-hub build -o "$RUNNER_TEMP/gptadmin-node" ./cmd/gptadmin-node
+        python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --file-share --share-bytes 1073741824
     - name: Run every test in its deterministic shard
       env:
         SHARD: ${{ matrix.shard }}
@@ -125,9 +143,26 @@ jobs:
           modules+=(--module go-proxyrelay --module bezhook)
         fi
         python3 tools/ci_test_shards.py go --index "$SHARD" --count "$SHARD_COUNT" --deadline-seconds "$deadline" "${modules[@]}"
+    - name: Run the tests that need root
+      # A file step as another user, with something of root to keep away from it.
+      if: matrix.shard == 0
+      run: |
+        cd go-shellmcp
+        go test -c -o "$RUNNER_TEMP/osuser.test" ./internal/osuser
+        go test -c -o "$RUNNER_TEMP/client.test" ./internal/server
+        sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/osuser.test" -test.v
+        sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/client.test" -test.v -test.run '^TestRootDoor'
+        # The ordinary user of the test starts this program too.
+        go test -c -o /tmp/bezhands-shell.test ./internal/shell
+        sudo env BEZHANDS_TEST_AS_ROOT=1 /tmp/bezhands-shell.test -test.v -test.run '^TestSudoDoor'
     - name: Parse Python CLI on Mac
       if: runner.os == 'macOS' && matrix.shard == 0
       run: python3 -c "import ast; ast.parse(open('cli.py').read())"
+    - name: Move a user client to the root service
+      if: matrix.shard == 0
+      run: |
+        (cd go-shellmcp && go build -o "$RUNNER_TEMP/shellmcp" ./cmd/shellmcp-go)
+        python3 tests/e2e/client_move.py --binary "$RUNNER_TEMP/shellmcp" --cli cli.py
     - name: Save shared native Go compilation cache once per OS
       if: matrix.shard == 0 && steps.go-cache.outputs.cache-matched-key == '' && !(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
       continue-on-error: true
@@ -197,6 +232,16 @@ jobs:
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-1-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-0-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
       id: go-cache
+    - name: Fetch the Go modules, again after a network failure
+      shell: bash
+      run: |
+        for module in go-hub go-shellmcp; do
+          for try in 1 2 3 4; do
+            go -C "$module" mod download && break
+            test "$try" -lt 4
+            sleep $((try * 15))
+          done
+        done
     - name: Install and verify bubblewrap
       if: runner.os == 'Linux'
       run: |
@@ -204,6 +249,11 @@ jobs:
         sudo apt-get -o Acquire::Retries=3 update
         sudo apt-get -o Acquire::Retries=3 install -y bubblewrap
         bwrap --unshare-user --unshare-net --uid 0 --gid 0 --cap-drop ALL --ro-bind / / --dev /dev python3 -c 'import socket; socket.socket().bind(("127.0.0.1", 18443))'
+    - name: Resume 1 GiB file_share between two nodes
+      if: runner.os == 'Linux' && matrix.shard == 0
+      run: |
+        go -C go-hub build -o "$RUNNER_TEMP/gptadmin-node" ./cmd/gptadmin-node
+        python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --file-share --share-bytes 1073741824
     - name: Run every test in its deterministic shard
       env:
         SHARD: ${{ matrix.shard }}
@@ -219,9 +269,26 @@ jobs:
           modules+=(--module go-proxyrelay --module bezhook)
         fi
         python3 tools/ci_test_shards.py go --index "$SHARD" --count "$SHARD_COUNT" --deadline-seconds "$deadline" "${modules[@]}"
+    - name: Run the tests that need root
+      # A file step as another user, with something of root to keep away from it.
+      if: matrix.shard == 0
+      run: |
+        cd go-shellmcp
+        go test -c -o "$RUNNER_TEMP/osuser.test" ./internal/osuser
+        go test -c -o "$RUNNER_TEMP/client.test" ./internal/server
+        sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/osuser.test" -test.v
+        sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/client.test" -test.v -test.run '^TestRootDoor'
+        # The ordinary user of the test starts this program too.
+        go test -c -o /tmp/bezhands-shell.test ./internal/shell
+        sudo env BEZHANDS_TEST_AS_ROOT=1 /tmp/bezhands-shell.test -test.v -test.run '^TestSudoDoor'
     - name: Parse Python CLI on Mac
       if: runner.os == 'macOS' && matrix.shard == 0
       run: python3 -c "import ast; ast.parse(open('cli.py').read())"
+    - name: Move a user client to the root service
+      if: matrix.shard == 0
+      run: |
+        (cd go-shellmcp && go build -o "$RUNNER_TEMP/shellmcp" ./cmd/shellmcp-go)
+        python3 tests/e2e/client_move.py --binary "$RUNNER_TEMP/shellmcp" --cli cli.py
     - name: Save shared native Go compilation cache once per OS
       if: matrix.shard == 0 && steps.go-cache.outputs.cache-matched-key == '' && !(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
       continue-on-error: true
@@ -461,6 +528,8 @@ jobs:
         # The writer restarts with its meshd, which comes back on another port.
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario node --bound 4
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario crash --bound 15
+        "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario node --bound 4 --direct
+        "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario crash --bound 15 --direct
         # A stopped member must not disturb the writer until it counts as lost.
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario member
         # Members renew the signed list of members twice a day without closing the entrance.
@@ -497,11 +566,14 @@ jobs:
           sudo unshare -n python3 tests/e2e/node/ordered_writer_restart.py \
             "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario $scenario
         done
-        # The role leaves the first coordinator and comes back; a plain client keeps its commands and gets the new rights.
-        for client in "" "--asleep"; do
+        # The role leaves the first coordinator and comes back; a plain client keeps its commands and gets the new rights,
+        # also when the shared address no longer answers.
+        for client in "--observe 15" "--observe 15 --asleep" "--observe 25 --lost-entry"; do
           sudo unshare -n python3 -B tests/e2e/node/ordered_source_change.py \
-            "$fixture/bin/gptadmin-node" "$fixture/bin" --observe 15 $client
+            "$fixture/bin/gptadmin-node" "$fixture/bin" $client
         done
+        # The coordinator, still running, loses the network and must catch up when it returns.
+        sudo unshare -n python3 -B tests/e2e/node/ordered_cut_off.py "$fixture/bin/gptadmin-node" "$fixture/bin"
     - name: Gate installed updater history selection through isolated HTTPS and package verification
       if: matrix.suite == 'restart-upgrade'
       timeout-minutes: 2
@@ -1074,7 +1146,7 @@ jobs:
           echo "invalid browser setup decision" >&2
           exit 1
         fi
-        uv run python tools/ci_test_shards.py pytest --browser-ci --index "$SHARD" --count "$SHARD_COUNT" -- tests/ -q --durations=10 --ignore=tests/test_public_mirror.py --ignore=tests/test_site_docs.py --ignore=tests/test_docs_product_contract.py --ignore=tests/test_release_workflow_contract.py --ignore=tests/test_admin_ui_build_contract.py --deselect=tests/test_completion_matrix.py::test_completion_matrix_commands_execute --deselect=tests/test_golden_paths.py::test_golden_path_commands_execute_once_per_platform_contract --deselect=tests/test_classify_ci_paths.py::ClassifierTests::test_auto_tag_waits_for_successful_build_before_tagging --deselect=tests/test_classify_ci_paths.py::ClassifierTests::test_auto_tag_uses_the_same_exact_operator_allowlist --deselect=tests/test_classify_ci_paths.py::ClassifierTests::test_release_waits_for_installer_and_operator_checks --deselect=tests/test_classify_ci_paths.py::ClassifierTests::test_actual_ci_gate_rejects_failure_and_unjustified_skips --deselect=tests/test_gptadmin_codex_plugin.py::test_gptadmin_marketplace_entry_is_installable_and_points_at_plugin --deselect=tests/test_installer_served_contract.py::test_served_installer_matches_repository_copy
+        uv run python tools/ci_test_shards.py pytest --browser-ci --index "$SHARD" --count "$SHARD_COUNT" -- tests/ -q --durations=10 --ignore=tests/test_public_mirror.py --ignore=tests/test_site_docs.py --ignore=tests/test_docs_product_contract.py --ignore=tests/test_release_workflow_contract.py --ignore=tests/test_admin_ui_build_contract.py --deselect=tests/test_completion_matrix.py::test_completion_matrix_commands_execute --deselect=tests/test_golden_paths.py::test_golden_path_commands_execute_once_per_platform_contract --deselect=tests/test_gptadmin_codex_plugin.py::test_gptadmin_marketplace_entry_is_installable_and_points_at_plugin --deselect=tests/test_installer_served_contract.py::test_served_installer_matches_repository_copy
       env:
         GPTADMIN_BROWSER_TESTS: ${{ vars.GPTADMIN_BROWSER_TESTS || '0' }}
         SHARD: ${{ matrix.shard }}
@@ -1124,18 +1196,36 @@ jobs:
     - name: Prepare Chromium and the hub
       timeout-minutes: 8
       run: |
-        # The runner image carries a Microsoft package source that at times answers 403; it is not needed here.
-        sudo find /etc/apt/sources.list.d -maxdepth 1 -iname '*microsoft*' -delete 2>/dev/null || true
+        # The runner image already has every library Chromium needs. Asking for them
+        # again adds only fonts, and a slow package mirror takes the whole limit.
         uv sync
-        uv run python -m playwright install --with-deps chromium
+        uv run python -m playwright install chromium
         # Two of the tests build the hub themselves with a two-minute limit.
         # Building it here once leaves them a warm compiler cache.
         (cd go-hub && go build -buildvcs=false -o /dev/null ./cmd/gptadmin-hub)
+    - name: Walk the owner's everyday tasks through the real panel
+      timeout-minutes: 6
+      env:
+        VAULT_BROWSER_TEST: '1'
+        CAPABILITIES_BROWSER_TEST: '1'
+      run: |
+        (cd admin-ui && npm ci --no-audit --no-fund && npm run build -- --base=/admin/) & panel=$!
+        (cd go-hub && go build -buildvcs=false -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node) & node=$!
+        (cd go-shellmcp && go build -buildvcs=false -o "$RUNNER_TEMP/client" ./cmd/shellmcp-go) & client=$!
+        wait $panel && wait $node && wait $client
+        uv run python tests/e2e/admin_scenarios/run.py "$RUNNER_TEMP/node" "$RUNNER_TEMP/client" admin-ui/dist
+        # The Python package carries the same Playwright for Node.js: one version, one browser.
+        mkdir -p "$RUNNER_TEMP/modules"
+        ln -sfn "$(uv run python -c 'import pathlib, playwright; print(pathlib.Path(playwright.__file__).parent / "driver/package")')" "$RUNNER_TEMP/modules/playwright"
+        CHROMIUM="$(uv run python -c 'from playwright.sync_api import sync_playwright as p; print(p().start().chromium.executable_path)')"
+        export CHROMIUM NODE_PATH="$RUNNER_TEMP/modules"
+        (cd go-hub && go test -count=1 -v ./internal/hub -run '^(TestAdminSecretsBrowser|TestCapabilitiesBrowser)$')
     - name: Run every browser test, none skipped
       timeout-minutes: 6
       env:
         GPTADMIN_BROWSER_TESTS: '1'
       run: |
+        export BEZHANDS_PAGE_PICTURES="$RUNNER_TEMP/page-pictures"
         GPTADMIN_CI_BROWSER_EXECUTABLE="$(uv run python -c 'from playwright.sync_api import sync_playwright as p; print(p().start().chromium.executable_path)')"
         export GPTADMIN_CI_BROWSER_EXECUTABLE
         test -x "$GPTADMIN_CI_BROWSER_EXECUTABLE"
@@ -1154,6 +1244,14 @@ jobs:
             assert ran, f'no test ran from {path}'
             print(path, ran, 'tests ran')
         PY
+    - name: Keep the pictures of the tested pages
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: page-pictures-${{ github.sha }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/page-pictures
+        if-no-files-found: ignore
+        retention-days: 7
   desktop-installers:
     if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Desktop installers

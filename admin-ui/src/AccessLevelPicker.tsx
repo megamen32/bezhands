@@ -2,11 +2,11 @@ import { useId } from "react";
 import { ACCESS_LEVELS, type AccessLevel } from "./accessLevels";
 import "./AccessLevelPicker.css";
 
-const appearances: Record<AccessLevel, { path: string; grants: number | null }> = {
-  owner: { path: "M4 8l4 4 4-7 4 7 4-4-2 11H6z", grants: 5 },
-  worker: { path: "M14 6l4 4-9 9H5v-4zM12 8l4 4", grants: 4 },
-  readonly: { path: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z", grants: 1 },
-  custom: { path: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4", grants: null },
+const appearances: Record<AccessLevel, { path: string }> = {
+  owner: { path: "M4 8l4 4 4-7 4 7 4-4-2 11H6z" },
+  worker: { path: "M14 6l4 4-9 9H5v-4zM12 8l4 4" },
+  readonly: { path: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" },
+  custom: { path: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4" },
 };
 
 export type AccessLevelPickerProps = {
@@ -38,7 +38,7 @@ export default function AccessLevelPicker({
 
   return (
     <div className={`access-level-picker access-level-picker--${layout}`} role="radiogroup" aria-label={label}>
-      {ACCESS_LEVELS.map(({ id, label: levelLabel }) => {
+      {ACCESS_LEVELS.map(({ id, label: levelLabel, grants }) => {
         const appearance = appearances[id];
         const unavailable = disabled || (id === "owner" && !ownerAvailable) || (allowedLevels !== undefined && !allowedLevels.includes(id));
         return (
@@ -48,6 +48,8 @@ export default function AccessLevelPicker({
               type="radio"
               name={groupId}
               value={id}
+              aria-label={levelLabel}
+              aria-describedby={`${groupId}-${id}`}
               checked={value === id}
               disabled={unavailable}
               onChange={() => onChange(id)}
@@ -58,11 +60,9 @@ export default function AccessLevelPicker({
                   <path d={appearance.path} />
                 </svg>
               </span>
-              <span className="access-level-label">{levelLabel}</span>
-              <span className={`access-level-dots${appearance.grants === null ? " access-level-dots--custom" : ""}`} aria-hidden="true">
-                {[0, 1, 2, 3, 4].map((index) => (
-                  <span key={index} className={appearance.grants !== null && index < appearance.grants ? "is-granted" : ""} />
-                ))}
+              <span className="access-level-copy">
+                <span className="access-level-label">{levelLabel}</span>
+                <small id={`${groupId}-${id}`}>{grants}</small>
               </span>
               {layout === "rows" && <span className="access-level-radio-mark" aria-hidden="true" />}
             </span>

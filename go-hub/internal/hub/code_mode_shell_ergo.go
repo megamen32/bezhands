@@ -27,6 +27,10 @@ func codeModeRunningHandle(response map[string]any, target string) map[string]an
 	if id == "" {
 		return map[string]any{"status": "running", "next_action": "Read the returned job or task handle."}
 	}
+	if firstString(response, "status") == taskAwaitingRoot {
+		// Waiting in a loop would only hold the agent: a person has to answer.
+		return map[string]any{"status": taskAwaitingRoot, "job_id": id, "task_id": id, "next_action": rootWaitMessage}
+	}
 	if strings.HasPrefix(target, "shell:") || strings.HasPrefix(target, "mcp:") {
 		args := map[string]any{"taskId": id}
 		for _, key := range []string{"owner_id", "owner_target", "owner_endpoint"} {

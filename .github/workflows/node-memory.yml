@@ -4,6 +4,7 @@ on:
     paths:
       - 'go-shellmcp/internal/nodebudget/memory_linux_test.go'
       - 'tests/e2e/node/memory_soak.py'
+      - 'tests/e2e/node/mcp_release_run.py'
       - '.github/workflows/node-memory.yml'
   workflow_dispatch:
 permissions:
@@ -22,10 +23,12 @@ jobs:
           cache: false
       - working-directory: go-hub
         run: go build -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node
+      - working-directory: go-shellmcp
+        run: go build -o "$RUNNER_TEMP/shell" ./cmd/shellmcp-go
       - run: |
           printf '[Slice]\nMemoryMax=1G\n' | sudo tee /run/systemd/system/memoryprobe.slice
           sudo systemctl daemon-reload
-          sudo python3 tests/e2e/node/memory_soak.py "$RUNNER_TEMP/node" memory.csv
+          sudo python3 tests/e2e/node/memory_soak.py "$RUNNER_TEMP/node" "$RUNNER_TEMP/shell" memory.csv
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

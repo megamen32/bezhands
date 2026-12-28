@@ -28,6 +28,9 @@ func DetachedWorkerCLI(ctx context.Context, args []string) (bool, error) {
 
 func VersionRequested(args []string) bool { return server.VersionRequested(args) }
 
+// SudoMain is this program under the name sudo, see internal/sudodoor.
+func SudoMain() bool { return server.SudoMain() }
+
 type Config = server.Config
 type OriginalTransportConfig = server.OriginalTransportConfig
 type Server = server.Server
