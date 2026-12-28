@@ -165,6 +165,9 @@ type Beat struct {
 	FilesystemACLVersion int              `json:"filesystem_acl_version,omitempty"`
 	GitCommit            string           `json:"git_commit"`
 	DefaultUser          string           `json:"default_user,omitempty"`
+	RootDoor             int              `json:"root_door,omitempty"` // 1: files stay away from root when the Hub asks
+	RunsAs               string           `json:"runs_as,omitempty"`
+	RootChildren         string           `json:"root_children,omitempty"` // child servers with root of their own
 	DefaultHome          string           `json:"default_home,omitempty"`
 	DefaultCwd           string           `json:"default_cwd,omitempty"`
 	// Sent even when empty: an absent list means the machine did not say, and
@@ -210,6 +213,7 @@ type QueueJob struct {
 	Timeout           int                      `json:"timeout,omitempty"`
 	Env               map[string]string        `json:"env,omitempty"`
 	RuntimeSettings   map[string]any           `json:"runtime_settings,omitempty"`
+	RootAllowed       bool                     `json:"root_allowed,omitempty"` // the owner stands behind root in this command
 	FilesystemACL     *FilesystemACL           `json:"filesystem_acl,omitempty"`
 }
 
@@ -394,6 +398,15 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	}
 	if beat.DefaultUser != "" {
 		q.Set("default_user", beat.DefaultUser)
+	}
+	if beat.RootDoor > 0 {
+		q.Set("root_door", fmt.Sprintf("%d", beat.RootDoor))
+	}
+	if beat.RunsAs != "" {
+		q.Set("runs_as", beat.RunsAs)
+	}
+	if beat.RootChildren != "" {
+		q.Set("root_children", beat.RootChildren)
 	}
 	if beat.DefaultHome != "" {
 		q.Set("default_home", beat.DefaultHome)

@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"time"
 
@@ -309,6 +310,13 @@ func (s *Server) runCodeMode(ctx context.Context, r *http.Request, code string, 
 		return nil, bridge.annotate(codeModeFailure("invalid_return", "sandbox returned an invalid result envelope"))
 	}
 	decoded = envelope["value"]
+	// Compact only an unchanged receipt. Scripts can still use its fields or return their own data.
+	if result, ok := decoded.(map[string]any); ok && bridge.explicitWaitReceipt && result["status"] == "running" && result["wait"] != nil && reflect.DeepEqual(result, bridge.lastReceiptSnapshot()) {
+		result["next_call"] = readCall("return " + firstString(result, "next_action"))
+		for _, key := range []string{"job_id", "task_id", "wait", "next_action", "next_step"} {
+			delete(result, key)
+		}
+	}
 	logs := bridge.logValues()
 	encoded, err := json.Marshal(decoded)
 	if err != nil {

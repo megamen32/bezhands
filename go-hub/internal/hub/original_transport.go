@@ -94,6 +94,11 @@ func (s *Server) leaseOriginalLocked(ctx context.Context, name string, sender *o
 		} else if expired {
 			continue
 		}
+		if stopped, err := s.stopClosedRootLocked(job); err != nil {
+			return "", nil, err
+		} else if stopped {
+			continue
+		}
 		if !s.localShellEligibleLocked("shell:" + name) {
 			continue
 		}

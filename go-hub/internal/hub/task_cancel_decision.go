@@ -39,7 +39,7 @@ func shellCancelRevision(j *shellJob) int64 {
 		return j.Revision
 	}
 	switch j.Status {
-	case "input_required":
+	case "input_required", taskAwaitingRoot:
 		return 1
 	case "queued", "queued_offline":
 		return 2

@@ -102,6 +102,31 @@ class DNSAppendTests(unittest.TestCase):
             return adapter.execute({'action': 'append_a', 'name': self.name, 'value': self.value},
                                    'example.com', self.name, rpc or self.rpc, allow_append_a=enabled)
 
+    def test_remove_exact_a_and_restore_after_lost_reply(self):
+        self.rows[0]['ttl'] = 456
+        original = [dict(row) for row in self.rows]
+        self.append()
+
+        def rpc(method, params):
+            if method == 'info':
+                return self.rpc(method, params)
+            self.calls.append((method, params))
+            self.rows.pop(3)
+            raise TimeoutError('reply lost')
+
+        def remove(value):
+            return adapter.execute({'action': 'remove_a', 'name': self.name, 'value': value},
+                                   'example.com', self.name, rpc, allow_remove_a=True)
+
+        self.assertTrue(remove(self.value)['changed'])
+        self.assertEqual(self.calls[-2], ('editMain', {'domain': 'example.com', 'action': 'del',
+                                                      'index': 4, 'type': 'A'}))
+        self.assertFalse(remove(self.value)['changed'])
+        self.assertEqual(remove(self.rows[0]['value'])['error'], 'last_address')
+        self.assertEqual(self.rows, original)
+        self.assertTrue(self.append()['changed'])
+        self.assertEqual(self.rows[:3], original)
+
     def test_argument_free_adapter_allows_only_pool_operations(self):
         env = {'PATH': os.defpath, 'GPTADMIN_FRP_DNS_NAME': self.name,
                'GPTADMIN_FRP_DNS_ZONE': 'example.com',

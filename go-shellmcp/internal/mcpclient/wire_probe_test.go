@@ -37,7 +37,9 @@ done
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return supervisor.Agent{Ref: "probed", Transport: "stdio", Command: script, Enabled: true, Env: map[string]string{"STARTS": starts}}, starts
+	// The shell reads the file: run directly, it can be "busy" while a parallel
+	// test starts its own process.
+	return supervisor.Agent{Ref: "probed", Transport: "stdio", Command: "/bin/sh", Args: []string{script}, Enabled: true, Env: map[string]string{"STARTS": starts}}, starts
 }
 
 func TestStdioChildProtocolIsFoundWithoutConfiguration(t *testing.T) {

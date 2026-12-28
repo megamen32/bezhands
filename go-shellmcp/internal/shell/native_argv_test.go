@@ -27,7 +27,7 @@ func TestNativeArgvExecutesWithoutShellParsing(t *testing.T) {
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("shell command substitution executed: %v", err)
 	}
-	cmd, _ := buildCommand(context.Background(), req)
+	cmd, _ := buildCommand(context.Background(), req, nil)
 	if filepath.Base(cmd.Path) == "sh" || filepath.Base(cmd.Path) == "bash" ||
 		strings.Contains(strings.Join(cmd.Args, " "), "-c") {
 		t.Fatalf("argv unexpectedly used a shell: %+v", cmd.Args)
@@ -102,7 +102,7 @@ func TestNativeArgvUserSelectionPreservesPrivilegeBoundaries(t *testing.T) {
 		t.Fatalf("argv sudo changed the user: %s %v", user, explicit)
 	}
 	explicit := Request{Argv: []string{"printf", "%s", "arg ' $HOME"}, RunAsUser: "unprivileged"}
-	cmd, _ := buildCommand(context.Background(), explicit)
+	cmd, _ := buildCommand(context.Background(), explicit, nil)
 	if runtime.GOOS != "windows" {
 		if filepath.Base(cmd.Path) != "sudo" || strings.Join(cmd.Args, " ") == "" ||
 			cmd.Args[len(cmd.Args)-1] != "arg ' $HOME" {

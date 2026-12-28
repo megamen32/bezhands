@@ -48,7 +48,7 @@ def stop(proc):
         proc.wait()
 
 
-def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400):
+def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False):
     try:
         assert os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino
     except PermissionError:
@@ -92,8 +92,13 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
     token = secrets.token_hex(24)
     browser_password = secrets.token_hex(24)
     ca = root / "ca"
-    run("openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=T11","-keyout",str(ca)+".key","-out",str(ca))
+    run("openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=T11","-addext","keyUsage=critical,keyCertSign,cRLSign","-keyout",str(ca)+".key","-out",str(ca))
     signer = mesh / "mesh-roster"
+    if direct:
+        common['SSL_CERT_FILE'] = str(ca)
+    writer_url = 'https://192.0.2.2:4300' if direct else 'https://localhost:4444'
+    reader_url = 'https://192.0.2.3:4301' if direct else 'https://localhost:4445'
+    entry_url = writer_url if direct else 'https://localhost:4443'
     def keygen(path):
         run(signer,"keygen","--key",path)
         return Path(str(path)+".pub").read_text().strip()
@@ -112,7 +117,8 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         nodes.append(dict(name=name,node_id=node_id,priority=priorities[i],roles=["candidate"],addrs_hint=[f"{addr}:{4100+i}"]))
         peers.append(dict(id=node_id,server_name=f"{name}.test",internal_hub_url=f"https://{addr}:{4200+i}"))
         run("openssl","req","-newkey","rsa:2048","-nodes","-subj",f"/CN={name}.test","-keyout",d/"tls.key","-out",d/"req")
-        (d/"ext").write_text(f"subjectAltName=DNS:{name}.test\nextendedKeyUsage=serverAuth,clientAuth\n")
+        extra = f',IP:{addr}' if direct else ''
+        (d/"ext").write_text(f"subjectAltName=DNS:{name}.test{extra}\nextendedKeyUsage=serverAuth,clientAuth\nauthorityKeyIdentifier=keyid\n")
         run("openssl","x509","-req","-in",d/"req","-CA",ca,"-CAkey",str(ca)+".key","-CAcreateserial","-days","1","-extfile",d/"ext","-out",d/"tls.crt")
     relays = []
     relay_binary = os.environ.get("GPTADMIN_QA_MESH_COMMANDS")
@@ -211,6 +217,13 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
             env.update(GPTADMIN_NODE_PUBLIC_URL="https://localhost:4443" if ws_recovery and i == 0 else f"https://localhost:{4444+i}",
                        GPTADMIN_NODE_WRITER_CONNECT_TO="192.0.2.1",
                        GPTADMIN_NODE_HEARTBEAT_INTERVAL_S="1")
+        if direct:
+            addr = f'192.0.2.{i+2}'
+            env.update(GPTADMIN_ORIGIN_TLS_HOSTS=addr, GPTADMIN_ORIGIN_TLS_CERT=str(d/'tls.crt'),
+                       GPTADMIN_ORIGIN_TLS_KEY=str(d/'tls.key'), GPTADMIN_NODE_PUBLIC_URL=f'https://{addr}:{4300+i}',
+                       GPTADMIN_NODE_WRITER_CONNECT_TO='192.0.2.2')
+            if i == 1:
+                env['GPTADMIN_NODE_PEERS'] = json.dumps({'shell:a': {'url': writer_url, 'connect_to': '192.0.2.2'}})
         if connection_rights:
             # The older fallback would admit an OAuth client by itself.
             env['GPTADMIN_READER_OFFLINE_SHARED_SIGNER'] = '0'
@@ -313,8 +326,9 @@ http {{
     location / {{ proxy_pass http://192.0.2.3:4301; }}
   }}
 }}''')
-    nginx=sp.Popen(["nginx","-c",str(config),"-g","daemon off;"],stdout=sp.DEVNULL)
-    stack.callback(stop,nginx)
+    if not direct:
+        nginx=sp.Popen(["nginx","-c",str(config),"-g","daemon off;"],stdout=sp.DEVNULL)
+        stack.callback(stop,nginx)
     if ws_recovery:
         # Route the member's real TLS connections at TCP level, like the live
         # failover ingress. The public test client keeps its ordinary route.
@@ -328,17 +342,17 @@ http {{
         sys.path.insert(0, str(Path(__file__).resolve().parents[3]/"scripts"))
         from gptadmin_node_manage import http_json, perform_join
         from live_canary_native import exact_stdout, metadata, native_rpc
-        os.environ["SSL_CERT_FILE"] = str(root/"nginx.crt")
-        wait("enrollment ingress", lambda: http_json("GET", "https://localhost:4444/healthz", timeout=2)[0] == 200)
+        os.environ["SSL_CERT_FILE"] = common['SSL_CERT_FILE']
+        wait("enrollment ingress", lambda: http_json("GET", writer_url+"/healthz", timeout=2)[0] == 200)
         stop(processes[1][1])
-        status, grant = http_json("POST", "https://localhost:4444/admin/api/nodes/grant",
+        status, grant = http_json("POST", writer_url+"/admin/api/nodes/grant",
                                  token=token, body=dict(name="shell:b", ttl_minutes=5))
         assert status == 200, ("owner grant", status)
         # The durable writer route is the same failover ingress used by clients.
         # A returning coordinator must recover the member WS without a restart.
-        joined = perform_join("https://localhost:4443", grant["grant"],
+        joined = perform_join(writer_url if direct else "https://localhost:4443", grant["grant"],
                               root/"b"/"node-identity.json", "b",
-                              ["https://localhost:4445"], "192.0.2.1", None)
+                              [reader_url], "192.0.2.2" if direct else "192.0.2.1", None)
         assert joined["writer_id"] == source
         i = 1
         processes[1] = (processes[1][0], launch([initial_binary], root/"b", configs[1]))
@@ -371,8 +385,8 @@ http {{
         # TLS endpoint. A replicated membership must never accept this loop.
         identity = json.loads((root/"b"/"node-identity.json").read_text())
         def reader_rejects_member_connection():
-            connection = http.client.HTTPSConnection("localhost", 4445, timeout=5,
-                             context=ssl.create_default_context(cafile=str(root/"nginx.crt")))
+            connection = http.client.HTTPSConnection('192.0.2.3' if direct else 'localhost', 4301 if direct else 4445,
+                             timeout=5, context=ssl.create_default_context(cafile=common['SSL_CERT_FILE']))
             try:
                 connection.request("GET", "/admin/api/nodes/connect", headers={
                     "Authorization": "Bearer " + identity["node_key"],
@@ -404,9 +418,9 @@ http {{
         state=json.loads((root/"sync-status").read_text())
         assert state["writer_id"] == source and state["generation"] > 0 and state["last_success"]
         print("Native authenticated sync acknowledged and read back",flush=True)
-    context=ssl.create_default_context(cafile=str(root/"nginx.crt"))
+    context=ssl.create_default_context(cafile=common['SSL_CERT_FILE'])
     def ingress(args, target="hub", tool="expose_service"):
-        req=Request("https://localhost:4443/mcp-relay/call",json.dumps(dict(target=target,tool=tool,arguments=args)).encode(),headers={"Authorization":"Bearer "+admins[0],"Content-Type":"application/json"})
+        req=Request(entry_url+"/mcp-relay/call",json.dumps(dict(target=target,tool=tool,arguments=args)).encode(),headers={"Authorization":"Bearer "+admins[0],"Content-Type":"application/json"})
         try:
             with urlopen(req,context=context,timeout=10) as response:
                 data=json.load(response)
@@ -427,7 +441,7 @@ http {{
         return data
     def initialize():
         body=dict(jsonrpc="2.0",id=1,method="initialize",params=dict(protocolVersion="2025-03-26",capabilities={},clientInfo=dict(name="isolated-qa",version="1")))
-        req=Request("https://localhost:4443/mcp",json.dumps(body).encode(),headers={"Authorization":"Bearer "+admins[0],"Content-Type":"application/json","Accept":"application/json, text/event-stream"})
+        req=Request(entry_url+"/mcp",json.dumps(body).encode(),headers={"Authorization":"Bearer "+admins[0],"Content-Type":"application/json","Accept":"application/json, text/event-stream"})
         with urlopen(req,context=context,timeout=10) as response:
             result=json.load(response)
         assert "result" in result, "MCP initialize failed"
