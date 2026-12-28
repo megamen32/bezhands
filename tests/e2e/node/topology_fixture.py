@@ -100,10 +100,12 @@ class Hub(Service):
         super().start()
         wait(self.name, lambda: self.registered(self.name, "online"))
 
-    def worker(self, root, name, binary):
+    def worker(self, root, name, binary, default_user=None):
         worker = Service(self.stack, root, name, binary)
         worker.env.update(HUB_URL=self.origin, SHELLMCP_TOKEN=secret(), SHELLMCP_MODE="long_poll",
                           SHELLMCP_QUEUE="1", SHELLMCP_HEARTBEAT="0")
+        if default_user:
+            worker.env["SHELLMCP_DEFAULT_USER"] = default_user
         worker.start()
         wait(name, lambda: self.registered(name, "awaiting_approval"))
         self.api("/mcp-relay/call", {"target":"hub", "tool":"approve_pending_server",

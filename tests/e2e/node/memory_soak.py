@@ -24,12 +24,12 @@ def measure(binary, output):
                         *[f'--setenv={k}={v}' for k, v in hub.env.items()], str(binary)], check=True)
         stack.callback(subprocess.run, ['systemctl', 'stop', unit], check=True)
         wait(hub.name, lambda: hub.registered(hub.name, 'online'))
-        worker = hub.worker(Path(temp), 'node-200', binary)
+        worker = hub.worker(Path(temp), 'node-200', binary, default_user='root')
         leaf = Path('/sys/fs/cgroup/memoryprobe.slice') / unit / 'hub'
         assert int((leaf.parent.parent / 'memory.max').read_text()) == 1 << 30
         assert int((leaf / 'memory.max').read_text()) == 256 << 20
         # The relay fixture waits for the command receipt and verifies its file on disk.
-        execute(hub, hub, hub)
+        execute(hub, hub, worker)
         call = connect_mcp(hub, password)
         start = time.monotonic()
         peaks = {'single': 0, 'catalog_200': 0}
