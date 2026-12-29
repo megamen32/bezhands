@@ -48,6 +48,15 @@ func TestStandbyAppRefresh(t *testing.T) {
 			t.Fatalf("refresh %d: %s", w.Code, w.Body.String())
 		}
 		if want != 200 {
+			var rejection map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &rejection); err != nil || rejection["error"] != "invalid_grant" {
+				t.Fatalf("unexpected refresh rejection: %s", w.Body.String())
+			}
+			for _, field := range []string{"access_token", "refresh_token"} {
+				if _, present := rejection[field]; present {
+					t.Fatalf("rejected refresh returned %s", field)
+				}
+			}
 			return ""
 		}
 		var reply map[string]any
