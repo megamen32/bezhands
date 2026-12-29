@@ -6414,7 +6414,7 @@ func (s *Server) mcpRelayJob(w http.ResponseWriter, r *http.Request) {
 	}
 	relay := s.relayJobs[jobID]
 	shell := s.shellJobs[jobID]
-	if needsClientReceipt(r, shell) {
+	if s.needsClientReceipt(r, shell) {
 		relay, shell = nil, nil
 	}
 	var relayCaller, shellCaller *taskCaller
@@ -12098,7 +12098,7 @@ func (s *Server) mcpTaskGetForRequest(r *http.Request, taskID, owner string) (an
 			s.mu.Unlock()
 			return nil, map[string]any{"code": -32602, "message": "invalid taskId for this MCP server"}
 		}
-		if needsClientReceipt(r, j) {
+		if s.needsClientReceipt(r, j) {
 			s.mu.Unlock()
 			if stored, complete := s.clientHistoryTask(r, taskID, owner); stored != nil {
 				return s.detailedShellTask(stored), nil

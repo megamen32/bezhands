@@ -132,6 +132,19 @@ func TestStandbyServesWhileHomeIsLost(t *testing.T) {
 		t.Fatal("a node without the key signed an offer")
 	}
 
+	// The executor now polls home. Its completed receipt must still be readable here.
+	s.mu.Lock()
+	job.Status, job.ClientHistory, job.DoneAt = "completed", true, nowFloat()
+	s.mu.Unlock()
+	read := httptest.NewRequest(http.MethodGet, "/mcp-relay/job/"+id+"?detail=full", nil).WithContext(r.Context())
+	read.Header = r.Header.Clone()
+	result := httptest.NewRecorder()
+	s.mcpRelayJob(result, read)
+	var receipt map[string]any
+	if result.Code != 200 || json.Unmarshal(result.Body.Bytes(), &receipt) != nil || receipt["status"] != "completed" {
+		t.Fatalf("standby receipt: %d %s", result.Code, result.Body.String())
+	}
+
 	// old-leaf is approved at home but has never asked this node for signed access.
 	s.mu.Lock()
 	s.agents["shell:old-leaf"] = &Agent{AgentID: "shell:old-leaf", Kind: "virtual_shell", Status: "online",

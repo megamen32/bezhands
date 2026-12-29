@@ -140,7 +140,7 @@ func (s *Server) taskReceiptForRequest(r *http.Request, jobID string, detail any
 		return taskPersistenceFailure(err), true
 	}
 	relay, shell := s.relayJobs[jobID], s.shellJobs[jobID]
-	if needsClientReceipt(r, shell) {
+	if s.needsClientReceipt(r, shell) {
 		relay, shell = nil, nil
 	}
 	if offlineShellMCP(r) && (shell == nil || relay != nil || !s.offlineShellJobAllowedLocked(r, shell)) {
