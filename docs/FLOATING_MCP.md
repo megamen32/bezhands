@@ -61,3 +61,5 @@ After a power cut a Hub may have forgotten keys, and it says so for 45 minutes. 
 | With any other key | Not sent. The answer is `task_outcome_unknown`, because the call may have run before the crash. To run it anyway, call without a key |
 
 Two cases remain in which a repeat is taken for a new call: the client repeats a call without a key after a power cut that also lost the note about its lost answer, or it takes over a key made by a Hub that crashed before any other Hub heard of the key.
+
+`tests/e2e/node/floating_mesh.py` runs three Hubs with real mesh daemons and counts what the server executed while the Hubs are killed, frozen and restarted.
