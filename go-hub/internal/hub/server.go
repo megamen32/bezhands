@@ -773,7 +773,7 @@ type Server struct {
 	fleetTransferAllowlistErr error
 	meshCore                  *meshroute.Verifier
 	meshCoreErr               error
-	floating *floatingServers
+	floating                  *floatingServers
 	ordered                   *orderedControl
 	peerTLS                   *peerTLS
 	nodePeerClient            *http.Client
@@ -7136,7 +7136,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		}
 	}()
 	s.mu.Lock()
-	if problem := s.homeProblemLocked("shell:"+server); problem != "" {
+	if problem := s.homeProblemLocked("shell:" + server); problem != "" {
 		s.mu.Unlock()
 		return map[string]any{"server_id": target, "status": "failed", "error": problem, "executed": false}
 	}
