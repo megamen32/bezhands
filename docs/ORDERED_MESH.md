@@ -78,7 +78,8 @@ failure to establish an agreed writer, `coordinator_disagreement` and
 `coordinator_in_transition` are views that have not converged, such as a member
 that still waits before it gives a returning owner its role back, `writer_behind`
 and `divergent_authority` are a returning owner behind this reader,
-`writer_not_writable` is the routed writer before its own authority is ready.
+`writer_not_writable` is the routed writer before its own authority is ready. The
+resolver names it too when the coordinator answers that its rights are not confirmed yet.
 Log `$gptadmin_writer_reason` beside the request to attribute a 503 window
 instead of guessing.
 
@@ -86,6 +87,11 @@ The resolver asks the signed roster, ignoring the legacy fixed `peer` selector.
 It retries a failed read of the nominated writer once within the existing witness
 deadline, and asks a writer that said nothing again while its budget lasts
 (`writer_unanswered`). A conflicting observation is not retried.
+
+The Hub keeps a copy of the view that its MeshD publishes and routes only while
+the copy and the live view name the same coordinator. When they differ it renews
+the copy at once instead of waiting for the next round of a second, and looks again
+at most 100 ms later, so a request that meets a change of the role is not held for longer.
 
 A member writes several files when rights change, and a loaded disk can hold
 that for seconds. Meanwhile it states the authority being replaced, for routing
