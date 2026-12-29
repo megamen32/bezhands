@@ -5,6 +5,7 @@ replaced by recorders, so a wrong archive can be proven to stop it before
 anything is installed.
 """
 import hashlib
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -68,3 +69,26 @@ def test_installer_refuses_a_hub_that_is_not_https(tmp_path):
                             capture_output=True, text=True, timeout=60)
     assert result.returncode != 0
     assert (tmp_path / 'calls').read_text() == ''
+
+
+def _shells():
+    # macOS ships bash 3.2 as /bin/bash; Linux CI has bash 5.2, where "&" in a
+    # ${v//x/y} replacement means the match. Extra shells: BEZHANDS_TEST_BASHES.
+    extra = [s for s in os.environ.get('BEZHANDS_TEST_BASHES', '').split(':') if s]
+    return sorted({'/bin/bash', 'bash', *extra})
+
+
+def test_plist_values_escape_ampersand_and_angle_brackets_in_every_bash():
+    import plistlib
+    home = '/Users/a&b<c>d'
+    for shell in _shells():
+        escaped = subprocess.run([shell, '-c', 'source "$SCRIPT"; xml_escape "$1"', '-', '&<>'],
+                                 env={'PATH': '/usr/bin:/bin', 'SCRIPT': str(SCRIPT), 'BEZHANDS_INSTALLER_SOURCE_ONLY': '1'},
+                                 capture_output=True, text=True, timeout=int(os.environ.get("BEZHANDS_TEST_BASH_TIMEOUT", "30")))
+        assert escaped.stdout == '&amp;&lt;&gt;', (shell, escaped.stdout, escaped.stderr)
+        xml = subprocess.run([shell, '-c', 'source "$SCRIPT"; plist_xml https://hub.example mac-a tok u "$1"', '-', home],
+                             env={'PATH': '/usr/bin:/bin', 'SCRIPT': str(SCRIPT), 'BEZHANDS_INSTALLER_SOURCE_ONLY': '1'},
+                             capture_output=True, timeout=int(os.environ.get("BEZHANDS_TEST_BASH_TIMEOUT", "30")))
+        assert xml.returncode == 0, (shell, xml.stderr)
+        env = plistlib.loads(xml.stdout)['EnvironmentVariables']
+        assert env['SHELL_DEFAULT_HOME'] == home and env['SHELL_DEFAULT_CWD'] == home, shell

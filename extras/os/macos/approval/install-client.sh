@@ -25,7 +25,9 @@ verify_sha256() { # file expected
   [[ $actual == "$2" ]]
 }
 
-xml_escape() { local v=${1//&/&amp;}; v=${v//</&lt;}; v=${v//>/&gt;}; printf '%s' "$v"; }
+# sed, not ${v//x/y}: in bash 5.2 an "&" in that replacement means the match,
+# in the bash 3.2 of macOS it does not. "\&" is a literal "&" in BSD and GNU sed.
+xml_escape() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 
 # Adapters, replaced in tests.
 preflight() {
