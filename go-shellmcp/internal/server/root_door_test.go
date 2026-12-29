@@ -317,7 +317,7 @@ func TestRootChildrenNamesOnlyOpenServers(t *testing.T) {
 func TestRootDoorKnowsEveryFileTool(t *testing.T) {
 	s := New(Config{Token: "secret", Name: "box"})
 	defer s.Close()
-	other := []string{"mcp_manage", "mcp_tools", "mcp_call", "mcp_request", "mcp_connection_close", "shell_exec", "tasks", "system_info", "system_resource_summary"}
+	other := []string{"mcp_manage", "mcp_tools", "mcp_call", "mcp_request", "mcp_connection_close", "shell_exec", "tasks", "system_info", "system_resource_summary", "macos_approval"}
 	for _, tool := range s.mcpTools() {
 		name, _ := tool["name"].(string)
 		if fileTool(name) == slices.Contains(other, name) {
