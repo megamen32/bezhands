@@ -20,7 +20,7 @@ from typing import Iterator
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-ADMIN_PASSWORD = "connect-page-made-up-password"
+ADMIN_PASSWORD = "connect-page-example-password"
 CTL_TOKEN = "connect-page-made-up-ctl-token"
 OAUTH_SECRET = "connect-page-made-up-oauth-secret"
 PUBLIC = "https://hub.connect-page.example"
