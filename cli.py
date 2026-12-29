@@ -3765,7 +3765,7 @@ def setup_interactive(args):
         (ETC_DIR / '.reader-setup-pending').unlink()
     elif install_hub:
         _require_reader_origin(env_read())
-    auto_configure_ai_mcp_clients(env_read(), install_hub)
+    auto_configure_ai_mcp_clients(env_read(), install_hub, plain)
 
     env = env_read()
     fingerprint = ''
@@ -10472,7 +10472,8 @@ def cmd_notice_place(args):
         )
 
 
-def auto_configure_ai_mcp_clients(env: dict, install_hub: bool) -> None:
+def auto_configure_ai_mcp_clients(env: dict, install_hub: bool, plain: bool = False) -> None:
+    """Connect BezHands to AI programs on this computer; a person sees only what got connected."""
     if not install_hub:
         return
     flag = os.environ.get('GPTADMIN_AUTO_CONFIGURE_AI_MCP', env.get('GPTADMIN_AUTO_CONFIGURE_AI_MCP', '1')).strip().lower()
@@ -10482,6 +10483,11 @@ def auto_configure_ai_mcp_clients(env: dict, install_hub: bool) -> None:
     try:
         results = configure_ai_mcp_clients(env, rotate=False)
         url = results.pop('_url')
+        if plain:
+            connected = [name for name, status in results.items() if status == 'ok']
+            if connected:
+                print('BezHands уже подключён к программам на этом компьютере: ' + ', '.join(connected))
+            return
         print('AI MCP clients auto-config: ' + ', '.join(f'{k}={v}' for k, v in results.items()))
         print(f'Hub URL: {url.removesuffix("/mcp")}')
     except Exception as e:

@@ -200,3 +200,18 @@ def test_silent_report_head_is_unchanged(hub, shell, public, hub_url, fingerprin
 ])
 def test_silent_report_tail_is_unchanged(public, expected):
     assert cli.silent_report_tail(public) == expected
+
+
+@pytest.mark.parametrize(('plain', 'present', 'absent'), [
+    (True, ['BezHands уже подключён к программам на этом компьютере: zed'], ['Hub URL:', 'skip:']),
+    (False, ['AI MCP clients auto-config: codex=skip: codex not found, zed=ok', 'Hub URL: https://hub.example.test'], []),
+])
+def test_client_auto_config_report_for_a_person_and_for_silent(monkeypatch, capsys, plain, present, absent):
+    monkeypatch.setattr(cli, 'configure_ai_mcp_clients', lambda _env, **_kw: {
+        'codex': 'skip: codex not found', 'zed': 'ok', '_url': 'https://hub.example.test/mcp'})
+    cli.auto_configure_ai_mcp_clients({}, True, plain)
+    out = capsys.readouterr().out
+    for fragment in present:
+        assert fragment in out, out
+    for fragment in absent:
+        assert fragment not in out, out

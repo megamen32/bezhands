@@ -33,7 +33,7 @@ def test_setup_requires_real_local_execution_before_reporting_success() -> None:
     source = inspect.getsource(cli.setup_interactive)
     approved = source.index("maybe_autoapprove_local_shellmcp(env, install_hub, install_shellmcp)")
     executed = source.index("_require_real_local_shell_exec(env_read(), timeout_s=90)")
-    configured = source.index("auto_configure_ai_mcp_clients(env_read(), install_hub)")
+    configured = source.index("auto_configure_ai_mcp_clients(env_read(), install_hub, plain)")
     assert approved < executed < configured
 
 
