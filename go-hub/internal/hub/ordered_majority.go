@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -171,7 +172,10 @@ func (o *orderedControl) confirmWriteAs(parent context.Context, change string, a
 	if o.sequenceVoters != nil && o.sequenceVoters[writer] == "" {
 		return errSequenceProvision
 	}
-	if len(group.ids) < 3 {
+	if strings.HasPrefix(change, "entry:") && len(group.ids) < 2 {
+		return errors.New("entry requires another voter")
+	}
+	if len(group.ids) < 3 && !strings.HasPrefix(change, "entry:") {
 		return nil
 	}
 	vote := orderedWriteVote{Writer: writer, Roster: group.fingerprint, Challenge: rand.Text(), Change: change}
@@ -198,7 +202,12 @@ func (o *orderedControl) confirmWriteAs(parent context.Context, change string, a
 			continue
 		}
 		go func() {
-			request := meshcore.SendRequest{Peer: peer, Service: "gptadmin-control", TaskID: newRequestTraceID(), Body: map[string]any{orderedVoteKey: vote}}
+			key := orderedVoteKey
+			// Older witnesses must never acknowledge a diagnosis they cannot check.
+			if strings.HasPrefix(change, "entry:") {
+				key = "ordered-entry-write-v1"
+			}
+			request := meshcore.SendRequest{Peer: peer, Service: "gptadmin-control", TaskID: newRequestTraceID(), Body: map[string]any{key: vote}}
 			reply, err := o.mesh.Send(probe, request)
 			var ack orderedWriteAck
 			yes := err == nil && json.Unmarshal(reply, &ack) == nil && ack.Node == peer && ack.Vote == vote
@@ -265,11 +274,14 @@ func (s *Server) witnessOrderedWrite(peer string, vote orderedWriteVote) bool {
 // lookAtOrderedWrite judges a vote once. busy means that this Hub is changing
 // its own state right now and has no opinion yet.
 func (s *Server) lookAtOrderedWrite(ctx context.Context, peer string, vote orderedWriteVote) (yes, busy bool) {
+	if strings.HasPrefix(vote.Change, "entry:") && !s.ordered.acceptEntry(vote.Change, time.Now().Unix()) {
+		return false, false
+	}
 	group, writer, reason := s.ordered.liveElection(ctx)
 	if reason == "" && writer == s.ordered.id {
 		s.ordered.doubted.Store(true) // the asking member leads in its own view
 	}
-	if reason != "" || writer != peer || len(group.ids) < 3 || group.fingerprint != vote.Roster {
+	if reason != "" || writer != peer || (len(group.ids) < 3 && !strings.HasPrefix(vote.Change, "entry:")) || group.fingerprint != vote.Roster {
 		return false, false
 	}
 	if !s.authContinuityEnabled() {
