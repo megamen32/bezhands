@@ -11,6 +11,7 @@ import (
 type taskCaller struct {
 	ConnectionID   string           `json:"connection_id,omitempty"`
 	Process        *launchProcess   `json:"process,omitempty"`
+	QueuePurpose   string           `json:"queue_purpose,omitempty"`
 	CallerOrigin   *executionOrigin `json:"caller_origin,omitempty"`
 	BrowserSubject string           `json:"browser_subject,omitempty"`
 	BrowserBinding string           `json:"browser_binding,omitempty"`
@@ -60,7 +61,19 @@ func taskCallerFromRequest(r *http.Request) *taskCaller {
 		return nil
 	}
 	caller.CallerOrigin = captureExecutionOrigin(r, caller)
+	if authenticatedTaskConnection(caller) {
+		caller.QueuePurpose = queuePurposeFromRequest(r)
+	}
 	return caller
+}
+
+// Transport-authenticated connection, not a verified native chat identity.
+func authenticatedTaskConnection(owner *taskCaller) bool {
+	if owner == nil || owner.ClientID == "" || owner.ConnectionID == "" {
+		return false
+	}
+	origin := executionOriginForCaller(owner)
+	return origin.Source == "authenticated_mcp" && origin.ConnectionID == owner.ConnectionID
 }
 
 func sameTaskCaller(a, b *taskCaller) bool {
