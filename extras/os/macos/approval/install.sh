@@ -30,6 +30,17 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 PLIST
 /usr/bin/codesign --force --sign - --options runtime "$app"
 /usr/bin/codesign --verify --strict "$app"
+if [[ ${1:-} == --system ]]; then
+  system_app=/Library/PrivilegedHelperTools/com.bezrabotnyi.gptadmin-approval.app
+  sudo /bin/mkdir -p /Library/PrivilegedHelperTools
+  sudo /bin/mkdir -m 755 "$system_app"
+  sudo /usr/bin/ditto --noacl --noextattr "$app" "$system_app"
+  sudo /usr/sbin/chown -R root:wheel "$system_app"
+  sudo /bin/chmod -R go-w "$system_app"
+  /usr/bin/codesign --verify --strict "$system_app"
+  "$system_app/Contents/MacOS/gptadmin-approve" --mode
+  exit
+fi
 mkdir -p "$HOME/Applications" "$HOME/.local/bin"
 dest="$HOME/Applications/GPTAdmin Approval.app"
 if [ -e "$dest" ]; then mv "$dest" "$dest.backup.$(date +%s)"; fi

@@ -3,6 +3,9 @@ use std::{env, ffi::CString, fs, io::{self, Read, Write}, os::unix::fs::{DirBuil
 const APP: &str = "GPTAdmin Approval.app";
 const PAM: &str = "/etc/pam.d/sudo_local";
 const APPROVAL_SECONDS: i32 = 90;
+mod mode;
+#[cfg(test)]
+mod mode_tests;
 extern "C" { fn geteuid() -> u32; }
 #[cfg(target_os = "macos")]
 extern "C" { fn approval_prompt(details: *const std::ffi::c_char, seconds: i32) -> i32; fn approval_menu() -> i32; }
@@ -31,18 +34,22 @@ fn console_uid() -> Result<u32, String> {
     let n=String::from_utf8_lossy(&out.stdout).trim().parse::<u32>().map_err(|_|"invalid console UID")?;
     if n < 501 { return Err("no logged-in graphical user".into()); } Ok(n)
 }
-fn confirm(req:&Request) -> Result<(),String> {
+fn confirm(req:&Request) -> Result<(),String> { authenticate(&req.display()) }
+// Touch ID or the password of the active console administrator, every time.
+fn authenticate(details:&str) -> Result<(),String> {
     if uid() != console_uid()? {return Err("approval requires logged-in GUI user".into());}
+    let groups=safe_command("/usr/bin/id").arg("-Gn").output().map_err(|e|e.to_string())?;
+    if !groups.status.success() || !String::from_utf8_lossy(&groups.stdout).split_whitespace().any(|v|v=="admin"){return Err("active console user must be an administrator".into());}
     #[cfg(target_os="macos")]
     {
-        let text=CString::new(req.display()).map_err(|_|"invalid text")?;
+        let text=CString::new(details).map_err(|_|"invalid text")?;
         let result=unsafe { approval_prompt(text.as_ptr(), APPROVAL_SECONDS) };
-        if result != 0 {return Err(if result==1 {"approval cancelled or expired"} else {"Touch ID unavailable or failed"}.into());}
+        if result != 0 {return Err(if result==1 {"approval cancelled or expired"} else {"administrator authentication failed"}.into());}
         if uid()!=console_uid()? {return Err("console user changed during approval".into());}
         Ok(())
     }
     #[cfg(not(target_os="macos"))]
-    { let _=req; Err("requires macOS".into()) }
+    { let _=details; Err("requires macOS".into()) }
 }
 fn safe_command(program:&str)->Command {
     let mut c=Command::new(program); c.env_clear().env("PATH","/usr/bin:/bin:/usr/sbin:/sbin").current_dir("/").stdin(Stdio::null()); c
@@ -61,12 +68,19 @@ fn protected(exe:&Path)->Result<(),String>{
     for p in exe.ancestors(){let m=fs::symlink_metadata(p).map_err(|e|e.to_string())?; if m.uid()!=0 || m.mode()&0o022!=0 || m.file_type().is_symlink(){return Err(format!("untrusted path: {}",p.display()));}}
     Ok(())
 }
-fn root_request(req:&Request)->Result<i32,String>{
+// Shows the prompt in the active console session and waits for its answer.
+fn ask_console(args:&[String])->Result<(),String>{
     let exe=executable()?;protected(&exe)?;
     let owner=console_uid()?;
-    let child=safe_command("/bin/launchctl").arg("asuser").arg(owner.to_string()).args(["/usr/bin/sudo","-u"]).arg(format!("#{owner}")).args(["-H","--"]).arg(exe).arg("--gui-confirm").args(req.cli()).spawn().map_err(|e|e.to_string())?;
+    let child=safe_command("/bin/launchctl").arg("asuser").arg(owner.to_string()).args(["/usr/bin/sudo","-u"]).arg(format!("#{owner}")).args(["-H","--"]).arg(exe).args(args).spawn().map_err(|e|e.to_string())?;
     let s=timeout_wait(child,(APPROVAL_SECONDS+15) as u64)?; if !s.success(){return Err(format!("approval failed: {}",status_code(s)));}
     if console_uid()?!=owner{return Err("console user changed".into());}
+    Ok(())
+}
+fn root_request(req:&Request, origin:mode::Origin)->Result<i32,String>{
+    protected(&executable()?)?;
+    let mut confirm_args=vec!["--gui-confirm".to_owned()];confirm_args.extend(req.cli());
+    mode::authorize_run(mode::read_stored()?,origin,||ask_console(&confirm_args))?;
     let mut command=safe_command(&req.argv[0]);command.env("HOME","/var/root").env("USER","root").env("LOGNAME","root").args(&req.argv[1..]);
     command.status().map(status_code).map_err(|e|e.to_string())
 }
@@ -118,12 +132,22 @@ fn run()->Result<i32,String>{
     let args=env::args_os().skip(1).map(|s|s.into_string().map_err(|_|"arguments must be UTF-8".to_owned())).collect::<Result<Vec<_>,_>>()?;
     match args.first().map(String::as_str){
         None | Some("--menu-bar") => menu_bar(),
-        Some("--request")=>{let req=Request::parse(&args[1..])?;if uid()==0{root_request(&req)}else{user_request(&req)}},
+        Some("--mode") if args.len()==1=>{println!("{}",mode::read_stored()?.name());Ok(0)},
+        Some("--set-mode") if args.len()==2=>{
+            let next=mode::Mode::from_name(&args[1])?;
+            let system=uid()==0 && protected(&executable()?).is_ok();
+            let saved=mode::change(next,system,|_|ask_console(&["--gui-mode".into(),next.name().into()]),mode::persist)?;
+            println!("{}",saved.name());Ok(0)
+        },
+        Some("--gui-mode") if args.len()==2=>{authenticate(mode::Mode::from_name(&args[1])?.prompt())?;Ok(0)},
+        // Only the system Client sends this, after the Server verified the owner.
+        Some("--owner-request") if uid()==0=>root_request(&Request::parse(&args[1..])?,mode::Origin::VerifiedOwner),
+        Some("--request")=>{let req=Request::parse(&args[1..])?;if uid()==0{root_request(&req,mode::Origin::Unverified)}else{user_request(&req)}},
         Some("--gui-confirm")=>{confirm(&Request::parse(&args[1..])?)?;Ok(0)},
         Some("--gui-run") if args.len()>2=>gui_run(Path::new(&args[1]),&Request::parse(&args[2..])?),
         Some("--preview")=>{println!("{}",Request::parse(&args[1..])?.display());Ok(0)},
-        Some("--version")=>{println!("gptadmin-approve 0.1.1");Ok(0)},
-        _=>{eprintln!("{APP}\nUsage: gptadmin-approve --request --reason TEXT -- /absolute/program [args...]\n       gptadmin-approve --preview --reason TEXT -- /absolute/program [args...]");Ok(2)}
+        Some("--version")=>{println!("gptadmin-approve {}",env!("CARGO_PKG_VERSION"));Ok(0)},
+        _=>{eprintln!("{APP}\nUsage: gptadmin-approve --request --reason TEXT -- /absolute/program [args...]\n       gptadmin-approve --preview --reason TEXT -- /absolute/program [args...]\n       gptadmin-approve --mode | --set-mode manual|automatic");Ok(2)}
     }
 }
 fn main(){match run(){Ok(code)=>std::process::exit(code),Err(e)=>{eprintln!("GPTAdmin Approval: {e}");std::process::exit(126)}}}

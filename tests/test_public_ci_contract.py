@@ -40,7 +40,7 @@ def test_public_product_gate_requires_all_actual_product_jobs():
     workflow = yaml.safe_load(WORKFLOW.read_text())
     gate = workflow['jobs']['ci-gate']
     expected = {'go-unit-tests', 'go-unit-tests-linux', 'admin-ui-build', 'failover-e2e',
-                'installer-e2e-linux', 'candidate-client-contract', 'macos-release-packages', 'macos-build',
+                'installer-e2e-linux', 'candidate-client-contract', 'macos-release-packages', 'macos-build', 'macos-approval',
                 'windows-shellmcp', 'public-python', 'browser-acceptance', 'android-dns', 'node-artifact', 'node-runtime-acceptance', 'desktop-installers',
                 'release-platform-critical', 'release-platform-android', 'release-platform', 'new-source-size'}
     assert set(gate['needs']) == expected
@@ -57,8 +57,8 @@ def test_public_product_gate_requires_all_actual_product_jobs():
     for job in expected:
         for status in ('failure', 'cancelled', 'skipped'):
             assert not admitted({**results, job: {'result': status}})
-    # Fast tier (release/<VERSION> pushes): three source gates succeed, the rest are skipped.
-    fast = {'new-source-size', 'go-unit-tests-linux', 'public-python'}
+    # Fast tier (release/<VERSION> pushes): four source gates succeed, the rest are skipped.
+    fast = {'new-source-size', 'go-unit-tests-linux', 'public-python', 'macos-approval'}
     fast_results = {job: {'result': 'success' if job in fast else 'skipped'} for job in expected}
     assert admitted(fast_results, full_tier='false')
     assert not admitted(fast_results)

@@ -191,6 +191,7 @@ type Beat struct {
 }
 
 type QueueJob struct {
+	MacOwner          bool                     `json:"mac_owner,omitempty"`
 	ConnectionRights  json.RawMessage          `json:"connection_rights,omitempty"`
 	ConnectionOffer   string                   `json:"connection_offer,omitempty"`
 	ConnectionProof   string                   `json:"connection_proof,omitempty"`

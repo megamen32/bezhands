@@ -5,6 +5,12 @@ All notable changes to BezHands are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.8.0] — не выпущен
+
+### Добавлено
+
+- Mac: подтверждение root-команд владельца через Touch ID или пароль администратора теперь имеет режим. По умолчанию ручной, каждая команда ждёт подтверждения на Mac. Автоматический режим пропускает запрос только для команд владельца через системный клиент, а смена режима всегда требует свежей проверки на самом Mac. Новый MCP-инструмент `macos_approval` (`status`, `set_mode`, `run`) и установщик системного клиента как службы macOS из закреплённого архива с проверкой SHA-256. На реальном Mac ещё не проверялось, шаги проверки в [README](extras/os/macos/approval/README.md#live-check-on-a-test-mac-not-done-yet).
+
 ## [1.2.7.9] — 2026-12-29
 
 ### Добавлено

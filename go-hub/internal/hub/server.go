@@ -536,6 +536,7 @@ type shellControl struct {
 }
 
 type shellJob struct {
+	macOwner                  bindingOwner
 	originalPush              bool
 	originalCommand           []byte
 	originalCommandStored     [32]byte
@@ -7053,6 +7054,9 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		}
 	}
 	job := &shellJob{ID: id, Server: server, ChildTaskPollOnly: pollOnly, ReceiptTarget: receiptTarget, Caller: taskCallerFromRequest(r), TraceID: traceID, TraceParent: traceParent, ToolName: toolName, Arguments: cloneMap(args), DisplayCmd: shellMarkDisplayCmd(shellMarkDisplayFromRequest(r)), DisplayArguments: shellMarkDisplayFromRequest(r), SecretValues: append([]string(nil), secretValues...), callRequest: callRequestFrom(r), VaultUse: s.snapshotVaultUse(r), echoLabels: requestEchoLabels(r), FilesystemACL: filesystemACL, CreatedAt: createdAt, Status: "queued"}
+	if !s.admitMacApproval(r, job, args, filesystemACL != nil) {
+		return map[string]any{"status": "failed", "error": "direct owner connection required"}
+	}
 	if job.FilesystemACL != nil {
 		job.FilesystemACL = cloneFilesystemACLPolicy(job.FilesystemACL)
 		job.FilesystemACL.JobID = job.ID
@@ -7352,6 +7356,7 @@ func hubTools() []map[string]any {
 
 func shellTools() []map[string]any {
 	return append([]map[string]any{
+		effectschema.MacApproval(),
 		{"name": "shell_exec", "description": "Run exactly one of cmd (shell source) or argv (direct executable and literal arguments, without Bash parsing) on this ShellMCP host. Use run_as_user=root only when intentionally privileged; the paired file:<host> target handles file operations.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"cmd": map[string]any{"type": "string", "description": "Legacy shell source"}, "command": map[string]any{"type": "string", "description": "Legacy Hub queue alias for cmd"}, "argv": map[string]any{"type": "array", "minItems": 1, "maxItems": 256, "items": map[string]any{"type": "string"}, "description": "Direct program and literal arguments, no Bash expansion; only on native local ShellMCP agents"}, "stdin": map[string]any{"type": "string", "description": "Multiline source/data sent as process stdin, not placed in shell command; max 1048576 UTF-8 bytes, requires ShellMCP build 1074+; send larger data with file_share. Prefer argv=[python3,-], stdin=<source>; for Docker use exec -i. No nested quoting, heredoc or base64."}, "cwd": map[string]any{"type": []string{"string", "null"}}, "timeout": map[string]any{"type": []string{"integer", "null"}, "description": "Command timeout in seconds; pass 15 for a 15-second timeout. Omit or use null for the executor default."}, "run_as_user": map[string]any{"type": []string{"string", "null"}, "description": "Use root only when intentional"}, "secret_env": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Map environment names to opaque secret_ref values. A node before 1278 may write them to its system log when the command runs as another user"}}, "oneOf": []any{map[string]any{"required": []string{"cmd"}}, map[string]any{"required": []string{"argv"}}, map[string]any{"required": []string{"command"}}}}},
 	}, childMCPToolDefinitions()...)
 }

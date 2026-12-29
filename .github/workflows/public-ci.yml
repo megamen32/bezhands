@@ -990,6 +990,31 @@ jobs:
         cd go-hub
         GOOS=linux GOARCH=amd64 go build ./...
     name: Run exact macOS release package
+  macos-approval:
+    # Both tiers: the native macOS build of GPTAdmin Approval and its mode tests.
+    name: macOS Approval build
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+    - name: Checkout
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - name: Test and build GPTAdmin Approval with AppKit and LocalAuthentication
+      working-directory: extras/os/macos/approval
+      run: |
+        cargo --version
+        cargo test --locked --offline
+        cargo build --release --locked --offline
+        ./target/release/gptadmin-approve --version
+        # No mode file on a fresh Mac: the binary must report manual.
+        test "$(./target/release/gptadmin-approve --mode)" = manual
+        # A mode change from an ordinary user is refused before any prompt.
+        if ./target/release/gptadmin-approve --set-mode automatic; then exit 1; fi
+    - name: Check the system Client installer on macOS
+      run: |
+        bash -n extras/os/macos/approval/install-client.sh
+        python3 -m venv "$RUNNER_TEMP/venv"
+        "$RUNNER_TEMP/venv/bin/pip" install --quiet pytest
+        "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_macos_client_installer.py
   windows-shellmcp:
     needs: [node-artifact]
     runs-on: windows-latest
@@ -1283,6 +1308,7 @@ jobs:
     - candidate-client-contract
     - macos-release-packages
     - macos-build
+    - macos-approval
     - windows-shellmcp
     - desktop-installers
     - public-python
@@ -1303,7 +1329,7 @@ jobs:
         results=json.loads(os.environ['RESULTS'])
         # Fast tier: these jobs must succeed and every other job may only be
         # skipped. Full tier: every job must succeed. Unknown tier fails.
-        fast={'new-source-size','go-unit-tests-linux','public-python'}
+        fast={'new-source-size','go-unit-tests-linux','public-python','macos-approval'}
         full={'true':True,'false':False}[os.environ['FULL_TIER']]
         assert results and (fast | {'node-runtime-acceptance'}) <= set(results), results
         bad={name:job['result'] for name,job in results.items()

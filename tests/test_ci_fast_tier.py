@@ -16,7 +16,7 @@ OVERLAY = ROOT / ".gitpublic/public/.github/workflows"
 WORKFLOWS = OVERLAY if OVERLAY.is_dir() else ROOT / ".github/workflows"
 PUBLIC_CI = WORKFLOWS / "public-ci.yml"
 FAST_EXPR = "startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/')"
-FAST_JOBS = {"new-source-size", "go-unit-tests-linux", "public-python"}
+FAST_JOBS = {"new-source-size", "go-unit-tests-linux", "public-python", "macos-approval"}
 
 
 def _ci():

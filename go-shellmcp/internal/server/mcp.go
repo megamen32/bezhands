@@ -267,6 +267,7 @@ func mcpCacheable(payload map[string]any, ttlMs int, scope string) map[string]an
 
 func (s *Server) mcpTools() []map[string]any {
 	return []map[string]any{
+		effectschema.MacApproval(),
 		{
 			"name":        "mcp_manage",
 			"description": mcpManageDescription,
@@ -460,6 +461,11 @@ func (s *Server) callHubTool(ctx context.Context, name string, args map[string]a
 
 func (s *Server) runMCPTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
 	switch name {
+	case "macos_approval":
+		if err := requireNoFilesystemACL(ctx, name); err != nil {
+			return nil, err
+		}
+		return s.macApproval(ctx, args)
 	case "mcp_manage":
 		if err := requireNoFilesystemACL(ctx, name); err != nil {
 			return nil, err

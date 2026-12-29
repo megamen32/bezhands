@@ -2,7 +2,7 @@
 #import <LocalAuthentication/LocalAuthentication.h>
 
 // 0 = approved; 1 = cancelled/expired; 2 = unavailable/failed.
-int approval_prompt(const char *utf8, int seconds) {
+static int prompt(const char *utf8, int seconds, BOOL biometricOnly) {
     @autoreleasepool {
         NSString *details = [NSString stringWithUTF8String:utf8];
         if (!details) return 2;
@@ -15,7 +15,7 @@ int approval_prompt(const char *utf8, int seconds) {
         [alert setAlertStyle:NSAlertStyleWarning];
         [alert setMessageText:@"GPTAdmin • Запрос прав администратора"];
         [alert setInformativeText:@"Проверьте команду и аргументы целиком. Подтверждение относится только к этому запуску. Отмена ничего не выполняет."];
-        NSButton *accept = [alert addButtonWithTitle:@"Подтвердить через Touch ID"];
+        NSButton *accept = [alert addButtonWithTitle:biometricOnly ? @"Подтвердить через Touch ID" : @"Touch ID или пароль администратора"];
         [accept setKeyEquivalent:@""];
         NSButton *cancel = [alert addButtonWithTitle:@"Отмена"];
         [cancel setKeyEquivalent:@"\r"];
@@ -40,17 +40,18 @@ int approval_prompt(const char *utf8, int seconds) {
         if (response != NSAlertFirstButtonReturn || [deadline timeIntervalSinceNow] <= 0) return 1;
 
         LAContext *context = [[LAContext alloc] init];
-        context.localizedFallbackTitle = @"";
+        if (biometricOnly) context.localizedFallbackTitle = @"";
         context.localizedCancelTitle = @"Отмена";
         context.touchIDAuthenticationAllowableReuseDuration = 0;
         NSError *error = nil;
-        if (![context canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:&error] || context.biometryType != LABiometryTypeTouchID) {
+        LAPolicy policy = biometricOnly ? LAPolicyDeviceOwnerAuthenticationWithBiometrics : LAPolicyDeviceOwnerAuthentication;
+        if (![context canEvaluatePolicy:policy error:&error] || (biometricOnly && context.biometryType != LABiometryTypeTouchID)) {
             return 2;
         }
         __block BOOL done = NO;
         __block BOOL granted = NO;
-        [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
-               localizedReason:@"Разрешить указанную административную команду один раз"
+        [context evaluatePolicy:policy
+               localizedReason:@"Однократно подтвердить показанное действие GPTAdmin Approval"
                            reply:^(BOOL success, NSError *authError) {
             (void)authError;
             dispatch_async(dispatch_get_main_queue(), ^{ granted = success; done = YES; });
@@ -63,6 +64,8 @@ int approval_prompt(const char *utf8, int seconds) {
     }
 }
 
+
+int approval_prompt(const char *utf8, int seconds) { return prompt(utf8, seconds, NO); }
 
 // The menu process is a user-session UI only. It never grants root itself.
 @interface ApprovalMenuController : NSObject <NSApplicationDelegate>
@@ -108,7 +111,7 @@ int approval_prompt(const char *utf8, int seconds) {
     if (self.testing) return;
     self.testing = YES;
     self.testItem.enabled = NO;
-    int result = approval_prompt("Тест биометрии\n\nНикакие команды не выполняются.\nПрава root не запрашиваются.", 90);
+    int result = prompt("Тест биометрии\n\nНикакие команды не выполняются.\nПрава root не запрашиваются.", 90, YES);
     NSAlert *alert = [[NSAlert alloc] init];
     alert.messageText = result == 0 ? @"Touch ID работает" : (result == 1 ? @"Проверка отменена или истекла" : @"Touch ID недоступен");
     alert.informativeText = @"Это проверка только биометрии. Административные команды не выполнялись.";

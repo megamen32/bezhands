@@ -17,6 +17,7 @@ import (
 )
 
 type executionAuditKey struct{}
+type approvalInvocation struct{}
 type executionAuditContext struct {
 	JobID, TraceID string
 	Origin         map[string]any
@@ -138,6 +139,12 @@ func executionAuditFields(ctx context.Context, fallbackTrace string) (map[string
 }
 
 func (s *Server) prepareExecutionAudit(ctx context.Context, req shell.Request) (shell.Request, error) {
+	if os.Geteuid() == 0 && ctx.Value(approvalInvocation{}) != true && protectedMacHelper() {
+		user, _ := shell.TargetRunUser(req)
+		if user == "" || user != s.cfg.DefaultUser || user == "root" || user == "#0" || user == "0" {
+			return req, errors.New("privileged commands require macos_approval run")
+		}
+	}
 	if s.cfg.OutputFilter != nil {
 		task, _ := ctx.Value(executionAuditKey{}).(executionAuditContext)
 		filter, _, err := s.cfg.OutputFilter(task.JobID)
