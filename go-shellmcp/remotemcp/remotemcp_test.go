@@ -134,6 +134,9 @@ func TestCallTellsWhetherItLeft(t *testing.T) {
 			t.Fatal(first.Err)
 		}
 		server.Close()
+		// Until the client has seen the connection close, "unknown" is the only
+		// honest answer; it sees it at once, but not in the same instant.
+		time.Sleep(100 * time.Millisecond)
 		if outcome := pool.Call(shortContext(t), target(server.URL), "add", nil, nil); outcome.Err == nil || outcome.State != NotSent || up.calls.Load() != 1 {
 			t.Fatalf("outcome=%+v calls=%d", outcome, up.calls.Load())
 		}

@@ -25,7 +25,7 @@ const (
 func floatingToolDefinition() map[string]any {
 	text := func(about string) map[string]any { return map[string]any{"type": "string", "description": about} }
 	return map[string]any{"name": floatingTool,
-		"description": "MCP servers over HTTP that belong to the network and to no machine: they keep working whichever Hub leads and whichever machine is off. Their address is mcp:net:<name>. list; set (new or replaced as a whole); move (from a machine: the old address keeps working); remove.",
+		"description": "MCP servers over HTTP that belong to the network and to no machine: they keep working whichever Hub leads and whichever machine is off. Their address is mcp:net:<name>. list; set (new or replaced as a whole); move (from a machine, its address there stays valid); remove.",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 			"action":           map[string]any{"type": "string", "enum": []string{"list", "set", "move", "remove"}},
 			"name":             text("Small latin letters, digits, hyphens"),

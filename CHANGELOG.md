@@ -5,6 +5,12 @@ All notable changes to BezHands are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.8.0] — не выпущен
+
+### Добавлено
+
+- MCP по HTTP может принадлежать всей сети, а не одной машине. Адрес у него `mcp:net:<имя>`, и он работает, какой бы хаб ни был ведущим и какая бы машина ни выключилась. Меняющий вызов не выполнится дважды, даже если ведущий сменился посреди вызова. Перенести MCP с машины можно инструментом `floating_mcp`: права сохраняются, старый адрес работает ещё 90 дней ([как это устроено](docs/FLOATING_MCP.md)).
+
 ## [1.2.7.9] — 2026-12-29
 
 ### Добавлено
