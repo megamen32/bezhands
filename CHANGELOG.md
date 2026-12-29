@@ -5,6 +5,12 @@ All notable changes to BezHands are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Изменено
+
+- Страница хаба `/connect` теперь ведёт человека по шагам: спрашивает, какой ИИ он подключает (ChatGPT, Claude или программа на компьютере), и показывает только его шаги с адресом этого хаба, кнопкой «Скопировать» и названием поля. Объясняет, что ChatGPT и Claude ключ не нужен, где найти пароль администратора, какой уровень доступа выбрать для начала и как проверить подключение. Без публичного HTTPS-адреса страница первым делом говорит, что делать. Технические ссылки свёрнуты в «Для разработчиков»; ответ `/connect.json` не изменился.
+
 ## [1.2.7.9] — 2026-12-29
 
 ### Добавлено

@@ -1491,15 +1491,19 @@ func TestConnectionPageExposesCanonicalClientChoicesWithoutSecrets(t *testing.T)
 			t.Fatalf("connection page %s status=%d body=%s", path, w.Code, w.Body.String())
 		}
 		body := w.Body.String()
-		if path == "/connect" && !strings.Contains(body, "<title>Connect to BezHands</title>") {
-			t.Fatal("connection page does not display BezHands")
+		required := []string{"https://hub.example", "/mcp", "/.well-known/oauth-authorization-server", "codex", "claude", "chatgpt", "client_configs", "oauth2_pkce", "streamable_http"}
+		if path == "/connect" {
+			if !strings.Contains(body, "<title>Подключить ИИ к BezHands</title>") {
+				t.Fatal("connection page does not display BezHands")
+			}
+			required = []string{"https://hub.example/mcp", "/.well-known/oauth-authorization-server", `data-ai="chatgpt"`, `data-ai="claude"`, `data-ai="program"`}
 		}
 		for _, forbidden := range []string{"hidden-ctl", "hidden-password", "access_token", "client_secret"} {
 			if strings.Contains(body, forbidden) {
 				t.Fatalf("connection page %s leaked %q: %s", path, forbidden, body)
 			}
 		}
-		for _, required := range []string{"https://hub.example", "/mcp", "/.well-known/oauth-authorization-server", "codex", "claude", "chatgpt", "client_configs", "oauth2_pkce", "streamable_http"} {
+		for _, required := range required {
 			if !strings.Contains(body, required) {
 				t.Fatalf("connection page %s missing %q: %s", path, required, body)
 			}
