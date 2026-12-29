@@ -403,6 +403,7 @@ func (s *Server) startOrdered(ctx context.Context) error {
 		go s.maintainOrderedRoster(ctx)
 	}
 	if s.ordered.mesh != nil {
+		go vouchForNode(ctx, s.ordered.mesh)
 		go s.yieldStalledRole(ctx)
 		if cfg.StatusFile != "" {
 			s.republishOrderedView(ctx, time.Second)

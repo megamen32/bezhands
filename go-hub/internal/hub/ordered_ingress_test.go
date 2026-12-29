@@ -56,6 +56,12 @@ type ingressMesh struct {
 	mu        sync.Mutex
 	asked     []string
 	withdrawn []time.Duration
+	vouched   []readyCall
+}
+
+type readyCall struct {
+	For          int64 `json:"for_ms"`
+	RestartAfter int64 `json:"restart_after_ms"`
 }
 
 func (m *ingressMesh) signedView() json.RawMessage {
@@ -107,6 +113,11 @@ func (m *ingressMesh) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&request)
 		m.withdrawn = append(m.withdrawn, time.Duration(request.For)*time.Millisecond)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	case "/v1/ready":
+		var call readyCall
+		_ = json.NewDecoder(r.Body).Decode(&call)
+		m.vouched = append(m.vouched, call)
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	case "/v1/peers":
 		_ = json.NewEncoder(w).Encode(map[string]any{"peers": m.peers})
