@@ -292,6 +292,13 @@ if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
   export SHELLMCP_DEFAULT_HOME="${SHELLMCP_DEFAULT_HOME:-$_home}"
 fi
 
+# A person at a terminal on a fresh machine hears what happens before any download.
+if [ "$EXISTING_INSTALL" = "0" ] && [ -z "${GPTADMIN_INSTALL_SILENT:-}" ] && [ "${GPTADMIN_INSTALL_ACTION:-setup}" = "setup" ] \
+   && tty_usable && ! { [ "${GPTADMIN_INSTALL_ROLE:-}" = executor ] && [ -n "${GPTADMIN_SETUP_HUB_URL:-}" ]; }; then
+  echo "BezHands: сначала скачаю программу установки из GitHub и положу команду bezhands в $CLI_PATH."
+  echo "Потом покажу, что именно и куда будет установлено, и спрошу, продолжать ли."
+  echo
+fi
 mkdir -p "$INSTALL_DIR" "$(dirname "$CLI_PATH")"
 TMP_DIR="$(mktemp -d)"
 _cli_tmp=""
@@ -407,6 +414,7 @@ if [ -z "$ACTION" ] && [ "$EXISTING_INSTALL" = "1" ]; then
     echo "Найдена существующая установка BezHands: $ENV_FILE"
     echo "  1) Обновить существующую установку in-place (по умолчанию)"
     echo "  2) Запустить полный setup заново"
+    echo "  Не знаете — выбирайте 1: настройки и подключения сохранятся."
     printf "Ваш выбор [1]: " > /dev/tty
     read -r _choice < /dev/tty || _choice=""
     case "${_choice:-1}" in
@@ -441,14 +449,18 @@ elif [ "$ACTION" = "setup" ]; then
     esac
     "$CLI_PATH" "${_setup_args[@]}" || err "setup failed"
   elif [ -t 0 ]; then
+    _told_next_step=1
     "$CLI_PATH" setup --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL" || err "setup failed"
   else
+    _told_next_step=1
     "$CLI_PATH" setup --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL" < /dev/tty || err "setup failed"
   fi
 else
   err "unknown GPTADMIN_INSTALL_ACTION=$ACTION (use update or setup)"
 fi
 
+# An interactive setup has just ended with its one next step; keep it the last line.
+[ -n "${_told_next_step:-}" ] && exit 0
 cat <<EOF
 \n✅ BezHands CLI установлен: $CLI_PATH
 Режим установки: $INSTALL_MODE
