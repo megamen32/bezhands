@@ -27,7 +27,7 @@ func newDeviceKey(id string, seed byte) deviceKey {
 }
 
 func (k deviceKey) machine(name string) connectionrights.Machine {
-	return connectionrights.Machine{Name: name, ServerID: k.id, PublicKey: k.public, Fingerprint: k.fingerprint}
+	return connectionrights.Machine{Name: name, ServerID: k.id, PublicKey: k.public, Fingerprint: k.fingerprint, ShellTokenHash: shellTokenHash("shell-secret")}
 }
 
 // poll is one queue poll of an executor that holds the shared shell token.
@@ -66,7 +66,6 @@ func withMachines(t *testing.T, s *Server, machines ...connectionrights.Machine)
 
 func TestStandbyApprovesOnlyMachinesHomeSigned(t *testing.T) {
 	s, _, _ := spareNode(t)
-	s.cfg.ShellToken = "shell-secret"
 	outside, intruder := newDeviceKey("id-a", 1), newDeviceKey("id-x", 2)
 	withMachines(t, s, outside.machine("outside-a"))
 
@@ -111,8 +110,44 @@ func TestMachineListChangesNothingWithoutStandbyRole(t *testing.T) {
 	}
 }
 
+func TestStandbyClientDigests(t *testing.T) {
+	home := New(Config{OAuthClientSecret: "home-secret", ShellToken: "shared-fixture-key"})
+	s, public, _ := spareNode(t)
+	home.connectionRights.install(connectionRightsBundle{Schema: 1, Key: connectionrights.EncodeKey(public)}, public, nil, home.now())
+	for name, key := range map[string]deviceKey{"bound": outsideKey, "shared": leafKey} {
+		meta := map[string]any{"approved": true, "server_id": key.id, "public_key": key.public, "fingerprint": key.fingerprint}
+		if name == "bound" {
+			meta[shellTokenHashMetaKey] = shellTokenHash("individual-fixture-key")
+		}
+		home.agents["shell:"+name] = &Agent{AgentID: "shell:" + name, Kind: "virtual_shell", Status: "online", Meta: meta}
+	}
+	bundle := home.offerStandby("spare", "")
+	if err := s.acceptConnectionRights(bundle, true); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := readConnectionRights(s.connectionRightsFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte("fixture-key")) || s.cfg.ShellToken != "" {
+		t.Fatal("standby received a raw credential")
+	}
+	for _, tc := range []struct {
+		name, token string
+		status      int
+	}{{"bound", "individual-fixture-key", 200}, {"shared", "shared-fixture-key", 200}, {"bound", "shared-fixture-key", 401}, {"shared", "individual-fixture-key", 401}, {"unknown", "shared-fixture-key", 401}} {
+		r := httptest.NewRequest("GET", "/queue/"+tc.name+"/durable-capability", nil)
+		r.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Errorf("%s: got %d want %d", tc.name, w.Code, tc.status)
+		}
+	}
+}
+
 func TestHomeSignsApprovedMachinesForStandby(t *testing.T) {
-	s := New(Config{PollMaxTimeout: 1, DefaultTimeout: 1, OAuthClientSecret: "home-secret"})
+	s := New(Config{PollMaxTimeout: 1, DefaultTimeout: 1, OAuthClientSecret: "home-secret", ShellToken: "shell-secret"})
 	signer, _ := connectionrights.SigningKey("home-secret")
 	public := signer.Public().(ed25519.PublicKey)
 	s.connectionRights.install(connectionRightsBundle{Schema: 1, Key: connectionrights.EncodeKey(public)}, public, nil, s.now())

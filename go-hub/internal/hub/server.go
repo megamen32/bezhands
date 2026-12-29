@@ -2713,6 +2713,16 @@ func (s *Server) requireArtifact(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) requireShell(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if s.localStandby() {
+			r.Header.Del(selfEnrollTokenHeader)
+			r.Header.Del(globalShellAuthHeader)
+			if !s.standbyShellAuthenticated(r) {
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "unauthorized"})
+				return
+			}
+			next(w, r)
+			return
+		}
 		expected := s.cfg.ShellToken
 		credentialClass := durableProbeNoCredential
 		if expected != "" {

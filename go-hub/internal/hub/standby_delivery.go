@@ -115,6 +115,16 @@ func (s *Server) offerStandby(id, known string) connectionRightsBundle {
 	bundle, _ := c.current()
 	s.mu.Lock()
 	bundle.Profiles = cloneAccessProfiles(s.accessProfiles)
+	bundle.Bindings = make(map[string]standbyBinding)
+	for id, token := range s.managedMCP {
+		profileID := token.ProfileID
+		if profileID == "" {
+			profileID = s.oauthClients[token.ClientID].ProfileID
+		}
+		if profileID != "" && token.RevokedAt == 0 {
+			bundle.Bindings[id] = standbyBinding{profileID, token.Scope, token.AccessMode}
+		}
+	}
 	s.mu.Unlock()
 	// Only the public decisions, profile restrictions and the approved machines
 	// cross this boundary. The distinct hash forces a first download after

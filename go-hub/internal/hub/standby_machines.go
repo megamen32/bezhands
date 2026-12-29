@@ -2,7 +2,9 @@ package hub
 
 import (
 	"crypto/ed25519"
+	"crypto/hmac"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -43,12 +45,40 @@ func (s *Server) signedMachines(key string) *connectionrights.MachineList {
 	}
 	s.mu.Lock()
 	machines := approvedMachines(s.agents)
+	for i, m := range machines {
+		hash := firstString(s.agents["shell:"+m.Name].Meta, shellTokenHashMetaKey)
+		if hash == "" && s.cfg.ShellToken != "" {
+			hash = shellTokenHash(s.cfg.ShellToken)
+		}
+		machines[i].ShellTokenHash = hash
+	}
 	s.mu.Unlock()
 	list, err := connectionrights.SignMachines(signer, machines)
 	if err != nil {
 		return nil
 	}
 	return &list
+}
+
+func (s *Server) standbyShellAuthenticated(r *http.Request) bool {
+	target, err := executorTarget(r)
+	token := bearerToken(r)
+	if err != nil || target == "" || token == "" {
+		return false
+	}
+	c := &s.connectionRights
+	c.mu.RLock()
+	list, key := c.bundle.Machines, c.key
+	c.mu.RUnlock()
+	if list == nil || connectionrights.VerifyMachines(key, *list) != nil {
+		return false
+	}
+	for _, m := range list.Machines {
+		if target == "shell:"+m.Name {
+			return hmac.Equal([]byte(m.ShellTokenHash), []byte(shellTokenHash(token)))
+		}
+	}
+	return false
 }
 
 // standbyMachineApproved is the approval of a machine on a standby: home's

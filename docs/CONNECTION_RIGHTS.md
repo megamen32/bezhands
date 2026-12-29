@@ -52,7 +52,7 @@ whole lifetime, decisions expire and commands are refused until a leader returns
 Choose a machine outside the home network and add it to the signed node roster
 with the `standby` role: install it with a join grant from home and
 `--ordered-role standby` (the writer must be 1279 or later). It must not also be an entry, hold
-`OAUTH_CLIENT_SECRET`, or run on an address used by the entry. The entry tries
+`OAUTH_CLIENT_SECRET` or `SHELL_TOKEN`, or run on an address used by the entry. The entry tries
 all candidates first and the standby only after them. Every client that may use
 the standby must verify signed connection rights on its executor; otherwise the
 standby refuses to send it commands. After adding or changing the roster, wait
@@ -74,11 +74,19 @@ Journal's security-only filter as «Вход через запасной узе�
 the times and the standby. Replace only those client tokens; BezHands does not
 revoke or replace them automatically.
 
+Home sends `token_profiles` with the profiles: each token ID refers to a
+profile ID and carries the token's scope and access mode. The standby refuses
+a missing binding or unknown profile. It applies the same tool, folder and
+job ownership checks as home.
+
 The standby approves no machine itself. With the signed decisions, home sends
 it `approved_machines`: the machines the owner approved that report a device
 key, signed with the key of the decisions. Each entry is
-`{"name", "server_id", "public_key", "fingerprint"}` as the executor reports
-them in every poll, sorted by name; `fingerprint` is `SHA256:` and the
+`{"shell_token_hash", "name", "server_id", "public_key", "fingerprint"}`,
+sorted by name. `shell_token_hash` is the hex SHA-256 of the machine's own
+credential, or of the shared credential for machines without an individual
+binding. A missing hash disables login. The executor reports the remaining
+fields in every poll; `fingerprint` is `SHA256:` and the
 unpadded base64url SHA-256 of the raw `public_key`. The ed25519 signature covers
 `bezhands/approved-machines/v1\n` followed by the JSON of the `machines` array
 (Go `connectionrights.SignMachines` and `VerifyMachines`). A machine polling the

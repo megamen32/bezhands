@@ -350,6 +350,10 @@ func saveAccessProfilesState(path string, profiles map[string]AccessProfile) err
 }
 
 func (s *Server) accessProfilesSnapshot() (map[string]AccessProfile, error) {
+	if s.localStandby() {
+		bundle, _ := s.connectionRights.current()
+		return cloneAccessProfiles(bundle.Profiles), nil
+	}
 	accessProfilesProcessMu.Lock()
 	defer accessProfilesProcessMu.Unlock()
 	path := s.accessProfilesStatePath()
@@ -1314,6 +1318,15 @@ func (s *Server) adminClientBinding(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) applyAccessProfileContext(r *http.Request, claims map[string]any) *http.Request {
 	r = requestWithAccessStateFailure(r, nil)
+	if firstString(claims, "sub") == "standby" && s.localStandby() {
+		bundle, _ := s.connectionRights.current()
+		binding := bundle.Bindings[firstString(claims, "jti")]
+		profile := bundle.Profiles[binding.ProfileID]
+		if profile.ID == "" || profile.ID != binding.ProfileID || binding.ProfileID != firstString(claims, "profile_id") || binding.Scope != firstString(claims, "scope") || binding.AccessMode != firstString(claims, "access_mode") {
+			return requestWithAccessStateFailure(r, errStandbyCredential)
+		}
+		return requestWithAccessProfile(r, s.resolveAccessProfileTargets(profile))
+	}
 	if err := s.refreshAccessState(); err != nil {
 		return requestWithAccessStateFailure(r, err)
 	}

@@ -23,10 +23,11 @@ const machinesLabel = "bezhands/approved-machines/v1\n"
 // Machine is one approved executor: its queue name and its device key, as the
 // executor reports them in every poll (server_id, public_key, fingerprint).
 type Machine struct {
-	Name        string `json:"name"`
-	ServerID    string `json:"server_id"`
-	PublicKey   string `json:"public_key"`
-	Fingerprint string `json:"fingerprint"`
+	ShellTokenHash string `json:"shell_token_hash,omitempty"`
+	Name           string `json:"name"`
+	ServerID       string `json:"server_id"`
+	PublicKey      string `json:"public_key"`
+	Fingerprint    string `json:"fingerprint"`
 }
 
 // MachineList is the signed list home hands to a standby.

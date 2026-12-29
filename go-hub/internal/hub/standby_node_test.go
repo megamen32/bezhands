@@ -63,7 +63,9 @@ func spareNode(t *testing.T) (*Server, ed25519.PublicKey, *time.Time) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.connectionRights.install(connectionRightsBundle{Key: connectionrights.EncodeKey(public), Machines: &machines}, public, records, clock)
+	s.connectionRights.install(connectionRightsBundle{Key: connectionrights.EncodeKey(public), Machines: &machines,
+		Bindings: map[string]standbyBinding{"outside": {"limited", "gptadmin.read gptadmin.exec", "full"}},
+		Profiles: map[string]AccessProfile{"limited": {ID: "limited", Version: 1, AccessMode: "full", ApprovalMode: "bounded_autonomous", AllowedTargets: []string{"shell:outside-a", "shell:home-a", "shell:never-seen"}, AllowedTools: []string{"shell_exec"}}}}, public, records, clock)
 	threeDaysAgo := clock.Add(-72 * time.Hour).Unix()
 	roster := verifiedRoster{Domain: "fixture", Serial: 7, Issued: threeDaysAgo - 86400, Expires: threeDaysAgo, MaxStaleness: 86400,
 		members: map[string]bool{"home-node": true},
@@ -83,6 +85,78 @@ func standbyRequest(t *testing.T, s *Server, token string) (*http.Request, error
 	return s.withLaunchConnection(requestWithAuthClaims(r, claims), claims), err
 }
 
+func TestStandbyProfileAndJobIsolation(t *testing.T) {
+	s, public, _ := spareNode(t)
+	home := New(Config{OAuthClientSecret: "home-secret", PollMaxTimeout: 1, DefaultTimeout: 1, PublicOrigin: "https://hub.example", MCPResource: "https://hub.example/mcp"})
+	b, records := s.connectionRights.current()
+	p := b.Profiles["limited"]
+	p.AllowedTools = []string{"system_inspect"}
+	p.ReadRoots = &[]string{"/allowed"}
+	home.accessProfiles[p.ID] = p
+	home.managedMCP["outside"] = managedMCPToken{ID: "outside", ClientID: "outside", TokenKind: "durable", TokenDigest: tokenDigest(standbyToken), AccessMode: "full", Scope: "gptadmin.read gptadmin.exec", ProfileID: p.ID, Role: "client", Issuer: home.cfg.PublicOrigin, Audience: home.cfg.MCPResource, IssuedAt: home.now().Unix()}
+	home.connectionRights.install(connectionRightsBundle{Key: b.Key}, public, records, s.now())
+	offered := home.offerStandby("spare", "")
+	offered.Machines = b.Machines
+	s.connectionRights.install(offered, public, records, s.now())
+	for _, hub := range []*Server{home, s} {
+		r := httptest.NewRequest("POST", "/mcp-relay/call", strings.NewReader(`{"target":"shell:outside-a","tool":"shell_exec","arguments":{"argv":["true"]}}`))
+		r.Header.Set("Authorization", "Bearer "+standbyToken)
+		w := httptest.NewRecorder()
+		hub.Handler().ServeHTTP(w, r)
+		if w.Code != 403 || !strings.Contains(w.Body.String(), "access profile denies") {
+			t.Fatalf("tool: %d %s", w.Code, w.Body.String())
+		}
+		hub.requireCtl(func(w http.ResponseWriter, r *http.Request) {
+			acl, err := hub.toolFilesystemACL(r, "shell:outside-a", "system_inspect", map[string]any{"action": "read_file", "path": "/other/data"})
+			if err != nil || acl == nil || acl.ReadRoots == nil || !slices.Equal(*acl.ReadRoots, []string{"/allowed"}) {
+				t.Fatalf("executor did not receive the one permitted root: %v %v", acl, err)
+			}
+			for _, id := range []string{"own", "foreign"} {
+				caller := taskCallerFromRequest(r)
+				if id == "foreign" {
+					caller.ConnectionID = "other"
+					caller.TokenID = "other"
+				}
+				hub.shellJobs[id] = &shellJob{ID: id, Caller: caller, Status: "completed", Server: "outside-a"}
+			}
+		})(httptest.NewRecorder(), r)
+		for id, want := range map[string]int{"own": 200, "foreign": 404} {
+			req := httptest.NewRequest("GET", "/mcp-relay/job/"+id, nil)
+			req.Header.Set("Authorization", "Bearer "+standbyToken)
+			result := httptest.NewRecorder()
+			hub.Handler().ServeHTTP(result, req)
+			if result.Code != want {
+				t.Errorf("%s: %d %s", id, result.Code, result.Body.String())
+			}
+		}
+	}
+	offered.Bindings = nil
+	s.connectionRights.install(offered, public, records, s.now())
+	if _, err := s.verifyStandbyBearer(standbyToken); err == nil {
+		t.Fatal("missing profile binding accepted")
+	}
+}
+
+func TestStandbyRejectsUnboundAndUnknown(t *testing.T) {
+	s, _, _ := spareNode(t)
+	b, records := s.connectionRights.current()
+	b.Profiles = nil
+	s.connectionRights.install(b, s.connectionRights.key, records, s.now())
+	for path, token := range map[string]string{"/mcp-relay/call": standbyToken, "/queue/unknown?connection_rights=1&timeout=0": "unregistered-client-secret"} {
+		method := "GET"
+		if token == standbyToken {
+			method = "POST"
+		}
+		r := httptest.NewRequest(method, path, strings.NewReader(`{"target":"shell:home-a","tool":"shell_exec","arguments":{"argv":["true"]}}`))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != 401 {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestStandbyServesWhileHomeIsLost(t *testing.T) {
 	s, home, clock := spareNode(t)
 	if !s.localStandby() {
@@ -95,7 +169,6 @@ func TestStandbyServesWhileHomeIsLost(t *testing.T) {
 		t.Fatalf("an unauthenticated poll marked the machine: %d", poll.Code)
 	}
 	// The executor polled once with its credential and asked for signed access.
-	s.cfg.ShellToken = "shell-secret"
 	poll = httptest.NewRecorder()
 	authed := httptest.NewRequest(http.MethodGet, "/queue/outside-a?connection_rights=1&timeout=0&server_id="+outsideKey.id+
 		"&public_key="+outsideKey.public+"&fingerprint="+url.QueryEscape(outsideKey.fingerprint), nil)
@@ -234,15 +307,16 @@ func TestStandbyRefusesToStart(t *testing.T) {
 	entry := netip.MustParseAddr("192.0.2.10")
 	spare := rosterNode{Roles: []string{standbyRole}}
 	for name, err := range map[string]error{
-		"secret":  standbyStartProblem("s", "", spare, nil, nil),
-		"leaf":    standbyStartProblem("", `{"listen":":443"}`, spare, nil, nil),
-		"address": standbyStartProblem("", "", spare, []netip.Addr{netip.MustParseAddr("::ffff:192.0.2.10")}, []netip.Addr{entry}),
+		"shell":   standbyStartProblem("", "shell-secret", "", spare, nil, nil),
+		"secret":  standbyStartProblem("s", "", "", spare, nil, nil),
+		"leaf":    standbyStartProblem("", "", `{"listen":":443"}`, spare, nil, nil),
+		"address": standbyStartProblem("", "", "", spare, []netip.Addr{netip.MustParseAddr("::ffff:192.0.2.10")}, []netip.Addr{entry}),
 	} {
 		if err == nil {
 			t.Errorf("%s: started", name)
 		}
 	}
-	if err := standbyStartProblem("", "", spare, []netip.Addr{netip.MustParseAddr("198.51.100.7")}, []netip.Addr{entry}); err != nil {
+	if err := standbyStartProblem("", "", "", spare, []netip.Addr{netip.MustParseAddr("198.51.100.7")}, []netip.Addr{entry}); err != nil {
 		t.Fatal(err)
 	}
 }

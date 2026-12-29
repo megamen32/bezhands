@@ -339,6 +339,13 @@ func (s *Server) validateFilesystemACLJobLocked(job *shellJob, argsDigest string
 		return errors.New("filesystem ACL target does not match executor")
 	}
 	profile, ok := s.accessProfiles[policy.ProfileID]
+	if s.localStandby() {
+		bundle, _ := s.connectionRights.current()
+		if job.Caller == nil || bundle.Bindings[job.Caller.TokenID].ProfileID != policy.ProfileID {
+			return errors.New("filesystem ACL caller binding changed after enqueue")
+		}
+		profile, ok = bundle.Profiles[policy.ProfileID]
+	}
 	if policy.Version == fullInspectionACLVersion && job.Caller != nil && job.Caller.ProfileID == "" {
 		profile = fullClientReadProfile(job.Caller)
 		ok = profile.ID == policy.ProfileID

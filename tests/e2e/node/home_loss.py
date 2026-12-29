@@ -46,10 +46,10 @@ def until(label, predicate, seconds=60):
     raise AssertionError((label, last))
 
 
-def call(context, method, url, bearer, body=None, timeout=10):
+def call(context, method, url, bearer, body=None, timeout=10, headers=None):
     """(status, reply) for any answer, an exception only without one."""
     request = Request(url, None if body is None else json.dumps(body).encode(), method=method,
-                      headers={'Authorization': 'Bearer ' + bearer, 'Content-Type': 'application/json'})
+                      headers={'Authorization': 'Bearer ' + bearer, 'Content-Type': 'application/json', **(headers or {})})
     try:
         with urlopen(request, context=context, timeout=timeout) as reply:
             status, raw = reply.status, reply.read()
@@ -219,10 +219,9 @@ def start_standby(root, stack, namespaces, binary, mesh, configs, admin):
     (d/'ordered.json').write_text(json.dumps(dict(
         node_id=spare['node_id'], status_file=str(d/'status'), node_config=str(d/'mesh.json'),
         mesh_socket=str(d/'core.sock'), service_socket=str(d/'control.sock'))))
-    env = {k: v for k, v in configs[1].items() if k not in ('OAUTH_CLIENT_SECRET', 'GPTADMIN_NODE_PEERS')}
-    # The standby accepts the executors' shared credential, as every home node does.
+    env = {k: v for k, v in configs[1].items() if k not in ('OAUTH_CLIENT_SECRET', 'GPTADMIN_NODE_PEERS', 'SHELL_TOKEN', 'SHELLMCP_TOKEN')}
     env.update(HOME=str(d), GPTADMIN_ROOT=str(d), GPTADMIN_CONFIG_DIR=str(d), GPTADMIN_HUB_HOST='0.0.0.0',
-               GPTADMIN_HUB_PORT='4303', SHELL_NAME='d', SHELL_TOKEN=configs[0]['SHELL_TOKEN'],
+               GPTADMIN_HUB_PORT='4303', SHELL_NAME='d',
                GPTADMIN_READER_OFFLINE_SHARED_SIGNER='0', GPTADMIN_ORIGIN_TLS_HOSTS='192.0.2.5,localhost',
                GPTADMIN_ORIGIN_TLS_CERT=str(d/'tls.crt'), GPTADMIN_ORIGIN_TLS_KEY=str(d/'tls.key'),
                GPTADMIN_NODE_PUBLIC_URL=SPARE_URL, GPTADMIN_HTTPS_ENTRY='1')
@@ -267,9 +266,14 @@ def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node,
     spare = json.loads((root/'d'/'standby.json').read_text())
     until('entry learned the standby', lambda: spare['node_id'] in (root/'leaf'/'leaf.toml').read_text())
 
+    status, reply = call(context, 'PUT', WRITER + '/admin/api/access-profiles/home-loss', admin,
+                         dict(access_mode='full', approval_mode='bounded_autonomous', allowed_tools=['shell_exec'],
+                              allowed_targets=['*']), headers={'If-Match': '*'})
+    assert status == 200, (status, reply)
+
     def issue(name):
         status, reply = call(context, 'POST', WRITER + '/admin/api/mcp/issue-token', admin,
-                             dict(client_id=name, role='client', ttl_days=1))
+                             dict(client_id=name, role='client', profile_id='home-loss', access_mode='full', ttl_days=1))
         assert status == 200, (status, reply)
         return reply['access_token']
     allowed, revoked, home_only = issue('home-loss-allowed'), issue('home-loss-revoked'), issue('home-loss-home-only')

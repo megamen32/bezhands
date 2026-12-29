@@ -98,16 +98,26 @@ func standbyCredential(records connectionRecords, token string, now time.Time) (
 	return subject, digest, nil
 }
 
+type standbyBinding struct {
+	ProfileID  string `json:"profile_id"`
+	Scope      string `json:"scope"`
+	AccessMode string `json:"access_mode"`
+}
+
 func (s *Server) verifyStandbyBearer(token string) (map[string]any, error) {
-	_, records := s.connectionRights.current()
+	bundle, records := s.connectionRights.current()
 	subject, digest, err := standbyCredential(records, token, s.now())
 	if err != nil {
 		return nil, err
 	}
-	s.connectionRights.proofs.Store(subject, digest)
 	id := strings.SplitN(token, "_", 3)[1]
+	binding := bundle.Bindings[id]
+	if binding.ProfileID == "" || bundle.Profiles[binding.ProfileID].ID != binding.ProfileID {
+		return nil, errStandbyCredential
+	}
+	s.connectionRights.proofs.Store(subject, digest)
 	s.noteStandbySignIn(id, s.now())
-	return map[string]any{"sub": "standby", "scope": "gptadmin.read gptadmin.exec", "client_id": id, "jti": id, "connection_id": id}, nil
+	return map[string]any{"sub": "standby", "scope": binding.Scope, "access_mode": binding.AccessMode, "profile_id": binding.ProfileID, "client_id": id, "jti": id, "connection_id": id}, nil
 }
 
 // standbyProof is the digest a connection showed to this node, if any.
@@ -233,8 +243,10 @@ func (s *Server) standbyGate(next http.Handler) http.Handler {
 
 // standbyStartProblem refuses the role on a machine that would see requests
 // while home is alive, or that holds what only home may hold.
-func standbyStartProblem(secret, leafEntry string, self rosterNode, local, entries []netip.Addr) error {
+func standbyStartProblem(secret, shellToken, leafEntry string, self rosterNode, local, entries []netip.Addr) error {
 	switch {
+	case shellToken != "":
+		return errors.New("a standby must not have SHELL_TOKEN")
 	case secret != "":
 		return errors.New("a standby must not have OAUTH_CLIENT_SECRET")
 	case leafEntry != "" || self.leaf():
