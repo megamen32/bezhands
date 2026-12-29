@@ -239,10 +239,32 @@ def test_page_says_what_the_hub_and_its_address_are(public_hub: Hub) -> None:
     assert "ИИ" in top[address - 120:address + 200] and "адрес" in top[address - 120:address + 200].lower()
 
 
-def test_chatgpt_steps_say_why_developer_mode_and_how_to_turn_it_off(public_hub: Hub) -> None:
+# The chatgpt steps copy the words of became.bezrabotnyi.com/#/chatgpt; the
+# sentences are frozen here so the two pages cannot drift apart.
+CHATGPT_PLUGINS_STEP = ("В ChatGPT откройте страницу «Плагины» (Plugins), нажмите «+» и выберите "
+                        "«Добавить свой MCP-сервер» (Add custom MCP server).")
+CHATGPT_PLANS = ("Что нужно: ChatGPT Business, Enterprise или Edu и сайт chatgpt.com в браузере "
+                 "компьютера. Свои MCP-подключения OpenAI разрешает только на этих планах и только "
+                 "в браузере, не в приложении на телефоне. В Business подключение добавляет "
+                 "администратор или владелец рабочего пространства.")
+CHATGPT_AUTH = ("В поле «Аутентификация» (Authentication) выберите OAuth. Подтвердите, что понимаете "
+                "риск (I understand and want to continue), и нажмите «Создать» (Create).")
+
+
+def test_chatgpt_steps_follow_the_site_and_name_the_plans(public_hub: Hub) -> None:
     steps = _section(public_hub.get("/connect")[1], "chatgpt")
-    assert "Зачем:" in steps
-    assert "выключить" in steps.lower()
+    assert CHATGPT_PLUGINS_STEP in steps
+    assert CHATGPT_PLANS in steps
+    assert CHATGPT_AUTH in steps
+    assert "«URL сервера» (Server URL)" in steps
+
+
+def test_developer_mode_is_one_folded_line(public_hub: Hub) -> None:
+    steps = _section(public_hub.get("/connect")[1], "chatgpt")
+    folded = re.findall(r"<details[^>]*>.*?</details>", steps, re.S)
+    dev = [block for block in folded if "Режим разработчика" in block]
+    assert len(dev) == 1, folded
+    assert steps.replace(dev[0], "").count("Режим разработчика") == 0
 
 
 def test_both_example_requests_only_look(public_hub: Hub) -> None:

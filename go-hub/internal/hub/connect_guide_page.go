@@ -43,17 +43,18 @@ details{margin-top:8px}summary{cursor:pointer;font-weight:600}
 <p>Что сделать: на компьютере с хабом выполните <code>sudo bezhands tunnel enable</code>, потом <code>bezhands urls</code> и откройте эту страницу по адресу из строки «public hub». Программа на этом же компьютере (Claude Code, Codex) подключится и по нынешнему адресу.</p></section>{{end}}
 <input class="pick" type="radio" name="ai" id="pick-chatgpt"><input class="pick" type="radio" name="ai" id="pick-claude"><input class="pick" type="radio" name="ai" id="pick-program">
 <section class="card choose"><h2>Какой ИИ подключаете?</h2><div class="picks">
-<label for="pick-chatgpt"><b>ChatGPT</b><span>на сайте chatgpt.com или в приложении</span></label>
+<label for="pick-chatgpt"><b>ChatGPT</b><span>на сайте chatgpt.com в браузере</span></label>
 <label for="pick-claude"><b>Claude</b><span>на сайте claude.ai или в приложении</span></label>
 <label for="pick-program"><b>Программа на компьютере</b><span>Claude Code, Codex, OpenCode и другие</span></label>
 </div></section>
 <section class="card ai" data-ai="chatgpt"><h2>ChatGPT</h2>
+<p class="muted">Что нужно: ChatGPT Business, Enterprise или Edu и сайт chatgpt.com в браузере компьютера. Свои MCP-подключения OpenAI разрешает только на этих планах и только в браузере, не в приложении на телефоне. В Business подключение добавляет администратор или владелец рабочего пространства. <a href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt" target="_blank" rel="noopener">Справка OpenAI</a></p>
 <ol>
-<li>Откройте настройки ChatGPT: «Настройки» → «Приложения» → «Дополнительные настройки» и включите «Режим разработчика».<br><a class="go" href="https://chatgpt.com/#settings/Connectors" target="_blank" rel="noopener">Открыть настройки ChatGPT</a><br><span class="muted">Режим разработчика есть не во всех аккаунтах. Если пункта нет, его не даёт ваш аккаунт или его выключил администратор рабочего пространства.</span><br><span class="muted">Зачем: без этого режима ChatGPT подключает только приложения из своего каталога, а BezHands там нет. Режим добавляет кнопку «Создать» для своего приложения; остальное в ChatGPT работает как раньше, а перед действиями, которые что-то меняют, ChatGPT спрашивает подтверждение. Чтобы выключить, снимите тот же переключатель в «Дополнительных настройках».</span></li>
-<li>Нажмите «Создать» и заполните поля:
+<li>В ChatGPT откройте страницу «Плагины» (Plugins), нажмите «+» и выберите «Добавить свой MCP-сервер» (Add custom MCP server).<br><a class="go" href="https://chatgpt.com/" target="_blank" rel="noopener">Открыть ChatGPT</a><details><summary>Нет «Плагинов»? Включите «Режим разработчика»</summary><p>Настройки → «Приложения» → «Дополнительные настройки»: включите «Режим разработчика», затем «Создать» и те же поля ниже. Пункта может не быть: его не даёт ваш аккаунт или администратор рабочего пространства. Чтобы выключить, снимите тот же переключатель.</p></details></li>
+<li>Заполните поля:
 <div class="value"><span class="field">Поле «Название» (Name)</span><code>BezHands</code><button class="copy" type="button" data-copy="BezHands">Скопировать</button></div>
-<div class="value"><span class="field">Поле «URL сервера MCP» (MCP Server URL)</span><code>{{.MCP}}</code><button class="copy" type="button" data-copy="{{.MCP}}">Скопировать</button></div>
-В поле «Аутентификация» (Authentication) выберите OAuth. Отметьте, что доверяете этому приложению, и нажмите «Создать».</li>
+<div class="value"><span class="field">Поле «URL сервера» (Server URL)</span><code>{{.MCP}}</code><button class="copy" type="button" data-copy="{{.MCP}}">Скопировать</button></div>
+В поле «Аутентификация» (Authentication) выберите OAuth. Подтвердите, что понимаете риск (I understand and want to continue), и нажмите «Создать» (Create).</li>
 <li>Откроется окно входа этого хаба. Ключ не нужен: введите пароль администратора <span class="muted">(его задали при установке BezHands; <a href="#admin-password">не помните?</a>)</span>, выберите уровень доступа (подсказка ниже) и подтвердите.</li>
 <li>В новом чате нажмите «+» и включите BezHands.</li>
 </ol></section>

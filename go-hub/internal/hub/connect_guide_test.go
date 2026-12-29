@@ -89,6 +89,46 @@ func TestConnectGuideLinksEveryPasswordAskToItsExplanation(t *testing.T) {
 	}
 }
 
+// TestConnectGuideChatgptStepsFollowTheSite freezes the words of
+// became.bezrabotnyi.com/#/chatgpt: the plugins path and the named plans,
+// with developer mode kept as one folded line.
+func TestConnectGuideChatgptStepsFollowTheSite(t *testing.T) {
+	page := renderConnectGuide(t, "https://hub.example.org")
+	start := strings.Index(page, `data-ai="chatgpt"`)
+	if start < 0 {
+		t.Fatal("no chatgpt section")
+	}
+	steps := page[start : start+strings.Index(page[start:], "</section>")]
+	for _, want := range []string{
+		"В ChatGPT откройте страницу «Плагины» (Plugins), нажмите «+» и выберите «Добавить свой MCP-сервер» (Add custom MCP server).",
+		"Что нужно: ChatGPT Business, Enterprise или Edu и сайт chatgpt.com в браузере компьютера.",
+		"Свои MCP-подключения OpenAI разрешает только на этих планах и только в браузере, не в приложении на телефоне",
+		"В поле «Аутентификация» (Authentication) выберите OAuth. Подтвердите, что понимаете риск (I understand and want to continue), и нажмите «Создать» (Create).",
+		"«URL сервера» (Server URL)",
+	} {
+		if !strings.Contains(steps, want) {
+			t.Errorf("chatgpt steps miss %q", want)
+		}
+	}
+	folded := regexp.MustCompile(`(?s)<details[^>]*>.*?</details>`).FindAllString(steps, -1)
+	dev := 0
+	for _, block := range folded {
+		if strings.Contains(block, "Режим разработчика") {
+			dev++
+		}
+	}
+	if dev != 1 {
+		t.Fatalf("want developer mode as one folded line, got %d in %d blocks", dev, len(folded))
+	}
+	outside := steps
+	for _, block := range folded {
+		outside = strings.Replace(outside, block, "", 1)
+	}
+	if strings.Contains(outside, "Режим разработчика") {
+		t.Error("developer mode appears outside the folded line")
+	}
+}
+
 func TestConnectGuideExplainsHubAndGivesTwoLookOnlyRequests(t *testing.T) {
 	page := renderConnectGuide(t, "https://hub.example.org")
 	for _, want := range []string{
