@@ -36,12 +36,14 @@ type memberTroubles struct {
 	rows map[[2]string]memberTrouble
 }
 
-func (m *memberTroubles) note(target, kind, reason string, mark uint64, now time.Time) {
+// note reports whether this is a new trouble rather than the old one going on.
+func (m *memberTroubles) note(target, kind, reason string, mark uint64, now time.Time) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := [2]string{target, kind}
 	row, known := m.rows[key]
-	if !known || row.Mark != mark || now.Sub(row.Last) > memberTroubleFresh {
+	begun := !known || row.Mark != mark || now.Sub(row.Last) > memberTroubleFresh
+	if begun {
 		row = memberTrouble{Since: now, Mark: mark}
 	}
 	row.Last, row.Reason = now, reason
@@ -49,6 +51,7 @@ func (m *memberTroubles) note(target, kind, reason string, mark uint64, now time
 		m.rows = map[[2]string]memberTrouble{}
 	}
 	m.rows[key] = row
+	return begun
 }
 
 func (m *memberTroubles) clear(target, kind string) {

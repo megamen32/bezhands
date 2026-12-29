@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"hash/fnv"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -274,9 +277,6 @@ func (s *Server) localNodeExecutorCatalog(probes map[string]string) (json.RawMes
 	return encoded, counts, nil
 }
 
-// Lock order matches registry readers: registry first, then membership.
-// Revocation cannot race registry publication.
-// Names are taken solely from the authenticated enrollment, never the body.
 // childrenByOwner splits a member's children into those whose owner is the one
 // reserved here and the refs of the rest. nil stays nil: no catalog was sent.
 func childrenByOwner(items []nodeExecutorDescriptor, owners map[string]any) (kept []nodeExecutorDescriptor, withheld []string) {
@@ -304,11 +304,21 @@ func (s *Server) withholdForeignChildren(target string, items []nodeExecutorDesc
 		}
 		return kept
 	}
-	s.memberTroubles.note(target, troubleChildren, "personal MCP servers are hidden, because the network has another owner or none on record for them: "+
-		strings.Join(withheld, ", ")+"; add each again through the leading Hub with its owner profile", 0, s.now())
+	names := strings.Join(withheld, ", ")
+	mark := fnv.New64a()
+	mark.Write([]byte(names))
+	// The card is open to profiles that may not see these servers: it gives
+	// their number, and only the log of this Hub names them.
+	if s.memberTroubles.note(target, troubleChildren, fmt.Sprintf("personal MCP servers hidden: %d. The network has another owner or none on record for them. "+
+		"The leading Hub's log names them; add each again through that Hub with its owner profile", len(withheld)), mark.Sum64(), s.now()) {
+		log.Printf("personal MCP servers hidden member=%s refs=%q reason=owner_not_on_record", target, names)
+	}
 	return kept
 }
 
+// Lock order matches registry readers: registry first, then membership.
+// Revocation cannot race registry publication.
+// Names are taken solely from the authenticated enrollment, never the body.
 func (s *Server) applyNodeExecutorCatalog(member *nodeMember, items []nodeExecutorDescriptor) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

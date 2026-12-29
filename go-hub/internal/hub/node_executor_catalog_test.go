@@ -83,7 +83,7 @@ func TestPersonalCatalogOwnerEnrollment(t *testing.T) {
 	}
 	// The member stays connected, only its unreserved private child is hidden.
 	hidden := func() bool {
-		return beat() == 200 && len(childMCPAgents(*s.agents["shell:peer"])) == 0 && strings.Contains(s.memberTroubles.text("shell:peer", s.now()), "UserIO")
+		return beat() == 200 && len(childMCPAgents(*s.agents["shell:peer"])) == 0 && hiddenWithoutName(s.memberTroubles.text("shell:peer", s.now()), "UserIO")
 	}
 	if !hidden() || pin(key, "peer-identity", "owner-superuser") == 200 || pin("fixture-owner", "wrong", "owner-superuser") == 200 || !hidden() {
 		t.Fatal("unapproved personal catalog accepted")
@@ -407,7 +407,7 @@ func TestMembershipExecutorCatalogRouteOnlyProjection(t *testing.T) {
 		t.Fatalf("route-only child was not exposed live: %+v found=%v", child, ok)
 	}
 	parent, _ := findAgentForReconcile(agents, "shell:peer")
-	if _, shown := findAgentForReconcile(agents, "mcp:shell:peer:Unreserved"); shown || !strings.Contains(firstString(parent.Meta, "connection_problem"), "Unreserved") {
+	if _, shown := findAgentForReconcile(agents, "mcp:shell:peer:Unreserved"); shown || !hiddenWithoutName(firstString(parent.Meta, "connection_problem"), "Unreserved") {
 		t.Fatalf("unreserved child shown=%v problem=%q", shown, parent.Meta["connection_problem"])
 	}
 	writer.mu.Lock()
@@ -528,4 +528,10 @@ func TestMembershipOwnerTombstoneProtectsParentFacade(t *testing.T) {
 	if err := s.authorizeMCPConnectionOwner(r, "shell:peer", "mcp_tools", map[string]any{"ref": "shared"}); err != nil {
 		t.Fatalf("unrelated shared ref blocked: %v", err)
 	}
+}
+
+// hiddenWithoutName: the card counts one hidden server and does not name it,
+// since profiles that may not see the server read the card too.
+func hiddenWithoutName(problem, ref string) bool {
+	return strings.Contains(problem, "hidden: 1.") && !strings.Contains(problem, ref)
 }
