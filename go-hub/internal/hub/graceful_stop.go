@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -67,13 +68,17 @@ func (a *activeRequests) observe(conn net.Conn, state http.ConnState) {
 }
 
 // finished is closed once every request that is in progress now has ended.
-// Later ones do not count: on a busy node there is always one more.
+// Later ones do not count: on a busy node there is always one more. Neither do
+// those that an earlier call already waited for in vain.
 func (a *activeRequests) finished() <-chan struct{} {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	waited := a.before
 	a.done, a.before = make(chan struct{}), map[net.Conn]bool{}
 	for conn := range a.active {
-		a.before[conn] = true
+		if !waited[conn] {
+			a.before[conn] = true
+		}
 	}
 	if len(a.before) == 0 {
 		close(a.done)
@@ -109,12 +114,14 @@ func (l *linkCalls) end() {
 	}
 }
 
-// refuse turns new calls away and returns a channel that closes when the
-// accepted ones have been answered.
-func (l *linkCalls) refuse() <-chan struct{} {
+// settled returns a channel that closes when no accepted call is running.
+func (l *linkCalls) settled() <-chan struct{} {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.refused = true
+	return l.idleLocked()
+}
+
+func (l *linkCalls) idleLocked() <-chan struct{} {
 	idle := make(chan struct{})
 	if l.running == 0 {
 		close(idle)
@@ -122,6 +129,15 @@ func (l *linkCalls) refuse() <-chan struct{} {
 		l.idle = idle
 	}
 	return idle
+}
+
+// refuse turns new calls away and returns a channel that closes when the
+// accepted ones have been answered.
+func (l *linkCalls) refuse() <-chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.refused = true
+	return l.idleLocked()
 }
 
 // stopServing ends a planned stop: requests in progress first, then the embedded
@@ -146,10 +162,14 @@ func (s *Server) stopServing(active *activeRequests, stopExecutor func(), server
 	case <-finished:
 	case <-time.After(requests):
 	}
-	if stopExecutor != nil {
-		stopExecutor()
-	}
 	reopen.Stop()
+	if stopExecutor != nil {
+		s.settleLateCalls(active)
+		reopen = time.AfterFunc(stopQuiet, s.reopenHandoffListener)
+		s.closeLocalQueue()
+		stopExecutor()
+		reopen.Stop()
+	}
 
 	s.mu.Lock()
 	s.stoppingPolls = true
@@ -180,6 +200,71 @@ func (s *Server) stopServing(active *activeRequests, stopExecutor func(), server
 		}
 	}
 }
+
+// settleLateCalls lets the calls that came while the stop waited for earlier
+// ones reach the executor while it still takes work. Newer connections wait for
+// the successor meanwhile. Whoever is still not served after stopQuiet is told
+// that its command did not start.
+func (s *Server) settleLateCalls(active *activeRequests) {
+	ctx, cancel := context.WithTimeout(context.Background(), stopQuiet)
+	defer cancel()
+	settled := s.linkCalls.settled()
+	select {
+	case <-settled:
+	default:
+		// Such a call may still wait to be accepted by this listener.
+		s.reopenHandoffListener()
+		select {
+		case <-settled:
+		case <-ctx.Done():
+		}
+	}
+	if s.handoff != nil {
+		_ = s.handoff.listener.Pause(ctx)
+	}
+	s.mu.Lock()
+	s.pollGeneration++
+	s.cond.Broadcast()
+	s.mu.Unlock()
+	select {
+	case <-active.finished():
+	case <-ctx.Done():
+	}
+}
+
+// closeLocalQueue takes no more commands for the embedded executor and waits
+// until it has picked up those already accepted: a queued command is held only
+// in memory and would end with this process, while its caller reads on.
+func (s *Server) closeLocalQueue() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.localQueueClosed = true
+	for deadline := time.Now().Add(stopQuiet); s.localQueuedLocked() && time.Now().Before(deadline); {
+		waitCond(s.cond, 20*time.Millisecond)
+	}
+}
+
+func (s *Server) localQueuedLocked() bool {
+	for target := range s.localExecutors {
+		if len(s.shellQueues[strings.TrimPrefix(target, "shell:")]) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// restartRefusalLocked answers a command that this process can no longer hand to
+// its executor. Nothing has run, so the caller may send it again.
+func (s *Server) restartRefusalLocked(server string) map[string]any {
+	if !s.stoppingPolls && !(s.localQueueClosed && s.localExecutors["shell:"+server] != nil) {
+		return nil
+	}
+	refusal := unavailableExecutorQueue(nodeRestartDetail)
+	refusal["server_id"], refusal["detail"] = "shell:"+server, nodeRestartDetail
+	return refusal
+}
+
+const nodeRestartDetail = "the node restarts now; the command did not start, send it again"
 
 // pollWindowLocked is how long an idle poll may wait. The signal of a planned
 // stop reaches only the polls that already wait; one that was accepted before

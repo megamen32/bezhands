@@ -545,6 +545,7 @@ type shellJob struct {
 	ClientKey                 string         `json:"-"`
 	ClientOperation           bool           `json:"-"`
 	ClientHistory             bool           `json:"-"`
+	offered                   bool           // the executor may hold it, though it stays queued until accepted
 	ClientMeta                map[string]any `json:"-"`
 	CancelPending             bool           `json:"-"`
 	historyStreams            map[string][]byte
@@ -713,6 +714,7 @@ type Server struct {
 	unanswered                *unansweredOperations
 
 	stoppingPolls        bool // guarded by mu
+	localQueueClosed     bool // guarded by mu; the embedded executor stops
 	pollGeneration       int  // guarded by mu; a planned stop ends the polls of earlier ones
 	linkCalls            linkCalls
 	drainingPolls        bool            // guarded by mu
@@ -3992,6 +3994,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if !s.offerAuditReadyLocked(w, job) {
 					return
 				}
+				job.offered = true
 				writeShellQueueEnvelope(w, choice.Payload)
 				return
 			}
@@ -7116,6 +7119,11 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		s.mu.Unlock()
 		return map[string]any{"server_id": target, "status": "failed", "error": problem, "executed": false}
 	}
+	// A sequenced command is stored, so the successor delivers it.
+	if refusal := s.restartRefusalLocked(server); refusal != nil && binding.admissionSelector == "" {
+		s.mu.Unlock()
+		return refusal
+	}
 	attach := r != nil && r.Context().Value(adminMCPAttachKey{}) != nil
 	if attach {
 		if state, status := s.adminMCPMachineStateLocked("shell:" + server); status != http.StatusOK {
@@ -7255,6 +7263,12 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 					return taskPersistenceFailure(err)
 				}
 				return shellJobResponse(j)
+			}
+			// Nobody took it, and its only record is in this process.
+			if refusal := s.restartRefusalLocked(server); refusal != nil && j.Status == "queued" && !j.offered && binding.admissionSelector == "" {
+				s.shellQueues[server] = slices.DeleteFunc(s.shellQueues[server], func(id string) bool { return id == job.ID })
+				s.cancelTaskLocked(job.ID)
+				return refusal
 			}
 			return s.withPartialText(map[string]any{"server_id": target, "status": "running", "background": true, "job_id": job.ID, "task_id": job.ID, "message": "shell job is still running"}, job.ID)
 		}
