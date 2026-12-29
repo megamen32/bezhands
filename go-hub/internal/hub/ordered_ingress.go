@@ -166,10 +166,15 @@ func (s *Server) publishAdmissionLocked() {
 		s.admissionState.Store(nil)
 		return
 	}
-	s.admissionState.Store(&orderedObservation{
+	next := orderedObservation{
 		Generation: s.authState.Generation, Digest: s.authState.Digest, Receipts: s.authState.ClientAccessDigest,
 		Writable: !s.authState.ReadOnly && s.authState.WriterID == s.authLocalID && s.authLocalID != "",
-	})
+	}
+	// A majority question counts a new pointer as a new authority, so the same one
+	// published again must not refuse it. Any commit in between left nil here.
+	if current := s.admissionState.Load(); current == nil || *current != next {
+		s.admissionState.Store(&next)
+	}
 }
 
 func (s *Server) markAuthPendingLocked() {
