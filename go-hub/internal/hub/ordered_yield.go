@@ -14,13 +14,19 @@ const (
 	orderedYieldAfter = 10 * time.Second
 	// orderedYieldHold keeps the role away after the last sign of a stopped
 	// disk. Such pauses come in series, and each return would be another change.
-	orderedYieldHold  = 5 * time.Minute
-	orderedYieldRenew = 10 * time.Second
-	orderedYieldPoll  = 500 * time.Millisecond
+	orderedYieldHold = 5 * time.Minute
+	// A disk that stops again soon after the role came back is a series that
+	// outlasts the hold, so each next one doubles it, up to this.
+	orderedYieldLongest = time.Hour
+	orderedYieldRenew   = 10 * time.Second
+	orderedYieldPoll    = 500 * time.Millisecond
 )
 
 // roleYield remembers when this node last asked the mesh to do without it.
-type roleYield struct{ asked time.Time }
+type roleYield struct {
+	asked time.Time
+	hold  time.Duration
+}
 
 // step gives up the role while the state locks have been held for too long.
 // The mesh view stays the only fencing decision; this only informs it.
@@ -28,15 +34,22 @@ func (y *roleYield) step(ctx context.Context, mesh *meshcore.Client, waited time
 	if waited <= orderedYieldAfter || now.Sub(y.asked) < orderedYieldRenew {
 		return
 	}
-	first := now.Sub(y.asked) > orderedYieldHold
+	calm := now.Sub(y.asked)
+	first := calm > y.hold
+	switch {
+	case y.asked.IsZero() || calm > y.hold+orderedYieldLongest:
+		y.hold = orderedYieldHold
+	case first:
+		y.hold = min(2*y.hold, orderedYieldLongest)
+	}
 	y.asked = now
 	// Ask before writing to the log, which may share the stopped disk.
-	err := mesh.Withdraw(ctx, orderedYieldHold)
+	err := mesh.Withdraw(ctx, y.hold)
 	switch {
 	case err != nil:
 		log.Printf("local state blocked for %s, but the mesh daemon did not take the coordinator role away: %v", waited.Round(time.Second), err)
 	case first:
-		log.Printf("local state blocked for %s; this node takes no coordinator role for %s after the disk returns", waited.Round(time.Second), orderedYieldHold)
+		log.Printf("local state blocked for %s; this node takes no coordinator role for %s after the disk returns", waited.Round(time.Second), y.hold)
 	}
 }
 

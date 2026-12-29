@@ -796,6 +796,8 @@ type Server struct {
 	memberProblem             atomic.Pointer[string]
 	memberCandidate           string // membership loop only
 	memberRoute               string // guarded by mu
+	writerAnswered            chan struct{} // after a failure, for the connection loop
+	foundWriter               atomic.Pointer[string] // host:port that the writer's pin does not cover
 	membership                *nodeMembershipState
 	membershipView            *nodeMembershipView
 	membershipRoutes          map[string]nodePeerRoute
@@ -1018,9 +1020,10 @@ func New(cfg Config) *Server {
 	if s.sequenceStartupErr != nil {
 		return s
 	}
+	s.writerAnswered = make(chan struct{}, 1)
 	s.meshCore, s.meshCoreErr = meshroute.New(cfg.MeshCoreSocket, cfg.MeshCoreHostID)
 	s.nodePeerClient = newNodePeerClient(cfg.DefaultTimeout + 10*time.Second)
-	s.nodeBearerAdmissionClient = newNodeBearerAdmissionClient(cfg.NodeWriterConnectTo)
+	s.nodeBearerAdmissionClient = newNodeBearerAdmissionClient(cfg.NodeWriterConnectTo, &s.foundWriter)
 	s.nodeBearerAdmissionSlots = make(chan struct{}, nodeBearerAdmissionSlotCount)
 	s.nodePeerPinnedClients = map[nodePeerRoute]*http.Client{}
 	s.initNodeMembership()

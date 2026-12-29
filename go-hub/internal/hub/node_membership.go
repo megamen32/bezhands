@@ -21,6 +21,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -1019,7 +1020,7 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.membershipMu.Unlock()
-		s.finishOrderedJoin(w, r, request, &saved, writerID, writerURL, revision, bearer)
+		s.finishOrderedJoin(w, r, request, &saved, writerID, s.sharedWriterURL(writerURL), revision, bearer)
 		return
 	}
 	member := &nodeMember{NodeID: request.NodeID, KeyHash: keyHash, Name: request.Name, OrderedRole: request.OrderedRole, OrderedNodeID: request.OrderedNodeID,
@@ -1060,6 +1061,7 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 	s.membership = &next
 	saved := *member
 	s.membershipMu.Unlock()
+	writerURL = s.sharedWriterURL(writerURL)
 	s.rebuildMembershipRoutes()
 	if staged {
 		writeJSON(w, http.StatusOK, map[string]any{"node_id": request.NodeID, "name": request.Name,
@@ -1331,6 +1333,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 	revision := s.membership.Revision
 	writerID, writerURL := s.membership.WriterID, s.membership.WriterURL
 	s.membershipMu.Unlock()
+	writerURL = s.sharedWriterURL(writerURL)
 	// Liveness is independent of optional catalog acceptance. Publish committed
 	// routing transitions even if the descriptor update below is rejected.
 	if changed {
@@ -1496,6 +1499,10 @@ func (s *Server) nodeMembershipSetState(w http.ResponseWriter, r *http.Request, 
 func (s *Server) startMembershipLoops() {
 	s.membershipStop = make(chan struct{})
 	s.startNodeConnLoop()
+	if s.orderedVoter() {
+		s.membershipDone.Add(1)
+		go s.releaseMemberConns()
+	}
 	s.membershipDone.Add(1)
 	go s.connectionRightsLoop()
 	if s.membership != nil {
@@ -1657,6 +1664,12 @@ func (s *Server) effectiveMemberWriterOriginLocked() string {
 	if s.memberRoute != "" {
 		return s.memberRoute
 	}
+	return s.configuredWriterOriginLocked()
+}
+
+// configuredWriterOriginLocked is where this node goes until it has to look for
+// the coordinator itself. Callers hold s.mu.
+func (s *Server) configuredWriterOriginLocked() string {
 	if s.nodeIdentity == nil {
 		return ""
 	}
@@ -1705,20 +1718,28 @@ func (s *Server) memberPollOriginFallback() string {
 
 func (s *Server) membershipMemberLoop() {
 	defer s.membershipDone.Done()
-	client := newNodeMembershipClient(s.cfg.NodeWriterConnectTo)
+	client := newNodeMembershipClient(s.cfg.NodeWriterConnectTo, &s.foundWriter)
 	heartbeat := time.NewTicker(s.memberHeartbeatInterval())
 	sync := time.NewTicker(nodeMembershipSyncEvery)
 	defer heartbeat.Stop()
 	defer sync.Stop()
-	s.membershipMemberTick(client, true)
+	tick := func(forceSync bool) {
+		s.membershipMemberTick(client, forceSync)
+		if s.memberCandidate != "" {
+			// The queue follows only after a heartbeat there. Do not spend
+			// another interval without commands.
+			s.membershipMemberTick(client, forceSync)
+		}
+	}
+	tick(true)
 	for {
 		select {
 		case <-s.membershipStop:
 			return
 		case <-heartbeat.C:
-			s.membershipMemberTick(client, false)
+			tick(false)
 		case <-sync.C:
-			s.membershipMemberTick(client, true)
+			tick(true)
 		}
 	}
 }
@@ -1915,7 +1936,9 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 	if candidate {
 		writer = s.memberCandidate
 		s.memberCandidate = ""
-		client = &http.Client{Timeout: client.Timeout, CheckRedirect: refuseNodeRedirect}
+		direct := *client
+		direct.CheckRedirect = refuseNodeRedirect
+		client = &direct
 	}
 	if writer == "" {
 		return
@@ -2030,30 +2053,40 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		return
 	}
 	s.memberTroubles.clear(localName, troubleLogin)
-	if heartbeatResponse.Follower && !s.orderedVoter() {
+	if heartbeatResponse.Follower {
 		s.findMemberWriter(writer, "the contacted hub is no longer the coordinator")
 		log.Printf("membership heartbeat: %s", *s.memberProblem.Load())
 		if candidate || s.memberCandidate != "" {
 			return
 		}
-	} else {
-		s.memberProblem.Store(nil)
+	} else if s.memberProblem.Swap(nil) != nil {
+		// The connection may still wait for its next attempt.
+		defer func() {
+			select {
+			case s.writerAnswered <- struct{}{}:
+			default:
+			}
+		}()
 	}
 	if candidate {
 		s.mu.Lock()
-		s.memberRoute = writer
+		if s.memberRoute = writer; writer == s.configuredWriterOriginLocked() {
+			s.memberRoute = ""
+		}
 		s.mu.Unlock()
 	}
 	s.flushVaultOutbox(client, writer, firstNonEmpty(heartbeatResponse.AuditRecipient, heartbeatResponse.WriterID))
 	if heartbeatResponse.WriterURL != "" {
 		s.mu.Lock()
+		configured := s.configuredWriterOriginLocked()
 		changed := heartbeatResponse.WriterURL != s.nodeIdentity.WriterURL || heartbeatResponse.WriterID != s.nodeIdentity.WriterID ||
 			(heartbeatResponse.WriterCandidates != nil && !slices.Equal(heartbeatResponse.WriterCandidates, s.nodeIdentity.WriterCandidates))
-		if heartbeatResponse.WriterURL != s.nodeIdentity.WriterURL {
-			s.memberRoute = ""
-		}
 		s.nodeIdentity.WriterURL = heartbeatResponse.WriterURL
 		s.nodeIdentity.WriterID = heartbeatResponse.WriterID
+		if s.configuredWriterOriginLocked() != configured {
+			s.memberRoute = ""
+			s.foundWriter.Store(nil)
+		}
 		if heartbeatResponse.WriterCandidates != nil {
 			s.nodeIdentity.WriterCandidates = append([]string(nil), heartbeatResponse.WriterCandidates...)
 		}
@@ -2270,7 +2303,9 @@ func (s *Server) applyControlSnapshot(ctx context.Context, snapshot controlSnaps
 // split-horizon DNS would loop the hostname back to this node's own proxy.
 // TLS keeps verifying the URL hostname. It returns nil when no literal IP
 // is pinned, so callers fall back to the default dialing path.
-func newNodeDialTransport(connectTo string) *http.Transport {
+// The pin belongs to the configured coordinator: an address this node found
+// itself is dialed as it is, whichever client asks.
+func newNodeDialTransport(connectTo string, found *atomic.Pointer[string]) *http.Transport {
 	if net.ParseIP(connectTo) == nil {
 		return nil
 	}
@@ -2281,14 +2316,21 @@ func newNodeDialTransport(connectTo string) *http.Transport {
 		if err != nil {
 			return nil, err
 		}
+		var direct *string
+		if found != nil {
+			direct = found.Load()
+		}
+		if direct == nil || *direct != address {
+			address = net.JoinHostPort(connectTo, port)
+		}
 		dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
-		return dialer.DialContext(ctx, network, net.JoinHostPort(connectTo, port))
+		return dialer.DialContext(ctx, network, address)
 	}
 	return transport
 }
 
-func newNodeMembershipClient(connectTo string) *http.Client {
-	if transport := newNodeDialTransport(connectTo); transport != nil {
+func newNodeMembershipClient(connectTo string, found *atomic.Pointer[string]) *http.Client {
+	if transport := newNodeDialTransport(connectTo, found); transport != nil {
 		return &http.Client{Transport: transport, Timeout: 15 * time.Second}
 	}
 	return &http.Client{Timeout: 15 * time.Second}
