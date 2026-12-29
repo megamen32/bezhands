@@ -4064,6 +4064,8 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 	// announcement, including an executor rollback to an older binary.
 	meta["file_transfer_version"] = intFromString(r.URL.Query().Get("file_transfer_version"))
 	meta["slot_choices"] = r.URL.Query().Get("slot_choices")
+	// A client whose update has worked since says so by leaving the reason out.
+	meta["self_repair_problem"] = strings.TrimSpace(r.URL.Query().Get("self_repair_problem"))
 	// The same holds for root: a client that no longer keeps its tools away from
 	// root must not go on looking protected.
 	meta[rootDoorMeta] = intFromString(r.URL.Query().Get(rootDoorMeta))
@@ -4071,7 +4073,7 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 	if s.localExecutors[agentID] != nil && s.fileShareExecutor != nil {
 		meta["file_stream_version"] = 1
 	}
-	for _, key := range []string{"cores", "mem_mb", "build_version", "filesystem_acl_version", "spool_bytes", "storage_bytes", "outbox_depth", "outbox_retry_attempts", "queue_poll_count", "queue_poll_errors", "queue_poll_latency_ms", "outbox_retry_failures", "outbox_delivered", "self_repair_desired"} {
+	for _, key := range []string{"cores", "mem_mb", "build_version", "filesystem_acl_version", "spool_bytes", "storage_bytes", "outbox_depth", "outbox_retry_attempts", "queue_poll_count", "queue_poll_errors", "queue_poll_latency_ms", "outbox_retry_failures", "outbox_delivered", "self_repair_desired", "self_repair_checked_at"} {
 		if v := intFromString(r.URL.Query().Get(key)); v > 0 {
 			meta[key] = v
 		}
