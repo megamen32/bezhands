@@ -116,6 +116,17 @@ withdrawal ends 5 minutes after the last sign of a stopped disk, so a series of
 pauses moves the role once. Shorter pauses never move it. While any live member
 runs a MeshD without this call, the role stays where it is.
 
+A process that hangs as a whole can ask for nothing. So a node, whether it may
+lead or not, tells its MeshD every 2 seconds that it runs (`POST /v1/ready`),
+from a loop that waits for no lock and no disk. After 10 seconds of silence the
+MeshD withdraws the node by itself, until it hears from it again. After 5 minutes
+it ends the process: SIGABRT first, which leaves the stacks of a process that
+still runs in the journal, SIGKILL 10 seconds later. The service manager then
+starts the node again. A start and an orderly stop are not watched, and a slow or
+stopped disk never leads here. If the process runs, but its state locks stay
+taken for 5 minutes while no call for a file is under way, its requests wait for
+each other: it writes its stacks and ends itself.
+
 A change of rights that takes longer than a second asks the majority again before
 it counts. When the role moved meanwhile, the former coordinator puts its previous
 authority back and answers with an error. Its late write therefore never competes
