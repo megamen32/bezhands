@@ -1,5 +1,7 @@
 package hub
 
+import "maps"
+
 // lockOrderedMemberAdmissionLocked serializes queue publication with the
 // authoritative member record when it describes an exact enrolled remote
 // executor. s.mu is held by the caller. A local executor always keeps its
@@ -26,7 +28,7 @@ func (s *Server) orderedMemberAdmissionFencedBothLocked(target string) bool {
 	var member *nodeMember
 	var disabled bool
 	for id, candidate := range s.membership.Nodes {
-		if candidate == nil || candidate.Name != target || id == s.membership.WriterID {
+		if candidate == nil || candidate.Name != target || id == s.membership.WriterID || leftoverSelfRow(candidate, maps.Values(s.membership.Nodes)) {
 			continue
 		}
 		if id == "" || id != candidate.NodeID {

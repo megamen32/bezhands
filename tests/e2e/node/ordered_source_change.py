@@ -5,20 +5,30 @@ successor must keep that name, or the member refuses it as a foreign server and
 its queue closes. No installation pin is set here: the network keeps the name.
 With --lost-entry the shared address stops answering first. The member then has
 to find the coordinator at the address each candidate states for itself.
+With --own-addresses every voter states its own address while the shared one
+works, and one voter is tied to the first coordinator's: the shape of a real
+fleet. A member must keep the shared address, and the tied voter must follow the
+role. With --stall N the first coordinator's disk stops N times instead of the
+program; the role may move once.
+With --fall b or c another server stops first and stays off for --observe
+seconds. The entry lives on b: without it the client must find another way.
 Run inside a fresh network namespace:
-sudo unshare -n python3 ordered_source_change.py NODE MESH_BIN_DIR [--asleep | --lost-entry]
+sudo unshare -n python3 ordered_source_change.py NODE MESH_BIN_DIR [--asleep | --lost-entry | --own-addresses [--stall N]]
 """
 import argparse
+from collections import Counter
 from contextlib import ExitStack
 import json
 from pathlib import Path
 import re
 import subprocess as sp
 from tempfile import TemporaryDirectory
+import threading
 import time
 
 from ordered_ingress import start_ingress
 from ordered_mesh import main, stop, wait
+from ordered_slow_commit import CLIENT, daemon, status_of, stop_disk
 
 ENTRY = 'https://localhost:4444'
 TARGET = 'shell:m'
@@ -70,7 +80,7 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     assert text.count(fixed) == 1
     shared = 'location / { proxy_pass http://192.0.2.3:4447; }'
     text = text.replace(fixed, shared).replace('events {', 'worker_shutdown_timeout 1s;\nevents {', 1)
-    first = (f'  server {{ listen 127.0.0.1:4450 ssl; ssl_certificate {root}/nginx.crt;'
+    first = (f'  server {{ listen 127.0.0.1:4450 ssl; listen 192.0.2.1:4450 ssl; ssl_certificate {root}/nginx.crt;'
              f' ssl_certificate_key {root}/nginx.key;\n    {fixed} }}\n')
     end = text.rindex('}')
     text = text[:end] + first + text[end:]
@@ -86,7 +96,9 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
       proxy_set_header Connection $http_connection;'''))
     sp.run([*namespaces[1][0], 'nginx', '-c', str(inner), '-s', 'reload'], check=True)
     for i, env in enumerate(configs):
-        env.update(GPTADMIN_NODE_PUBLIC_URL=OWN[i] if args.lost_entry else ENTRY)
+        env.update(GPTADMIN_NODE_PUBLIC_URL=OWN[i] if args.lost_entry or args.own_addresses else ENTRY)
+        if i == 1 and args.own_addresses:
+            env['GPTADMIN_NODE_SEED'] = OWN[0]
         stop(processes[i][1])
         start_hub(i)
 
@@ -102,6 +114,21 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
         grants.append(answer.get('grant') if status == 200 else None)
         return grants[-1]
     wait('the entry works', lambda: ask('/admin/api/nodes')[0] == 200)
+    if args.own_addresses:
+        # Both servers that lead have two rows here, as in a grown network: the one
+        # a coordinator writes for itself and the one from its enrollment.
+        daemon(root / 'a', 'POST', '/v1/withdraw', dict(for_ms=600000))
+        wait('the successor coordinates', coordinates(2, (0, 1, 2)))
+        wait('the entry follows it', lambda: ask('/admin/api/nodes/disable', dict(node_id=source))[0] == 200)
+        status, answer = ask('/admin/api/nodes/grant', dict(name='shell:a', ttl_minutes=5))
+        assert status == 200, answer
+        perform_join(ENTRY, answer['grant'], root / 'a' / 'node-identity.json', 'a', [OWN[0]], '192.0.2.1', None)
+        assert ask('/admin/api/nodes/enable', dict(node_id=source))[0] == 200
+        stop(processes[0][1])
+        start_hub(0)
+        wait('a follows as a member', lambda: 'shell:a' in [row['name'] for row in ask('/admin/api/nodes')[1]['nodes'] if row['state'] == 'ready' and row['node_id'] != source])
+        daemon(root / 'a', 'POST', '/v1/withdraw', dict(for_ms=0))
+        wait('the first coordinator returns', coordinates(0, (0, 1, 2)))
     wait('the entry grants enrollment', grant)
     joins = []
 
@@ -127,15 +154,26 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     env['GPTADMIN_MESH_MODE'] = 'standalone'
     member = start('m', [args.binary], env)
 
-    def command():
-        """'ran', or why the network refused one command for the member."""
+    runs, sent = root / 'runs', []
+    runs.touch()
+
+    def command(target=TARGET):
+        """'ran', or why the network did not run one command for the machine."""
+        number = str(len(sent))
+        sent.append(target)
         try:
-            status, answer = ask('/mcp-relay/call', dict(target=TARGET, tool='shell_exec', arguments=dict(
-                argv=['/bin/echo', 'member-ran'], timeout=5, run_as_user='root')), token)
+            status, answer = ask('/mcp-relay/call', dict(target=target, tool='shell_exec', arguments=dict(
+                argv=['/bin/sh', '-c', f'echo {number} >> {runs}'], timeout=5, run_as_user='root')), token)
         except OSError as error:
             return type(error).__name__
-        text = json.dumps(answer)
-        return 'ran' if 'member-ran\\n' in text else f'{status} ' + str(answer.get('detail') or answer.get('error') or answer.get('status'))[:90]
+        answer = answer or {}  # the entry's own refusal has no JSON
+        outcome = str(answer.get('detail') or answer.get('error') or answer.get('status'))
+        end = time.monotonic() + (8 if outcome == 'running' else 0)
+        while number not in runs.read_text().split():
+            if time.monotonic() >= end:
+                return f'{status} {outcome[:90]}'
+            time.sleep(.1)
+        return 'ran'
 
     def state():
         status, answer = ask('/admin/api/nodes')
@@ -149,18 +187,57 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     def refusals():
         return len(re.findall('control source differs|control snapshot writer mismatch', (home / 'dev.log').read_text()))
 
+    down = set()
+    targets = (TARGET, 'shell:a', 'shell:b', 'shell:c') if args.own_addresses else (TARGET,)
+
     def observe(label, seconds, strict=True):
-        begin, rows = time.monotonic(), []
+        # A server whose programs are stopped has nobody to run a command.
+        alive = [target for target in targets if target not in down]
+        begin, rows = time.monotonic(), {target: [] for target in alive}
         while time.monotonic() - begin < seconds:
-            rows.append((round(time.monotonic() - begin, 1), command()))
+            for target in alive:
+                rows[target].append((round(time.monotonic() - begin, 1), command(target)))
             time.sleep(1)
-        ran = [at for at, row in rows if row == 'ran']
-        print(f'{label}: {len(ran)} of {len(rows)} commands ran, last at {max(ran, default=None)} s, '
-              f'refused {sorted({row for _, row in rows if row != "ran"})}, member {state()}, rights {rights()}, '
-              f'member refused its server {refusals()} times', flush=True)
+        for target, answers in rows.items():
+            ran = [at for at, row in answers if row == 'ran']
+            print(f'{label}, {target}: {len(ran)} of {len(answers)} commands ran, first at {min(ran, default=None)} s, last at '
+                  f'{max(ran, default=None)} s, refused {sorted({row for _, row in answers if row != "ran"})}', flush=True)
+        print(f'{label}: member {state()}, rights {rights()}, member refused its server {refusals()} times', flush=True)
         if strict:
-            assert rows[-1][1] == 'ran', f'{label}: the member lost its commands: {rows[-1]}'
+            for target, answers in rows.items():
+                assert answers[-1][1] == 'ran', f'{label}: {target} lost its commands: {answers[-1]}'
             assert refusals() == 0, f'{label}: the member refused its lawful server'
+
+    def member_address():
+        return json.loads((home / 'node-identity.json').read_text())['writer_url']
+
+    def stall():
+        """The first coordinator's disk stops again and again; its daemon answers on."""
+        holders, done = [nodes[0]['node_id']], threading.Event()
+
+        def follow():
+            while not done.wait(.2):
+                holder = owner(2)
+                if holder != holders[-1]:
+                    holders.append(holder)
+
+        def write():
+            with in_node(0):
+                status_of('http://127.0.0.1:4300/register', CLIENT)
+        watcher = threading.Thread(target=follow)
+        watcher.start()
+        begin = time.monotonic()
+        for _ in range(args.stall):
+            disk = stop_disk(stack, processes[0][1].pid, 60)
+            threading.Thread(target=write, daemon=True).start()
+            time.sleep(14)
+            stop(disk)
+            time.sleep(4)
+        done.set()
+        watcher.join()
+        names = {node['node_id']: node['name'] for node in nodes}
+        print(f'{args.stall} stops of the disk in {time.monotonic() - begin:.0f} s, coordinators:', *[names.get(h, h) for h in holders], flush=True)
+        assert [names.get(h, h) for h in holders] == ['a', 'c'], 'the role must move once'
 
     def new_rights(name):
         """A change made by the present coordinator must reach the member."""
@@ -193,10 +270,33 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
         kept = new_rights('entry-lost')
         print(f'rights issued without the entry reached the member: {kept}', flush=True)
         assert kept or args.report
+    if args.fall:
+        fallen = 'abc'.index(args.fall)
+        for process in processes[fallen]:
+            stop(process)
+        if args.fall == 'b':
+            asked[0] = OWN[0]
+        down.add(f'shell:{args.fall}')
+        observe(f'{args.fall} is down', args.observe)
+        (root / args.fall / 'core.sock').unlink(missing_ok=True)
+        mesh = start(args.fall, [args.mesh / 'meshd', '--config', root / args.fall / 'meshd.toml'], configs[fallen], namespaces[fallen][0])
+        wait('restarted observer', (root / args.fall / 'core.sock').exists)
+        processes[fallen] = mesh, None
+        start_hub(fallen)
+        down.clear()
+        asked[0] = ENTRY
+        wait('every machine is back', lambda: all(command(target) == 'ran' for target in targets))
+        print(f'{args.fall} is back, the first coordinator kept the role', flush=True)
+        assert owner(2) == nodes[0]['node_id']
+        return
     if args.asleep:
         stop(member)
-    for process in processes[0]:
-        stop(process)
+    if args.stall:
+        stall()
+    else:
+        for process in processes[0]:
+            stop(process)
+        down.add('shell:a')
     wait('the successor coordinates', coordinates(2, (1, 2)))
     if args.lost_entry:
         asked[0] = OWN[2]
@@ -210,22 +310,32 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     kept = new_rights('successor')
     print(f'rights issued by the successor reached the member: {kept}', flush=True)
     assert kept or args.report
+    if args.own_addresses:
+        print('the member keeps', member_address(), flush=True)
+        assert member_address() == ENTRY or args.report, 'the successor gave the member its own address'
     if args.lost_entry:
         return
-    (root / 'a' / 'core.sock').unlink(missing_ok=True)
-    mesh = start('a', [args.mesh / 'meshd', '--config', root / 'a' / 'meshd.toml'], configs[0], namespaces[0][0])
-    wait('restarted observer', (root / 'a' / 'core.sock').exists)
-    processes[0] = mesh, None
-    start_hub(0)
+    if args.stall:
+        daemon(root / 'a', 'POST', '/v1/withdraw', dict(for_ms=0))  # the wait after a stop is over
+    else:
+        (root / 'a' / 'core.sock').unlink(missing_ok=True)
+        mesh = start('a', [args.mesh / 'meshd', '--config', root / 'a' / 'meshd.toml'], configs[0], namespaces[0][0])
+        wait('restarted observer', (root / 'a' / 'core.sock').exists)
+        processes[0] = mesh, None
+        start_hub(0)
+        down.clear()
     wait('the first coordinator returns', coordinates(0, (0, 1, 2)))
     try:
         wait('the entry follows it back', lambda: command() == 'ran' or args.report)
     except AssertionError as error:
         raise AssertionError(command()) from error
-    observe('returned', 12, not args.report)
+    observe('returned', max(12, args.observe) if args.own_addresses else 12, not args.report)
     kept = new_rights('returned')
     print(f'rights issued after the return reached the member: {kept}', flush=True)
     assert kept or args.report
+    executed = Counter(runs.read_text().split())
+    print(f'{len(sent)} commands sent, {len(executed)} ran', flush=True)
+    assert max(executed.values()) == 1, f'a command ran twice: {executed.most_common(3)}'
 
 
 if __name__ == '__main__':
@@ -235,11 +345,16 @@ if __name__ == '__main__':
     parser.add_argument('--voter-binary', type=Path, help='the three voters run this release, the member runs NODE')
     parser.add_argument('--asleep', action='store_true', help='the member is off while the role moves')
     parser.add_argument('--lost-entry', action='store_true', help='the shared address stops answering before the role moves')
+    parser.add_argument('--own-addresses', action='store_true', help='voters state their own addresses, b is tied to the first coordinator')
+    parser.add_argument('--stall', type=int, default=0, help="stop the first coordinator's disk this many times instead of its programs")
+    parser.add_argument('--fall', choices=['b', 'c'], help='another server falls instead of the first coordinator; with --own-addresses')
     parser.add_argument('--observe', type=float, default=40)
     parser.add_argument('--report', action='store_true', help='print what happens instead of failing')
     args = parser.parse_args()
     args.binary, args.mesh = args.binary.resolve(strict=True), args.mesh.resolve(strict=True)
     args.voter_binary = (args.voter_binary or args.binary).resolve(strict=True)
+    if args.own_addresses:
+        OWN = tuple(url.replace('localhost', '192.0.2.1') for url in OWN)
     with TemporaryDirectory(prefix='gptadmin-source-') as tmp, ExitStack() as resources:
         main(Path(tmp), resources, args.voter_binary, args.mesh, member_recovery=True, update=exercise,
-             third_member=True, fleet=True)
+             third_member=True, fleet=True, member_urls=OWN[1:] if args.own_addresses else ())

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -97,8 +98,8 @@ func validNodeAdmissionToken(token string) bool {
 	return token != "" && len(token) <= 16<<10 && !strings.ContainsAny(token, "\r\n\x00")
 }
 
-func newNodeBearerAdmissionClient(pin string) *http.Client {
-	transport := newNodeDialTransport(pin)
+func newNodeBearerAdmissionClient(pin string, found *atomic.Pointer[string]) *http.Client {
+	transport := newNodeDialTransport(pin, found)
 	if transport == nil {
 		transport = http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = nil
@@ -554,7 +555,7 @@ func (s *Server) refreshNodeBearerSnapshot(r *http.Request, before authSnapshotS
 			current := s.authState
 			s.mu.Unlock()
 			if current.WriterID == before.WriterID && current.Generation == before.Generation && current.Digest == before.Digest {
-				client := newNodeBearerAdmissionClient(s.cfg.NodeWriterConnectTo)
+				client := newNodeBearerAdmissionClient(s.cfg.NodeWriterConnectTo, &s.foundWriter)
 				defer client.CloseIdleConnections()
 				s.membershipApplyControlSnapshotContext(ctx, client, writer)
 			}
