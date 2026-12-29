@@ -5,6 +5,10 @@ All notable changes to BezHands are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Изменено
+- Команды с `sudo` теперь запускаются в отдельной systemd-области: при таймауте или отмене останавливаются и потомки, покинувшие исходную группу процессов; после перезапуска узел сообщает об оставшихся областях, не убивая их.
+
 ## [1.2.7.9] — 2026-12-29
 
 ### Добавлено

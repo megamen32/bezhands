@@ -112,9 +112,11 @@ func (d *Door) Stop() {
 	}
 }
 
-// stop asks sudo first: it passes the signal on to a program that it moved to
-// a group of its own.
+// stop kills the command's scope and then its wrapper process group.
 func stop(cmd *exec.Cmd) {
+	if unit := scopeUnit(cmd); unit != "" {
+		_ = exec.Command("systemctl", "kill", "--signal=KILL", unit).Run()
+	}
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 	time.AfterFunc(stopWait, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 }
@@ -147,6 +149,7 @@ func (d *Door) answer(conn *net.UnixConn) reply {
 	cmd := exec.Command(real, keepCaller(asked.Args, who)...)
 	cmd.Dir, cmd.Env = asked.Cwd, rootEnvironment(asked.Env, d.dir)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = streams[0], streams[1], streams[2]
+	cmd = inCommandScope(cmd)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := d.start(cmd); err != nil {
 		return reply{Code: 1, Error: err.Error()}

@@ -34,6 +34,7 @@ import (
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/security"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/shell"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/sshexec"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/sudodoor"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/supervisor"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/system"
 	"github.com/megamen32/gptadmin/go-shellmcp/receiptredaction"
@@ -632,6 +633,11 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) ListenAndServe() error { return s.ListenAndServeContext(context.Background()) }
 
 func (s *Server) ListenAndServeContext(ctx context.Context) error {
+	if scopes, err := sudodoor.OrphanedCommandScopes(); err != nil {
+		log.Printf("previous command scopes could not be checked: %v", err)
+	} else if len(scopes) != 0 {
+		log.Printf("previous command scopes still active; inspect before cleanup: %s", strings.Join(scopes, ", "))
+	}
 	if s.cfg.V06RightsSync != "" {
 		return s.serveWithRightsSync(ctx)
 	}
