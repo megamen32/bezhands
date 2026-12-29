@@ -229,3 +229,14 @@ it("does not infer missing queue context or display arbitrary payload-like metad
  expect(supplied.queue_context).toEqual(legacy.queue_context);
  expect(queueContextView(supplied)).toEqual({initiator:"Инициатор не подтверждён",purpose:"не указано",operationClass:"неизвестен",deadline:"не записан",session:"не записана"});
 });
+
+it("labels controlled purpose as declared and owner TTL as calculated",()=>{
+ const observed=parseCompactTask({...task,queue_context:{initiator_status:"authenticated_connection",purpose_status:"declared",declared_purpose:"diagnostics",operation_class:"unknown",deadline_status:"current_owner_policy",queue_expires_at:1700000060}});
+ expect(queueContextView(observed).purpose).toBe("заявлено инициатором: диагностика");
+ expect(queueContextView(observed).deadline).toMatch(/по текущему TTL/);
+ const invalid=parseCompactTask({...task,queue_context:{purpose_status:"declared",declared_purpose:"PRIVATE_FIXTURE",deadline_status:"current_owner_policy",queue_expires_at:-1}});
+ expect(queueContextView(invalid).purpose).toBe("не указано");
+ expect(queueContextView(invalid).deadline).toBe("не записан");
+ const unknown=parseCompactTask({...task,queue_context:{purpose_status:"declared",declared_purpose:"diagnostics",initiator_status:"unknown"}});
+ expect(queueContextView(unknown).purpose).toBe("не указано");
+});

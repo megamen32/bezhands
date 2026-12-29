@@ -1,8 +1,12 @@
+const queuePurposeLabels = { diagnostics: "диагностика", development: "разработка", maintenance: "обслуживание", backup: "резервное копирование", automation: "автоматизация" } as const;
+type QueuePurpose = keyof typeof queuePurposeLabels;
 export type QueueContext = {
   initiator_status: "authenticated_connection" | "unknown";
-  purpose_status: "not_recorded";
+  purpose_status: "not_recorded" | "declared";
+  declared_purpose?: QueuePurpose;
   operation_class: "unknown";
-  deadline_status: "unknown";
+  deadline_status: "unknown" | "current_owner_policy";
+  queue_expires_at?: number;
 };
 export type CompactTask = {
   job_id: string; task_id: string; target: string; tool_name: string; status: string;
@@ -21,17 +25,24 @@ export type CompactTaskPage = {
 const record = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
-// Queue context admits only the existing safe status values. No arbitrary
-// purpose, command text, or self-declared action class belongs in this view.
+// Allow only controlled declaration labels and the observed owner TTL.
+// A generic command's effect remains unknown; never copy arbitrary metadata.
 export function parseQueueContext(value: unknown): QueueContext {
   const row = record(value);
-  return { initiator_status: row?.initiator_status === "authenticated_connection" ? "authenticated_connection" : "unknown",
-    purpose_status: "not_recorded", operation_class: "unknown", deadline_status: "unknown" };
+  const initiator = row?.initiator_status === "authenticated_connection" ? "authenticated_connection" : "unknown";
+  const purpose = row?.declared_purpose;
+  const declared = initiator === "authenticated_connection" && row?.purpose_status === "declared" && typeof purpose === "string" && Object.prototype.hasOwnProperty.call(queuePurposeLabels, purpose);
+  const expiry = row?.queue_expires_at;
+  const knownExpiry = row?.deadline_status === "current_owner_policy" && finite(expiry) && expiry > 0 && expiry <= 8640000000000;
+  return { initiator_status: initiator, purpose_status: declared ? "declared" : "not_recorded",
+    ...(declared ? { declared_purpose: purpose as QueuePurpose } : {}), operation_class: "unknown",
+    deadline_status: knownExpiry ? "current_owner_policy" : "unknown", ...(knownExpiry ? { queue_expires_at: expiry } : {}) };
 }
 export function queueContextView(task: Pick<CompactTask, "queue_context" | "caller">) {
   const context = parseQueueContext(task.queue_context);
   return { initiator: context.initiator_status === "authenticated_connection" ? "Подключение подтверждено" : "Инициатор не подтверждён",
-    purpose: "не указано", operationClass: "неизвестен", deadline: "не записан",
+    purpose: context.declared_purpose ? "заявлено инициатором: " + queuePurposeLabels[context.declared_purpose] : "не указано", operationClass: "неизвестен",
+    deadline: context.queue_expires_at ? new Date(context.queue_expires_at * 1000).toISOString() + " (по текущему TTL)" : "не записан",
     session: task.caller.native_session_status === "not_supplied" ? "не передана" : task.caller.native_session_status === "client_declared" ? "заявлена, не подтверждена" : "не записана" };
 }
 export function parseCompactTask(value: unknown): CompactTask {

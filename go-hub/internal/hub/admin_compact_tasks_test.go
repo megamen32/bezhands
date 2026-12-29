@@ -231,3 +231,74 @@ func TestCompactTaskQueueContextKeepsExistingAdminScope(t *testing.T) {
 		t.Fatalf("restricted principal received admin metadata: HTTP %d", w.Code)
 	}
 }
+
+func TestCompactTaskQueuePurposeIsAnAdmissionDeclaration(t *testing.T) {
+	claims := map[string]any{"client_id": "fixture-client", "connection_id": "fixture-connection", "sub": "fixture-subject"}
+	r := requestWithAuthClaims(httptest.NewRequest(http.MethodPost, "/mcp", nil), claims)
+	r = r.WithContext(context.WithValue(r.Context(), launchConnectionKey{}, executionOrigin{ConnectionID: "fixture-connection"}))
+	declared := requestWithCallerChat(r, map[string]any{"_meta": map[string]any{"io.gptadmin/queue-purpose": "diagnostics"}})
+	owner := taskCallerFromRequest(declared)
+	if owner == nil || owner.QueuePurpose != "diagnostics" {
+		t.Fatalf("controlled declaration was not captured")
+	}
+	if clientMetaFromRequest(declared)["io.gptadmin/queue-purpose"] != nil {
+		t.Fatal("hub declaration was forwarded to a child")
+	}
+	queue := mapValue(compactTaskSummary(compactTaskMetadata{ID: "fixture", Caller: owner}, 1)["queue_context"])
+	if queue["purpose_status"] != "declared" || queue["declared_purpose"] != "diagnostics" {
+		t.Fatalf("declaration lost: %v", queue)
+	}
+	for _, value := range []any{"arbitrary free text", map[string]any{"text": "PRIVATE_FIXTURE"}, strings.Repeat("x", 1000)} {
+		invalid := requestWithCallerChat(r, map[string]any{"_meta": map[string]any{"io.gptadmin/queue-purpose": value}})
+		if got := taskCallerFromRequest(invalid); got == nil || got.QueuePurpose != "" {
+			t.Fatal("unsupported purpose retained")
+		}
+	}
+	owner.QueuePurpose = "PRIVATE_FIXTURE"
+	if got := mapValue(compactTaskSummary(compactTaskMetadata{ID: "fixture", Caller: owner}, 1)["queue_context"]); got["purpose_status"] != "not_recorded" {
+		t.Fatal("unvalidated stored declaration retained")
+	}
+}
+
+func TestCompactTaskQueueDeadlineIsCurrentOwnedPolicyOnly(t *testing.T) {
+	deadline := compactTaskQueueExpiry("queued", 100, 60, true)
+	if deadline != 160 {
+		t.Fatalf("expiry = %v", deadline)
+	}
+	for _, status := range []string{"running", "completed", "input_required"} {
+		if got := compactTaskQueueExpiry(status, 100, 60, true); got != 0 {
+			t.Fatalf("unexpected %s expiry", status)
+		}
+	}
+	if compactTaskQueueExpiry("queued", 100, 60, false) != 0 || compactTaskQueueExpiry("queued", 0, 60, true) != 0 {
+		t.Fatal("unowned or unknown clock became an expiry")
+	}
+	queue := mapValue(compactTaskSummary(compactTaskMetadata{ID: "fixture", QueueExpiresAt: deadline}, 101)["queue_context"])
+	if queue["deadline_status"] != "current_owner_policy" || queue["queue_expires_at"] != deadline {
+		t.Fatalf("expiry provenance lost: %v", queue)
+	}
+}
+
+func TestCompactTaskQueueDeclarationSurvivesRestartWithoutPayload(t *testing.T) {
+	dir := t.TempDir()
+	s := New(Config{CtlToken: "compact-admin", ConfigDir: dir})
+	seedCompactTasks(t, s, &shellJob{ID: "fixture-purpose", Server: "fixture", ToolName: "shell_exec", Status: "completed", CreatedAt: nowFloat() - 1, DoneAt: nowFloat(), Caller: &taskCaller{ClientID: "fixture-client", ConnectionID: "fixture-connection", QueuePurpose: "maintenance", CallerOrigin: &executionOrigin{Source: "authenticated_mcp", ConnectionID: "fixture-connection"}}, Arguments: map[string]any{"command": "PRIVATE_FIXTURE_ONLY"}})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = New(Config{CtlToken: "compact-admin", ConfigDir: dir})
+	defer s.Close()
+	out := compactJobsHTTP(t, s, "client_id=fixture-client")
+	rows := compactJobItems(t, out)
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows", len(rows))
+	}
+	queue := mapValue(mapValue(rows[0])["queue_context"])
+	if queue["purpose_status"] != "declared" || queue["declared_purpose"] != "maintenance" || queue["deadline_status"] != "unknown" {
+		t.Fatalf("persisted context lost or expiry inferred: %v", queue)
+	}
+	raw, _ := json.Marshal(out)
+	if strings.Contains(string(raw), "PRIVATE_FIXTURE_ONLY") {
+		t.Fatal("compact queue returned payload")
+	}
+}

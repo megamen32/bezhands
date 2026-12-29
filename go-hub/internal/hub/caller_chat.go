@@ -101,6 +101,28 @@ func parseCallerChat(wire string) callerChat {
 
 type callerChatKey struct{}
 type clientMetaKey struct{}
+type queuePurposeKey struct{}
+
+// A hub-side display declaration. It is not a permission, an action class,
+// free-form command text, or metadata forwarded to a child executor.
+const queuePurposeMetaKey = "io.gptadmin/queue-purpose"
+
+func controlledQueuePurpose(value any) string {
+	if purpose, ok := value.(string); ok {
+		switch purpose {
+		case "diagnostics", "development", "maintenance", "backup", "automation":
+			return purpose
+		}
+	}
+	return ""
+}
+
+func queuePurposeFromRequest(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	return controlledQueuePurpose(r.Context().Value(queuePurposeKey{}))
+}
 
 // The MCP body wins over forwarded headers, also when it names nobody.
 func requestWithCallerChat(r *http.Request, params map[string]any) *http.Request {
@@ -109,6 +131,11 @@ func requestWithCallerChat(r *http.Request, params map[string]any) *http.Request
 		return r
 	}
 	ctx := context.WithValue(r.Context(), callerChatKey{}, chat)
+	// This explicit declaration is captured only from the direct MCP call,
+	// not from a forwarded header or inferred from arguments.
+	if r.Header.Get(nodePeerHopHeader) == "" {
+		ctx = context.WithValue(ctx, queuePurposeKey{}, controlledQueuePurpose(mapValue(params["_meta"])[queuePurposeMetaKey]))
+	}
 	return r.WithContext(context.WithValue(ctx, clientMetaKey{}, meta))
 }
 
