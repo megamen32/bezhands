@@ -258,7 +258,7 @@ func (s *Server) keyForOperation(r *http.Request, target, tool string, args map[
 		return newID(), false, false
 	}
 	if numbered := request.numberedKey(match); numbered != "" {
-		return numbered, true, false
+		return s.floatingKey(r, target, numbered), true, false
 	}
 	// Chats of one client share a connection; a client that names none is one chat.
 	if chat := callerChatFromRequest(r); chat.Session != "" {
@@ -312,15 +312,20 @@ func (s *Server) acceptOperationNumber(r *http.Request, meta map[string]any) err
 // operationNumberTooOld reads the time a UUIDv7 carries. Any other form has no
 // age and keeps the plain replay window.
 func operationNumberTooOld(number string, now time.Time) bool {
+	issued, timed := operationNumberIssued(number)
+	return timed && now.Sub(issued) > operationNumberMaxAge
+}
+
+func operationNumberIssued(number string) (time.Time, bool) {
 	raw := strings.ReplaceAll(number, "-", "")
 	if len(number) != 36 || len(raw) != 32 || raw[12] != '7' {
-		return false
+		return time.Time{}, false
 	}
 	if _, err := hex.DecodeString(raw); err != nil {
-		return false
+		return time.Time{}, false
 	}
 	issued, err := strconv.ParseInt(raw[:12], 16, 64)
-	return err == nil && now.Sub(time.UnixMilli(issued)) > operationNumberMaxAge
+	return time.UnixMilli(issued), err == nil
 }
 
 // noteRepeatedCall tells the caller why the command did not run again. The note

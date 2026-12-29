@@ -1,8 +1,16 @@
 package hub
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/megamen32/gptadmin/go-hub/internal/hub/floating"
 )
@@ -143,8 +151,60 @@ func TestFloatingCallsGoOnAfterEveryHubRestarted(t *testing.T) {
 		t.Fatalf("one crash: %v", reply)
 	}
 	n.restart("b", false)
-	if reply := n.call("a", "two crashes"); failureCode(reply) != "no_majority" || c.runs.Load() != 3 {
+	if reply := n.call("a", "two crashes"); failureCode(reply) != outcomeUnknownCode || c.runs.Load() != 3 {
 		t.Fatalf("two crashes: %v", reply)
+	}
+}
+
+// After a power cut the servers are what these calls are needed for, so a new
+// call goes out as soon as the Hubs are back. Only a repeat has to wait.
+func TestFloatingNewCallGoesOutRightAfterEveryHubCrashed(t *testing.T) {
+	n, c := threeHubs(t)
+	n.call("a", "before")
+	for _, id := range n.ids {
+		n.restart(id, false)
+	}
+	if reply := n.call("a", "before"); failureCode(reply) != outcomeUnknownCode || c.runs.Load() != 1 {
+		t.Fatalf("repeat: %v", reply)
+	}
+	for want := 2; want <= 3; want++ { // the same call twice, both answered
+		if reply := n.call("a", ""); total(reply) != want {
+			t.Fatalf("new call: %v", reply)
+		}
+	}
+	// It asks for no votes: with every vote lost it goes out as well.
+	n.voteless.Store(true)
+	if reply := n.call("a", ""); total(reply) != 4 {
+		t.Fatalf("new call without votes: %v", reply)
+	}
+	if reply := n.call("a", "own key"); failureCode(reply) != "no_majority" || c.runs.Load() != 4 {
+		t.Fatalf("call with a key and without votes: %v", reply)
+	}
+	n.voteless.Store(false)
+	// A key that carries its time shows by itself that it is new.
+	n.ahead.Store(int64(time.Minute))
+	later := time.Now().Add(time.Minute)
+	key := func(at time.Time) string {
+		raw := fmt.Sprintf("%012x", at.UnixMilli())
+		return raw[:8] + "-" + raw[8:] + "-7000-8000-000000000001"
+	}
+	if reply := n.call("a", key(later)); total(reply) != 5 {
+		t.Fatalf("new numbered call: %v", reply)
+	}
+	// So does a script whose client numbers the whole request.
+	numbered := &operationRequest{number: key(later)}
+	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	r = r.WithContext(context.WithValue(r.Context(), operationRequestKey{}, numbered))
+	first, _, _ := n.nodes["a"].keyForOperation(r, "mcp:net:counter", "add", nil)
+	second, _, _ := n.nodes["a"].keyForOperation(r, "mcp:net:counter", "add", nil)
+	if issued, timed := operationNumberIssued(first); !timed || issued.UnixMilli() != later.UnixMilli() || first == second {
+		t.Fatalf("keys of a numbered request: %s %s", first, second)
+	}
+	if reply := n.call("a", first); total(reply) != 6 {
+		t.Fatalf("call of a numbered script: %v", reply)
+	}
+	if reply := n.call("a", key(later.Add(-2*time.Minute))); failureCode(reply) != outcomeUnknownCode || c.runs.Load() != 6 {
+		t.Fatalf("numbered call from before the crash: %v", reply)
 	}
 }
 
@@ -158,5 +218,36 @@ func TestFloatingHubAloneWritesItsCallsDown(t *testing.T) {
 	}
 	if reply := n.call("a", "new"); total(reply) != 2 {
 		t.Fatalf("new call after a crash: %v", reply)
+	}
+}
+
+// The client never saw the answer and calls again; the Hub that made the key
+// crashed in between, and the news of it reached no other Hub.
+func TestFloatingRepeatWithoutAKeyIsNotTakenForNew(t *testing.T) {
+	n, c := threeHubs(t)
+	s := n.nodes["a"].Server
+	record, _ := s.floatingRecord("mcp:net:counter")
+	repeat := floatingRun{ID: "r", Key: "k", Name: "counter", Revision: record.Revision(), Tool: "add", birth: floating.Birth{Mine: true}}
+	if _, failure := s.callFloating(t.Context(), record, repeat); failure != nil || c.runs.Load() != 1 {
+		t.Fatalf("a call that never left: %v", failure)
+	}
+	n.restart("a", false)
+	s, repeat.Key = n.nodes["a"].Server, "k2"
+	if _, failure := s.callFloating(t.Context(), record, repeat); failure["code"] != outcomeUnknownCode || c.runs.Load() != 1 {
+		t.Fatalf("repeat: %v", failure)
+	}
+}
+
+func TestFloatingHubStartsWithoutItsClaimsFile(t *testing.T) {
+	n, c := threeHubs(t)
+	path := filepath.Join(n.nodes["a"].dir, floatingClaimsFile)
+	n.crash("a")
+	if err := errors.Join(os.Remove(path), os.MkdirAll(filepath.Join(path, "in the way"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	n.start("a", n.nodes["a"].dir, "shared-secret", "")
+	n.set(n.cut, "a", false)
+	if reply := n.call("a", ""); total(reply) != 1 || c.runs.Load() != 1 {
+		t.Fatalf("%v", reply)
 	}
 }

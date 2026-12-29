@@ -48,6 +48,8 @@ type floatingRun struct {
 	Scope     string         `json:"scope,omitempty"`
 	Tool      string         `json:"tool,omitempty"` // empty: list the tools
 	Arguments map[string]any `json:"arguments,omitempty"`
+
+	birth floating.Birth // of the key; asked about before the call is handed over
 }
 
 type floatingReply struct {

@@ -97,6 +97,8 @@ func TestCallTellsWhetherItLeft(t *testing.T) {
 	}{
 		"answer lost after execution": {hijack, Unknown},
 		"gateway gave up":             {status(http.StatusBadGateway), Unknown},
+		"gateway timed out":           {status(http.StatusRequestTimeout), Unknown},
+		"client seemed gone":          {status(499), Unknown},
 		"server refused":              {status(http.StatusForbidden), Answered},
 	} {
 		t.Run(name, func(t *testing.T) {

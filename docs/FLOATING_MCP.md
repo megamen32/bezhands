@@ -35,12 +35,29 @@ Headers are sealed with a key derived from `OAUTH_CLIENT_SECRET`, together with 
 
 ## One call, one execution
 
-Only the leading Hub accepts calls. Before it sends a call that may change something, it asks the voting Hubs to keep the call's key for this attempt. A Hub gives a key to the first asker only, so two attempts can never both hold a majority, not even while a former leader is still alive.
+Only the leading Hub accepts calls. What it does before it sends one that may change something depends on the key of the call:
+
+- **No key from the client, the usual case.** The Hub makes a key itself. Nobody can have used it before, so the call goes out at once. The other Hubs hear of the key meanwhile, in case the client uses it again after the leader has changed.
+- **A key or an operation number from the client.** The leading Hub asks the voting Hubs to keep the key for this attempt. A Hub gives a key to the first asker only, so two attempts can never both hold a majority, not even while a former leader is still alive.
+
+Then:
 
 - **The key is new:** the leading Hub sends the call itself. If the call certainly did not leave, because no connection was made, another voting Hub tries.
 - **The key is known:** the answer is the first result, if a Hub that ran the call still has it, or `task_outcome_unknown`. The call is never sent again.
 - **Too few Hubs answered:** the error says `executed:false`, and the call can be repeated with the same key.
 
-A key is remembered for 15 minutes from the end of the call; one call lasts at most 30 minutes. An orderly stop writes the keys to `floating-claims.json`, so an update of all Hubs in a row does not interrupt calls. A Hub that crashed says for 45 minutes that it may have forgotten something. One such Hub of three changes nothing; with two, calls that may change something wait. In a network of one or two Hubs there is no majority, so the leading Hub writes each key to disk before it sends.
+A key is remembered for 15 minutes from the end of the call; one call lasts at most 30 minutes. An orderly stop writes the keys to `floating-claims.json`, so an update of all Hubs in a row does not interrupt calls. In a network of one or two Hubs there is no majority, so the leading Hub also writes a client's key to disk before it sends the call.
 
 Reads, which the server marks with `readOnlyHint`, need no votes.
+
+### After a crash
+
+After a power cut a Hub may have forgotten keys, and it says so for 45 minutes. One such Hub of three changes nothing. When most have crashed:
+
+| Call | What happens |
+| --- | --- |
+| Without a key | Goes out at once |
+| With a UUIDv7 key or operation number issued more than 30 seconds after the Hubs started | Goes out at once: the key carries its time |
+| With any other key | Not sent. The answer is `task_outcome_unknown`, because the call may have run before the crash. To run it anyway, call without a key |
+
+Two cases remain in which a repeat is taken for a new call: the client repeats a call without a key after a power cut that also lost the note about its lost answer, or it takes over a key made by a Hub that crashed before any other Hub heard of the key.

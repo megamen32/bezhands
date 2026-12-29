@@ -57,30 +57,40 @@ type floatingHealth struct {
 // an orderly stop, so after a crash the next start knows that some may miss.
 type keptClaims struct {
 	Running bool             `json:"running"`
+	Since   time.Time        `json:"since,omitzero"` // no claim after it is missing
 	Claims  []floating.Entry `json:"claims,omitempty"`
 }
 
-func (s *Server) startFloating(ctx context.Context) error {
+// startFloating never keeps a Hub from starting: without a readable or writable
+// file it begins as after a crash.
+func (s *Server) startFloating(ctx context.Context) {
 	path := filepath.Join(s.cfg.ConfigDir, floatingClaimsFile)
-	kept, orderly, err := takeKeptClaims(path)
-	if err != nil {
-		return err
-	}
-	ctx, stop := context.WithCancel(ctx)
-	s.floating = &floatingServers{claims: floating.NewClaims(kept, orderly, s.now()), runs: floating.NewRuns(s.now),
-		pool: remotemcp.New(nil), path: path, ctx: ctx, stop: stop, health: map[string]floatingHealth{}}
-	s.loadFloating()
-	go s.keepFloatingSealed(ctx)
-	return nil
-}
-
-// takeKeptClaims reads the claims of the last run and marks the file as in use.
-// A Hub that never ran floating servers has promised nothing.
-func takeKeptClaims(path string) (kept []floating.Entry, orderly bool, err error) {
 	var file keptClaims
 	raw, err := os.ReadFile(path)
-	orderly = errors.Is(err, fs.ErrNotExist) || err == nil && json.Unmarshal(raw, &file) == nil && !file.Running
-	return file.Claims, orderly, writeAccessStateJSON(path, keptClaims{Running: true, Claims: file.Claims}, floatingClaimsBytes)
+	// A Hub that never ran floating servers has promised nothing.
+	if first := errors.Is(err, fs.ErrNotExist); !first && (err != nil || json.Unmarshal(raw, &file) != nil || file.Running) {
+		file.Since = s.now()
+	}
+	ctx, stop := context.WithCancel(ctx)
+	f := &floatingServers{claims: floating.NewClaims(file.Claims, file.Since, s.now()), runs: floating.NewRuns(s.now),
+		pool: remotemcp.New(nil), path: path, ctx: ctx, stop: stop, health: map[string]floatingHealth{}}
+	s.floating = f
+	f.claims.Unsaved(true)
+	if !f.keepClaims(s.now()) {
+		go s.keepTryingClaims()
+	}
+	s.loadFloating()
+	go s.keepFloatingSealed(ctx)
+}
+
+func (s *Server) keepTryingClaims() {
+	for !s.floating.keepClaims(s.now()) {
+		select {
+		case <-s.floating.ctx.Done():
+			return
+		case <-time.After(floatingUpkeep):
+		}
+	}
 }
 
 func (s *Server) stopFloating() {
@@ -88,20 +98,32 @@ func (s *Server) stopFloating() {
 	if f == nil {
 		return
 	}
+	f.claims.Close()
 	f.stop()
 	f.pool.Close()
-	if kept, orderly := f.claims.Close(s.now()); orderly {
-		if err := writeAccessStateJSON(f.path, keptClaims{Claims: kept}, floatingClaimsBytes); err != nil {
-			log.Printf("floating MCP claims were not kept: %v", err)
-		}
-	}
-}
-
-// keepClaims writes the claims down for a Hub that no majority remembers for.
-func (f *floatingServers) keepClaims(now time.Time) error {
 	f.keeping.Lock()
 	defer f.keeping.Unlock()
-	return writeAccessStateJSON(f.path, keptClaims{Running: true, Claims: f.claims.Kept(now)}, floatingClaimsBytes)
+	f.writeClaims(false, s.now())
+}
+
+// keepClaims writes the claims down while this Hub runs.
+func (f *floatingServers) keepClaims(now time.Time) bool {
+	f.keeping.Lock()
+	defer f.keeping.Unlock()
+	if f.ctx.Err() != nil || !f.writeClaims(true, now) {
+		return false
+	}
+	f.claims.Unsaved(false)
+	return true
+}
+
+func (f *floatingServers) writeClaims(running bool, now time.Time) bool {
+	kept, since := f.claims.Kept(now)
+	err := writeAccessStateJSON(f.path, keptClaims{Running: running, Since: since, Claims: kept}, floatingClaimsBytes)
+	if err != nil {
+		log.Printf("floating MCP claims were not kept: %v", err)
+	}
+	return err == nil
 }
 
 // loadFloating reads the shared records after every change of them.

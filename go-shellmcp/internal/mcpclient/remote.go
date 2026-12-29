@@ -127,11 +127,12 @@ func IsAuthorizationRequired(err error) bool {
 }
 
 // ServerRefused reports an error that the server itself stated, so the outcome
-// of the call is known. A 5xx may come from a gateway that lost the answer.
+// of the call is known. A gateway that lost the answer says 408, 499 or 5xx.
 func ServerRefused(err error) bool {
 	var application *rpcApplicationError
 	var status *httpStatusError
-	return errors.As(err, &application) || errors.As(err, &status) && status.status < http.StatusInternalServerError
+	return errors.As(err, &application) || errors.As(err, &status) && status.status < http.StatusInternalServerError &&
+		status.status != http.StatusRequestTimeout && status.status != 499
 }
 
 // A tool execution may legitimately outlive the discovery/handshake timeout.

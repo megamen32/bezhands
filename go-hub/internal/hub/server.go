@@ -5872,6 +5872,9 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 			key, fromClient, repeated = s.keyForOperation(r, target, toolName, args)
 			serverKey = !fromClient
 		}
+		if _, floats := s.floatingRecord(target); floats {
+			r = withKeyBirth(r, key, serverKey, repeated)
+		}
 	} else {
 		key = strings.TrimSpace(key)
 	}
@@ -6539,7 +6542,7 @@ func (s *Server) enqueueRelayWithTraceParentForRequest(r *http.Request, agentID,
 		s.recordVaultUsesLocked(r, id)
 		s.relayQueues[agentID] = append(s.relayQueues[agentID], id)
 		if record, floats := s.floatingRecord(agentID); floats {
-			go s.runFloatingJob(id, record)
+			go s.runFloatingJob(id, record, keyBirth(r))
 		}
 	}
 	s.cond.Broadcast()

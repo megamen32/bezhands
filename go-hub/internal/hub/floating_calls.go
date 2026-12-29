@@ -29,7 +29,7 @@ func (o floatingOutcome) encoded() (raw []byte, left bool) {
 }
 
 // runFloatingJob carries one queued relay job to a floating server.
-func (s *Server) runFloatingJob(id string, r floating.Record) {
+func (s *Server) runFloatingJob(id string, r floating.Record, birth floating.Birth) {
 	job, ok := s.takeFloatingJob(id)
 	if !ok {
 		return
@@ -46,7 +46,7 @@ func (s *Server) runFloatingJob(id string, r floating.Record) {
 		}
 		// A call that changes nothing may run twice, so it needs no votes.
 		if !s.floating.seen(r.Name).ReadOnly[run.Tool] && job.RequestKey != "" {
-			run.Key = sha256Hex([]byte(job.RequestKey))
+			run.Key, run.birth = sha256Hex([]byte(job.RequestKey)), birth
 		}
 	}
 	outcome, failure := s.callFloating(ctx, r, run)
@@ -67,7 +67,7 @@ func (s *Server) callFloating(ctx context.Context, r floating.Record, run floati
 	if run.Key != "" {
 		var verdict floating.Verdict
 		var earlier map[string]string
-		verdict, earlier, settle = s.claimFloating(ctx, run, len(others)+1, present(others, away))
+		verdict, earlier, settle = s.claimFloating(run, len(others)+1, present(others, away))
 		switch verdict {
 		case floating.Conflict:
 			return floatingOutcome{}, floatingRefusal("idempotency_conflict", "idempotency_key was already used for different arguments")
@@ -75,6 +75,8 @@ func (s *Server) callFloating(ctx context.Context, r floating.Record, run floati
 			return floatingOutcome{}, floatingRefusal("no_majority", "too few Hubs confirmed that this call is new, so it was not sent; repeat it in a moment")
 		case floating.Repeated:
 			return s.earlierFloating(ctx, earlier)
+		case floating.Forgotten:
+			return floatingOutcome{}, map[string]any{"code": outcomeUnknownCode, "message": "most Hubs restarted after a crash and cannot tell whether a call with this key ran before it, so nothing was sent now. Check the effect; to run it again, call without idempotency_key"}
 		}
 	}
 	outcome := s.sendFloatingFrom(ctx, run, append([]string{s.ordered.id}, present(others, away)...))
@@ -94,6 +96,42 @@ func floatingRefusal(code, message string) map[string]any {
 	return map[string]any{"code": code, "message": message, "executed": false, "retryable": true}
 }
 
+type keyBirthKey struct{}
+
+// withKeyBirth notes the age of a key where the key is chosen. One that this
+// Hub has just made was never used; a UUIDv7 of the client carries its time.
+func withKeyBirth(r *http.Request, key string, made, repeated bool) *http.Request {
+	birth := floating.Birth{New: made && !repeated, Mine: repeated}
+	if issued, timed := operationNumberIssued(key); timed && !made {
+		birth.Issued = issued
+	}
+	return r.WithContext(context.WithValue(r.Context(), keyBirthKey{}, birth))
+}
+
+// floatingKey keeps in a derived key the time that the client's number carries,
+// so that it survives the way to another Hub. Other targets go by the key alone.
+func (s *Server) floatingKey(r *http.Request, target, key string) string {
+	request, _ := r.Context().Value(operationRequestKey{}).(*operationRequest)
+	if _, floats := s.floatingRecord(target); !floats || request == nil || key == "" {
+		return key
+	}
+	request.mu.Lock()
+	number := request.number
+	request.mu.Unlock()
+	if _, timed := operationNumberIssued(number); !timed {
+		return key
+	}
+	rest := sha256Hex([]byte(key))
+	return number[:14] + "7" + rest[:3] + "-8" + rest[3:6] + "-" + rest[6:18]
+}
+
+func keyBirth(r *http.Request) (birth floating.Birth) {
+	if r != nil {
+		birth, _ = r.Context().Value(keyBirthKey{}).(floating.Birth)
+	}
+	return birth
+}
+
 func present(ids []string, away map[string]bool) []string {
 	var here []string
 	for _, id := range ids {
@@ -104,61 +142,86 @@ func present(ids []string, away map[string]bool) []string {
 	return here
 }
 
-// claimFloating counts the votes for one attempt. earlier names, by Hub, the
-// runs that hold the key already. settle must follow a Run verdict. Fewer than
-// three Hubs have no majority, so there this Hub writes its claims down.
-func (s *Server) claimFloating(ctx context.Context, run floatingRun, voters int, others []string) (floating.Verdict, map[string]string, func(left bool)) {
+// claimFloating gets the right to send one attempt. earlier names, by Hub, the
+// runs that hold the key already. settle must follow a Run verdict.
+//
+// A key that this Hub has just made waits for nobody: no other call can have it.
+// The other Hubs still learn it, in case the client uses it again elsewhere.
+// Fewer than three Hubs have no majority, so there this Hub writes its claims
+// down before any other call.
+func (s *Server) claimFloating(run floatingRun, voters int, others []string) (floating.Verdict, map[string]string, func(left bool)) {
 	f := s.floating
-	claim := floating.Claim{Key: run.Key, Token: rand.Text(), Fingerprint: sha256Hex(orderedJSON([]any{run.Name, run.Tool, run.Arguments}))}
+	claim := floating.Claim{Birth: run.birth, Key: run.Key, Token: rand.Text(), Fingerprint: sha256Hex(orderedJSON([]any{run.Name, run.Tool, run.Arguments}))}
 	own, earlier := f.claims.Ask(claim, s.now()), map[string]string{}
 	if id, known := f.runs.ByKey(run.Key); known {
 		earlier[s.ordered.id] = id
 	}
-	ctx, stop := context.WithTimeout(ctx, orderedWitnessTimeout)
-	defer stop()
-	replies := make(chan floatingReply, len(others))
-	for _, peer := range others {
-		go func() {
-			reply, _ := s.askFloating(ctx, peer, floatingAsk{Claim: &claim})
-			replies <- reply
-		}()
+	replies, ended := s.shareClaim(claim, others)
+	settle := func(left bool) {
+		f.claims.Settle(claim.Key, claim.Token, left, s.now())
+		if voters < 3 {
+			go f.keepClaims(s.now())
+		}
+		ended(left)
+	}
+	if run.birth.New {
+		if voters < 3 {
+			go f.keepClaims(s.now())
+		}
+		return floating.Run, nil, settle
 	}
 	var answers []floating.Answer
-	verdict := floating.Decide(voters, own, answers, claim.Fingerprint)
-	for left := len(others); left > 0 && (verdict != floating.Run || voters < 3); left-- {
+	decide := func() floating.Verdict {
+		if run.birth.Mine {
+			return floating.DecideMine(own, answers, claim.Fingerprint)
+		}
+		return floating.Decide(voters, own, answers, claim.Fingerprint)
+	}
+	verdict := decide()
+	for left := len(others); left > 0 && (verdict != floating.Run || voters < 3 && !run.birth.Mine); left-- {
 		if reply := <-replies; reply.Answer != nil {
 			answers = append(answers, *reply.Answer)
 			if reply.RunID != "" {
 				earlier[reply.Node] = reply.RunID
 			}
 		}
-		verdict = floating.Decide(voters, own, answers, claim.Fingerprint)
+		verdict = decide()
 	}
-	settle := func(left bool) {
-		f.claims.Settle(claim.Key, claim.Token, left, s.now())
-		if voters < 3 {
-			if err := f.keepClaims(s.now()); err != nil {
-				log.Printf("floating MCP claims were not kept: %v", err)
-			}
-		}
-		for _, peer := range others {
-			go func() {
-				ctx, stop := context.WithTimeout(f.ctx, orderedWitnessTimeout)
-				defer stop()
-				_, _ = s.askFloating(ctx, peer, floatingAsk{Settle: &floatingSettle{Key: claim.Key, Token: claim.Token, Left: left}})
-			}()
-		}
-	}
-	if verdict == floating.Run && voters < 3 {
-		if err := f.keepClaims(s.now()); err != nil {
-			log.Printf("floating MCP call refused, its claim could not be written: %v", err)
-			verdict = floating.Refused
-		}
+	if verdict == floating.Run && voters < 3 && !f.keepClaims(s.now()) {
+		verdict = floating.Refused
 	}
 	if verdict != floating.Run {
 		settle(false)
 	}
 	return verdict, earlier, settle
+}
+
+// shareClaim tells the other Hubs of a claim and, after ended, of its end. Each
+// Hub gets the two in this order. A Hub that does not answer leaves an empty reply.
+func (s *Server) shareClaim(claim floating.Claim, others []string) (replies chan floatingReply, ended func(left bool)) {
+	replies = make(chan floatingReply, len(others))
+	end := make(chan bool, len(others))
+	for _, peer := range others {
+		go func() {
+			ask := func(what floatingAsk) floatingReply {
+				ctx, stop := context.WithTimeout(s.floating.ctx, orderedWitnessTimeout)
+				defer stop()
+				reply, _ := s.askFloating(ctx, peer, what)
+				return reply
+			}
+			replies <- ask(floatingAsk{Claim: &claim})
+			select {
+			case left := <-end:
+				ask(floatingAsk{Settle: &floatingSettle{Key: claim.Key, Token: claim.Token, Left: left}})
+			case <-s.floating.ctx.Done():
+			}
+		}()
+	}
+	return replies, func(left bool) {
+		for range others {
+			end <- left
+		}
+	}
 }
 
 // earlierFloating answers a repeated call with what became of the first one.

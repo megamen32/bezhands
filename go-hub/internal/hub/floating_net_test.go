@@ -33,6 +33,9 @@ type floatingNet struct {
 	leader map[string]string // by the node that looks
 	cut    map[string]bool   // nobody reaches it and it reaches nobody
 	blind  map[string]bool   // it cannot reach the MCP server
+	ahead  atomic.Int64      // how far the clock of every Hub is moved on
+
+	voteless atomic.Bool // claims get lost on the way
 }
 
 type floatingNode struct {
@@ -80,13 +83,12 @@ func (n *floatingNet) start(id, dir, secret, previous string) {
 	n.t.Setenv("GPTADMIN_CONFIG_DIR", dir)
 	cfg := FromEnv()
 	cfg.CtlToken, cfg.OAuthClientSecret, cfg.PreviousSecret = "fixture-owner", secret, previous
+	cfg.Now = func() time.Time { return time.Now().Add(time.Duration(n.ahead.Load())) }
 	node.Server = New(cfg)
 	node.ordered = &orderedControl{OrderedLwwStore: store, id: id, statusFile: filepath.Join(dir, "owner-status.json"), mesh: client}
 	ctx, stop := context.WithCancel(context.Background())
 	node.stop = stop
-	if err := node.startFloating(ctx); err != nil {
-		n.t.Fatal(err)
-	}
+	node.startFloating(ctx)
 	node.floating.pool = remotemcp.New(func(ctx context.Context, network, address string) (net.Conn, error) {
 		if n.is(n.blind, id) {
 			return nil, errors.New("no route from " + id)
@@ -167,7 +169,7 @@ func (n *floatingNet) serveMesh(from string, w http.ResponseWriter, r *http.Requ
 	n.mu.Lock()
 	peer, cut := n.nodes[request.Peer], n.cut[from] || n.cut[request.Peer]
 	n.mu.Unlock()
-	if cut || peer == nil {
+	if cut || peer == nil || n.voteless.Load() && strings.Contains(string(request.Body), `"claim"`) {
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
