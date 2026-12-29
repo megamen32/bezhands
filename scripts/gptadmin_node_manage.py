@@ -1379,7 +1379,10 @@ def transition_release(layout: Layout, phase: str, **fields) -> dict:
     previous = None
     path = layout.release_receipt('primary')
     if path.is_file():
-        previous = json.loads(path.read_text()).get('phase')
+        prior = json.loads(path.read_text())
+        previous = prior.get('phase')
+        if prior.get('activation_only') is True:
+            fields['activation_only'] = True
     if previous is not None and phase not in _RELEASE_TRANSITIONS.get(previous, set()):
         raise PreflightError(f'invalid release phase transition {previous!r} -> {phase!r}')
     receipt = {'phase': phase, **fields}
@@ -1471,6 +1474,8 @@ def reconcile_release(layout: Layout, runner, env: dict | None = None,
     phase = receipt.get('phase')
     if phase in ('committed', 'rolled-back'):
         return {'recovered': False, 'action': phase, 'phase': phase}
+    if receipt.get('activation_only') is True:
+        raise RuntimeFailure('incomplete guarded current activation requires manual recovery')
     if phase == 'manual-required':
         raise RuntimeFailure('previous release requires manual recovery')
     if phase not in ('staged', 'canary', 'handoff', 'switching', 'starting'):
@@ -1963,6 +1968,21 @@ def reusable_release_slot(layout, name, manifest):
                 continue
         return path
     return None  # every identical slot is current, protected or in use: unpack another
+
+
+def verified_site_current_slot(layout, manifest, expected_revision):
+    """Allow guarded site activation of the exact already-current package."""
+    if not expected_revision or manifest.get('git_commit') != expected_revision:
+        raise PreflightError('guarded current activation requires the exact target CAS')
+    require_current_revision(layout, expected_revision)
+    current = current_target(layout)
+    if current is None or current.parent.resolve() != layout.versions_root().resolve():
+        raise PreflightError('guarded current activation requires a managed current slot')
+    info = current.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o022 or current.is_mount() or checked_release(current) != manifest):
+        raise PreflightError('guarded current activation requires the exact verified package')
+    return current
 
 
 def capture_completed_staging_owner(layout, staging, owner):
@@ -2690,7 +2710,7 @@ def update_planned_process_owned(layout, runner, *, name, staging, manifest, cur
 def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                      manifest: dict, env: dict, token: str,
                                      expected_revision: str | None = None, rollback: bool = False,
-                                     invitation=None, budget=None) -> dict:
+                                     invitation=None, budget=None, site_current_activation=False) -> dict:
     """Socket-primary release state machine. Caller owns lifecycle_lock."""
     origin = origin_from_env(env)
     if not socket_activation_enabled(runner, origin, token):
@@ -2708,10 +2728,13 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
     target_commit = str(manifest.get('git_commit', ''))
     if not re.fullmatch(r'[0-9a-f]{40}', previous_commit) or not re.fullmatch(r'[0-9a-f]{40}', target_commit):
         raise PreflightError('release commits are not canonical full SHA values')
+    if site_current_activation and verified_site_current_slot(layout, manifest, expected_revision) != staging:
+        raise PreflightError('guarded current activation changed before socket handoff')
     final = release_slot(layout, staging, target_commit, rollback)
     write_release_receipt(layout, {'phase': 'staged', 'previous_dir': current.name,
                                    'previous_commit': previous_commit,
-                                   'target_dir': final.name, 'target_commit': target_commit})
+                                   'target_dir': final.name, 'target_commit': target_commit,
+                                   **({'activation_only': True} if site_current_activation else {})})
     switched = False
     operation_id = 'node-release:' + target_commit
     restore_invitation = None
@@ -2726,13 +2749,17 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                            previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit,
                            handoff=handoff, canary=canary)
-        atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
+        if not site_current_activation:
+            atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
         transition_release(layout, 'switching', previous_dir=current.name,
                            previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit,
                            handoff=handoff, canary=canary)
-        switch_current(layout, final, expected_revision=previous_commit)
-        switched = True
+        if not site_current_activation:
+            switch_current(layout, final, expected_revision=previous_commit)
+            switched = True
+        else:
+            require_current_revision(layout, expected_revision)
         transition_release(layout, 'starting', previous_dir=current.name,
                            previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit,
@@ -2759,6 +2786,8 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
             budget.cleanup()
         unambiguous = current_target(layout) in (current, final)
         try:
+            if site_current_activation and current_target(layout) != current:
+                raise RuntimeFailure('shared current changed during guarded site activation')
             if switched or current_target(layout) != current:
                 active = current_target(layout)
                 active_commit = _manifest_for_dir(active).get('git_commit') if active else None
@@ -2777,9 +2806,9 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                                expected_commit=previous_commit,
                                                expected_dir=current)
             wait_ordered_observer(layout, 'primary', env, current, origin, restored['pid'])
-            atomic_link(layout.previous_link(), current,
-                        versions_root=layout.versions_root())
-            transition_release(layout, 'rolled-back', previous_dir=current.name,
+            if not site_current_activation:
+                atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
+            transition_release(layout, 'manual-required' if site_current_activation else 'rolled-back', previous_dir=current.name,
                                previous_commit=previous_commit,
                                target_dir=final.name, target_commit=target_commit,
                                error=str(error))
@@ -2789,27 +2818,30 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                target_dir=final.name, target_commit=target_commit,
                                error=str(error), rollback_error=str(rollback_error))
             raise RuntimeFailure(f'primary release and rollback failed: {rollback_error}') from None
-        if (unambiguous and isinstance(error, UpdateDeadlineExceeded)
+        if (not site_current_activation and unambiguous and isinstance(error, UpdateDeadlineExceeded)
                 and restored.get('handoff', {}).get('state') == 'idle'):
             try:
                 emit_socket_deadline_rollback(layout, 'primary', current, previous_commit,
                                               target_commit, 'socket-primary', origin, token)
             except (OSError, ValueError, RuntimeFailure, PreflightError):
                 pass
+        if site_current_activation:
+            raise RuntimeFailure(f'guarded current activation failed; manual recovery required: {error}') from None
         raise RuntimeFailure(f'primary release rolled back: {error}') from None
 
 
 def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path,
                              manifest: dict, env: dict, token: str,
                              expected_revision: str | None = None, rollback: bool = False,
-                             invitation=None, budget=None) -> dict:
+                             invitation=None, budget=None, site_current_activation=False) -> dict:
     """Release any named node through its systemd-owned listening socket."""
     restore_invitation = None
     if name == 'primary':
         return update_primary_socket_controller(layout, runner, staging=staging,
                                                 manifest=manifest, env=env, token=token,
                                                 expected_revision=expected_revision, rollback=rollback,
-                                                invitation=invitation, budget=budget)
+                                                invitation=invitation, budget=budget,
+                                                site_current_activation=site_current_activation)
     origin = origin_from_env(env)
     if not socket_unit_ready_for(runner, name, env):
         raise PreflightError(f'{name} is not running through its canonical socket')
@@ -2824,10 +2856,13 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
     previous_manifest = _manifest_for_dir(current)
     previous_commit = str(previous_manifest.get('git_commit', ''))
     target_commit = str(manifest.get('git_commit', ''))
+    if site_current_activation and verified_site_current_slot(layout, manifest, expected_revision) != staging:
+        raise PreflightError('guarded current activation changed before socket handoff')
     final = release_slot(layout, staging, target_commit, rollback)
     write_release_receipt(layout, {'phase': 'staged', 'instance': name,
                                    'previous_dir': current.name, 'previous_commit': previous_commit,
-                                   'target_dir': final.name, 'target_commit': target_commit})
+                                   'target_dir': final.name, 'target_commit': target_commit,
+                                   **({'activation_only': True} if site_current_activation else {})})
     switched = False
     operation_id = f'node-release:{name}:{target_commit}'
     unit = layout.unit_instance(name)
@@ -2838,11 +2873,15 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
         handoff = writer_handoff(origin, token, operation_id=operation_id, wait_seconds=30, lease_seconds=120)
         transition_release(layout, 'handoff', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit, handoff=handoff, canary=canary)
-        atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
+        if not site_current_activation:
+            atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
         transition_release(layout, 'switching', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit, handoff=handoff, canary=canary)
-        switch_current(layout, final, expected_revision=previous_commit)
-        switched = True
+        if not site_current_activation:
+            switch_current(layout, final, expected_revision=previous_commit)
+            switched = True
+        else:
+            require_current_revision(layout, expected_revision)
         transition_release(layout, 'starting', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit, handoff=handoff, canary=canary)
         sync_cpu_budget(layout, runner, unit, final)
@@ -2863,6 +2902,8 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
             budget.cleanup()
         unambiguous = current_target(layout) in (current, final)
         try:
+            if site_current_activation and current_target(layout) != current:
+                raise RuntimeFailure('shared current changed during guarded site activation')
             if switched or current_target(layout) != current:
                 active = current_target(layout)
                 switch_current(layout, current, expected_revision=_manifest_for_dir(active).get('git_commit') if active else None)
@@ -2874,20 +2915,23 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
             wait_healthy(origin, previous_commit)
             restored = verify_inherited_socket_for(runner, name, env, origin, token, previous_commit, current)
             wait_ordered_observer(layout, name, env, current, origin, restored['pid'])
-            atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
-            transition_release(layout, 'rolled-back', instance=name, previous_dir=current.name, previous_commit=previous_commit,
+            if not site_current_activation:
+                atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
+            transition_release(layout, 'manual-required' if site_current_activation else 'rolled-back', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                                target_dir=final.name, target_commit=target_commit, error=str(error))
         except (OSError, RuntimeFailure, PreflightError, urllib.error.URLError) as rollback_error:
             transition_release(layout, 'manual-required', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                                target_dir=final.name, target_commit=target_commit, error=str(error), rollback_error=str(rollback_error))
             raise RuntimeFailure(f'release and rollback failed: {rollback_error}') from None
-        if (unambiguous and isinstance(error, UpdateDeadlineExceeded)
+        if (not site_current_activation and unambiguous and isinstance(error, UpdateDeadlineExceeded)
                 and restored.get('handoff', {}).get('state') == 'idle'):
             try:
                 emit_socket_deadline_rollback(layout, name, current, previous_commit,
                                               target_commit, 'socket', origin, token)
             except (OSError, ValueError, RuntimeFailure, PreflightError):
                 pass
+        if site_current_activation:
+            raise RuntimeFailure(f'guarded current activation failed; manual recovery required: {error}') from None
         raise RuntimeFailure(f'release rolled back: {error}') from None
 
 def select_rollback_dir(versions_root: Path, current: Path | None, explicit: str | None) -> Path:
@@ -5014,6 +5058,11 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     staging_owner = {}
     staging = None
     reuse_slot = None
+    site_current_activation = getattr(args, 'site_current_activation', False) is True
+    def select_existing(manifest):
+        if site_current_activation:
+            return verified_site_current_slot(layout, manifest, expected_revision)
+        return reusable_release_slot(layout, name, manifest)
     try:
         # Preflight: full digest + ELF verification into a staging dir (no install mutation yet).
         versions_root = layout.versions_root()
@@ -5032,7 +5081,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
             verify_ui_payload(staging)
         if getattr(args, 'planned_profile', None) is None:
             try:
-                reuse_slot = reusable_release_slot(layout, name, manifest)
+                reuse_slot = select_existing(manifest)
             except (UpdateDeadlineExceeded, UpdateInterrupted):
                 raise
             except (OSError, RuntimeFailure, PreflightError):
@@ -5083,9 +5132,11 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
             raise PreflightError('socket update requires a previously installed ordered domain pin')
         # Existing-slot promotion is exactly the same read-only path used by
         # managed rollback; no candidate bytes or explicit rollback link change.
-        if reuse_slot is not None and reusable_release_slot(layout, name, manifest) != reuse_slot:
+        if reuse_slot is not None and select_existing(manifest) != reuse_slot:
             raise PreflightError('verified candidate reuse identity changed')
         existing = {'rollback': True} if reuse_slot is not None else {}
+        if site_current_activation:
+            existing['site_current_activation'] = True
         result = update_socket_controller(layout, runner, name=name, staging=candidate_slot,
                                            manifest=manifest, env=env, token=token,
                                            expected_revision=expected_revision, invitation=ordered_invitation,
@@ -5124,7 +5175,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
             final = next_version_dir(versions_root, new_commit)
             os.rename(staging, final)
         else:
-            if reusable_release_slot(layout, name, manifest) != reuse_slot:
+            if select_existing(manifest) != reuse_slot:
                 raise PreflightError('verified candidate reuse identity changed')
             final = reuse_slot
         if any(value is not None for value in (
@@ -5139,7 +5190,10 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
                 save_ordered_invitation(config, updated_env, ordered_invitation)
             write_env_file(env_path, updated_env)
             env_updated = True
-        switch_current(layout, final, expected_revision=expected_revision)
+        if not site_current_activation:
+            switch_current(layout, final, expected_revision=expected_revision)
+        else:
+            require_current_revision(layout, expected_revision)
         sync_cpu_budget(layout, runner, unit, final)
         systemctl(runner, 'restart', unit)
         wait_managed_healthy(origin, new_commit, runner, unit, final)
@@ -5148,7 +5202,8 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
             ui_source, ui_manifest = verify_ui_payload(final)
             public_root = Path(env.get('GPTADMIN_PUBLIC_DIR') or (Path(env.get('GPTADMIN_ROOT') or '.') / 'public'))
             ui_receipt = publish_admin_ui(ui_source, public_root, ui_manifest['git_commit'])
-        atomic_link(layout.previous_link(), current)
+        if not site_current_activation:
+            atomic_link(layout.previous_link(), current)
         pending.unlink()
     except (RuntimeFailure, PreflightError, OSError) as error:
         budget.cleanup()
@@ -5466,6 +5521,7 @@ def update_site_node(args, layout: Layout, runner: Runner, name: str, expected_r
                                    name=name, wait_secs=args.wait_secs, require_drain=True,
                                    node_public_url=None, legacy_public_origins=None,
                                    ordered_invitation=None, site_reader_pending=reader,
+                                   site_current_activation=expected_revision == args.target_revision,
                                    operation_deadline_secs=args.operation_deadline_secs)
     cmd_update(namespace, layout, runner)
     print(json.dumps({'step': 'updated', 'name': name, 'expected_revision': expected_revision},
