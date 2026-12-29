@@ -2,6 +2,7 @@ package hub
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -119,4 +120,92 @@ func TestStandbyAppRefresh(t *testing.T) {
 	*clock = clock.Add(time.Hour)
 	s.connectionRights.install(offered, key, records, *clock)
 	refresh(raw, "client", 400)
+}
+
+// The owner's own chat has no profile at home. It must still work without
+// home, and so must an app whose profile limits folders.
+func TestStandbyAppBindings(t *testing.T) {
+	t.Setenv("GPTADMIN_GREPMESH_READ_GRANT", `{"profile":"owner","target":"shell:outside-a","roots":["/srv/files"]}`)
+	s, _, clock := spareNode(t)
+	owner := AccessProfile{ID: "owner-superuser", Version: 1, AccessMode: accessModeFull, ApprovalMode: "bounded_autonomous", AllowedTargets: []string{"*"}, AllowedTools: []string{"*"}, InspectAllFiles: true}
+	folders := AccessProfile{ID: "folders", Version: 1, AccessMode: accessModeFull, ApprovalMode: "bounded_autonomous", AllowedTargets: []string{"*"}, AllowedTools: []string{"*"}, ReadRoots: &[]string{"/allowed"}}
+	home := New(Config{OAuthClientSecret: "home-secret", PublicOrigin: "https://hub.example", MCPResource: "https://hub.example"})
+	home.accessProfiles[owner.ID], home.accessProfiles[folders.ID] = owner, folders
+	home.oauthClients["client"] = oauthClientMetadata{}
+	grants := map[connectionrights.Subject]connectionGrant{}
+	for name, app := range map[string]oauthClientMetadata{
+		"chat": {Role: "owner"}, "folders": {Role: "client", ProfileID: "folders", Onboarded: true}, "unfinished": {Role: "client", Onboarded: true},
+	} {
+		app.RegistrationID = "client"
+		binding := oauthBindingPrefix + name
+		home.oauthClients[binding] = app
+		home.managedMCP[name] = managedMCPToken{ID: name, ConnectionID: name, ClientID: "client", OAuthBindingID: binding, TokenKind: "oauth_refresh",
+			TokenDigest: tokenDigest("gptr_" + name + "_x"), Scope: "gptadmin.read gptadmin.exec", Audience: "https://hub.example", ExpiresAt: clock.Add(2 * time.Hour).Unix()}
+		grants[connectionrights.SubjectOf(connectionrights.KindOAuth, binding)] = connectionGrant{machines: []string{"*"}, digests: []string{tokenDigest("gptr_" + name + "_x")}}
+	}
+	home.managedMCP["key"] = managedMCPToken{ID: "key", ClientID: "key", Scope: "gptadmin.read gptadmin.exec", AccessMode: accessModeFull}
+	signer, _ := connectionrights.SigningKey("home-secret")
+	records, err := signConnectionGrants(signer, nil, grants, connectionRightsClock{generation: 1, now: *clock, ttl: 3 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := s.connectionRights.current()
+	home.connectionRights.install(connectionRightsBundle{Key: b.Key}, s.connectionRights.key, records, *clock)
+	offered := home.offerStandby("spare", "")
+	offered.Machines = b.Machines
+	s.connectionRights.install(offered, s.connectionRights.key, records, *clock)
+	if offered.Bindings["key"].ProfileID != owner.ID || offered.Profiles[owner.ID].InspectAllFiles || !home.accessProfiles[owner.ID].InspectAllFiles {
+		t.Fatalf("offered: %+v", offered.Bindings)
+	}
+	if _, found := offered.Apps["unfinished"]; found {
+		t.Fatal("an app without its profile was offered")
+	}
+	signIn := func(name string) *http.Request {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/oauth/token", strings.NewReader(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"gptr_" + name + "_x"}, "client_id": {"client"}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		var reply map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || w.Code != 200 {
+			t.Fatalf("%s: %d %s", name, w.Code, w.Body.String())
+		}
+		var seen *http.Request
+		w = httptest.NewRecorder()
+		r = httptest.NewRequest("POST", "/mcp-relay/call", nil)
+		r.Header.Set("Authorization", "Bearer "+firstString(reply, "access_token"))
+		s.requireCtl(func(_ http.ResponseWriter, r *http.Request) { seen = r })(w, r)
+		if seen == nil {
+			t.Fatalf("%s: access refused: %d %s", name, w.Code, w.Body.String())
+		}
+		return seen
+	}
+	chat := signIn("chat")
+	if err := authorizeToolCall(chat, "shell:outside-a", "shell_exec"); err != nil || requestAccessMode(chat) != accessModeFull {
+		t.Fatalf("the owner's chat is limited: %v", err)
+	}
+	read := map[string]any{"action": "read_file", "path": "/allowed/data"}
+	search := map[string]any{"ref": "outside-a-GrepMesh", "name": "search", "arguments": map[string]any{"query": "x"}}
+	for name, call := range map[string]struct {
+		r    *http.Request
+		tool string
+		args map[string]any
+	}{"chat search": {chat, "mcp_call", search}, "folder read": {signIn("folders"), "system_inspect", read}} {
+		policy, err := s.toolFilesystemACL(call.r, "shell:outside-a", call.tool, call.args)
+		if err != nil || policy == nil {
+			t.Fatalf("%s: no policy: %v", name, err)
+		}
+		policy.JobID = "job"
+		job := &shellJob{ID: "job", Server: "outside-a", ToolName: call.tool, Arguments: call.args, FilesystemACL: policy, Caller: taskCallerFromRequest(call.r)}
+		if err := s.validateFilesystemACLJobLocked(job, policy.ArgumentsSHA256); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		job.Caller.ConnectionID = "other"
+		if s.validateFilesystemACLJobLocked(job, policy.ArgumentsSHA256) == nil {
+			t.Errorf("%s: another connection accepted", name)
+		}
+	}
+	if policy, err := s.toolFilesystemACL(chat, "shell:outside-a", "system_inspect", read); err != nil || policy != nil {
+		t.Fatalf("ordinary read by the owner's chat: %v %v", policy, err)
+	}
 }

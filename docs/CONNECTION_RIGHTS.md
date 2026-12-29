@@ -77,7 +77,16 @@ revoke or replace them automatically.
 Home sends `token_profiles` with the profiles: each token ID refers to a
 profile ID and carries the token's scope and access mode. The standby refuses
 a missing binding or unknown profile. It applies the same tool, folder and
-job ownership checks as home.
+job ownership checks as home. A connection home does not narrow, such as the
+owner's own chat, is bound to `owner-superuser` while that profile has no
+limits; otherwise it has no access on the standby. Reading every file as root
+(`inspect_all_files`) works only at home.
+
+OAuth applications are listed in the same bundle without their refresh token or
+its digest. The standby accepts the token by the commitment in the signed
+decision and answers `/oauth/token` with its own access token for at most an
+hour. It does not rotate or return the refresh token, so the application keeps
+the one that home accepts.
 
 The standby approves no machine itself. With the signed decisions, home sends
 it `approved_machines`: the machines the owner approved that report a device

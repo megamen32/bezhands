@@ -104,6 +104,32 @@ type standbyBinding struct {
 	AccessMode string `json:"access_mode"`
 }
 
+// standbyOwnerProfile stands for a connection home does not narrow, such as the
+// owner's own chat. Without an unrestricted profile it has no access here.
+func standbyOwnerProfile(profiles map[string]AccessProfile) string {
+	if profile := profiles["owner-superuser"]; oauthUnrestrictedOwnerProfile(profile) {
+		return profile.ID
+	}
+	return ""
+}
+
+// standbyCaller is the binding home sent for the connection behind a command.
+// An application has no token ID of its own, so its connection names it.
+func (b connectionRightsBundle) standbyCaller(c *taskCaller) standbyBinding {
+	if c == nil {
+		return standbyBinding{}
+	}
+	if c.TokenID != "" {
+		return b.Bindings[c.TokenID]
+	}
+	for _, app := range b.Apps {
+		if c.ConnectionID != "" && app.Connection == c.ConnectionID && app.Client == c.ClientID {
+			return app.Binding
+		}
+	}
+	return standbyBinding{}
+}
+
 func (s *Server) verifyStandbyBearer(token string) (map[string]any, error) {
 	bundle, records := s.connectionRights.current()
 	if strings.HasPrefix(token, "bhs.") {

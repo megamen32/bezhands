@@ -26,14 +26,18 @@ func standbyApplication(id string, t managedMCPToken, clients map[string]oauthCl
 	connection := cmp.Or(t.OAuthBindingID, t.ClientID)
 	client, ok := clients[connection]
 	parent, registered := clients[t.ClientID]
-	if !registered || parent.Revoked || parent.FirstGrant || !ok || client.Revoked || client.FirstGrant || t.ID != id || t.RevokedAt != 0 || t.TokenDigest == "" || client.ProfileID == "" {
+	if !registered || parent.Revoked || parent.FirstGrant || !ok || client.Revoked || client.FirstGrant || t.ID != id || t.RevokedAt != 0 || t.TokenDigest == "" {
 		return standbyApp{}, false
 	}
 	if t.OAuthBindingID != "" && (client.RegistrationID != t.ClientID || connection != oauthBindingPrefix+stableManagedConnectionID(t)) {
 		return standbyApp{}, false
 	}
-	profile := profiles[client.ProfileID]
-	return standbyApp{t.ClientID, connection, t.Audience, t.ExpiresAt, standbyBinding{client.ProfileID, t.Scope, profile.AccessMode}}, profile.ID == client.ProfileID
+	profileID := client.ProfileID
+	if oauthHasOwnerRole(client) || profileID == "" && !client.Onboarded {
+		profileID = standbyOwnerProfile(profiles)
+	}
+	profile := profiles[profileID]
+	return standbyApp{t.ClientID, connection, t.Audience, t.ExpiresAt, standbyBinding{profileID, t.Scope, profile.AccessMode}}, profileID != "" && profile.ID == profileID
 }
 
 func (a standbyApp) subject() connectionrights.Subject {

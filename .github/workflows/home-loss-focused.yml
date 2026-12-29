@@ -6,7 +6,7 @@ name: Standby home loss stand
   workflow_dispatch: {}
   push:
     branches:
-    - bh-83-standby-home-loss
+    - bh-82-standby-apps
 permissions:
   contents: read
 concurrency:

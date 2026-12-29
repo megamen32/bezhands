@@ -115,6 +115,11 @@ func (s *Server) offerStandby(id, known string) connectionRightsBundle {
 	bundle, _ := c.current()
 	s.mu.Lock()
 	bundle.Profiles = cloneAccessProfiles(s.accessProfiles)
+	for id, profile := range bundle.Profiles {
+		// Only home can check the owner behind a read of every file.
+		profile.InspectAllFiles = false
+		bundle.Profiles[id] = profile
+	}
 	bundle.Bindings = make(map[string]standbyBinding)
 	bundle.Apps = make(map[string]standbyApp)
 	for id, token := range s.managedMCP {
@@ -127,6 +132,9 @@ func (s *Server) offerStandby(id, known string) connectionRightsBundle {
 		profileID := token.ProfileID
 		if profileID == "" {
 			profileID = s.oauthClients[token.ClientID].ProfileID
+		}
+		if profileID == "" {
+			profileID = standbyOwnerProfile(bundle.Profiles)
 		}
 		if profileID != "" && token.RevokedAt == 0 {
 			bundle.Bindings[id] = standbyBinding{profileID, token.Scope, token.AccessMode}
