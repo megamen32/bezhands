@@ -1,7 +1,10 @@
 package hub
 
 import (
+	"bytes"
 	"net/netip"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -54,6 +57,52 @@ func TestConnectGuideFor(t *testing.T) {
 		g := connectGuideFor(tc.origin)
 		if g.MCP != tc.mcp || g.Connections != tc.connections || g.Missing() != tc.missing {
 			t.Errorf("connectGuideFor(%q) = %+v missing=%v", tc.origin, g, g.Missing())
+		}
+	}
+}
+
+func renderConnectGuide(t *testing.T, origin string) string {
+	t.Helper()
+	var page bytes.Buffer
+	if err := connectGuidePage.Execute(&page, connectGuideFor(origin)); err != nil {
+		t.Fatal(err)
+	}
+	return page.String()
+}
+
+var passwordAsk = regexp.MustCompile(`(?:введите|войдите с) парол\pL* администратора`)
+
+func TestConnectGuideLinksEveryPasswordAskToItsExplanation(t *testing.T) {
+	page := renderConnectGuide(t, "https://hub.example.org")
+	asks := passwordAsk.FindAllStringIndex(page, -1)
+	if len(asks) < 3 {
+		t.Fatalf("want a password ask in each of the three AI steps, got %d", len(asks))
+	}
+	for _, ask := range asks {
+		nearby := page[ask[1]:min(len(page), ask[1]+400)]
+		if !strings.Contains(nearby, `href="#admin-password"`) || !strings.Contains(nearby, "задали при установке") {
+			t.Errorf("password ask without link: %q", page[ask[0]:min(len(page), ask[1]+400)])
+		}
+	}
+	if !strings.Contains(page, `<section class="card after" id="admin-password">`) {
+		t.Error("password block has no anchor")
+	}
+}
+
+func TestConnectGuideExplainsHubAndGivesTwoLookOnlyRequests(t *testing.T) {
+	page := renderConnectGuide(t, "https://hub.example.org")
+	for _, want := range []string{
+		"Хаб — это BezHands на вашем сервере: через него ИИ видит ваши компьютеры",
+		"Покажи, какие машины подключены к BezHands. Ничего не изменяй.",
+		"Мой сервер перестал отвечать.",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page misses %q", want)
+		}
+	}
+	for _, secret := range []string{"ADMIN_PASSWORD=", "Bearer ", "access_token", "client_secret"} {
+		if strings.Contains(page, secret) {
+			t.Errorf("page shows secret-like %q", secret)
 		}
 	}
 }
