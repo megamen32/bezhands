@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import re
 from pathlib import Path
 import sys
@@ -231,3 +232,17 @@ def test_context_change_after_accepted_write_reads_only_exact_receipt_and_fails_
     if expected_calls == 4:
         assert calls[3]["context"] == "fixture-new-context"
         assert calls[3]["code"] == f'return await mcp.tasks.wait({json.dumps({**handle, "timeout_ms": 8000})});'
+
+
+def test_write_probe_reads_on_when_the_node_restarts_under_the_command():
+    task = {'taskId': 'ot1.owner.job', 'owner_id': 'a'}
+    told = {'status': 'running', 'next_call': {'name': 'ro', 'arguments': {
+        'code': 'return await mcp.tasks.wait(' + json.dumps(task) + ')'}}}
+    asked = []
+    def call(seq, tool, code):
+        asked.append(code)
+        return {'status': 'completed', 'result': {'stdout': 'x'}}
+    assert continuity.read_write_receipt(call, 1, told) == ({'stdout': 'x'}, False)
+    assert asked == ['return await mcp.tasks.wait(' + json.dumps({**task, 'timeout_ms': 8000}) + ');']
+    with_handle = {'status': 'running', 'wait': {'args': task}}
+    assert continuity.accepted_handle(with_handle) == task
