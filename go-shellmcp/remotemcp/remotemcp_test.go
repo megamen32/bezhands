@@ -68,7 +68,7 @@ func TestCallAnswersAndHidesTheHeader(t *testing.T) {
 	up := &upstream{}
 	server := httptest.NewServer(up)
 	defer server.Close()
-	pool := New()
+	pool := New(nil)
 	defer pool.Close()
 	tools, err := pool.Tools(shortContext(t), target(server.URL))
 	if err != nil || len(tools) != 1 || tools[0]["name"] != "add" {
@@ -103,7 +103,7 @@ func TestCallTellsWhetherItLeft(t *testing.T) {
 			up := &upstream{respond: c.respond}
 			server := httptest.NewServer(up)
 			defer server.Close()
-			pool := New()
+			pool := New(nil)
 			defer pool.Close()
 			outcome := pool.Call(shortContext(t), target(server.URL), "add", nil, nil)
 			if outcome.Err == nil || outcome.State != c.want || up.calls.Load() != 1 {
@@ -118,7 +118,7 @@ func TestCallTellsWhetherItLeft(t *testing.T) {
 		}
 		address := listener.Addr().String()
 		_ = listener.Close()
-		pool := New()
+		pool := New(nil)
 		defer pool.Close()
 		if outcome := pool.Call(shortContext(t), target("http://"+address), "add", nil, nil); outcome.Err == nil || outcome.State != NotSent {
 			t.Fatalf("outcome=%+v", outcome)
@@ -128,7 +128,7 @@ func TestCallTellsWhetherItLeft(t *testing.T) {
 	t.Run("gone between calls", func(t *testing.T) {
 		up := &upstream{}
 		server := httptest.NewServer(up)
-		pool := New()
+		pool := New(nil)
 		defer pool.Close()
 		if first := pool.Call(shortContext(t), target(server.URL), "add", nil, nil); first.Err != nil {
 			t.Fatal(first.Err)
@@ -154,7 +154,7 @@ func TestCallAfterALostAnswerOpensAgain(t *testing.T) {
 	}}
 	server := httptest.NewServer(up)
 	defer server.Close()
-	pool := New()
+	pool := New(nil)
 	defer pool.Close()
 	if first := pool.Call(shortContext(t), target(server.URL), "add", nil, nil); first.State != Unknown {
 		t.Fatalf("first=%+v", first)
@@ -167,7 +167,7 @@ func TestCallAfterALostAnswerOpensAgain(t *testing.T) {
 func TestSessionsAreBoundedAndSplitByScope(t *testing.T) {
 	server := httptest.NewServer(&upstream{})
 	defer server.Close()
-	pool := New()
+	pool := New(nil)
 	defer pool.Close()
 	for i := range maxSessions + 5 {
 		s := target(server.URL)

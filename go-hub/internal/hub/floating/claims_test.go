@@ -52,6 +52,10 @@ func TestVoterRemembersAcrossAnOrderlyStopOnly(t *testing.T) {
 	if crashed.Ask(claim("k", "b"), start).Vote != Unknown || crashed.Ask(claim("k", "c"), start).Vote != Held {
 		t.Fatal("a crashed voter must say so and still record the claim")
 	}
+	// A Hub without a majority writes its claims down as it goes.
+	if NewClaims(c.Kept(start), false, start).Ask(claim("k", "b"), start).Vote != Held {
+		t.Fatal("a written claim is forgotten")
+	}
 	// An orderly stop soon after a crash does not make it know again.
 	if _, orderly := crashed.Close(start.Add(time.Minute)); orderly {
 		t.Fatal("still blind")
@@ -64,28 +68,26 @@ func TestVoterRemembersAcrossAnOrderlyStopOnly(t *testing.T) {
 func TestDecide(t *testing.T) {
 	free, unknown, held, other := Answer{Vote: Free}, Answer{Vote: Unknown}, Answer{Held, "args"}, Answer{Held, "different"}
 	for name, c := range map[string]struct {
-		voters  int
-		own     Answer
-		others  []Answer
-		journal bool
-		want    Verdict
+		voters int
+		own    Answer
+		others []Answer
+		want   Verdict
 	}{
-		"majority": {3, free, []Answer{free}, false, Run},
-		"two others suffice after the leader crashed": {3, unknown, []Answer{free, free}, false, Run},
-		"a lost release does not block":               {3, free, []Answer{free, held}, false, Run},
-		"no majority, nothing sent":                   {3, free, nil, false, Refused},
-		"blind voters are not a majority":             {3, free, []Answer{unknown, unknown}, false, Refused},
-		"asked before":                                {3, free, []Answer{held}, false, Repeated},
-		"other arguments":                             {3, free, []Answer{other}, false, Conflict},
-		"own journal knows it":                        {3, unknown, []Answer{free, free}, true, Repeated},
-		"alone":                                       {1, free, nil, false, Run},
-		"alone after a crash":                         {1, unknown, nil, false, Run},
-		"alone, in the journal":                       {1, unknown, nil, true, Repeated},
-		"of two, the other is away":                   {2, free, nil, false, Run},
-		"of two, crashed and the other is away":       {2, unknown, nil, false, Refused},
-		"of two, the other remembers":                 {2, unknown, []Answer{held}, false, Repeated},
+		"majority": {3, free, []Answer{free}, Run},
+		"two others suffice after the leader crashed": {3, unknown, []Answer{free, free}, Run},
+		"a lost release does not block":               {3, free, []Answer{free, held}, Run},
+		"no majority, nothing sent":                   {3, free, nil, Refused},
+		"blind voters are not a majority":             {3, free, []Answer{unknown, unknown}, Refused},
+		"asked before":                                {3, free, []Answer{held}, Repeated},
+		"other arguments":                             {3, free, []Answer{other}, Conflict},
+		"alone":                                       {1, free, nil, Run},
+		"alone, asked before a crash":                 {1, held, nil, Repeated},
+		"alone after a crash":                         {1, unknown, nil, Run},
+		"of two, the other is away":                   {2, free, nil, Run},
+		"of two, crashed and the other is away":       {2, unknown, nil, Refused},
+		"of two, the other remembers":                 {2, unknown, []Answer{held}, Repeated},
 	} {
-		if got := Decide(c.voters, c.own, c.others, c.journal, "args"); got != c.want {
+		if got := Decide(c.voters, c.own, c.others, "args"); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
 		}
 	}
@@ -117,7 +119,7 @@ func TestNoKeyRunsTwice(t *testing.T) {
 					others = append(others, answer)
 				}
 			}
-			verdict := Decide(voters, own, others, false, "args")
+			verdict := Decide(voters, own, others, "args")
 			if verdict == Run {
 				runs++
 			}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"sync"
@@ -56,8 +57,12 @@ type Pool struct {
 	http     *http.Client
 }
 
-func New() *Pool {
+// New makes a pool. dial replaces the ordinary network when it is not nil.
+func New(dial func(ctx context.Context, network, address string) (net.Conn, error)) *Pool {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if dial != nil {
+		transport.DialContext = dial
+	}
 	return &Pool{sessions: map[[sha256.Size]byte]*session{}, http: &http.Client{Timeout: 30 * time.Second, Transport: watched{transport}}}
 }
 

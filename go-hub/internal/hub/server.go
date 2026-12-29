@@ -773,6 +773,7 @@ type Server struct {
 	fleetTransferAllowlistErr error
 	meshCore                  *meshroute.Verifier
 	meshCoreErr               error
+	floating *floatingServers
 	ordered                   *orderedControl
 	peerTLS                   *peerTLS
 	nodePeerClient            *http.Client
@@ -4776,24 +4777,44 @@ func (s *Server) mcpRelayResult(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"detail": "relay job already has a terminal result"})
 		return
 	}
+	var failure any
+	if res.OK != nil && !*res.OK {
+		if failure = res.Error; failure == nil {
+			failure = "the MCP server reported a failure without a reason"
+		}
+	}
+	if err := s.finishRelayJobLocked(job, res.Result, failure); err != nil {
+		log.Printf("task result commit failed: %v", err)
+		s.mu.Unlock()
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task result persistence failed; retry delivery"})
+		return
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// finishRelayJobLocked stores the end of a relay job and wakes who waits for it.
+func (s *Server) finishRelayJobLocked(job *relayJob, result map[string]any, failure any) error {
 	change := s.beginTaskMutationLocked(job.ID)
 	job.DoneAt = nowFloat()
-	job.Result = mapValue(s.maskOutput(nil, res.Result, true))
-	if res.OK != nil && !*res.OK {
+	job.Result = mapValue(s.maskOutput(nil, result, true))
+	job.Status = "completed"
+	if failure != nil {
 		job.Status = "failed"
-		job.Error = s.maskOutput(nil, res.Error, true)
-	} else {
-		job.Status = "completed"
+		job.Error = s.maskOutput(nil, failure, true)
 	}
 	// A dispatch job that shares the task id follows the receipt into its
 	// terminal state, so no record of this task stays unfinished.
 	s.finishTaskRecordsLocked(job.ID, job.Status, job.Error)
-	for _, entry := range s.idempotency {
+	for key, entry := range s.idempotency {
 		if entry.JobID == job.ID {
 			entry.Response = cloneMap(relayJobResponse(job))
+			if notExecuted(failure) {
+				delete(s.idempotency, key)
+			}
 		}
 	}
-	fields := map[string]any{"server_id": agentID, "job_id": res.ID, "status": job.Status}
+	fields := map[string]any{"server_id": job.AgentID, "job_id": job.ID, "status": job.Status}
 	if job.TraceID != "" {
 		fields["trace_id"] = job.TraceID
 	}
@@ -4802,14 +4823,10 @@ func (s *Server) mcpRelayResult(w http.ResponseWriter, r *http.Request) {
 	}
 	s.addAuditLocked("mcp_result", fields)
 	if err := change.commit(); err != nil {
-		log.Printf("task result commit failed: %v", err)
-		s.mu.Unlock()
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task result persistence failed; retry delivery"})
-		return
+		return err
 	}
 	s.cond.Broadcast()
-	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	return nil
 }
 
 func (s *Server) mcpRelayServers(w http.ResponseWriter, r *http.Request) {
@@ -5108,6 +5125,9 @@ func (s *Server) publicAgentsLocked(r *http.Request) []Agent {
 		if supportsPairedFileTarget(member) {
 			agents = append(agents, s.withExposeMetaLocked(fileAgentForShell(member), r))
 		}
+	}
+	for _, agent := range s.floatingAgents() {
+		agents = append(agents, s.withExposeMetaLocked(agent, r))
 	}
 	bindings := s.validPublicBindingsLocked()
 	usedSlugs := map[string]bool{}
@@ -6001,6 +6021,9 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 	entry.Response = cloneMap(response)
 	entry.Status = status
 	close(entry.Done)
+	if notExecuted(response["error"]) {
+		delete(s.idempotency, entryKey)
+	}
 	if entry.JobID != "" {
 		if err := s.saveTaskStateLocked(entry.JobID); err != nil {
 			log.Printf("task/idempotency state save failed: %v", err)
@@ -6515,6 +6538,9 @@ func (s *Server) enqueueRelayWithTraceParentForRequest(r *http.Request, agentID,
 	} else {
 		s.recordVaultUsesLocked(r, id)
 		s.relayQueues[agentID] = append(s.relayQueues[agentID], id)
+		if record, floats := s.floatingRecord(agentID); floats {
+			go s.runFloatingJob(id, record)
+		}
 	}
 	s.cond.Broadcast()
 	s.mu.Unlock()

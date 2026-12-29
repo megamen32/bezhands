@@ -397,6 +397,9 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	if err := s.applyOrderedMembers(); err != nil {
 		return err
 	}
+	if err := s.startFloating(ctx); err != nil {
+		return err
+	}
 	go s.stateLocks.watch(ctx, stateLockInterval, s.takeStateLocks)
 	s.serveOrderedMesh(ctx, cfg.ServiceSocket)
 	if control.signedRoster != nil {
@@ -649,12 +652,17 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 			Write  *orderedWriteVote     `json:"ordered-write-v1"`
 			Renew  *renewalProposal      `json:"ordered-renew-v2"`
 			Rights *orderedRightsRequest `json:"ordered-rights-v1"`
+			Float  *floatingAsk          `json:"floating-mcp-v1"`
 		}
 		if json.Unmarshal(request.Body, &vote) != nil {
 			return
 		}
 		if vote.Rights != nil {
 			s.answerOrderedRights(conn, request.Peer, *vote.Rights)
+			return
+		}
+		if vote.Float != nil {
+			s.answerFloating(conn, request.Peer, *vote.Float)
 			return
 		}
 		if vote.Renew != nil {
@@ -705,16 +713,21 @@ func orderedJSON(value any) []byte {
 	return raw
 }
 func (s *Server) projectOrdered(records []controlstore.ControlRecord) error {
-	var registry, membership, toolLists bool
+	var registry, membership, toolLists, floats bool
 	for _, r := range records {
 		switch r.Namespace {
 		case connectionToolListsDomain:
 			toolLists = true
+		case floatingDomain:
+			floats = true
 		case "enrollment":
 			registry = true
 		case "member", "grant":
 			membership = true
 		}
+	}
+	if floats {
+		s.loadFloating()
 	}
 	if toolLists {
 		s.mu.Lock()

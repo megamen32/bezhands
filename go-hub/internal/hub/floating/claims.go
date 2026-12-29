@@ -113,17 +113,28 @@ func (c *Claims) Settle(key, token string, left bool, now time.Time) {
 	}
 }
 
-// Close stops promising and returns the promises for the next start.
-func (c *Claims) Close(now time.Time) (kept []Entry, orderly bool) {
+// Kept lists what must not be forgotten.
+func (c *Claims) Kept(now time.Time) []Entry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.closed = true
+	return c.keptLocked(now)
+}
+
+func (c *Claims) keptLocked(now time.Time) (kept []Entry) {
 	for _, e := range c.entries {
 		if now.Before(e.Expires) {
 			kept = append(kept, e)
 		}
 	}
-	return kept, !now.Before(c.blind)
+	return kept
+}
+
+// Close stops promising and returns the promises for the next start.
+func (c *Claims) Close(now time.Time) (kept []Entry, orderly bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	return c.keptLocked(now), !now.Before(c.blind)
 }
 
 type Verdict string
@@ -137,9 +148,8 @@ const (
 
 // Decide counts the votes. Two majorities share a voter, and that voter gave
 // the key to one attempt only, so two attempts can never both run: not even
-// when the former leader is still alive. own is the vote of the asking Hub and
-// journal tells that its own request journal knows the key.
-func Decide(voters int, own Answer, others []Answer, journal bool, fingerprint string) Verdict {
+// when the former leader is still alive. own is the vote of the asking Hub.
+func Decide(voters int, own Answer, others []Answer, fingerprint string) Verdict {
 	free, held := 0, Answer{}
 	for _, a := range append([]Answer{own}, others...) {
 		switch a.Vote {
@@ -150,18 +160,18 @@ func Decide(voters int, own Answer, others []Answer, journal bool, fingerprint s
 		}
 	}
 	// Fewer than three Hubs have no majority to lose. Then the leader goes by
-	// what it holds itself, as it does for every other shared record.
+	// what it holds itself, and it writes its claims down before it sends.
 	allowed := free > voters/2
 	if voters < 3 {
 		complete := len(others) == voters-1
 		allowed = held.Vote == "" && (own.Vote == Free || own.Vote == Unknown && complete)
 	}
 	switch {
-	case allowed && !journal:
+	case allowed:
 		return Run
 	case held.Vote == Held && held.Fingerprint != fingerprint:
 		return Conflict
-	case journal || held.Vote == Held:
+	case held.Vote == Held:
 		return Repeated
 	}
 	return Refused
