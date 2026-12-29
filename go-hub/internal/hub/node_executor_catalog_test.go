@@ -389,7 +389,7 @@ func TestMembershipExecutorCatalogRouteOnlyProjection(t *testing.T) {
 	member.agents["shell:peer"].Meta["mcp_agents"] = []any{map[string]any{
 		"ref": "VibeMacMiniLocal", "name": "Vibe MCP - Mac mini", "enabled": true,
 		"transport": "streamable-http", "catalog_digest": "v1",
-	}}
+	}, map[string]any{"ref": "Unreserved", "enabled": true, "transport": "streamable-http", "owner_profile_id": "someone"}}
 	member.mu.Unlock()
 	client := &http.Client{Timeout: 5 * time.Second}
 	member.membershipMemberTick(client, true)
@@ -405,6 +405,10 @@ func TestMembershipExecutorCatalogRouteOnlyProjection(t *testing.T) {
 	child, ok := findAgentForReconcile(agents, "mcp:shell:peer:VibeMacMiniLocal")
 	if !ok || child.Status != "online" || exposedAgentSlug(child) != "shell-peer-vibemacminilocal" {
 		t.Fatalf("route-only child was not exposed live: %+v found=%v", child, ok)
+	}
+	parent, _ := findAgentForReconcile(agents, "shell:peer")
+	if _, shown := findAgentForReconcile(agents, "mcp:shell:peer:Unreserved"); shown || !strings.Contains(firstString(parent.Meta, "connection_problem"), "Unreserved") {
+		t.Fatalf("unreserved child shown=%v problem=%q", shown, parent.Meta["connection_problem"])
 	}
 	writer.mu.Lock()
 	route := writer.membershipRoutes["shell:peer"]

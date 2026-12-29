@@ -5101,6 +5101,9 @@ func (s *Server) publicAgentsLocked(r *http.Request) []Agent {
 		for key, value := range s.membershipRouteMeta[id] {
 			member.Meta[key] = value
 		}
+		if problem := s.memberTroubles.text(id, s.now()); problem != "" {
+			member.Meta["connection_problem"] = problem
+		}
 		agents = append(agents, s.withExposeMetaLocked(member, r))
 		if route.CatalogFresh && firstString(member.Meta, "membership_catalog_status") == "complete" {
 			parents = append(parents, member)
