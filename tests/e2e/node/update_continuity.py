@@ -8,9 +8,11 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
@@ -213,6 +215,47 @@ def traffic(call, kind, root, started, done, target='shell:fixture', after_switc
     return records
 
 
+def redacted_tail(path, lines=20):
+    """The last lines of a fixture log with every long token-like run hidden."""
+    if not path.is_file():
+        return ''
+    tail = path.read_text(errors='replace').splitlines()[-lines:]
+    return '\n'.join(re.sub(r'[A-Za-z0-9_./+=-]{24,}', '[redacted]', line) for line in tail)
+
+
+def alternate_preflight(call, target, root, log=None):
+    """Close the writer route, then have the already authorized spare executor
+    perform one exact write. A pending receipt is waited on through
+    mcp.tasks.wait; the command itself is never sent twice."""
+    if call(1, 'ro', 'return "alternate-authorized"') != 'alternate-authorized':
+        raise RuntimeError('alternate executor is not authorized; maintenance not started')
+    marker = secrets.token_hex(12)
+    path = root / ('alternate-' + marker)
+    command = {'cmd': f'printf %s {marker} >> {shlex.quote(str(path))}; cat {shlex.quote(str(path))}',
+               'timeout': 10, 'run_as_user': 'root'}
+    code = f'return await mcp.call({json.dumps(target)},"shell_exec",{json.dumps(command)},{{idempotency_key:{json.dumps(marker)}}});'
+    # nginx answers 503 on the writer route while this file exists.
+    (root / 'writer-route-isolated').touch()
+    def effect():
+        return 'missing' if not path.exists() else ('present once' if path.read_text() == marker else 'duplicated or invalid')
+    try:
+        accepted = call(2, 'exec', code)
+    except TimeoutError:
+        raise RuntimeError(f'alternate command timed out; outcome unknown; effect {effect()}; maintenance not started') from None
+    receipt = None
+    wait_code = completion_read_code(accepted)
+    if wait_code is not None:
+        receipt = require_receipt_identity(call(3, 'exec', wait_code), accepted['wait']['args'])
+        if not isinstance(receipt, dict) or receipt.get('status') != 'completed':
+            tail = redacted_tail(log) if log else ''
+            raise RuntimeError(f'alternate receipt not completed; command not repeated; effect {effect()}'
+                               + (f'\nremote log:\n{tail}' if tail else ''))
+        accepted = receipt['result']
+    if exact_stdout(accepted) != marker or effect() != 'present once':
+        raise RuntimeError(f'alternate route cannot prove a single completed effect without the writer route; effect {effect()}')
+    return {'effect': effect(), 'receipt': (receipt or {}).get('taskId', 'synchronous'), 'writer_route': 'isolated'}
+
+
 def check_traffic(records, switch_start, switch_end, latency):
     assert any(r['end'] <= switch_start for r in records), 'no completed request before switch'
     assert any(r['start'] < switch_end and r['end'] > switch_start for r in records), 'no request overlapped switch'
@@ -377,7 +420,7 @@ def saturation(hub, pid, call, writes):
         assert 'meshd' in names(base)
 
 
-def run(package, previous=None, remote_ingress=False):
+def run(package, previous=None, remote_ingress=False, alternate=False):
     assert os.geteuid() == 0 and sys.platform == 'linux' and __debug__
     with tempfile.TemporaryDirectory(prefix='node-switch-') as tmp, ExitStack() as stack:
         root = Path(tmp)
@@ -421,6 +464,14 @@ def run(package, previous=None, remote_ingress=False):
                 from normal_ingress import start_remote_ingress
                 origin, target, remote = start_remote_ingress(hub, root, stack,
                     blue / 'bin/gptadmin-node', ingress_port)
+                if alternate:
+                    # The spare executor is the separately enrolled remote Node; the
+                    # finally block below stops it and removes the units.
+                    spare = strict_rpc(remote, '', origin=remote.origin)
+                    evidence = alternate_preflight(spare, target, root, remote.path / 'runtime.log')
+                    print('verified: already authorized alternate served the exact write once '
+                          'without the writer route', evidence, flush=True)
+                    return
             else:
                 origin, remote = None, None
             call = strict_rpc(hub, instruction_context(hub), origin=origin)
@@ -523,5 +574,10 @@ if __name__ == '__main__':
     parser.add_argument('package', type=Path)
     parser.add_argument('previous', type=Path, nargs='?')
     parser.add_argument('--remote-ingress', action='store_true', help='Exercise a separate WebSocket Node through isolated TLS nginx')
+    parser.add_argument('--alternate-preflight', action='store_true',
+                        help='Close the writer route and prove the authorized alternate executor performs one exact write')
     args = parser.parse_args()
-    run(args.package.resolve(), args.previous.resolve() if args.previous else None, args.remote_ingress)
+    if args.alternate_preflight and not args.remote_ingress:
+        parser.error('--alternate-preflight requires --remote-ingress')
+    run(args.package.resolve(), args.previous.resolve() if args.previous else None,
+        args.remote_ingress, args.alternate_preflight)

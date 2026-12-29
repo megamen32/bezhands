@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Проверено
 
 - E2E continuity can run through disposable TLS nginx to a separately enrolled Node over WebSocket; explicit pre-execution refusals are recorded instead of being treated as lost replies. Existing ordered-entry, rolling-upgrade and pause-bound checks remain the coverage for those separate cases.
+- The remote executor in that check is approved only when the hub sees the fingerprint it enrolled with; any other identity is refused.
+- `--alternate-preflight` closes the writer route and proves the already authorized alternate executor performs one exact write once; a pending receipt is waited on through `mcp.tasks.wait`, the command is never repeated.
+- A failing updater retry fixture now names its reason through a bounded manager classification, the receipt identity and latch state, without raw stderr or log text.
 
 ## [1.2.7.9] — 2026-12-29
 

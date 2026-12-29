@@ -11,6 +11,31 @@ from gptadmin_node_manage import perform_join
 from topology_fixture import Hub, Service, wait
 
 
+class ExecutorIdentityRefused(AssertionError):
+    """The pending executor does not carry the fingerprint it enrolled with."""
+
+
+def pending_executor(servers, target):
+    return next((row for row in servers
+                 if row.get('server_id') == target and row.get('status') == 'awaiting_approval'), None)
+
+
+def approve_remote_executor(api, target, fingerprint, wait_for=wait):
+    """Approve the pending remote executor only when the hub sees the exact
+    fingerprint the Node enrolled with; any other identity is refused."""
+    wait_for('remote executor pending approval', lambda: pending_executor(api('/servers')['servers'], target))
+    seen = ((pending_executor(api('/servers')['servers'], target) or {}).get('meta') or {}).get('fingerprint')
+    if not fingerprint or seen != fingerprint:
+        raise ExecutorIdentityRefused('remote executor fingerprint does not match its enrolled identity; not approved')
+    context = api('/mcp-relay/servers').get('context', '')
+    approval = api('/mcp-relay/call', {'target': 'hub', 'tool': 'approve_pending_server',
+                                       'arguments': {'server_id': target}, 'context': context, 'detail': 'full'})
+    if (approval.get('response') or {}).get('ok') is not True:
+        raise AssertionError('hub did not accept the remote executor approval')
+    wait_for('remote executor approved', lambda: any(
+        row.get('server_id') == target and row.get('status') == 'online' for row in api('/servers')['servers']))
+
+
 def start_remote_ingress(hub, root, stack, binary, port):
     cert, key = root / 'ingress.crt', root / 'ingress.key'
     subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
@@ -31,7 +56,8 @@ http {{
   map $http_upgrade $connection_upgrade {{ default upgrade; '' close; }}
   server {{ listen 127.0.0.1:{port} ssl;
     ssl_certificate {cert}; ssl_certificate_key {key};
-    location / {{ proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade;
+    location / {{ if (-f {root}/writer-route-isolated) {{ return 503; }}
+      proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade;
       proxy_set_header Connection $connection_upgrade; proxy_read_timeout 60s;
       proxy_next_upstream off; proxy_pass {hub.origin}; }}
   }}
@@ -93,4 +119,6 @@ http {{
                   headers={'Authorization': 'Bearer ' + node_key})
     with urlopen(req, timeout=5) as response:
         assert json.load(response).get('status') == 'awaiting_approval'
+    approve_remote_executor(hub.api, remote.target, identity['fingerprint'])
+    print('verified: remote executor approved by its enrolled fingerprint', flush=True)
     return origin, remote.target, remote
