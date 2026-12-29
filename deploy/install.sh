@@ -110,9 +110,11 @@ required = bundles | nodes | {n + '.sha256' for n in nodes} | {
     'bezhands-checksums.txt', 'bezhands-release-matrix.json', 'bezhands-desktop-installers.json',
     'bezhands-setup.exe', 'bezhands-setup.exe.sha256', 'bezhands-setup.exe.build.json'}
 
-def read(url, limit=8*1024*1024):
+def read(url, limit=8*1024*1024, quiet=False):
     path = pathlib.Path(tmp, 'metadata')
-    subprocess.run(['curl', '-fsSL', '--retry', '5', '--max-time', '45', url, '-o', str(path)], check=True)
+    # A refused GitHub API is expected (rate limit); the release feed answers instead.
+    subprocess.run(['curl', '-fsSL', '--retry', '5', '--max-time', '45', url, '-o', str(path)], check=True,
+                   stderr=subprocess.DEVNULL if quiet else None)
     if path.stat().st_size > limit: sys.exit('Release metadata exceeds installer limit')
     return path.read_bytes()
 
@@ -123,7 +125,7 @@ def next_version(versions):
 
 def api_versions():
     for page in itertools.count(1):
-        releases = json.loads(read(f'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page={page}'))
+        releases = json.loads(read(f'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page={page}', quiet=True))
         if not isinstance(releases, list) or len(releases) > 100: sys.exit('Invalid release list')
         for release in releases:
             tag = release.get('tag_name', '')
