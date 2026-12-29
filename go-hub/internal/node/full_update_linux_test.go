@@ -4,7 +4,7 @@ package node
 
 import "testing"
 
-func TestNativeLifecycleReconcileOnlySystemNodeCgroup(t *testing.T) {
+func TestOnlyTheInstalledNodeUpdatesItsHost(t *testing.T) {
 	for _, tc := range []struct {
 		input string
 		want  bool
@@ -13,6 +13,9 @@ func TestNativeLifecycleReconcileOnlySystemNodeCgroup(t *testing.T) {
 		{"0::/system.slice/gptadmin-node@node-44.service", true},
 		{"0::/system.slice/gptadmin-node@admin-node-88.service", true},
 		{`0::/system.slice/system-gptadmin\x2dnode.slice/gptadmin-node@node-44.service`, true},
+		{`0::/system.slice/system-gptadmin\x2dnode.slice/gptadmin-node@home-1.service/hub`, true},
+		{"0::/system.slice/gptadmin-hub.service/hub", true},
+		{`0::/system.slice/system-gptadmin\x2dnode.slice/gptadmin-node@home-1.service/work`, false},
 		{"0::/user.slice/user@1000.service/gptadmin-node@dev.service", false},
 		{"0::/system.slice/gptadmin-maintenance.service", false},
 		{"0::/system.slice/gptadmin-node@node-44.service/child", false},

@@ -142,6 +142,8 @@ ProtectSystem=full
 '''
 
 
+# REMOVE_AFTER(1280): 1279 and older had systemd start the updates. From 1280 on
+# the node starts them; a rollback to 1279 needs its timer again.
 AUTOUPDATE_TIMER_TEXT = '''[Unit]
 Description=Periodic public BezHands Full updates
 
@@ -153,6 +155,29 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 '''
+
+
+def restore_former_timer(runner, manifest):
+    """After a rollback to a release that does not start its own updates."""
+    if (manifest.get('build_version') or 0) >= 1280 or AUTOUPDATE_TIMER_PATH.is_file():
+        return
+    try:
+        enabled = json.loads(AUTOUPDATE_CONFIG.read_text()).get('enabled') is True
+    except (OSError, ValueError, AttributeError):
+        enabled = False
+    if enabled:
+        atomic_write(AUTOUPDATE_TIMER_PATH, AUTOUPDATE_TIMER_TEXT, 0o644)
+        systemctl(runner, 'daemon-reload')
+        systemctl(runner, 'enable', '--now', AUTOUPDATE_TIMER)
+
+
+def remove_former_timer(runner):
+    if AUTOUPDATE_TIMER_PATH.exists():
+        runner.run(['systemctl', 'disable', '--now', AUTOUPDATE_TIMER], timeout=30)
+        AUTOUPDATE_TIMER_PATH.unlink()
+        systemctl(runner, 'daemon-reload')
+
+
 PRIMARY_ENV_FILE = Path('/etc/gptadmin/nodes/primary.env')
 PRIMARY_BASE_ENV_FILE = Path('/etc/gptadmin/gptadmin.env')
 PRIMARY_BINARY = Path('/opt/gptadmin/bin/gptadmin-node')
@@ -1105,6 +1130,7 @@ def refresh_installed_helpers(verified_root, destination=None):
     helpers stay root owned and not group/other writable.
     """
     destination = Path(destination) if destination is not None else HELPER_INSTALL_DIR
+    destination.mkdir(mode=0o755, parents=True, exist_ok=True)
     for name in ('gptadmin_node_manage.py', 'gptadmin_node_probe.py',
                  'gptadmin_node_autoupdate.py', 'gptadmin_dns_sweb.py'):
         source = Path(verified_root) / 'scripts' / name
@@ -5241,6 +5267,14 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     }, sort_keys=True))
 
 
+def last_update_check(path):
+    try:
+        check = json.loads(path.read_text())
+        return {'at': int(check['at']), 'problem': str(check['problem'])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def cmd_rollback(args, layout: Layout, runner: Runner) -> None:
     require_planned_argument_pair(args)
     require_root()
@@ -5249,7 +5283,8 @@ def cmd_rollback(args, layout: Layout, runner: Runner) -> None:
         raise UsageError('planned rollback requires --expected-revision of the current installed release')
     with lifecycle_lock(layout):
         require_current_revision(layout, expected_revision)
-        return rollback_locked(args, layout, runner)
+        rollback_locked(args, layout, runner)
+        restore_former_timer(runner, manifest_summary(current_target(layout)) or {})
 
 
 def rollback_locked(args, layout, runner):
@@ -6250,13 +6285,10 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
     except (OSError, ValueError):
         raise PreflightError('automatic update config is unreadable') from None
     if action == 'status':
-        active = runner.run(['systemctl', 'is-active', AUTOUPDATE_TIMER], timeout=5)
-        enabled = runner.run(['systemctl', 'is-enabled', AUTOUPDATE_TIMER], timeout=5)
         print(json.dumps({'enabled': existing.get('enabled') is True,
                           'names': existing.get('names', []),
                           'channel': existing.get('channel', 'stable'),
-                          'timer_active': active.returncode == 0,
-                          'timer_enabled': enabled.returncode == 0,
+                          'last_check': last_update_check(layout.state('autoupdate')/'last-check.json'),
                           'last_observed_admission': last_autoupdate_admission(runner),
                           'retry_status': retry_status_for_display(read_protected_update_record(layout.state('autoupdate')/'retry.json')),
                           'protected_hold': protected_hold_status(read_protected_update_record(layout.state('autoupdate')/'hold.json'))}, sort_keys=True))
@@ -6266,7 +6298,7 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
         if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
             raise PreflightError('automatic update config has invalid instance names')
         atomic_write(AUTOUPDATE_CONFIG, json.dumps({'enabled': False, 'names': names}, sort_keys=True) + '\n', 0o600)
-        runner.run(['systemctl', 'disable', '--now', AUTOUPDATE_TIMER], timeout=30)
+        remove_former_timer(runner)
         print(json.dumps({'enabled': False, 'names': names}, sort_keys=True))
         return
     if action == 'run':
@@ -6318,7 +6350,7 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
             else:
                 data, mode = backup
                 atomic_write(destination, data, mode)
-        raise PreflightError('public Full package verification failed; existing timer state was preserved')
+        raise PreflightError('public Full package verification failed; existing update state was preserved')
     prepare_primary_node(layout, runner)
     service = render_autoupdate_service(machine_mib())
     for name in names:
@@ -6333,10 +6365,11 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
             directory.mkdir(parents=True, exist_ok=True)
             service += f'ReadWritePaths={directory}\n'
     atomic_write(AUTOUPDATE_SERVICE_PATH, service, 0o644)
-    atomic_write(AUTOUPDATE_TIMER_PATH, AUTOUPDATE_TIMER_TEXT, 0o644)
     systemctl(runner, 'daemon-reload')
-    systemctl(runner, 'enable', '--now', AUTOUPDATE_TIMER)
-    print(json.dumps({'enabled': True, 'names': names, 'timer': AUTOUPDATE_TIMER,
+    remove_former_timer(runner)
+    # The running nodes start every later check.
+    systemctl(runner, 'start', '--no-block', AUTOUPDATE_SERVICE)
+    print(json.dumps({'enabled': True, 'names': names, 'service': AUTOUPDATE_SERVICE,
                       'minimum_build_version': config['minimum_build_version']}, sort_keys=True))
 
 

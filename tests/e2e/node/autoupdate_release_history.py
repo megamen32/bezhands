@@ -216,7 +216,13 @@ def run_fixture(work, updater, expect_red, hosted=False):
         assert (work / "systemctl.calls").read_text().splitlines() == [
             "list-units gptadmin-node@*.service --state=active --plain --no-legend"], result.stderr
         assert (work / "opt/gptadmin-node/current").readlink() == Path("versions/old")
-        assert set(p.name for p in (work / "varlib/gptadmin-node/autoupdate").iterdir()) == {"update.lock"}, (result.returncode, result.stderr, result.stdout)
+        state = work / "varlib/gptadmin-node/autoupdate"
+        assert {p.name for p in state.iterdir()} == {"update.lock"} | (set() if check else {"last-check.json"}), (
+            result.returncode, result.stderr, result.stdout)
+        if not check:  # The node shows this result in the machine list.
+            problem = json.loads((state / "last-check.json").read_text())["problem"]
+            assert ("rate_limited" if failure == 403 else str(failure)) in problem, problem
+            (state / "last-check.json").unlink()
         return result, pages, downloads
 
     try:
