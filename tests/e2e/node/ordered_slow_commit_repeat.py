@@ -7,7 +7,8 @@ import sys
 
 def run(binary, mesh, number):
     result = subprocess.run(
-        [sys.executable, "-B", "tests/e2e/node/ordered_slow_commit.py", binary, mesh, "--freeze", "40"],
+        ["sudo", "unshare", "-n", sys.executable, "-B", "tests/e2e/node/ordered_slow_commit.py",
+         binary, mesh, "--freeze", "40"],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     return number, result.returncode, result.stdout
