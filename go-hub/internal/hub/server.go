@@ -6666,6 +6666,9 @@ func (s *Server) callHubToolForRequest(r *http.Request, name string, args map[st
 	if isWebhookHubTool(name) {
 		return s.callWebhookHubTool(name, args)
 	}
+	if name == floatingTool {
+		return s.callFloatingTool(r, args)
+	}
 	if name == "expand" {
 		return s.expandOperation(r, args), http.StatusOK
 	}
@@ -7327,6 +7330,7 @@ func (s *Server) hubTools() []map[string]any {
 func hubTools() []map[string]any {
 	tools := []map[string]any{
 		publishPortDefinition(),
+		floatingToolDefinition(),
 		{"name": "discover", "description": "Find hosts and children by name/ref. Query password, secret or API key for secret_request. Setup help: control:hub control_catalog(section=deployment).", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}, "status": map[string]any{"type": "string"}, "detail": toolOutputDetailSchema(), "client": connectorClientSchema()}}},
 		searchToolDefinition(),
 		{"name": "schema", "description": "Read the exact input schema for one named target tool, or compact target tool summaries. Use search for MCP tool catalog discovery.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"target": map[string]any{"type": "string"}, "tool": map[string]any{"type": "string"}, "detail": toolOutputDetailSchema()}, "required": []string{"target"}, "additionalProperties": false}, "annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}},
@@ -7402,7 +7406,7 @@ func controlToolNames() []string {
 
 func controlTools(target string) []map[string]any {
 	if target == "control:hub" {
-		allowed := map[string]bool{"settings_schema": true, "settings_get": true, "settings_set": true, "settings_history": true, "settings_rollback": true, "handover_status": true, "handover_start": true, "diagnose": true, "webhook_routes_list": true, "webhook_route_create": true, "webhook_route_replace": true, "webhook_route_delete": true, "webhook_job_get": true}
+		allowed := map[string]bool{"settings_schema": true, "settings_get": true, "settings_set": true, "settings_history": true, "settings_rollback": true, "handover_status": true, "handover_start": true, "diagnose": true, "webhook_routes_list": true, "webhook_route_create": true, "webhook_route_replace": true, "webhook_route_delete": true, "webhook_job_get": true, floatingTool: true}
 		out := []map[string]any{}
 		for _, tool := range hubTools() {
 			if allowed[firstString(tool, "name")] {
@@ -10048,7 +10052,10 @@ func (s *Server) resolveExposedAgent(slug string) (Agent, bool) {
 	if a, ok := pick(exact); ok {
 		return a, true
 	}
-	return pick(byName)
+	if a, ok := pick(byName); ok {
+		return a, true
+	}
+	return s.floatingBySlug(want)
 }
 
 // slugLivenessScore prefers a child whose parent shell is currently polling;

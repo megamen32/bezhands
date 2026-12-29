@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -69,6 +70,7 @@ func (s *Server) startFloating(ctx context.Context) error {
 	s.floating = &floatingServers{claims: floating.NewClaims(kept, orderly, s.now()), runs: floating.NewRuns(s.now),
 		pool: remotemcp.New(nil), path: path, ctx: ctx, stop: stop, health: map[string]floatingHealth{}}
 	s.loadFloating()
+	go s.keepFloatingSealed(ctx)
 	return nil
 }
 
@@ -174,6 +176,23 @@ func (s *Server) floatingFormer(target string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// floatingBySlug keeps the web address of a moved server working as well.
+func (s *Server) floatingBySlug(slug string) (Agent, bool) {
+	for _, agent := range s.floatingAgents() {
+		record, _ := s.floatingRecord(agent.AgentID)
+		for _, former := range record.Former {
+			host, ref := machineChild(former.Target)
+			names := []string{agentSlug(former.Target), agentSlug("shell:"+host) + "-" + agentSlug(ref), agentSlug(ref)}
+			if slices.Contains(names, slug) {
+				if _, leads := s.floatingFormer(former.Target); leads {
+					return agent, true
+				}
+			}
+		}
+	}
+	return Agent{}, false
 }
 
 func (f *floatingServers) seen(name string) floatingHealth {
