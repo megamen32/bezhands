@@ -85,23 +85,24 @@ class Machine:
     def __init__(self, root, context, target, log):
         self.root, self.context, self.target, self.log = root, context, target, log
 
-    def run(self, bearer, marker, url=ENTRY):
-        body = dict(target=self.target, tool='shell_exec', arguments=dict(
+    def run(self, bearer, marker, url=ENTRY, *, background=False):
+        body = dict(target=self.target, tool='shell_exec', background=background, idempotency_key=marker, arguments=dict(
             argv=['/bin/sh', '-c', f'echo {marker} >> {self.log}'], timeout=5, run_as_user='root'))
         status, reply = call(self.context, 'POST', url + '/mcp-relay/call', bearer, body, timeout=20)
         if status != 200:
             raise Refused(f'{status} {json.dumps(reply)[:600]}')
+        job = reply.get('job_id') or reply.get('task_id')
         deadline = time.monotonic() + 30
         while reply.get('status') in ('queued', 'running') and time.monotonic() < deadline:
             time.sleep(.2)
-            status, reply = call(self.context, 'GET', f"{url}/mcp-relay/job/{reply['job_id']}?detail=full", bearer)
+            status, reply = call(self.context, 'GET', f'{url}/mcp-relay/job/{job}?detail=full', bearer)
             if status != 200:
                 raise Refused(f'job {status} {json.dumps(reply)[:400]}')
         runs = journal(self.log).count(marker)
         assert runs <= 1, (marker, 'executed twice')
         if not runs:
             raise Refused(json.dumps(reply)[:900])
-        return reply
+        return job if background else reply
 
     def refuse(self, bearer, marker, words, url=ENTRY):
         try:
@@ -129,10 +130,11 @@ class Load:
                 return
             marker = f'load-{attempt}-{os.urandom(4).hex()}'
             try:
-                reply = self.machine.run(self.bearer, marker)
+                job = self.machine.run(self.bearer, marker, background=True)
+                if not job:
+                    raise Refused('background command returned no job handle')
+                self.jobs.append(job)
                 self.ran.append(marker)
-                if reply.get('job_id') or reply.get('task_id'):
-                    self.jobs.append(reply.get('job_id') or reply['task_id'])
             except FAILED + (Refused,) as error:
                 self.why = str(error)
                 self.lost += 1  # a node that goes away drops a request
@@ -301,8 +303,9 @@ def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node,
             for process in pair:
                 process.kill()
                 process.wait()
-        lost, first = time.monotonic(), len(load.jobs)
+        lost = time.monotonic()
         until('entry falls back to the standby', lambda: served_by(root, context) == 'd', 120)
+        first = len(load.jobs)
         until('allowed commands through the standby', load.more(3), 120)
         print(f'Home lost: commands to the outside machine run through the standby after {time.monotonic() - lost:.1f}s', flush=True)
         denied = ('401', '403', 'revoked', 'unauthorized')

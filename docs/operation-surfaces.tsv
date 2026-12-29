@@ -317,8 +317,8 @@ HTTP	go-hub/internal/hub	POST /heartbeat	s.requireShell(s.heartbeat))	server.go:
 HTTP	go-hub/internal/hub	POST /internal/ordered/sync	s.orderedSync)	ordered_control.go:orderedSync	4b5ee37fd6ad0546	no verified counterpart
 HTTP	go-hub/internal/hub	POST /internal/owner/read	s.ownerReadHTTP)	owner_lookup.go:ownerReadHTTP	4a2d0c517f0538a2	no verified counterpart
 HTTP	go-hub/internal/hub	POST /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	f4cad1bdaf3d1b4c	no verified counterpart
-HTTP	go-hub/internal/hub	POST /mcp-relay/call	s.requireCtl(s.mcpRelayCall))	server.go:mcpRelayCall	215031d0306c9462	related: routed call; published: POST /mcp-relay/call
-HTTP	go-hub/internal/hub	POST /mcp-relay/call_mcp_tool	s.requireCtl(s.mcpRelayCall))	server.go:mcpRelayCall	215031d0306c9462	related: routed call
+HTTP	go-hub/internal/hub	POST /mcp-relay/call	s.requireCtl(s.mcpRelayCall))	server.go:mcpRelayCall	8d7b11416bcb9fd9	related: routed call; published: POST /mcp-relay/call
+HTTP	go-hub/internal/hub	POST /mcp-relay/call_mcp_tool	s.requireCtl(s.mcpRelayCall))	server.go:mcpRelayCall	8d7b11416bcb9fd9	related: routed call
 HTTP	go-hub/internal/hub	POST /mcp-relay/expand	s.requireCtl(s.mcpRelayExpand))	token_output.go:mcpRelayExpand	96305b351bb77678	related: expansion; published: POST /mcp-relay/expand
 HTTP	go-hub/internal/hub	POST /mcp-relay/list_mcp_tools	s.requireCtl(s.mcpRelayTools))	server.go:mcpRelayTools	5518ee2d66a23ce3	related: local vs relay discovery
 HTTP	go-hub/internal/hub	POST /mcp-relay/register	s.mcpRelayRegister)	server.go:mcpRelayRegister	d225819a82a8d051	no verified counterpart

@@ -74,6 +74,20 @@ Journal's security-only filter as «Вход через запасной узе�
 the times and the standby. Replace only those client tokens; BezHands does not
 revoke or replace them automatically.
 
+The standby approves no machine itself. With the signed decisions, home sends
+it `approved_machines`: the machines the owner approved that report a device
+key, signed with the key of the decisions. Each entry is
+`{"name", "server_id", "public_key", "fingerprint"}` as the executor reports
+them in every poll, sorted by name; `fingerprint` is `SHA256:` and the
+unpadded base64url SHA-256 of the raw `public_key`. The ed25519 signature covers
+`bezhands/approved-machines/v1\n` followed by the JSON of the `machines` array
+(Go `connectionrights.SignMachines` and `VerifyMachines`). A machine polling the
+standby is approved only when its name, device ID and key all match an entry:
+the shared shell token and a name alone prove nothing. A machine approved at
+home without a device key (an executor older than the key) cannot use the
+standby; a machine approved after the last delivery waits for the next one.
+The executor does not yet prove that it holds the key on each poll.
+
 Checked end to end in `tests/e2e/node/home_loss.py` (GitHub only): all three
 candidates go away, the standby runs an allowed command on an outside machine,
 refuses a revoked connection, home machines and any new access; home returns
