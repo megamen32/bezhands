@@ -380,8 +380,9 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
             matrix = child.get("strategy", {}).get("matrix", {})
             expanded_jobs += len(matrix["include"]) if "include" in matrix else math.prod(len(values) for values in matrix.values())
     # 49 before splitting Node acceptance into three separate exact-artifact shards,
-    # 52 before the browser tests got a job of their own.
-    assert expanded_jobs == 49
+    # 52 before the browser tests got a job of their own; 50 since the macOS
+    # Approval build runs on both tiers after the release package job.
+    assert expanded_jobs == 50
 
     visiting, visited = set(), set()
 

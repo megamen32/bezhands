@@ -993,6 +993,10 @@ jobs:
   macos-approval:
     # Both tiers: the native macOS build of GPTAdmin Approval and its mode tests.
     name: macOS Approval build
+    # Not in the first runner wave: it starts after the release package job,
+    # like new-source-size, and still runs when that job is skipped.
+    needs: [macos-release-packages]
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.macos-release-packages.result) }}
     runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
@@ -1014,7 +1018,7 @@ jobs:
         bash -n extras/os/macos/approval/install-client.sh
         python3 -m venv "$RUNNER_TEMP/venv"
         "$RUNNER_TEMP/venv/bin/pip" install --quiet pytest
-        "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_macos_client_installer.py
+        "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider --noconftest tests/test_macos_client_installer.py
   windows-shellmcp:
     needs: [node-artifact]
     runs-on: windows-latest
