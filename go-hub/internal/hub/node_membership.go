@@ -379,7 +379,7 @@ func (s *Server) ensureWriterSelfEntry() {
 	if len(localNames) != 1 {
 		return
 	}
-	now := s.now()
+	now, identity := s.now(), s.selfNodeID()
 	s.membershipMu.Lock()
 	if s.membership == nil {
 		s.membershipMu.Unlock()
@@ -395,6 +395,22 @@ func (s *Server) ensureWriterSelfEntry() {
 		}
 	}
 	self, ok := s.membership.Nodes[s.membership.WriterID]
+	enrolled := s.enrolledSelfRowLocked(identity)
+	if !ok && enrolled != nil {
+		changed := leadUnderEnrolledRow(enrolled, now)
+		var err error
+		if changed {
+			err = s.persistMembershipStateLocked(s.membership)
+		}
+		s.membershipMu.Unlock()
+		if err != nil {
+			log.Printf("membership self entry persist failed: %v", err)
+		}
+		if changed {
+			s.rebuildMembershipRoutes()
+		}
+		return
+	}
 	if !ok {
 		self = &nodeMember{NodeID: s.membership.WriterID, Name: "shell:" + localNames[0],
 			Capabilities: append([]string(nil), nodeCapabilities...), State: nodeStateReady}
@@ -446,7 +462,7 @@ func (s *Server) rebuildMembershipRoutes() {
 	defer s.mu.Unlock()
 	routes := map[string]nodePeerRoute{}
 	routeMeta := map[string]map[string]any{}
-	for _, member := range nodes {
+	for _, member := range withoutLeftovers(nodes) {
 		if member == nil || member.NodeID == s.authLocalID || member.NodeID == s.selfNodeIDLocked() {
 			continue
 		}
@@ -1583,7 +1599,7 @@ func (s *Server) membershipWriterTick() {
 		}
 	}
 	s.mu.Unlock()
-	now := s.now()
+	now, identity := s.now(), s.selfNodeID()
 	dirty := false
 	var restored *nodeMember
 	s.membershipMu.Lock()
@@ -1619,8 +1635,13 @@ func (s *Server) membershipWriterTick() {
 			dirty = true
 		}
 	}
+	enrolled := s.enrolledSelfRowLocked(identity)
+	if leadUnderEnrolledRow(enrolled, now) {
+		s.membership.Revision++
+		dirty = true
+	}
 	for _, member := range s.membership.Nodes {
-		if member.NodeID == s.membership.WriterID {
+		if member.NodeID == s.membership.WriterID || member == enrolled {
 			continue
 		}
 		if (member.State == nodeStateReady || member.State == nodeStateDraining) && now.After(member.LeaseExpires) {
@@ -1710,7 +1731,7 @@ func (s *Server) memberHeartbeatInterval() time.Duration {
 func (s *Server) memberPollOriginFallback() string {
 	// Static reader configuration survives promotion. The current coordinator
 	// owns the queue locally even while its enrolled writer URL remains saved.
-	if s.cfg.AuthMode != "reader" || (s.ordered != nil && s.ordered.coordinator()) {
+	if s.cfg.AuthMode != "reader" && !s.orderedVoter() || (s.ordered != nil && s.ordered.coordinator()) {
 		return ""
 	}
 	return s.memberWriterURL()

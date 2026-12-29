@@ -114,6 +114,21 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
         grants.append(answer.get('grant') if status == 200 else None)
         return grants[-1]
     wait('the entry works', lambda: ask('/admin/api/nodes')[0] == 200)
+    if args.own_addresses:
+        # Both servers that lead have two rows here, as in a grown network: the one
+        # a coordinator writes for itself and the one from its enrollment.
+        daemon(root / 'a', 'POST', '/v1/withdraw', dict(for_ms=600000))
+        wait('the successor coordinates', coordinates(2, (0, 1, 2)))
+        wait('the entry follows it', lambda: ask('/admin/api/nodes/disable', dict(node_id=source))[0] == 200)
+        status, answer = ask('/admin/api/nodes/grant', dict(name='shell:a', ttl_minutes=5))
+        assert status == 200, answer
+        perform_join(ENTRY, answer['grant'], root / 'a' / 'node-identity.json', 'a', [OWN[0]], '192.0.2.1', None)
+        assert ask('/admin/api/nodes/enable', dict(node_id=source))[0] == 200
+        stop(processes[0][1])
+        start_hub(0)
+        wait('a follows as a member', lambda: 'shell:a' in [row['name'] for row in ask('/admin/api/nodes')[1]['nodes'] if row['state'] == 'ready' and row['node_id'] != source])
+        daemon(root / 'a', 'POST', '/v1/withdraw', dict(for_ms=0))
+        wait('the first coordinator returns', coordinates(0, (0, 1, 2)))
     wait('the entry grants enrollment', grant)
     joins = []
 
@@ -172,12 +187,15 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     def refusals():
         return len(re.findall('control source differs|control snapshot writer mismatch', (home / 'dev.log').read_text()))
 
-    targets = (TARGET, 'shell:b') if args.own_addresses else (TARGET,)
+    down = set()
+    targets = (TARGET, 'shell:a', 'shell:b', 'shell:c') if args.own_addresses else (TARGET,)
 
     def observe(label, seconds, strict=True):
-        begin, rows = time.monotonic(), {target: [] for target in targets}
+        # A server whose programs are stopped has nobody to run a command.
+        alive = [target for target in targets if target not in down]
+        begin, rows = time.monotonic(), {target: [] for target in alive}
         while time.monotonic() - begin < seconds:
-            for target in targets:
+            for target in alive:
                 rows[target].append((round(time.monotonic() - begin, 1), command(target)))
             time.sleep(1)
         for target, answers in rows.items():
@@ -258,14 +276,15 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
             stop(process)
         if args.fall == 'b':
             asked[0] = OWN[0]
-        everyone, targets = targets, tuple(target for target in targets if target != f'shell:{args.fall}')
+        down.add(f'shell:{args.fall}')
         observe(f'{args.fall} is down', args.observe)
         (root / args.fall / 'core.sock').unlink(missing_ok=True)
         mesh = start(args.fall, [args.mesh / 'meshd', '--config', root / args.fall / 'meshd.toml'], configs[fallen], namespaces[fallen][0])
         wait('restarted observer', (root / args.fall / 'core.sock').exists)
         processes[fallen] = mesh, None
         start_hub(fallen)
-        asked[0], targets = ENTRY, everyone
+        down.clear()
+        asked[0] = ENTRY
         wait('every machine is back', lambda: all(command(target) == 'ran' for target in targets))
         print(f'{args.fall} is back, the first coordinator kept the role', flush=True)
         assert owner(2) == nodes[0]['node_id']
@@ -277,6 +296,7 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     else:
         for process in processes[0]:
             stop(process)
+        down.add('shell:a')
     wait('the successor coordinates', coordinates(2, (1, 2)))
     if args.lost_entry:
         asked[0] = OWN[2]
@@ -303,6 +323,7 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
         wait('restarted observer', (root / 'a' / 'core.sock').exists)
         processes[0] = mesh, None
         start_hub(0)
+        down.clear()
     wait('the first coordinator returns', coordinates(0, (0, 1, 2)))
     try:
         wait('the entry follows it back', lambda: command() == 'ran' or args.report)

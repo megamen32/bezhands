@@ -121,3 +121,69 @@ func TestEachReturnToAStoppingDiskTakesLonger(t *testing.T) {
 		t.Fatalf("minutes away %d, want %d", holds, want)
 	}
 }
+
+// Both servers that ever led carry two rows under one name: their enrollment
+// and the row a coordinator writes for itself. The second one closed the
+// server's queue as soon as somebody else led.
+func TestFormerCoordinatorKeepsItsQueue(t *testing.T) {
+	const name, executor = "shell:former", "executor-former"
+	enrolled := &nodeMember{NodeID: "member-former", Name: name, State: nodeStateReady, Capabilities: []string{"executor"},
+		KeyHash: hashNodeSecret("key"), LocalID: executor, LocalFingerprint: "fp"}
+	leftover := &nodeMember{NodeID: executor, Name: name, State: nodeStateOffline, Capabilities: []string{"executor"}}
+	s := New(Config{ConfigDir: t.TempDir()})
+	defer s.Close()
+	s.membership = &nodeMembershipState{Nodes: map[string]*nodeMember{enrolled.NodeID: enrolled, executor: leftover}}
+	owner := func() (*executorEnrollment, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.executorEnrollmentLocked(name)
+	}
+	if got, err := owner(); err != nil || got == nil || got.NodeID != enrolled.NodeID {
+		t.Fatalf("another node leads: %+v %v", got, err)
+	}
+	// The same rows while it leads itself, seen from inside.
+	s.nodeIdentity = &nodeIdentity{NodeID: enrolled.NodeID}
+	s.localExecutors = map[string]map[string]string{name: {"server_id": executor, "fingerprint": "fp", "public_key": "public"}}
+	if got, err := owner(); err != nil || got == nil || got.NodeID != enrolled.NodeID {
+		t.Fatalf("it leads: %+v %v", got, err)
+	}
+	s.localExecutors, s.nodeIdentity = map[string]map[string]string{}, nil
+	for what, change := range map[string]func(row *nodeMember){
+		"a row with a credential of its own": func(row *nodeMember) { row.KeyHash = hashNodeSecret("other") },
+		"another executor":                   func(row *nodeMember) { row.LocalFingerprint = "other" },
+		"another id":                         func(row *nodeMember) { row.LocalID = "other" },
+	} {
+		saved := *leftover
+		change(leftover)
+		if got, err := owner(); err == nil {
+			t.Errorf("%s still disputes the name, got %+v", what, got)
+		}
+		*leftover = saved
+	}
+}
+
+// An enrolled server that takes the role lives on in the row it has.
+func TestSuccessorWritesNoSecondRow(t *testing.T) {
+	const name, executor = "shell:next", "executor-next"
+	s := New(Config{ConfigDir: t.TempDir()})
+	defer s.Close()
+	enrolled := &nodeMember{NodeID: "member-next", Name: name, State: nodeStateOffline, Capabilities: []string{"executor"},
+		KeyHash: hashNodeSecret("key"), LocalID: executor}
+	s.membership = &nodeMembershipState{Nodes: map[string]*nodeMember{enrolled.NodeID: enrolled}}
+	s.nodeIdentity, s.authLocalID = &nodeIdentity{NodeID: enrolled.NodeID}, executor
+	s.localExecutors = map[string]map[string]string{name: {"server_id": executor}}
+	s.claimWriterMembership()
+	if len(s.membership.Nodes) != 1 || enrolled.State != nodeStateReady || !enrolled.LeaseExpires.After(s.now()) {
+		t.Fatalf("%+v", s.membership.Nodes)
+	}
+	// Nobody else renews that row while it leads.
+	enrolled.LeaseExpires = s.now().Add(-time.Second)
+	if !leadUnderEnrolledRow(enrolled, s.now()) || leadUnderEnrolledRow(enrolled, s.now()) {
+		t.Fatal("the lease is renewed once, when it runs out")
+	}
+	s.nodeIdentity = nil
+	s.ensureWriterSelfEntry()
+	if s.membership.Nodes[executor] == nil {
+		t.Fatal("a coordinator that never joined still needs its own row")
+	}
+}

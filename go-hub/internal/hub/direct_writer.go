@@ -90,7 +90,7 @@ func (s *Server) coordinatorURL() (string, bool) {
 func (s *Server) findMemberWriter(failed, reason string) {
 	s.memberProblem.Store(&reason)
 	source := s.authSource()
-	if source == "" || s.cfg.AuthMode != "reader" || s.ordered != nil && !s.orderedVoter() {
+	if source == "" || !s.orderedVoter() && (s.cfg.AuthMode != "reader" || s.ordered != nil) {
 		return
 	}
 	s.mu.Lock()

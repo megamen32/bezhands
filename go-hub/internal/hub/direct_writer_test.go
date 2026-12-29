@@ -82,7 +82,7 @@ func TestDirectWriterRecovery(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestDirectWriterRecovery$", "-test.v")
 	cmd.Env = append(os.Environ(), "DIRECT_READER_FIXTURE="+dir)
 	out, err := cmd.CombinedOutput()
-	if err != nil || foreignKey.Load() || recovered.Load() < 2 || !strings.Contains(string(out), `"membership_problem":"candidate control source differs`) || !strings.Contains(string(out), "membership heartbeat failed") {
+	if err != nil || foreignKey.Load() || recovered.Load() < 2 || !strings.Contains(string(out), "membership heartbeat failed") || !strings.Contains(string(out), "reason=candidate control source differs") {
 		t.Fatalf("%v foreign=%v recovered=%d %.1200s", err, foreignKey.Load(), recovered.Load(), out)
 	}
 }
