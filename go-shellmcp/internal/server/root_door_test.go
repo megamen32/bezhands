@@ -8,14 +8,26 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/shell"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/sudodoor"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/supervisor"
 )
+
+func TestMain(m *testing.M) {
+	if sudodoor.Main() {
+		return
+	}
+	os.Exit(m.Run())
+}
 
 // rootDoorFixture is a client of root on a machine whose ordinary user is
 // nobody, with one file that only root may read.
@@ -239,6 +251,52 @@ func TestRootDoorDirectCallsCannotAskForRoot(t *testing.T) {
 	if code, text := f.post("/exec", map[string]any{"cmd": "id -u"}); code != http.StatusOK || strings.Contains(text, `"stdout":"0`) {
 		t.Errorf("an ordinary command: HTTP %d %s", code, text)
 	}
+}
+
+func TestNodeTimeoutStopsSudoChildThatLeavesItsProcessGroup(t *testing.T) {
+	if exec.Command("systemctl", "show", "--property=Version", "--value", "--no-pager").Run() != nil {
+		t.Skip("needs a systemd manager for process-tree isolation")
+	}
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for at := filepath.Dir(program); strings.Contains(at, "go-build"); at = filepath.Dir(at) {
+		_ = os.Chmod(at, 0o755)
+	}
+	f := newRootDoorFixture(t)
+	f.hubSays(false)
+	pidFile := filepath.Join(f.home, "timeout-child.pid")
+	t.Cleanup(func() {
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 1 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	cmd := "setsid sh -c \"echo \\$\\$ > " + pidFile + "; trap : TERM; sleep 47\" & wait"
+	started := time.Now()
+	receipt := f.runShell(context.Background(), shell.Request{Argv: []string{"sudo", "sh", "-c", cmd}, Timeout: 2, DefaultUser: "nobody", DefaultCwd: "/", Sudo: shell.SudoAllowed})
+	if !receipt.TimedOut || receipt.Error != "timeout" || time.Since(started) > 8*time.Second {
+		t.Fatalf("timeout did not end in time with a timeout receipt: in %s: %+v", time.Since(started), receipt)
+	}
+	rawPID, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("escaped root child did not report its pid: %v; receipt: %+v", err, receipt)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
+	if err != nil || pid <= 1 {
+		t.Fatalf("invalid escaped child pid %q: %v", rawPID, err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if syscall.Kill(pid, 0) != nil {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("node left sudo child %d alive; receipt: %+v", pid, receipt)
 }
 
 // The restart may happen while the Hub is away.
