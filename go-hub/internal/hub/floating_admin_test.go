@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	"github.com/megamen32/gptadmin/go-hub/internal/hub/floating"
 )
 
@@ -153,7 +154,7 @@ func TestFloatingMoveKeepsTheOldAddressAndTheRights(t *testing.T) {
 	if err != nil || record.URL != c.URL || len(record.Tools) != 1 {
 		t.Fatalf("%+v %v", record, err)
 	}
-	if err := s.storeFloating(record.Name, &record); err != nil {
+	if err := s.storeFloating(record.Name, nil, &record); err != nil {
 		t.Fatal(err)
 	}
 	if saved, err := s.finishFloatingMove(r, record, from); err != nil || saved["problem"] != nil || len(children()) != 0 {
@@ -193,5 +194,53 @@ func TestFloatingServerOfOneProfileStaysPersonal(t *testing.T) {
 	n.record(floating.Record{Name: "counter", URL: c.URL, Owner: "owner-superuser"})
 	if reply := n.call("a", "foreign"); !strings.Contains(firstString(reply, "error"), "exact owner profile") || c.runs.Load() != 0 {
 		t.Fatalf("%v", reply)
+	}
+}
+
+// Asking the other Hubs takes seconds. What an administrator changes in that
+// time must not be undone by a copy that was read before it.
+func TestFloatingSlowChangeDoesNotUndoANewerOne(t *testing.T) {
+	sealed := func(url string) floating.Record {
+		record, err := floating.Record{Name: "counter", URL: url}.Seal(map[string]string{"Authorization": "Bearer sample-token"}, "former-secret")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	put := func(s *Server, record *floating.Record) {
+		if err := commitOrderedChanges(s.ordered, []controlstore.Mutation{{Namespace: floatingDomain, Key: "counter", Record: controlstore.Record{Deleted: record == nil, Value: orderedJSON(record)}}}); err != nil {
+			t.Error(err)
+		}
+		s.loadFloating()
+	}
+	moved := sealed("https://new.example/mcp")
+	for name, newer := range map[string]*floating.Record{"removed": nil, "moved to another address": &moved} {
+		for slow, change := range map[string]func(*floatingNet){
+			"seal": func(n *floatingNet) { n.nodes["a"].resealFloating(t.Context()) },
+			"set": func(n *floatingNet) {
+				reply := n.manage("a", map[string]any{"action": "set", "name": "counter", "url": "https://third.example/mcp"})
+				if !strings.Contains(firstString(reply, "error"), "changed meanwhile") {
+					t.Errorf("set: %v", reply)
+				}
+			},
+		} {
+			t.Run(slow+", "+name, func(t *testing.T) {
+				n := newFloatingNet(t, "a", "b", "c")
+				s := n.nodes["a"].Server
+				s.cfg.PreviousSecret = "former-secret"
+				n.record(sealed("https://old.example/mcp"))
+				n.manage("a", map[string]any{"action": "list"})
+				meanwhile := func() { put(s, newer) }
+				n.hello.Store(&meanwhile)
+				change(n)
+				if n.hello.Load() != nil {
+					t.Fatal("nobody was asked")
+				}
+				got, there := s.floatingAll()["counter"]
+				if there != (newer != nil) || there && got.Revision() != newer.Revision() {
+					t.Fatalf("the older copy came back: %+v", got)
+				}
+			})
+		}
 	}
 }

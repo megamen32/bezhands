@@ -35,7 +35,8 @@ type floatingNet struct {
 	blind  map[string]bool   // it cannot reach the MCP server
 	ahead  atomic.Int64      // how far the clock of every Hub is moved on
 
-	voteless atomic.Bool // claims get lost on the way
+	voteless atomic.Bool            // claims get lost on the way
+	hello    atomic.Pointer[func()] // runs once, before a Hub answers whether it is there
 }
 
 type floatingNode struct {
@@ -166,6 +167,11 @@ func (n *floatingNet) serveMesh(from string, w http.ResponseWriter, r *http.Requ
 		Body json.RawMessage `json:"body"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&request)
+	if strings.Contains(string(request.Body), `"hello"`) {
+		if meanwhile := n.hello.Swap(nil); meanwhile != nil {
+			(*meanwhile)()
+		}
+	}
 	n.mu.Lock()
 	peer, cut := n.nodes[request.Peer], n.cut[from] || n.cut[request.Peer]
 	n.mu.Unlock()

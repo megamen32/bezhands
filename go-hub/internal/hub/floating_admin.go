@@ -53,10 +53,11 @@ func (s *Server) callFloatingTool(r *http.Request, args map[string]any) (map[str
 	case "list":
 		return map[string]any{"servers": s.floatingSummaries()}, http.StatusOK
 	case "remove":
-		if _, known := s.floatingAll()[name]; !known {
+		record, known := s.floatingAll()[name]
+		if !known {
 			return fail(http.StatusNotFound, fmt.Errorf("no floating MCP server is named %q", name))
 		}
-		if err := s.storeFloating(name, nil); err != nil {
+		if err := s.storeFloating(name, &record, nil); err != nil {
 			return fail(http.StatusServiceUnavailable, err)
 		}
 		return map[string]any{"removed": floating.Target + name}, http.StatusOK
@@ -140,8 +141,10 @@ func (s *Server) changeFloating(r *http.Request, args map[string]any) (map[strin
 		if record, from, err = s.floatingFromMachine(r, record, from, headers); err != nil {
 			return nil, err
 		}
-	} else if replaced {
-		record.Former = previous.Former
+	}
+	var before *floating.Record
+	if replaced {
+		before, record.Former = &previous, previous.Former
 	}
 	if err := record.Valid(); err != nil {
 		return nil, err
@@ -159,7 +162,7 @@ func (s *Server) changeFloating(r *http.Request, args map[string]any) (map[strin
 	if record, err = record.Seal(headers, s.cfg.OAuthClientSecret); err != nil {
 		return nil, err
 	}
-	if err := s.storeFloating(record.Name, &record); err != nil {
+	if err := s.storeFloating(record.Name, before, &record); err != nil {
 		return nil, err
 	}
 	saved := s.floatingSummary(record)
@@ -172,7 +175,7 @@ func (s *Server) changeFloating(r *http.Request, args map[string]any) (map[strin
 		return saved, nil
 	}
 	if problem != "" {
-		if err := s.storeFloating(record.Name, nil); err != nil {
+		if err := s.storeFloating(record.Name, &record, nil); err != nil {
 			problem += "; the new record could not be taken back: " + err.Error()
 		}
 		return nil, fmt.Errorf("not moved, %s stays as it was: the server does not answer at its new address: %s", from, problem)
@@ -189,8 +192,9 @@ func (s *Server) tryFloating(ctx context.Context, r floating.Record) string {
 }
 
 func (s *Server) finishFloatingMove(r *http.Request, record floating.Record, from string) (map[string]any, error) {
+	before := record
 	record.Former = []floating.Former{{Target: from, Until: s.now().Add(floatingFormerDays * 24 * time.Hour)}}
-	if err := s.storeFloating(record.Name, &record); err != nil {
+	if err := s.storeFloating(record.Name, &before, &record); err != nil {
 		return nil, err
 	}
 	saved := s.floatingSummary(record)
@@ -388,7 +392,7 @@ func (s *Server) resealFloating(ctx context.Context) {
 	for _, r := range stale {
 		next, moved, err := r.Reseal(s.cfg.OAuthClientSecret, s.cfg.PreviousSecret, prints)
 		if err == nil && moved {
-			err = s.storeFloating(r.Name, &next)
+			err = s.storeFloating(r.Name, &r, &next)
 		}
 		if err != nil {
 			log.Printf("floating MCP headers were not sealed again name=%s: %v", r.Name, err)

@@ -36,8 +36,9 @@ type floatingServers struct {
 	claims  *floating.Claims
 	runs    *floating.Runs
 	pool    *remotemcp.Pool
-	path    string // the file with the claims
-	keeping sync.Mutex
+	path    string     // the file with the claims
+	keeping sync.Mutex // the file
+	storing sync.Mutex // changes of the shared records
 	ctx     context.Context
 	stop    context.CancelFunc
 
@@ -234,11 +235,21 @@ func (f *floatingServers) saw(name string, now time.Time, node, problem string, 
 	f.health[name] = h
 }
 
-// storeFloating writes one record for the whole network, or removes it.
-func (s *Server) storeFloating(name string, r *floating.Record) error {
-	record := controlstore.Record{Deleted: r == nil}
-	if r != nil {
-		record.Value = orderedJSON(r)
+var errFloatingChanged = errors.New("the floating MCP server was changed meanwhile; list the servers and repeat what is still needed")
+
+// storeFloating replaces one record for the whole network; nil means that there
+// is none. A change may have waited for other Hubs or a machine since it read
+// before, so it is refused if the record is no longer that one.
+func (s *Server) storeFloating(name string, before, after *floating.Record) error {
+	s.floating.storing.Lock()
+	defer s.floating.storing.Unlock()
+	now, there := s.floatingAll()[name]
+	if there != (before != nil) || there && now.Revision() != before.Revision() {
+		return errFloatingChanged
+	}
+	record := controlstore.Record{Deleted: after == nil}
+	if after != nil {
+		record.Value = orderedJSON(after)
 	}
 	err := commitOrderedChanges(s.ordered, []controlstore.Mutation{{Namespace: floatingDomain, Key: name, Record: record}})
 	if err == nil {
