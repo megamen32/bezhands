@@ -1953,6 +1953,11 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		return
 	}
 	writer, client := s.memberWriterRoute(client)
+	if client == nil {
+		// This node leads now. It looked for the coordinator a moment ago.
+		s.memberCandidate = ""
+		return
+	}
 	candidate := s.memberCandidate != ""
 	if candidate {
 		writer = s.memberCandidate

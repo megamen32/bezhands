@@ -164,3 +164,18 @@ func TestAddressFromTheLeaderReplacesTheFoundOne(t *testing.T) {
 		t.Fatalf("%+v", saved)
 	}
 }
+
+// The role came to this node while it was still looking for the former
+// coordinator at the next address.
+func TestNewCoordinatorSurvivesItsOwnSearch(t *testing.T) {
+	writer, _, _, _ := bearerAdmissionNodes(t)
+	orderedMemberFixtureView(t, writer, "member-mesh")
+	if origin, client := writer.memberWriterRoute(http.DefaultClient); origin != "" || client != nil {
+		t.Fatal("the fixture does not lead")
+	}
+	writer.memberCandidate = "https://former.example"
+	writer.membershipMemberTick(http.DefaultClient, false)
+	if writer.memberCandidate != "" {
+		t.Fatal("the coordinator will ask the former one after its own term")
+	}
+}
