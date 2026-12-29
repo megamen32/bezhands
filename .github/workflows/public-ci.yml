@@ -604,6 +604,8 @@ jobs:
         done
         # The coordinator, still running, loses the network and must catch up when it returns.
         sudo unshare -n python3 -B tests/e2e/node/ordered_cut_off.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+        # A client is off: what waited too long for it, or was cancelled, must not run when it returns.
+        sudo unshare -n python3 -B tests/e2e/node/waiting_commands_run.py "$fixture/bin/gptadmin-node" "$fixture/bin/shellmcp"
     - name: Gate publication on floating MCP calls while Hubs lead, die and return
       if: matrix.suite == 'restart-upgrade'
       timeout-minutes: 5

@@ -1,6 +1,9 @@
 package hub
 
-import "sort"
+import (
+	"fmt"
+	"sort"
+)
 
 func (s *Server) requestTTLSecondsLocked() int {
 	ttl := s.hubSettingIntLocked("request_ttl_seconds")
@@ -17,6 +20,22 @@ func (s *Server) requestTTLExpiredLocked(created float64) bool {
 // waitingSince starts anew when the owner allows root: they have a day to
 // answer, and that time is not the machine's.
 func (j *shellJob) waitingSince() float64 { return max(j.CreatedAt, j.releasedAt) }
+
+// minCommandWait covers a restart of the machine or a change of coordinator.
+const minCommandWait = 60
+
+// waitsTooLong is true for a command that its caller wanted at once and that
+// has waited longer than it was allowed to run. A task started on purpose
+// (background) has no waitLimit and lives for request_ttl_seconds. A command
+// already handed to the machine may be running, so it is never judged here.
+func (j *shellJob) waitsTooLong() bool {
+	return j.waitLimit > 0 && j.notHandedOver() && nowFloat()-j.waitingSince() >= j.waitLimit
+}
+
+// notHandedOver is certain: nobody can have started this command.
+func (j *shellJob) notHandedOver() bool {
+	return j.Status == "queued" && j.StartedAt == 0 && !j.offered && !j.originalPush && j.drainOperation == ""
+}
 
 // Expiration is cancellation, not deletion or retry. The executor's existing
 // durable cancel control prevents a late result from reviving an expired task.
@@ -37,8 +56,12 @@ func (s *Server) expireRequestLocked(id string) {
 		s.finishTaskRecordsLocked(id, job.Status, job.Error)
 		return
 	}
+	late := shellActive && s.shellJobs[id].waitsTooLong()
 	s.cancelTaskLocked(id)
 	detail := map[string]any{"code": "request_ttl_expired", "message": "Срок ожидания запроса истёк; повторное выполнение не запускалось", "ttl_seconds": s.hubSettingIntLocked("request_ttl_seconds")}
+	if late {
+		detail = map[string]any{"code": "waited_too_long", "message": fmt.Sprintf("not executed: the command waited for the machine longer than %.0f s; send it again if it is still needed", s.shellJobs[id].waitLimit), "executed": false}
+	}
 	if j := s.shellJobs[id]; j != nil && shellActive && j.Status == "cancelled" {
 		j.Error = detail
 	}
@@ -50,7 +73,7 @@ func (s *Server) expireRequestLocked(id string) {
 func (s *Server) expireRequestsLocked() []string {
 	ids := map[string]bool{}
 	for id, j := range s.shellJobs {
-		if j != nil && !taskTerminal(j.Status) && j.Status != taskAwaitingRoot && s.requestTTLExpiredLocked(j.waitingSince()) && !s.taskOwnedElsewhereLocked(j.OwnerID) {
+		if j != nil && !taskTerminal(j.Status) && j.Status != taskAwaitingRoot && (s.requestTTLExpiredLocked(j.waitingSince()) || j.waitsTooLong()) && !s.taskOwnedElsewhereLocked(j.OwnerID) {
 			ids[id] = true
 		}
 	}
@@ -71,7 +94,7 @@ func (s *Server) expireRequestsLocked() []string {
 // Poll checks the same deadline immediately before dispatch, without relying
 // on the maintenance ticker winning a race with a reconnecting executor.
 func (s *Server) expireQueuedRequestLocked(id string, created float64) (bool, error) {
-	if !s.requestTTLExpiredLocked(created) {
+	if job := s.shellJobs[id]; !s.requestTTLExpiredLocked(created) && (job == nil || !job.waitsTooLong()) {
 		return false, nil
 	}
 	change := s.beginTaskMutationLocked(id)

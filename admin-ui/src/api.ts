@@ -1419,6 +1419,18 @@ export async function cancelCompactTask(taskId: string, revision: number): Promi
   return result;
 }
 
+export type WaitingCommands = { waiting: number; observed_at: number };
+export async function getWaitingCommands(target: string, signal?: AbortSignal): Promise<WaitingCommands> {
+  const body = asRecord(await responseJSON(await request("/admin/api/waiting?" + new URLSearchParams({ target }), { signal, cache: "no-store" })), "Нет данных об очереди машины.");
+  if (!Number.isInteger(body.waiting) || typeof body.observed_at !== "number") throw new ApiError(502, "Нет данных об очереди машины.");
+  return { waiting: body.waiting as number, observed_at: body.observed_at };
+}
+export async function cancelWaitingCommands(target: string, observedAt: number): Promise<number> {
+  const body = asRecord(await responseJSON(await request("/admin/api/waiting?" + new URLSearchParams({ target }), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true, observed_at: observedAt }) })), "Отмена не подтверждена.");
+  if (!Number.isInteger(body.cancelled)) throw new ApiError(502, "Отмена не подтверждена.");
+  return body.cancelled as number;
+}
+
 /** Deterministic owner workflow: the server derives the path from the original receipt. */
 export async function postTaskOutput(taskId: string, input: import("./taskOutput").TaskOutputInput, signal?: AbortSignal): Promise<Record<string, unknown>> {
   if (!/^[a-zA-Z0-9._-]{1,256}$/.test(taskId)) throw new ApiError(400, "Некорректный идентификатор задачи.");

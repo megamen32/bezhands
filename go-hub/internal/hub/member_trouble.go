@@ -126,6 +126,25 @@ func (m *memberTroubles) text(target string, now time.Time) string {
 	return ""
 }
 
+// A machine asks for commands every few seconds. One refusal can be a change of
+// coordinator; a machine refused for longer would only pile commands up and run
+// them all at once later.
+const (
+	queueRefusedAfter = 10 * time.Second
+	queueRefusedFresh = 30 * time.Second
+)
+
+// queueRefusedNow says why this machine is not given its commands at present.
+func (m *memberTroubles) queueRefusedNow(target string, now time.Time) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, known := m.rows[[2]string{target, troubleQueue}]
+	if !known || row.Last.Sub(row.Since) < queueRefusedAfter || now.Sub(row.Last) > queueRefusedFresh {
+		return ""
+	}
+	return row.Reason
+}
+
 // noteMemberRights follows one heartbeat: a client may lag for a moment, but
 // one that stays on the same generation does not take the network's rights.
 func (s *Server) noteMemberRights(target string, held, current uint64) {
