@@ -70,6 +70,74 @@ def test_probe_requires_real_overlap_and_bounded_latency():
         continuity.check_traffic(good, 2.5, 6, 1)
 
 
+def test_lasting_refusal_is_measured_on_the_trailing_run_and_window():
+    now = 100.0
+    assert continuity.lasting_refusal([], now) is None
+    fresh = [{'start': 99.98, 'refused': 'a'}, {'start': 99.98, 'refused': 'a'}]
+    assert continuity.lasting_refusal(fresh, now) is None
+    old = [{'start': 60.0, 'refused': 'a'}, {'start': 99.9, 'refused': 'a'}]
+    assert continuity.lasting_refusal(old, now) == 2
+    recovered = old + [{'start': 99.95, 'end': 99.99}]
+    assert continuity.lasting_refusal(recovered, now) is None
+    receipt_recovered = old + [{'start': 99.9, 'receipt_refused': 'exact receipt recovered'}]
+    assert continuity.lasting_refusal(receipt_recovered, now) is None
+
+
+class RecordingDone:
+    """A real Event that records the pacing wait each round asks for."""
+
+    def __init__(self):
+        self.event = Event()
+        self.waits = []
+
+    def is_set(self):
+        return self.event.is_set()
+
+    def set(self):
+        self.event.set()
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        return self.event.wait(seconds)
+
+
+def test_refused_rounds_are_paced_like_successful_rounds(tmp_path):
+    error = continuity.RequestRefused('fixture refusal')
+    calls = []
+    done = RecordingDone()
+    def call(seq, tool, code):
+        calls.append(seq)
+        if len(calls) <= 3:
+            raise error
+        done.set()
+        return {'stdout': re.search(r'content=([a-f0-9]+)', code).group(1), 'returncode': 0}
+    records = continuity.traffic(call, 'write', tmp_path, Event(), done)
+    assert len(records) == 4
+    assert [r.get('refused') for r in records[:3]] == ['fixture refusal'] * 3
+    assert done.waits == [.025] * 4, 'every round, refused or not, waits one pace'
+
+
+
+def test_sustained_refusal_ends_traffic_as_one_bounded_failure(tmp_path):
+    calls = []
+    def call(seq, tool, code):
+        calls.append(seq)
+        if len(calls) > 60:
+            raise RuntimeError('loop spun past the probe bound instead of failing bounded')
+        raise continuity.RequestRefused('fixture refusal')
+    with pytest.raises(AssertionError, match='refused attempts'):
+        continuity.traffic(call, 'read', tmp_path, Event(), Event(), refusal_window=.05)
+    assert len(calls) <= 60
+
+
+def test_run_initializes_remote_before_the_try_that_stops_it():
+    source = (NODE / 'update_continuity.py').read_text()
+    body = source[source.index('def run('):]
+    assert re.search(r'^\s*background = command = remote = None$', body, re.M), \
+        'remote must be initialized before try so cleanup cannot mask a setup failure'
+
+
+
 def test_probe_signals_completed_post_switch_request(tmp_path):
     done, after = Event(), Event()
     def call(*args):

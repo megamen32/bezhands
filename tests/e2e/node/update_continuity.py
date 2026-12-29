@@ -174,7 +174,28 @@ def read_write_receipt(call, seq, accepted):
             raise AssertionError(f'receipt context refusal; exact receipt recovery failed ({type(error).__name__})') from None
 
 
-def traffic(call, kind, root, started, done, target='shell:fixture', after_switch=None, after_complete=None):
+def lasting_refusal(records, now, window=30):
+    """Length of the trailing refusal run when it outlasts one healthy switch
+    window, else None: such a run will not recover, and pacing alone would only
+    flood the refusing endpoint, so traffic must end as a bounded failure."""
+    run = 0
+    for record in reversed(records):
+        if 'refused' not in record:
+            break
+        run += 1
+    return run if run and now - records[-run]['start'] >= window else None
+
+
+def refused_round(records, done, window=30):
+    """Pace a refused round like a successful one; a refusal run that outlasts
+    a healthy switch window ends the thread as one bounded recorded failure."""
+    done.wait(.025)
+    run = lasting_refusal(records, time.monotonic(), window)
+    if run:
+        raise AssertionError(f'{run} refused attempts over {round(time.monotonic() - records[-run]["start"], 1)}s without one success; last: {records[-1]["refused"]}')
+
+
+def traffic(call, kind, root, started, done, target='shell:fixture', after_switch=None, after_complete=None, refusal_window=30):
     records = []
     while not done.is_set():
         marker = secrets.token_hex(12)
@@ -188,6 +209,7 @@ def traffic(call, kind, root, started, done, target='shell:fixture', after_switc
                 value = call(len(records), 'exec', code)
             except RequestRefused as error:
                 records.append({**record, 'end': time.monotonic(), 'refused': str(error), 'path': path})
+                refused_round(records, done, refusal_window)
                 continue
             value, receipt_refused = read_write_receipt(call, len(records), value)
             assert exact_stdout(value) == marker, value
@@ -195,6 +217,7 @@ def traffic(call, kind, root, started, done, target='shell:fixture', after_switc
                 assert path.is_file() and path.read_text() == marker, 'receipt context refusal; recovered receipt does not prove one effect'
                 records.append({**record, 'end': time.monotonic(), 'receipt_refused': 'exact receipt recovered without replay',
                                 'path': path, 'content': marker})
+                done.wait(.025)
                 continue
             record.update(path=path, content=marker)
         else:
@@ -202,6 +225,7 @@ def traffic(call, kind, root, started, done, target='shell:fixture', after_switc
                 assert call(len(records), 'ro', 'return ' + json.dumps(marker)) == marker
             except RequestRefused as error:
                 records.append({**record, 'end': time.monotonic(), 'refused': str(error)})
+                refused_round(records, done, refusal_window)
                 continue
             except TimeoutError:
                 print('ro timeout', record['start'], time.monotonic(), 'switch end', after_switch, flush=True)
@@ -451,7 +475,7 @@ def run(package, previous=None, remote_ingress=False, alternate=False):
         runner = node.Runner()
         sock = node.socket_unit_path(name)
         drop = sock.parent / (unit + '.d')
-        background = command = None
+        background = command = remote = None
         assert not any(p.exists() for p in (sock, service, drop))
         try:
             node.write_unit_template(layout)
