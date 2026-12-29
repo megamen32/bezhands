@@ -65,14 +65,9 @@ func Enable() error {
 			return fmt.Errorf("shared CPU quota on %s; migrate the Node service before starting", dir)
 		}
 	}
-	soft, hard := MemoryBudget(ram)
-	if value := os.Getenv("GPTADMIN_HUB_MEMORY_MIB"); value != "" {
-		mib, err := strconv.ParseInt(value, 10, 32)
-		if err != nil || mib < 1 || mib > 1024 {
-			return fmt.Errorf("GPTADMIN_HUB_MEMORY_MIB must be in 1..1024")
-		}
-		hard = mib << 20
-		soft = min(soft, hard*5/8)
+	memory, err := hubMemoryLimits(ram, os.Getenv("GPTADMIN_NODE_HUB_MEMORY_MB"))
+	if err != nil {
+		return err
 	}
 	cores, err := leafCores(os.Getenv("GOMAXPROCS"), os.Getenv("GPTADMIN_NODE_WORK_CPUS"))
 	if err != nil {
@@ -87,7 +82,7 @@ func Enable() error {
 		{"hub/cgroup.procs", "0"}, {"cgroup.subtree_control", "+cpu +memory"},
 		{"hub/cpu.max", cpuQuota(cores.hub)}, {"work/cpu.max", cpuQuota(cores.work)},
 		{"hub/cpu.weight", "1000"},
-		{"hub/memory.max", strconv.FormatInt(hard, 10)}, {"hub/memory.swap.max", "0"},
+		{"hub/memory.max", strconv.FormatInt(memory.hard, 10)}, {"hub/memory.swap.max", "0"},
 	} {
 		if err := os.WriteFile(filepath.Join(base, step.file), []byte(step.value), 0); err != nil {
 			return err
@@ -95,15 +90,10 @@ func Enable() error {
 	}
 	// Older managed units export 640MiB even when the owner set nothing.
 	if value := os.Getenv("GOMEMLIMIT"); value == "" || value == "640MiB" {
-		debug.SetMemoryLimit(soft)
+		debug.SetMemoryLimit(memory.goTarget)
 	}
 	work, err = os.Open(filepath.Join(base, "work"))
 	return err
-}
-
-// MemoryBudget returns Go's target and the hub leaf ceiling in bytes.
-func MemoryBudget(ram int64) (int64, int64) {
-	return min(ram/64*5, 640<<20), min(ram/4, 1024<<20)
 }
 
 // CLONE_INTO_CGROUP places the child before its first instruction or allocation.
