@@ -598,7 +598,7 @@ func childConnectionArguments(r *http.Request, agent Agent, args map[string]any)
 	if scope, ok := r.Context().Value(connectionContextKey{}).(connectionScope); ok && scope.Target == agent.AgentID {
 		args["_connection_scope"] = scope.Key
 		args["_connection_instance"] = scope.Instance
-		// REMOVE_AFTER(1279): 1278 executors report version 1 and refuse
+		// REMOVE_AFTER(1280): 1279 executors report version 1 and refuse
 		// the argument.
 		if scope.Reopen && intFromAny(agent.Meta["connection_scopes_version"]) >= 2 {
 			args["_connection_reopen"] = true
