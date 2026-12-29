@@ -255,6 +255,7 @@ func claimsSubject(claims map[string]any) connectionrights.Subject {
 }
 
 type connectionRightsBundle struct {
+	Apps     map[string]standbyApp     `json:"standby_apps,omitempty"`
 	Bindings map[string]standbyBinding `json:"token_profiles,omitempty"`
 	Profiles map[string]AccessProfile  `json:"profiles,omitempty"`
 	Schema   int                       `json:"schema"`

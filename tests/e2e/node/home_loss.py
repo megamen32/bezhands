@@ -7,6 +7,10 @@ of older releases did. Run inside a disposable network namespace; only GitHub
 runs it.
 """
 from contextlib import ExitStack
+import base64
+import hashlib
+import re
+from urllib.parse import parse_qs, urlencode, urlsplit
 import http.client
 import json
 import os
@@ -219,7 +223,7 @@ def start_standby(root, stack, namespaces, binary, mesh, configs, admin):
     (d/'ordered.json').write_text(json.dumps(dict(
         node_id=spare['node_id'], status_file=str(d/'status'), node_config=str(d/'mesh.json'),
         mesh_socket=str(d/'core.sock'), service_socket=str(d/'control.sock'))))
-    env = {k: v for k, v in configs[1].items() if k not in ('OAUTH_CLIENT_SECRET', 'GPTADMIN_NODE_PEERS', 'SHELL_TOKEN', 'SHELLMCP_TOKEN')}
+    env = {k: v for k, v in configs[1].items() if k not in ('ADMIN_PASSWORD', 'OAUTH_CLIENT_SECRET', 'GPTADMIN_NODE_PEERS', 'SHELL_TOKEN', 'SHELLMCP_TOKEN')}
     env.update(HOME=str(d), GPTADMIN_ROOT=str(d), GPTADMIN_CONFIG_DIR=str(d), GPTADMIN_HUB_HOST='0.0.0.0',
                GPTADMIN_HUB_PORT='4303', SHELL_NAME='d',
                GPTADMIN_READER_OFFLINE_SHARED_SIGNER='0', GPTADMIN_ORIGIN_TLS_HOSTS='192.0.2.5,localhost',
@@ -260,6 +264,57 @@ def relaunch(root, stack, namespaces, configs, binary, mesh, processes, index):
     processes[index] = tuple(started)
 
 
+def connect_app(context, password):
+    origin = 'https://qa.test'
+    callback = origin + '/connect/callback'
+    status, registration = call(context, 'POST', WRITER + '/register', '', dict(redirect_uris=[callback]))
+    assert status in (200, 201), status
+    client = registration['client_id']
+    verifier = os.urandom(32).hex()
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+    params = dict(client_id=client, response_type='code', redirect_uri=callback, resource=origin + '/mcp',
+                  state=os.urandom(16).hex(), scope='gptadmin.read gptadmin.exec offline_access',
+                  code_challenge=challenge, code_challenge_method='S256')
+
+    def request(base, path, status, form=None, cookie=''):
+        url = urlsplit(base)
+        conn = http.client.HTTPSConnection(url.hostname, url.port, context=context, timeout=10)
+        try:
+            conn.request('POST' if form else 'GET', path, urlencode(form) if form else None,
+                         {'Origin': origin, 'Cookie': cookie, 'Content-Type': 'application/x-www-form-urlencoded'})
+            response = conn.getresponse()
+            assert response.status == status, (path.split('?')[0], response.status)
+            return response.headers, response.read().decode()
+        finally:
+            conn.close()
+
+    login, _ = request(WRITER, '/oauth/authorize', 303, dict(params, password=password, oauth_step='login'))
+    cookie = login['Set-Cookie'].split(';')[0]
+    _, page = request(WRITER, login['Location'], 200, cookie=cookie)
+    fields = dict(re.findall(r'name="(consent|onboarding_token)" value="([^"]+)"', page))
+    consent, _ = request(WRITER, '/oauth/authorize', 302, dict(params, **fields, connection_alias='Continuity',
+        customize_access='on', first_choice='profile', existing_profile='home-loss', existing_fleet_ack='on'), cookie)
+    code = parse_qs(urlsplit(consent['Location']).query)['code'][0]
+
+    def exchange(**grant):
+        _, body = request(ENTRY, '/oauth/token', 200, dict(client_id=client, resource=params['resource'], **grant))
+        return json.loads(body)
+
+    tokens = exchange(grant_type='authorization_code', code=code, redirect_uri=callback, code_verifier=verifier)
+
+    def renew(access):
+        try:
+            urlopen(Request(ENTRY + '/mcp', data=b'{}', headers={'Authorization': 'Bearer ' + access,
+                    'Content-Type': 'application/json'}), context=context, timeout=10)
+        except HTTPError as error:
+            assert error.code == 401 and 'resource_metadata=' in error.headers.get('WWW-Authenticate', ''), error.code
+        else:
+            raise AssertionError('foreign access accepted')
+        return exchange(grant_type='refresh_token', refresh_token=tokens['refresh_token'])
+
+    return client, tokens['access_token'], renew
+
+
 def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node, owner, reader_ready):
     context = ssl_context(root)
     start_leaf(root, stack, binary, mesh, nodes)
@@ -279,6 +334,8 @@ def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node,
     allowed, revoked, home_only = issue('home-loss-allowed'), issue('home-loss-revoked'), issue('home-loss-home-only')
 
     outside = start_outside(root, stack, binary, context, admin)
+    client, access, renew = connect_app(context, configs[0]['ADMIN_PASSWORD'])
+    until('app at home', lambda: outside.run(access, 'app-home-' + os.urandom(4).hex()))
     until('outside machine learned the home key', lambda: any((root/'outside').rglob('connection-home.pub')))
     start_standby(root, stack, namespaces, binary, mesh, configs, admin)
     until('standby holds signed decisions', lambda: len(records(root, 'd')) >= 3, 90)
@@ -311,6 +368,9 @@ def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node,
         until('entry falls back to the standby', lambda: served_by(root, context) == 'd', 120)
         first = len(load.jobs)
         until('allowed commands through the standby', load.more(3), 120)
+        local = renew(access)
+        assert 'refresh_token' not in local and 0 < local['expires_in'] <= 3600
+        outside.run(local['access_token'], 'app-standby')
         print(f'Home lost: commands to the outside machine run through the standby after {time.monotonic() - lost:.1f}s', flush=True)
         denied = ('401', '403', 'revoked', 'unauthorized')
         print('Revoked connection refused:', outside.refuse(revoked, 'spare-revoked', denied), flush=True)
@@ -333,6 +393,7 @@ def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node,
         until('entry routes to home again', lambda: served_by(root, context) == 'a', 180)
         until('former leader leads again', lambda: all(owner(i) == nodes[0]['node_id'] for i in range(3)), 120)
         until('commands after the return', load.more(5), 120)
+        outside.run(renew(local['access_token'])['access_token'], 'app-return')
     print(f'Home returned under load: {len(load.ran)} commands ran, {load.lost} met a change', flush=True)
 
     counts = {}
@@ -360,8 +421,7 @@ def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node,
         status, page = call(context, 'GET', WRITER + '/admin/api/audit?security=1&limit=500', admin)
         events = page.get('events', []) if status == 200 else []
         return {e['fields'].get('client') for e in events if e.get('name') == 'standby_access'}
-    until('standby sign-ins reached the owner journal', lambda: standby_sign_ins() == {'home-loss-allowed'}, 90)
-    print('Owner journal lists only home-loss-allowed as signed in through the standby', flush=True)
+    until('standby sign-ins reached the owner journal', lambda: standby_sign_ins() == {'home-loss-allowed', client}, 90)
 
 
 if __name__ == '__main__':

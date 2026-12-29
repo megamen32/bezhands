@@ -260,7 +260,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         if connection_rights:
             # The older fallback would admit an OAuth client by itself.
             env['GPTADMIN_READER_OFFLINE_SHARED_SIGNER'] = '0'
-        if client_access or expose_recovery or connection_rights:
+        if client_access or expose_recovery or connection_rights or standby:
             env.update(ADMIN_PASSWORD=browser_password, GPTADMIN_PUBLIC_DIR=str(binary.parent.parent / 'public'))
         if i:
             env["GPTADMIN_AUTH_SOURCE_ID"] = source

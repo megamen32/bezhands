@@ -1321,6 +1321,9 @@ func (s *Server) applyAccessProfileContext(r *http.Request, claims map[string]an
 	if firstString(claims, "sub") == "standby" && s.localStandby() {
 		bundle, _ := s.connectionRights.current()
 		binding := bundle.Bindings[firstString(claims, "jti")]
+		if id := firstString(claims, "standby_app"); id != "" {
+			binding = bundle.Apps[id].Binding
+		}
 		profile := bundle.Profiles[binding.ProfileID]
 		if profile.ID == "" || profile.ID != binding.ProfileID || binding.ProfileID != firstString(claims, "profile_id") || binding.Scope != firstString(claims, "scope") || binding.AccessMode != firstString(claims, "access_mode") {
 			return requestWithAccessStateFailure(r, errStandbyCredential)

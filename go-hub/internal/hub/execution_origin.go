@@ -66,9 +66,11 @@ func (s *Server) withLaunchConnection(r *http.Request, claims map[string]any) *h
 	}
 	origin := launchConnection(id, tokenID, s.oauthClients, record, managed)
 	s.mu.Unlock()
-	if tokenID != "" && firstString(claims, "sub") == "standby" && s.localStandby() {
-		// A standby has no token records: the signed decision is per token.
-		origin = executionOrigin{ConnectionID: tokenID, ConnectionName: tokenID}
+	if firstString(claims, "sub") == "standby" && s.localStandby() {
+		if tokenID != "" {
+			id = tokenID
+		}
+		origin = executionOrigin{ConnectionID: id, ConnectionName: id}
 	}
 	r = withOwnerChat(r, ownerChat{Is: !managed && registered && oauthHasOwnerRole(client), SecretSet: client.SecretSet})
 	r = r.WithContext(context.WithValue(r.Context(), personalRootKey{}, personal))

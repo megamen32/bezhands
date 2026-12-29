@@ -106,6 +106,9 @@ type standbyBinding struct {
 
 func (s *Server) verifyStandbyBearer(token string) (map[string]any, error) {
 	bundle, records := s.connectionRights.current()
+	if strings.HasPrefix(token, "bhs.") {
+		return s.verifyStandbyApp(token, bundle, records, s.now())
+	}
 	subject, digest, err := standbyCredential(records, token, s.now())
 	if err != nil {
 		return nil, err
@@ -228,6 +231,9 @@ func (s *Server) standbyGate(next http.Handler) http.Handler {
 		switch {
 		case strings.HasPrefix(path, "/secret-input/") || strings.HasPrefix(path, "/admin/api/secrets"):
 			writeJSON(w, http.StatusForbidden, map[string]any{"code": standbyRefusalCode, "detail": standbySecretRefusal})
+			return
+		case path == "/oauth/token" || path == "/token":
+			s.standbyRefresh(w, r)
 			return
 		case path == "/register" || path == "/oauth/register" || path == "/authorize" || path == "/oauth/authorize" ||
 			write && strings.HasPrefix(path, "/admin/"):

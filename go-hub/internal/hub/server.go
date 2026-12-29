@@ -800,6 +800,7 @@ type Server struct {
 	membershipView            *nodeMembershipView
 	standbyVerifiers          sync.Map // executors that polled this standby asking for signed access
 	standbyAccess             standbyAccess
+	standbyKey                func() []byte
 	membershipRoutes          map[string]nodePeerRoute
 	membershipRouteMeta       map[string]map[string]any
 	authMu                    sync.RWMutex
@@ -954,6 +955,11 @@ func New(cfg Config) *Server {
 		webauthnState = defaultWebAuthnState()
 	}
 	s := &Server{
+		standbyKey: sync.OnceValue(func() []byte {
+			key := make([]byte, 32)
+			rand.Read(key)
+			return key
+		}),
 		taskRuntimeStop:   make(chan struct{}),
 		nodeConns:         newNodeConnRegistry(),
 		fileShares:        fileShareStore{path: filepath.Join(cfg.ConfigDir, "file-shares.json")},

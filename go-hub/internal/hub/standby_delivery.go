@@ -116,7 +116,14 @@ func (s *Server) offerStandby(id, known string) connectionRightsBundle {
 	s.mu.Lock()
 	bundle.Profiles = cloneAccessProfiles(s.accessProfiles)
 	bundle.Bindings = make(map[string]standbyBinding)
+	bundle.Apps = make(map[string]standbyApp)
 	for id, token := range s.managedMCP {
+		if token.TokenKind == "oauth_refresh" {
+			if app, ok := standbyApplication(id, token, s.oauthClients, bundle.Profiles); ok {
+				bundle.Apps[id] = app
+			}
+			continue
+		}
 		profileID := token.ProfileID
 		if profileID == "" {
 			profileID = s.oauthClients[token.ClientID].ProfileID

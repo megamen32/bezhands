@@ -159,6 +159,9 @@ func (s *Server) recordStandbyAccess(standby, text string) bool {
 	names := map[string]string{}
 	for id := range entries {
 		names[id] = s.managedMCP[id].ClientID
+		if registration := s.oauthClients[id].RegistrationID; registration != "" {
+			names[id] = registration
+		}
 	}
 	s.mu.Unlock()
 	for _, id := range slices.Sorted(maps.Keys(entries)) {
