@@ -778,6 +778,12 @@ def latest_public_full_release_from_atom(deadline):
     return tag, version
 
 
+def refused_turn(result):
+    """Why another server goes first, '' if the manager did not stop for that."""
+    found = re.search(r'update turn refused: (.+)', result.stderr.decode('utf-8', 'replace'))
+    return found[1].strip() if found and 'cancel is unverified' not in found[1] else ''
+
+
 def safely_deferred_for_busy_node(result):
     """A drain timeout is retryable only when the manager verified cancellation."""
     detail = (result.stdout + result.stderr).decode('utf-8', 'replace')
@@ -1671,6 +1677,7 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
     parser = argparse.ArgumentParser(description=__doc__)
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--check', action='store_true', help='verify the public package without restarting a service')
+    # REMOVE_AFTER(1280): a Node of 1279 still calls this; from 1280 on every check does it.
     mode.add_argument('--reconcile-only', action='store_true', help='verify what an earlier run left behind without downloading or updating')
     args = parser.parse_args()
     if os.geteuid() != 0:
@@ -1914,6 +1921,14 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
                     raise RuntimeError('manager cleanup unverified; no further automatic update') from None
                 (STATE/(name+'-last-private.log')).write_bytes(result.stdout+result.stderr)
                 if result.returncode:
+                    if turn := refused_turn(result):
+                        # Nothing was changed, and the next check asks again.
+                        restore_helpers(source)
+                        clear_hold()
+                        print(json.dumps({'updated':bool(results),'complete':False,'deferred':True,'source':source,
+                                          'verified_instances':results,'reason':'another_server_first','detail':turn},
+                                         ensure_ascii=False))
+                        return 'ждёт очереди: '+turn
                     if safely_deferred_for_busy_node(result):
                         receipt={'updated':bool(results),'complete':False,'source':source,
                                  'verified_instances':results,'instance':name,

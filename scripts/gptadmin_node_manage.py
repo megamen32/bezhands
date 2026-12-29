@@ -13,7 +13,7 @@ import argparse
 import ctypes
 import errno
 import fcntl
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import threading
 import hashlib
 from http.client import HTTPException
@@ -92,6 +92,8 @@ SOCKET_START_TIMEOUT_SECS = 45.0
 ELF_MAGIC = b'\x7fELF'
 DEFAULT_BIND = ('127.0.0.1', 9001)
 DRAIN_ENDPOINT = '/admin/api/node/drain'
+UPDATE_TURN_ENDPOINT = '/admin/api/node/update-turn'
+UPDATE_TURN_REFUSED = 'update turn refused: '
 HANDOFF_ENDPOINT = '/admin/api/node/handoff'
 JOIN_ENDPOINT = '/admin/api/nodes/join'
 GRANT_ENDPOINT = '/admin/api/nodes/grant'
@@ -3279,6 +3281,29 @@ def wait_ordered_observer(layout, name, env, slot, origin, pid):
     raise RuntimeFailure(f'packaged {observer} did not confirm fresh signed membership for the installed identity')
 
 
+def update_turn(origin: str, token: str, action: str, manifest: dict | None = None) -> None:
+    """Hubs that vote update one after another: the running Hub asks the others."""
+    target = {key: (manifest or {}).get(key) for key in ('build_version', 'git_commit')}
+    try:
+        status, payload = http_json('POST', origin + UPDATE_TURN_ENDPOINT, token=token,
+                                    body={'action': action, **({'target': target} if manifest else {})}, timeout=20)
+    except TimeoutError:
+        raise RuntimeFailure(UPDATE_TURN_REFUSED + 'сервер не ответил') from None
+    except OSError:
+        return  # Nobody loses a Hub that does not run.
+    if status == 409:
+        raise RuntimeFailure(UPDATE_TURN_REFUSED + str((payload or {}).get('detail') or 'без причины'))
+    if status != 404 and not 200 <= status < 300:  # A Hub of 1279 or older has no such question.
+        raise RuntimeFailure(f'{UPDATE_TURN_REFUSED}HTTP {status}')
+
+
+def package_target(package) -> dict:
+    """What the package calls itself. Whether that is true is verified later."""
+    with suppress(OSError, KeyError, ValueError, tarfile.TarError), tarfile.open(package, 'r:gz') as archive:
+        return json.load(archive.extractfile('manifest.json'))
+    return {}
+
+
 def drain_begin(origin: str, token: str) -> bool:
     """Start node drain; returns False (with a warning) for binaries without the endpoint."""
     status, payload = http_json('POST', origin + DRAIN_ENDPOINT, token=token, body={'action': 'begin'}, timeout=DRAIN_HTTP_TIMEOUT_SECS)
@@ -3332,7 +3357,7 @@ def drain_cancel(origin: str, token: str) -> bool:
 
 
 def prepare_update_drain(origin: str, token: str, wait_secs: float, require_drain: bool, budget: UpdateBudget, *,
-                         receipt: dict | None = None) -> bool:
+                         receipt: dict | None = None, last_question=None) -> bool:
     """Enter a verified drain, cancelling it if an admission response is lost."""
     active = False
     try:
@@ -3345,6 +3370,8 @@ def prepare_update_drain(origin: str, token: str, wait_secs: float, require_drai
                 raise RuntimeFailure('drain readiness unavailable; automatic update refused')
             if receipt is not None:
                 receipt.update(disposition)
+            if last_question:
+                last_question()  # The drain may have taken minutes.
         return active
     except Exception as error:
         budget.cleanup()
@@ -5000,8 +5027,15 @@ def cmd_update(args, layout: Layout, runner: Runner) -> None:
         return
     require_root()
     with lifecycle_lock(layout):
-        with UpdateBudget(getattr(args, 'operation_deadline_secs', None)) as budget:
-            return update_with_budget(args, layout, runner, budget)
+        args.turn = None
+        try:
+            with UpdateBudget(getattr(args, 'operation_deadline_secs', None)) as budget:
+                return update_with_budget(args, layout, runner, budget)
+        finally:
+            # Also after a failure: the former version runs again by now.
+            if args.turn:
+                with suppress(RuntimeFailure):
+                    update_turn(*args.turn, 'release')
 
 
 def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudget) -> None:
@@ -5051,6 +5085,9 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     require_startable_with_leftovers(runner, layout.unit_instance(name))
     arch = host_arch()
     check_disk_floor(layout.opt_root, 'install root')
+    target = package_target(args.package)
+    update_turn(origin, token, 'take', target)
+    args.turn = origin, token
 
     snapshot = deadline_preflight_snapshot(layout, runner, name, current, previous_manifest)
     staging_owner = {}
@@ -5152,8 +5189,8 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     # The compatibility correction is limited to the exact installed unified
     # node revision pinned by the existing compare-and-swap contract.
     drain_active = prepare_update_drain(origin, token, args.wait_secs,
-                                        getattr(args, 'require_drain', False), budget,
-                                        receipt=drain_receipt)
+                                        getattr(args, 'require_drain', False), budget, receipt=drain_receipt,
+                                        last_question=lambda: update_turn(origin, token, 'take', target))
 
     final = None
     env_updated = False
