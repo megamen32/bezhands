@@ -126,6 +126,14 @@ func IsAuthorizationRequired(err error) bool {
 	return errors.As(err, &statusErr) && statusErr.status == http.StatusUnauthorized
 }
 
+// ServerRefused reports an error that the server itself stated, so the outcome
+// of the call is known. A 5xx may come from a gateway that lost the answer.
+func ServerRefused(err error) bool {
+	var application *rpcApplicationError
+	var status *httpStatusError
+	return errors.As(err, &application) || errors.As(err, &status) && status.status < http.StatusInternalServerError
+}
+
 // A tool execution may legitimately outlive the discovery/handshake timeout.
 // Only an explicit caller deadline grants that budget; retain the configured
 // HTTP bound otherwise. Copy the client so other calls and sessions keep their
