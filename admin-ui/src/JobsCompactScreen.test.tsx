@@ -240,3 +240,31 @@ it("labels controlled purpose as declared and owner TTL as calculated",()=>{
  const unknown=parseCompactTask({...task,queue_context:{purpose_status:"declared",declared_purpose:"diagnostics",initiator_status:"unknown"}});
  expect(queueContextView(unknown).purpose).toBe("не указано");
 });
+it("renders a declared purpose in the queue row and card without displaying private metadata",async()=>{
+ const requests:string[]=[];
+ let finishReceipt:(r:Response)=>void=()=>{};
+ const queued={...task,status:"queued",started_at:undefined,caller:{...task.caller,connection_name:"Recorded connection",connection_id:"recorded-connection",native_session_status:"client_declared",token_id:"SYNTHETIC_SECRET_MARKER"},queue_context:{initiator_status:"authenticated_connection",purpose_status:"declared",declared_purpose:"diagnostics",operation_class:"read_only",deadline_status:"unknown",command:"SYNTHETIC_COMMAND_MARKER",payload:"SYNTHETIC_PAYLOAD_MARKER"}};
+ vi.spyOn(globalThis,"fetch").mockImplementation(async input=>{
+  const path=String(input);requests.push(path);
+  if(path.startsWith("/admin/api/jobs?"))return response(page([queued],{total:1,next_cursor:undefined}));
+  if(path==="/admin/api/tasks/run-1")return new Promise<Response>(resolve=>{finishReceipt=resolve;});
+  throw new Error("Unexpected request "+path);
+ });
+ const {container}=render(<JobsScreen/>);
+ const row=await screen.findByRole("button",{name:"Открыть задачу run-1"});
+ expect(within(row).getByText(/Назначение: заявлено инициатором: диагностика/)).toBeInTheDocument();
+ expect(within(row).getByText(/Класс операции: неизвестен/)).toBeInTheDocument();
+ expect(within(row).getByText(/Сессия: заявлена, не подтверждена/)).toBeInTheDocument();
+ expect(requests.some(path=>path.startsWith("/admin/api/tasks/"))).toBe(false);
+ expect(container).not.toHaveTextContent(/SYNTHETIC_(SECRET|COMMAND|PAYLOAD)_MARKER/);
+ fireEvent.click(row);
+ const card=await screen.findByRole("complementary");
+ expect(within(card).getByText("заявлено инициатором: диагностика")).toBeInTheDocument();
+ expect(within(card).getByText("неизвестен")).toBeInTheDocument();
+ expect(within(card).getByText("заявлена, не подтверждена")).toBeInTheDocument();
+ expect(container).not.toHaveTextContent(/SYNTHETIC_(SECRET|COMMAND|PAYLOAD)_MARKER/);
+ await waitFor(()=>expect(requests.filter(path=>path==="/admin/api/tasks/run-1")).toHaveLength(1));
+ finishReceipt(response({resultType:"complete",status:"working",taskId:"run-1"}));
+ await screen.findByRole("heading",{name:"Сохранённый результат"});
+ expect(container).not.toHaveTextContent(/SYNTHETIC_(SECRET|COMMAND|PAYLOAD)_MARKER/);
+});
