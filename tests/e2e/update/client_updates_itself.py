@@ -38,7 +38,7 @@ ROOT = Path(__file__).resolve().parents[3]
 HOSTS = ('github.com', 'api.github.com')
 # A client of 1278 without a hub still asks under the former name of the
 # repository, and github.com redirects that. With a hub it is told the present one.
-REPOSITORY = re.compile('^/megamen32/(bezhands|gptadmin_opensource)(?=/)')
+REPOSITORY = re.compile('^/megamen32/[^/]+(?=/)')
 # The client waits 30 seconds after its start before the first check.
 DEADLINE_S = 120
 
