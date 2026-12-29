@@ -5,6 +5,12 @@ All notable changes to BezHands are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.8.0] — не выпущен
+
+### Проверено
+
+- E2E continuity can run through disposable TLS nginx to a separately enrolled Node over WebSocket; explicit pre-execution refusals are recorded instead of being treated as lost replies. Existing ordered-entry, rolling-upgrade and pause-bound checks remain the coverage for those separate cases.
+
 ## [1.2.7.9] — 2026-12-29
 
 ### Добавлено
