@@ -26,12 +26,14 @@ Go targets 5/64 of RAM (maximum 640 MiB); `hub/memory.max` gets one quarter
 | 65536 | 640 | 1024 | 3072/6144 | 512/768 |
 
 Service templates use physical RAM when rendered. Existing systemd drop-ins
-remain in force. Set `GPTADMIN_HUB_MEMORY_MIB` (1–1024) and `GOMEMLIMIT` in
-the instance environment to override startup defaults. Old units supply
-`640MiB` automatically; use `655360KiB` to explicitly select that amount.
-Keep Go well below the hub ceiling. On a 1 GiB VPS the normal target is
-160 MiB: 80 for Go, 40 for meshd and 40 for connection buffers. The CI
-sample covers one local MCP client; large fleets require bounded buffers
+remain in force. `GPTADMIN_NODE_HUB_MEMORY_MB` (whole MiB, 512–1048576) in
+the instance environment overrides both startup defaults: `hub/memory.max`
+becomes that limit and Go targets 5/8 of it. A non-numeric or out-of-range
+value stops the start with a clear error. `GOMEMLIMIT` overrides Go's target
+when set explicitly. Old units supply `640MiB` automatically; use
+`655360KiB` to explicitly select that amount. On a 1 GiB VPS the automatic
+target is 160 MiB: 80 for Go, 40 for meshd and 40 for connection buffers.
+The CI sample covers one local MCP client; large fleets require bounded buffers
 and a minimal service set.
 
 External commands and supervised workloads run in the sibling `work` group.
