@@ -20,6 +20,8 @@ const (
 
 	troubleRights = "rights" // it does not take the network's current rights
 	troubleQueue  = "queue"  // it is not given its commands
+
+	troubleChildren = "children" // some of its MCP servers are hidden; shown at once
 )
 
 type memberTrouble struct {
@@ -114,6 +116,9 @@ func (m *memberTroubles) text(target string, now time.Time) string {
 		if known && row.Last.Sub(row.Since) >= memberTroubleShown && now.Sub(row.Last) <= memberTroubleFresh {
 			return fmt.Sprintf("for %d min: %s", int(now.Sub(row.Since).Minutes()), row.Reason)
 		}
+	}
+	if row, known := m.rows[[2]string{target, troubleChildren}]; known && now.Sub(row.Last) <= memberTroubleFresh {
+		return row.Reason
 	}
 	return ""
 }

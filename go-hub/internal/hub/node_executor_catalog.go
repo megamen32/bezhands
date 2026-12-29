@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -278,6 +277,38 @@ func (s *Server) localNodeExecutorCatalog(probes map[string]string) (json.RawMes
 // Lock order matches registry readers: registry first, then membership.
 // Revocation cannot race registry publication.
 // Names are taken solely from the authenticated enrollment, never the body.
+// childrenByOwner splits a member's children into those whose owner is the one
+// reserved here and the refs of the rest. nil stays nil: no catalog was sent.
+func childrenByOwner(items []nodeExecutorDescriptor, owners map[string]any) (kept []nodeExecutorDescriptor, withheld []string) {
+	if items == nil {
+		return nil, nil
+	}
+	kept = make([]nodeExecutorDescriptor, 0, len(items))
+	for _, item := range items {
+		if item.OwnerProfileID == firstString(owners, item.Ref) {
+			kept = append(kept, item)
+		} else {
+			withheld = append(withheld, item.Ref)
+		}
+	}
+	return kept, withheld
+}
+
+// withholdForeignChildren keeps a child with another owner out of the catalog.
+// The machine itself stays connected: one wrong entry must not cut it off.
+func (s *Server) withholdForeignChildren(target string, items []nodeExecutorDescriptor, owners map[string]any) []nodeExecutorDescriptor {
+	kept, withheld := childrenByOwner(items, owners)
+	if len(withheld) == 0 {
+		if items != nil {
+			s.memberTroubles.clear(target, troubleChildren)
+		}
+		return kept
+	}
+	s.memberTroubles.note(target, troubleChildren, "personal MCP servers are hidden, because the network has another owner or none on record for them: "+
+		strings.Join(withheld, ", ")+"; add each again through the leading Hub with its owner profile", 0, s.now())
+	return kept
+}
+
 func (s *Server) applyNodeExecutorCatalog(member *nodeMember, items []nodeExecutorDescriptor) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -298,11 +329,7 @@ func (s *Server) applyNodeExecutorCatalog(member *nodeMember, items []nodeExecut
 		if member.LocalID == "" {
 			return false, nil
 		}
-		for _, item := range items {
-			if item.OwnerProfileID != "" {
-				return false, errors.New("route-only executor catalog cannot claim an owner profile")
-			}
-		}
+		items = s.withholdForeignChildren(member.Name, items, nil)
 		oldJSON, _ := json.Marshal(member.ExecutorCatalog)
 		newJSON, _ := json.Marshal(items)
 		changed := !member.ExecutorCatalogSet || !bytes.Equal(oldJSON, newJSON) || (items == nil && member.CatalogFresh)
@@ -355,12 +382,7 @@ func (s *Server) applyNodeExecutorCatalog(member *nodeMember, items []nodeExecut
 	if len(owners) > 1024 {
 		return false, errors.New("executor catalog owner history limit exceeded")
 	}
-	for _, item := range items {
-		expected := firstString(owners, item.Ref)
-		if item.OwnerProfileID != expected {
-			return false, fmt.Errorf("executor catalog owner mapping differs for %s", item.Ref)
-		}
-	}
+	items = s.withholdForeignChildren(member.Name, items, owners)
 	next := nodeExecutorCatalogMaps(items)
 	oldJSON, _ := json.Marshal(parent.Meta["mcp_agents"])
 	newJSON, _ := json.Marshal(next)
