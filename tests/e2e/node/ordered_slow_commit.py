@@ -248,6 +248,11 @@ def frozen(root, stack, nodes, processes, token, control, in_node):
     for thread in threads:
         thread.join()
     summary(answers)
+    # Keep the refusal diagnosis in CI output even when a later latency
+    # assertion fails; the stand directory is temporary and will be removed.
+    reasons = Counter(re.findall(r'ordered ingress refused reason=(\S+)', (root / 'b' / 'dev.log').read_text()))
+    held = re.findall(r'ordered state is .*', (root / 'a' / 'dev.log').read_text())
+    print(f'refusals at the entry: {dict(reasons)}', *held, sep='\n', flush=True)
     # The coordinator notices its disk with the first write that does not return.
     refused = [at for at, status, _ in answers['call'] if status != 200]
     gap = max(refused) - min(refused) if refused else 0
@@ -262,9 +267,6 @@ def frozen(root, stack, nodes, processes, token, control, in_node):
     assert gap < 20, answers['call']
     wait('late commit ends', lambda: late)
     # The journals must name the cause: who is stuck, and on what.
-    reasons = Counter(re.findall(r'ordered ingress refused reason=(\S+)', (root / 'b' / 'dev.log').read_text()))
-    held = re.findall(r'ordered state is .*', (root / 'a' / 'dev.log').read_text())
-    print(f'refusals at the entry: {dict(reasons)}', *held, sep='\n', flush=True)
     assert reasons['writer_stalled'], reasons
     assert len(held) == 2 and 'waiting for the disk: ' in held[0] and not held[0].endswith(': ') and 'usable again' in held[1], held
     print(f'the registration the former coordinator was writing: HTTP {late[0]}', flush=True)
