@@ -1,8 +1,15 @@
+export type QueueContext = {
+  initiator_status: "authenticated_connection" | "unknown";
+  purpose_status: "not_recorded";
+  operation_class: "unknown";
+  deadline_status: "unknown";
+};
 export type CompactTask = {
   job_id: string; task_id: string; target: string; tool_name: string; status: string;
   created_at: number; queued_at?: number; started_at?: number; completed_at?: number; duration_ms?: number;
   machine_id?: string; revision: number; observed_at?: number; state_source?: string;
   caller: { client_id?: string; profile_id?: string; profile_version?: number; source?: string; connection_name?: string; connection_id?: string; profile_name?: string; native_session_status?: string; pid?: number; process_started_at_ms?: number };
+  queue_context?: QueueContext;
   cancel: { supported: boolean; state: string; reason?: string };
 };
 export type TaskBucket = "all" | "active" | "queued" | "history";
@@ -14,6 +21,19 @@ export type CompactTaskPage = {
 const record = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+// Queue context admits only the existing safe status values. No arbitrary
+// purpose, command text, or self-declared action class belongs in this view.
+export function parseQueueContext(value: unknown): QueueContext {
+  const row = record(value);
+  return { initiator_status: row?.initiator_status === "authenticated_connection" ? "authenticated_connection" : "unknown",
+    purpose_status: "not_recorded", operation_class: "unknown", deadline_status: "unknown" };
+}
+export function queueContextView(task: Pick<CompactTask, "queue_context" | "caller">) {
+  const context = parseQueueContext(task.queue_context);
+  return { initiator: context.initiator_status === "authenticated_connection" ? "Подключение подтверждено" : "Инициатор не подтверждён",
+    purpose: "не указано", operationClass: "неизвестен", deadline: "не записан",
+    session: task.caller.native_session_status === "not_supplied" ? "не передана" : task.caller.native_session_status === "client_declared" ? "заявлена, не подтверждена" : "не записана" };
+}
 export function parseCompactTask(value: unknown): CompactTask {
   const row = record(value), caller = record(row?.caller), cancel = record(row?.cancel);
   const id = text(row?.task_id) || text(row?.job_id);
@@ -21,6 +41,7 @@ export function parseCompactTask(value: unknown): CompactTask {
   const times = Object.fromEntries(["queued_at", "started_at", "completed_at", "duration_ms", "observed_at"].flatMap((key) => finite(row[key]) && row[key] >= 0 ? [[key, row[key]]] : []));
   return { job_id: id, task_id: id, target: text(row.target), tool_name: text(row.tool_name), status: text(row.status), revision: row.revision, created_at: row.created_at, ...times,
     ...(text(row.machine_id) ? { machine_id: text(row.machine_id) } : {}), state_source: text(row.state_source),
+    queue_context: parseQueueContext(row.queue_context),
     caller: { ...(text(caller?.client_id) ? { client_id: text(caller?.client_id) } : {}), ...(text(caller?.profile_id) ? { profile_id: text(caller?.profile_id) } : {}), ...(finite(caller?.profile_version) ? { profile_version: caller.profile_version } : {}), source: text(caller?.source),
       connection_name: text(caller?.connection_name), connection_id: text(caller?.connection_id), profile_name: text(caller?.profile_name), native_session_status: text(caller?.native_session_status),
       ...(finite(caller?.pid) && finite(caller?.process_started_at_ms) ? {pid:caller.pid,process_started_at_ms:caller.process_started_at_ms} : {}) },

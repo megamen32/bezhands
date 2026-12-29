@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -76,6 +77,10 @@ func TestAdminCompactTasksDurableCallerAndLosslessDetail(t *testing.T) {
 	caller := mapValue(row["caller"])
 	if caller["client_id"] != "durable-client" || caller["profile_id"] != "profile-one" || row["target"] != "mcp:shell:fixture:one" {
 		t.Fatalf("attribution missing: %v", row)
+	}
+	queue := mapValue(row["queue_context"])
+	if queue["initiator_status"] != "unknown" || queue["purpose_status"] != "not_recorded" || queue["operation_class"] != "unknown" || queue["deadline_status"] != "unknown" {
+		t.Fatalf("legacy task must not manufacture queue context: %v", queue)
 	}
 	raw, _ := json.Marshal(out)
 	for _, forbidden := range []string{"PAYLOAD_ONLY_IN_DETAIL", "PRIVATE_ARGV", "arguments_preview", "result_preview", "error_preview", "\"command\"", "\"argv\"", "\"stdout\""} {
@@ -194,5 +199,35 @@ func TestAdminCompactTasksValidation(t *testing.T) {
 	s.Handler().ServeHTTP(w, r)
 	if w.Code != 401 {
 		t.Fatalf("unauthenticated metadata HTTP=%d", w.Code)
+	}
+}
+
+func TestCompactTaskQueueContextUsesRecordedIdentityOnly(t *testing.T) {
+	owner := &taskCaller{ClientID: "recorded-client", ConnectionID: "recorded-connection", TokenID: "NEVER_INCLUDE_TOKEN", CallerOrigin: &executionOrigin{Source: "authenticated_mcp", ConnectionID: "recorded-connection", NativeSessionHint: "DECLARED_NOT_VERIFIED"}}
+	row := compactTaskSummary(compactTaskMetadata{ID: "fixture", Kind: "shell", Tool: "shell_exec", Caller: owner}, 1)
+	queue := mapValue(row["queue_context"])
+	if queue["initiator_status"] != "authenticated_connection" || queue["purpose_status"] != "not_recorded" || queue["operation_class"] != "unknown" || queue["deadline_status"] != "unknown" {
+		t.Fatalf("unexpected queue context: %v", queue)
+	}
+	raw, _ := json.Marshal(queue)
+	if strings.Contains(string(raw), "NEVER_INCLUDE_TOKEN") || strings.Contains(string(raw), "DECLARED_NOT_VERIFIED") {
+		t.Fatal("queue context serialized private or unverified caller data")
+	}
+	owner.ConnectionID = "different-connection"
+	unknown := mapValue(compactTaskSummary(compactTaskMetadata{ID: "fixture", Caller: owner}, 1)["queue_context"])
+	if unknown["initiator_status"] != "unknown" {
+		t.Fatalf("unmatched identity claimed as authenticated: %v", unknown)
+	}
+}
+
+func TestCompactTaskQueueContextKeepsExistingAdminScope(t *testing.T) {
+	s := New(Config{CtlToken: "fixture-admin", ConfigDir: t.TempDir()})
+	defer s.Close()
+	r := httptest.NewRequest(http.MethodGet, "/admin/api/jobs?view=compact", nil)
+	r = r.WithContext(context.WithValue(r.Context(), authClaimsContextKey{}, map[string]any{"client_id": "fixture-other-client"}))
+	w := httptest.NewRecorder()
+	s.adminCompactJobs(w, r)
+	if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "queue_context") {
+		t.Fatalf("restricted principal received admin metadata: HTTP %d", w.Code)
 	}
 }

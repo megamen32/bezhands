@@ -355,6 +355,22 @@ func launcherSummary(owner *taskCaller) map[string]any {
 	}
 	return caller
 }
+
+// Queue context is a metadata-only projection on the existing admin scope.
+// A generic tool name is not evidence that the submitted action is read-only.
+// No purpose or execution deadline is recorded by the current task contract;
+// do not reconstruct either from arguments or the sealed pending input.
+func compactTaskQueueContext(owner *taskCaller) map[string]any {
+	initiator := "unknown"
+	if owner != nil && owner.ClientID != "" && owner.ConnectionID != "" {
+		origin := executionOriginForCaller(owner)
+		if origin.Source == "authenticated_mcp" && origin.ConnectionID == owner.ConnectionID {
+			initiator = "authenticated_connection"
+		}
+	}
+	return map[string]any{"initiator_status": initiator, "purpose_status": "not_recorded", "operation_class": "unknown", "deadline_status": "unknown"}
+}
+
 func compactTaskSummary(row compactTaskMetadata, now float64) map[string]any {
 	caller := launcherSummary(row.Caller)
 	if row.Caller != nil {
@@ -377,6 +393,7 @@ func compactTaskSummary(row compactTaskMetadata, now float64) map[string]any {
 		}
 	}
 	out := map[string]any{"job_id": row.ID, "task_id": row.ID, "target": row.Target, "server_id": row.Target, "tool_name": row.Tool, "status": row.Status, "created_at": row.CreatedAt, "queued_at": row.CreatedAt, "caller": caller, "revision": row.Revision, "state_source": firstNonEmpty(row.Source, "durable_task_ledger"), "observed_at": now, "machine_identity_source": "not_recorded", "cancel": map[string]any{"supported": canCancel, "state": state, "reason": reason}, "receipt_path": "/admin/api/tasks/" + url.PathEscape(row.ID)}
+	out["queue_context"] = compactTaskQueueContext(row.Caller)
 	if row.MachineID != "" {
 		out["machine_id"] = row.MachineID
 		out["machine_identity_source"] = "recorded_at_admission"

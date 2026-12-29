@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import JobsScreen from "./JobsScreen";
+import { parseCompactTask, queueContextView } from "./compactTasks";
 
 afterEach(()=>{cleanup();window.history.replaceState(null,"","#jobs");vi.restoreAllMocks();});
 const task = {job_id:"run-1",task_id:"run-1",target:"shell:old",tool_name:"hostname",status:"running",created_at:1700000000,started_at:1700000002,caller:{client_id:"client-retained",profile_id:"owner-profile",source:"task_admission"},machine_id:"physical-stable",revision:7,cancel:{supported:true,state:"not_requested",reason:""},state_source:"durable_task_ledger",observed_at:1700000010};
@@ -209,4 +210,22 @@ it("does not paginate a previous filter snapshot after a failed first page",asyn
  const more=screen.getByRole("button",{name:"Показать ещё"});
  expect(more).toBeDisabled();fireEvent.click(more);
  expect(fetchMock.mock.calls.filter(([url])=>new URL(String(url),"http://localhost").searchParams.has("cursor"))).toHaveLength(0);
+});
+
+it("shows queue context without opening the task receipt or trusting an arbitrary classification",async()=>{
+ const requests:string[]=[];
+ const queued={...task,status:"queued",started_at:undefined,caller:{...task.caller,connection_name:"Recorded connection",connection_id:"recorded-connection"},queue_context:{initiator_status:"authenticated_connection",purpose_status:"not_recorded",operation_class:"unknown",deadline_status:"unknown"}};
+ vi.spyOn(globalThis,"fetch").mockImplementation(async input=>{requests.push(String(input));return response(page([queued]));});
+ render(<JobsScreen/>);
+ await screen.findByText(/Назначение: не указано/);
+ expect(screen.getByText(/Класс операции: неизвестен/)).toBeInTheDocument();
+ expect(screen.getByText(/Подключение подтверждено/)).toBeInTheDocument();
+ expect(requests.some(x=>x.startsWith("/admin/api/tasks/"))).toBe(false);
+});
+
+it("does not infer missing queue context or display arbitrary payload-like metadata",()=>{
+ const legacy = parseCompactTask(task);
+ const supplied = parseCompactTask({...task,queue_context:{initiator_status:"claimed",purpose_status:"SYNTHETIC_PRIVATE_TEXT",operation_class:"read_only",deadline_status:"12345",command:"DO_NOT_RENDER"}});
+ expect(supplied.queue_context).toEqual(legacy.queue_context);
+ expect(queueContextView(supplied)).toEqual({initiator:"Инициатор не подтверждён",purpose:"не указано",operationClass:"неизвестен",deadline:"не записан",session:"не записана"});
 });
