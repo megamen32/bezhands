@@ -24,6 +24,9 @@ type connectionScope struct {
 	Target   string
 	Key      string
 	Instance string
+	// Reopen: the caller has no session of its own to initialize again, so the
+	// executor replaces a failed connection under the same scope.
+	Reopen   bool
 	AppsMeta map[string]any
 }
 
@@ -269,7 +272,7 @@ func (s *Server) connectionMCPEndpoint(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	scope := connectionScope{Target: agent.AgentID, Key: sess.Scope, Instance: sess.Instance}
+	scope := connectionScope{Target: agent.AgentID, Key: sess.Scope, Instance: sess.Instance, Reopen: modern}
 	if modern && appsClient {
 		scope.AppsMeta = connectionAppsMetadata(mapValue(body["params"]))
 	}
@@ -588,12 +591,18 @@ func childConnectionArguments(r *http.Request, agent Agent, args map[string]any)
 	delete(args, "_connection_scope")
 	delete(args, "_connection_expires_at")
 	delete(args, "_connection_instance")
+	delete(args, "_connection_reopen")
 	if r == nil {
 		return args
 	}
 	if scope, ok := r.Context().Value(connectionContextKey{}).(connectionScope); ok && scope.Target == agent.AgentID {
 		args["_connection_scope"] = scope.Key
 		args["_connection_instance"] = scope.Instance
+		// REMOVE_AFTER(1279): 1278 executors report version 1 and refuse
+		// the argument.
+		if scope.Reopen && intFromAny(agent.Meta["connection_scopes_version"]) >= 2 {
+			args["_connection_reopen"] = true
+		}
 	}
 	// Legacy facades remain unscoped until managed URL acceptance. They have no
 	// downstream DELETE lifecycle, so bearer refresh must not create retained

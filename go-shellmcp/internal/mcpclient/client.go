@@ -55,6 +55,7 @@ type Client struct {
 	scopedHTTPAdmission   chan struct{}
 	scopedStreamAdmission chan struct{}
 	scopedEpoch           uint64
+	abandonedScopes       uint64
 	closedScopes          map[string]closedScopeRecord
 	scopedBlockedUntil    time.Time
 	frozenEnv             []string
@@ -173,13 +174,12 @@ func (c *Client) Start(ctx context.Context, agent supervisor.Agent) error {
 	return err
 }
 
-// Restart replaces the active stdio protocol session and initializes its
-// replacement before returning.
+// Restart replaces the current connection and initializes its replacement
+// before returning.
 func (c *Client) Restart(ctx context.Context, agent supervisor.Agent) error {
-	if agent.Transport != "stdio" {
-		return fmt.Errorf("mcp child %q restart only applies to stdio transport", agent.Ref)
-	}
-	if err := c.Close(agent.Ref); err != nil {
+	if err := c.Close(agent.Ref); err != nil && agent.Transport == "stdio" {
+		// A remote server that does not confirm the close is no reason to keep
+		// the old connection.
 		return err
 	}
 	forgetLegacyChild(agent)
@@ -230,7 +230,7 @@ func (c *Client) Close(ref string) error {
 		err := remote.close()
 		c.mu.Lock()
 		if c.remote[ref] == remote {
-			if err == nil {
+			if err == nil || !c.frozenHeaders {
 				delete(c.remote, ref)
 			}
 			delete(c.remoteClosing, ref)
