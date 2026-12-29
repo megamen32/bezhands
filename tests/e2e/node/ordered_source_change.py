@@ -54,7 +54,7 @@ def exercise(root, *rest):
 
 
 def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
-    from gptadmin_node_manage import RuntimeFailure, http_json, perform_join
+    from gptadmin_node_manage import http_json, perform_join
     home = root / 'm'
     home.mkdir(mode=0o700)
     control = configs[0]['CTL_TOKEN']
@@ -130,20 +130,7 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
         daemon(root / 'a', 'POST', '/v1/withdraw', dict(for_ms=0))
         wait('the first coordinator returns', coordinates(0, (0, 1, 2)))
     wait('the entry grants enrollment', grant)
-    joins = []
-
-    def join():
-        # The voters have just restarted: the entry may refuse one request, without
-        # a body, while they agree on the coordinator. Such a request reached no node.
-        try:
-            joins.append(perform_join(ENTRY, grants[-1], home / 'node-identity.json', 'm', ['https://localhost:4999'], None, None))
-        except RuntimeFailure as error:
-            if not str(error).endswith('HTTP 503 None'):
-                raise
-            print('the entry refused the join for a moment', flush=True)
-        return joins
-    wait('the member joins', join)
-    joined = joins[-1]
+    joined = perform_join(ENTRY, grants[-1], home / 'node-identity.json', 'm', ['https://localhost:4999'], None, None)
     assert joined['writer_id'] == source, joined['writer_id']
     env = {key: value for key, value in configs[1].items() if not key.startswith(('GPTADMIN_LEGACY', 'GPTADMIN_NODE_PEERS', 'GPTADMIN_MESH', 'GPTADMIN_ORDERED'))}
     env.update(HOME=str(home), GPTADMIN_ROOT=str(home), GPTADMIN_CONFIG_DIR=str(home), GPTADMIN_HUB_HOST='127.0.0.1',
