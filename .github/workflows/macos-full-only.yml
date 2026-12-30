@@ -1,0 +1,41 @@
+name: macOS Full replaces the standalone client
+on:
+  pull_request:
+    branches: [main, 'release/**']
+    paths:
+      - '.github/workflows/macos-full-only.yml'
+      - 'tests/e2e/install/macos_full_retires_client.py'
+      - 'go-hub/internal/node/macos_legacy_*'
+      - 'go-shellmcp/internal/server/macos_legacy_*'
+      - 'cli.py'
+      - 'deploy/install.sh'
+permissions:
+  contents: read
+jobs:
+  macos-full-only:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d583807e36cf38b85af677262
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: 1.27.2
+          cache-dependency-path: go-hub/go.sum
+      - name: Prove the old binary leaves the duplicate running
+        env:
+          BASE: \${{ github.event.pull_request.base.sha }}
+        run: |
+          git cat-file -e "$BASE:go-hub/internal/node/node.go"
+          if ! git cat-file -e "$BASE:go-hub/internal/node/macos_legacy_darwin.go" 2>/dev/null; then
+            git worktree add --detach "$RUNNER_TEMP/full-before" "$BASE"
+            (cd "$RUNNER_TEMP/full-before/go-hub" && go build -o "$RUNNER_TEMP/full-before.bin" ./cmd/gptadmin-node)
+            code=0
+            python3 tests/e2e/install/macos_full_retires_client.py "$RUNNER_TEMP/full-before.bin" --baseline || code=$?
+            test "$code" -eq 42
+          fi
+      - name: Verify retirement and safeties on macOS
+        run: |
+          (cd go-hub && go build -o "$RUNNER_TEMP/full-after" ./cmd/gptadmin-node)
+          python3 tests/e2e/install/macos_full_retires_client.py "$RUNNER_TEMP/full-after"
