@@ -68,7 +68,7 @@ export default function CloudOSModule() {
   return <section className="card" aria-labelledby="cloudos-heading">
     <h2 id="cloudos-heading">Cloud OS</h2>
     <p>Дополнительный рабочий стол. Устанавливается отдельно на этом узле.</p>
-    {status && <p>{status.installed ? \`Установлена версия \${status.version}\` : "Не установлен"}</p>}
+    {status && <p>{status.installed ? `Установлена версия ${status.version}` : "Не установлен"}</p>}
     {busy && <p role="status">{busy}</p>}
     {error && <p role="alert">{error}</p>}
     {status ? <div className="toolbar">
