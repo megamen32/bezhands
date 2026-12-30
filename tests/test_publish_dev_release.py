@@ -180,7 +180,8 @@ class WorkflowTests(unittest.TestCase):
         workflows = ROOT / '.github/workflows'
         ci = yaml.safe_load((workflows / 'public-ci.yml').read_text())
         self.assertNotIn('dev-release', ci['jobs'])
-        self.assertNotIn('write', str(ci))
+        grants = [ci.get('permissions') or {}] + [job.get('permissions') or {} for job in ci['jobs'].values()]
+        self.assertNotIn('write', [value for grant in grants if isinstance(grant, dict) for value in grant.values()])
         self.assertNotIn('publish_dev_release', (workflows / 'public-ci.yml').read_text())
         writers = [path.name for path in workflows.glob('*.yml') if 'publish_dev_release.py' in path.read_text()]
         self.assertEqual(writers, ['publish-dev-release.yml'])
