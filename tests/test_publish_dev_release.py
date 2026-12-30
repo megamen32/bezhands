@@ -176,16 +176,24 @@ class CommandTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_only_a_manual_green_run_of_a_release_branch_may_publish(self):
-        jobs = yaml.safe_load((ROOT / '.github/workflows/public-ci.yml').read_text())['jobs']
-        self.assertEqual([name for name, job in jobs.items() if 'write' in str(job.get('permissions'))],
-                         ['dev-release'])
-        job = jobs['dev-release']
-        self.assertEqual((job['needs'], job['permissions']), ('ci-gate', {'contents': 'write'}))
-        for condition in ("needs.ci-gate.result == 'success'", "github.event_name == 'workflow_dispatch'",
-                          "startsWith(github.ref, 'refs/heads/release/')"):
-            self.assertIn(condition, job['if'])
-        self.assertNotIn('||', job['if'])
+    def test_only_the_dev_publication_workflow_may_write(self):
+        workflows = ROOT / '.github/workflows'
+        ci = yaml.safe_load((workflows / 'public-ci.yml').read_text())
+        self.assertNotIn('dev-release', ci['jobs'])
+        self.assertNotIn('write', str(ci))
+        self.assertNotIn('publish_dev_release', (workflows / 'public-ci.yml').read_text())
+        writers = [path.name for path in workflows.glob('*.yml') if 'publish_dev_release.py' in path.read_text()]
+        self.assertEqual(writers, ['publish-dev-release.yml'])
+        flow = yaml.safe_load((workflows / 'publish-dev-release.yml').read_text())
+        self.assertEqual(list(flow[True]), ['workflow_dispatch'])
+        self.assertEqual(list(flow[True]['workflow_dispatch']['inputs']), ['ci_run_id'])
+        self.assertEqual(flow['permissions'], {'contents': 'read', 'actions': 'read'})
+        job = flow['jobs']['publish']
+        self.assertEqual(job['permissions']['contents'], 'write')
+        self.assertIn("startsWith(github.ref, 'refs/heads/release/')", job['if'])
+        text = (workflows / 'publish-dev-release.yml').read_text()
+        self.assertIn('tools/dev_publish_decision.py', text)
+        self.assertLess(text.index('dev_publish_decision.py'), text.index('download-artifact'))
 
 
 if __name__ == '__main__':

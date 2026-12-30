@@ -366,8 +366,6 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
     assert native["jobs"]["windows"]["needs"] == "windows-package"
     expanded_jobs = 0
     for name, job in jobs.items():
-        if name == "dev-release":
-            continue  # runs alone after the gate, only for a manual run of a release branch
         children = [job]
         if job.get("uses", "").startswith("./.github/workflows/"):
             workflow = Path(job["uses"]).name
@@ -400,7 +398,7 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
     for name in jobs:
         visit(name)
     assert visited == set(jobs)
-    assert set(jobs["ci-gate"]["needs"]) == set(jobs) - {"ci-gate", "dev-release"}
+    assert set(jobs["ci-gate"]["needs"]) == set(jobs) - {"ci-gate"}
 
 
 def _release_stage(*, matrix_node_assets=True, node_release="absent"):
