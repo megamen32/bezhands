@@ -70,25 +70,23 @@ func TestConnectionPrincipalSeparatesCredentialsAndProfileRevisions(t *testing.T
 	}
 }
 
-func TestFailedPersonalCatalogCannotRetireReplacementOrSibling(t *testing.T) {
-	s := &Server{}
-	child := Agent{AgentID: "child", Meta: map[string]any{"owner_profile_id": "owner", "connection_instance": "gen"}}
+// Only a caller without its own session may have a failed connection replaced
+// under it, and only by an executor that knows the argument.
+func TestReopenIsAskedOnlyForHubKeptScopes(t *testing.T) {
+	child := Agent{AgentID: "child", Meta: map[string]any{"connection_scopes_version": 2}}
 	r := connectionTestRequest("first", "owner", 1)
-	open := func(req *http.Request) string {
-		sess, err := s.modernConnection(child, connectionPrincipal(req))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return sess.Scope
+	scoped := func(reopen bool) *http.Request {
+		return r.WithContext(context.WithValue(r.Context(), connectionContextKey{}, connectionScope{Target: child.AgentID, Key: "k", Instance: "i", Reopen: reopen}))
 	}
-	other := connectionTestRequest("second", "owner", 1)
-	old, sibling := open(r), open(other)
-	failed := r.WithContext(context.WithValue(r.Context(), connectionContextKey{}, connectionScope{Target: child.AgentID, Key: old, Instance: "gen"}))
-	s.retirePersonalCatalogScope(failed, child)
-	fresh := open(r)
-	s.retirePersonalCatalogScope(failed, child)
-	if fresh == old || open(r) != fresh || open(other) != sibling {
-		t.Fatal("late catalog failure affected the wrong connection")
+	if childConnectionArguments(scoped(true), child, nil)["_connection_reopen"] != true {
+		t.Fatal("a scope kept by the Hub does not ask to reopen")
+	}
+	if _, asked := childConnectionArguments(scoped(false), child, map[string]any{"_connection_reopen": true})["_connection_reopen"]; asked {
+		t.Fatal("an explicit session asks to reopen")
+	}
+	child.Meta["connection_scopes_version"] = 1
+	if _, asked := childConnectionArguments(scoped(true), child, nil)["_connection_reopen"]; asked {
+		t.Fatal("an older executor got an argument it refuses")
 	}
 }
 

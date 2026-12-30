@@ -82,7 +82,7 @@ with node.lifecycle_lock(node.Layout(opt_root=Path(sys.argv[1]))):
         with ExitStack() as stack:
             for name, value in (("require_root", None), ("resolve_instance_name", "unit"),
                                 ("read_installed_env", {}), ("read_admin_token", "unit-only"),
-                                ("origin_from_env", "http://unit.invalid"), ("host_arch", "amd64"),
+                                ("origin_from_env", "http://unit.invalid"), ("update_turn", None), ("host_arch", "amd64"),
                                 ("check_disk_floor", None), ("verify_elf_binary", None),
                                 ("prepare_update_drain", True), ("wait_healthy", None),
                                 ("drain_cancel", True)):

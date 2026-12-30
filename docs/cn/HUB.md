@@ -75,7 +75,7 @@ python3 cli.py setup --hub --tunnel none --user
 | `GET/POST /secret-input/{token}` |一次性浏览器令牌 |输入一次秘密值；回复中绝不会包含它 |
 
 有关完整详细信息，请参阅 [API 参考](./API_REFERENCE.md)。
-请参阅 [Webhooks](./WEBHOOKS.md) 了解路由配置和传递语义。
+请参阅 [Webhooks](../WEBHOOKS.md) 了解路由配置和传递语义。
 
 ## OAuth 凭证生命周期OAuth 授权代码和刷新交换使用短期访问 JWT 和
 不透明的、旋转的刷新凭证。集线器仅保留摘要

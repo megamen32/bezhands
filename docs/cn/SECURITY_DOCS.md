@@ -128,7 +128,7 @@ sudo systemctl restart gptadmin_hub  # or: systemctl --user restart gptadmin_hub
 
 ## 报告漏洞
 
-请参阅 [SECURITY.md](../SECURITY.md)（存储库根目录）。简短版本：
+请参阅 [SECURITY.md](../../SECURITY.md)（存储库根目录）。简短版本：
 
 - **不要打开公共 GitHub 问题。**
 - 通过电报报告：[@careviolan](https://t.me/careviolan)
@@ -144,4 +144,4 @@ sudo systemctl restart gptadmin_hub  # or: systemctl --user restart gptadmin_hub
 
 - [Configuration](./CONFIGURATION.md) — 如何设置身份验证变量
 - [Server](./HUB.md) — 端点
-- [SECURITY.md](../SECURITY.md) — 负责任的披露
+- [SECURITY.md](../../SECURITY.md) — 负责任的披露

@@ -13,7 +13,7 @@ func securityEvent(name string) bool {
 	case "vault_pending": // every use of a secret by a command
 		return false
 	case "decoy_secret_used", "oauth_authorize_ok", "oauth_authorize_denied", "oauth_token_issued",
-		"hub_settings_changed", "hub_settings_rollback", "agent_cleanup_policy_changed":
+		"hub_settings_changed", "hub_settings_rollback", "agent_cleanup_policy_changed", "standby_access":
 		return true
 	}
 	for _, prefix := range []string{"admin_login_", "vault_", "security_", "mfa_", "webauthn_", "bootstrap_", "root_"} {

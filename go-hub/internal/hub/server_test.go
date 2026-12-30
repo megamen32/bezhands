@@ -1491,15 +1491,19 @@ func TestConnectionPageExposesCanonicalClientChoicesWithoutSecrets(t *testing.T)
 			t.Fatalf("connection page %s status=%d body=%s", path, w.Code, w.Body.String())
 		}
 		body := w.Body.String()
-		if path == "/connect" && !strings.Contains(body, "<title>Connect to BezHands</title>") {
-			t.Fatal("connection page does not display BezHands")
+		required := []string{"https://hub.example", "/mcp", "/.well-known/oauth-authorization-server", "codex", "claude", "chatgpt", "client_configs", "oauth2_pkce", "streamable_http"}
+		if path == "/connect" {
+			if !strings.Contains(body, "<title>Подключить ИИ к BezHands</title>") {
+				t.Fatal("connection page does not display BezHands")
+			}
+			required = []string{"https://hub.example/mcp", "/.well-known/oauth-authorization-server", `data-ai="chatgpt"`, `data-ai="claude"`, `data-ai="program"`}
 		}
 		for _, forbidden := range []string{"hidden-ctl", "hidden-password", "access_token", "client_secret"} {
 			if strings.Contains(body, forbidden) {
 				t.Fatalf("connection page %s leaked %q: %s", path, forbidden, body)
 			}
 		}
-		for _, required := range []string{"https://hub.example", "/mcp", "/.well-known/oauth-authorization-server", "codex", "claude", "chatgpt", "client_configs", "oauth2_pkce", "streamable_http"} {
+		for _, required := range required {
 			if !strings.Contains(body, required) {
 				t.Fatalf("connection page %s missing %q: %s", path, required, body)
 			}
@@ -1599,7 +1603,7 @@ func TestRegistryStatePersistsAgentsAcrossRestart(t *testing.T) {
 	}
 
 	restarted := New(cfg)
-	req = httptest.NewRequest(http.MethodGet, "/mcp-relay/list_mcp_agents", nil)
+	req = httptest.NewRequest(http.MethodGet, "/mcp-relay/agents", nil)
 	req.Header.Set("Authorization", "Bearer ctl")
 	w = httptest.NewRecorder()
 	restarted.Handler().ServeHTTP(w, req)
@@ -1668,94 +1672,6 @@ func TestMCPListServersSurvivesHubRestartWithDirectStructuredContent(t *testing.
 	}
 	if len(body.Result.StructuredContent.Response) != 0 {
 		t.Fatalf("list_mcp_servers must not nest its result under response: %s", response.Body.String())
-	}
-}
-
-func TestFailoverConfigAndStateEndpoints(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HUB_PUBLIC_URL", "https://primary.example.test")
-	t.Setenv("FRP_ENABLE", "true")
-	t.Setenv("FRP_DOMAIN", "t.example.test")
-	t.Setenv("FRP_SUBDOMAIN", "u-test")
-	t.Setenv("FRP_SERVER_ADDR", "frp.example.test")
-	t.Setenv("FRP_SERVER_PORT", "7000")
-	t.Setenv("FRP_TOKEN", "frp-secret")
-	cfg := Config{
-		CtlToken:           "ctl",
-		RelayAgentToken:    "relay",
-		ConfigDir:          tmp,
-		RegistryStateFile:  filepath.Join(tmp, "registry_state.json"),
-		FailoverConfigFile: filepath.Join(tmp, "failover_config.json"),
-		FailoverStateFile:  filepath.Join(tmp, "failover_state.json"),
-		DefaultTimeout:     time.Second,
-		PollMaxTimeout:     time.Second,
-	}
-	s := New(cfg)
-	h := s.Handler()
-
-	register := []byte(`{"agent_id":"shell:haos","name":"Shell: haos","kind":"virtual_shell","transport":"long_poll","capabilities":["shell"],"meta":{"base_url":"http://203.0.113.10:25900","args":["--header","Authorization: Bearer should-not-leak"],"api_key":"should-not-leak-key"}}`)
-	req := httptest.NewRequest(http.MethodPost, "/mcp-relay/register", bytes.NewReader(register))
-	req.Header.Set("Authorization", "Bearer relay")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("register status=%d body=%s", w.Code, w.Body.String())
-	}
-
-	payload := []byte(`{"enabled":true,"fail_count_base":4,"nodes":[{"server_id":"shell:haos","rank":1,"enabled":true,"hub_url":"http://203.0.113.10:9001"},{"server_id":"shell:node-44","rank":2,"enabled":true}]}`)
-	req = httptest.NewRequest(http.MethodPost, "/admin/api/failover", bytes.NewReader(payload))
-	req.Header.Set("Authorization", "Bearer ctl")
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("save failover status=%d body=%s", w.Code, w.Body.String())
-	}
-	if _, err := os.Stat(cfg.FailoverConfigFile); err != nil {
-		t.Fatalf("failover config not written: %v", err)
-	}
-	if _, err := os.Stat(cfg.FailoverStateFile); err != nil {
-		t.Fatalf("failover state not written: %v", err)
-	}
-
-	req = httptest.NewRequest(http.MethodGet, "/admin/api/failover", nil)
-	req.Header.Set("Authorization", "Bearer ctl")
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("get failover status=%d body=%s", w.Code, w.Body.String())
-	}
-	var got map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	cfgMap := got["config"].(map[string]any)
-	if cfgMap["enabled"] != true || int(cfgMap["fail_count_base"].(float64)) != 4 {
-		t.Fatalf("bad failover config: %#v", cfgMap)
-	}
-
-	req = httptest.NewRequest(http.MethodGet, "/admin/api/failover/state", nil)
-	req.Header.Set("Authorization", "Bearer ctl")
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("state status=%d body=%s", w.Code, w.Body.String())
-	}
-	if strings.Contains(w.Body.String(), "frp-secret") || strings.Contains(w.Body.String(), "should-not-leak") {
-		t.Fatalf("state without secrets leaked token material: %s", w.Body.String())
-	}
-	if !strings.Contains(w.Body.String(), "shell:haos") || !strings.Contains(w.Body.String(), "u-test") {
-		t.Fatalf("state missing agent/tunnel fields: %s", w.Body.String())
-	}
-
-	req = httptest.NewRequest(http.MethodGet, "/admin/api/failover/state?secrets=1", nil)
-	req.Header.Set("Authorization", "Bearer ctl")
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("state status=%d body=%s", w.Code, w.Body.String())
-	}
-	if strings.Contains(w.Body.String(), "frp-secret") || strings.Contains(w.Body.String(), "should-not-leak") {
-		t.Fatalf("state leaked credential material: %s", w.Body.String())
 	}
 }
 
@@ -3036,7 +2952,7 @@ func TestAskBeforeWriteCoversPinnedServerAndLegacyAgentAliases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest(http.MethodPost, "/agent/hub", bytes.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, "/server/hub", bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, req)
@@ -3118,7 +3034,7 @@ func TestBoundedAutonomousProfileStopsWriteBudgetAcrossRelay(t *testing.T) {
 				path = "/server/hub/actions/tools/approve_pending_server"
 				body, err = json.Marshal(args)
 			} else {
-				path = "/agent/hub"
+				path = "/server/hub"
 				body, err = json.Marshal(map[string]any{
 					"jsonrpc": "2.0", "id": index, "method": "tools/call",
 					"params": map[string]any{"name": "approve_pending_server", "arguments": args},
@@ -3518,7 +3434,6 @@ func TestCriticalHubEndpointsFailClosed(t *testing.T) {
 		{http.MethodGet, "/queue/victim?timeout=0", ""},
 		{http.MethodPost, "/mcp-relay/register", `{"agent_id":"attacker"}`},
 		{http.MethodGet, "/admin/api/overview", ""},
-		{http.MethodPost, "/admin/api/failover/reclaim/accept", `{}`},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		rec := httptest.NewRecorder()

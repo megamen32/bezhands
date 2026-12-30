@@ -342,8 +342,9 @@ func (s *Server) completedRelayJob(r *http.Request, target string, job *shellJob
 	return original
 }
 
-func needsClientReceipt(r *http.Request, j *shellJob) bool {
-	return r != nil && j != nil && j.ClientHistory && taskTerminal(j.Status) && j.Status != "cancelled" && !offlineShellMCP(r)
+func (s *Server) needsClientReceipt(r *http.Request, j *shellJob) bool {
+	// The executor returns to home after failover and stops polling the standby.
+	return r != nil && j != nil && j.ClientHistory && taskTerminal(j.Status) && j.Status != "cancelled" && !offlineShellMCP(r) && !s.localStandby()
 }
 
 func (s *Server) clientHistoryTask(r *http.Request, id, owner string) (*shellJob, bool) {

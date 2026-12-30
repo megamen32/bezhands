@@ -26,9 +26,18 @@ func (s *Server) deliveryRoster() (verifiedRoster, bool) {
 	return r, err == nil && r.fresh(s.now().Unix())
 }
 
+// localStandby holds also after the signed list expired: a standby keeps
+// serving from the last one while home is lost. Every request asks, so it does
+// not wait for the list's lock: a slow disk may hold that during a renewal.
 func (s *Server) localStandby() bool {
-	r, _ := s.deliveryRoster()
-	return s.ordered != nil && r.nodes[s.ordered.id].standby()
+	if s.ordered == nil || s.ordered.signedRoster == nil {
+		return false
+	}
+	if self := s.ordered.self.Load(); self != nil {
+		return self.standby()
+	}
+	r, err := s.ordered.signedRoster()
+	return err == nil && r.nodes[s.ordered.id].standby()
 }
 
 // rightsPeer names the roster entry of a member and tells whether it is a
@@ -106,9 +115,36 @@ func (s *Server) offerStandby(id, known string) connectionRightsBundle {
 	bundle, _ := c.current()
 	s.mu.Lock()
 	bundle.Profiles = cloneAccessProfiles(s.accessProfiles)
+	for id, profile := range bundle.Profiles {
+		// Only home can check the owner behind a read of every file.
+		profile.InspectAllFiles = false
+		bundle.Profiles[id] = profile
+	}
+	bundle.Bindings = make(map[string]standbyBinding)
+	bundle.Apps = make(map[string]standbyApp)
+	for id, token := range s.managedMCP {
+		if token.TokenKind == "oauth_refresh" {
+			if app, ok := standbyApplication(id, token, s.oauthClients, bundle.Profiles); ok {
+				bundle.Apps[id] = app
+			}
+			continue
+		}
+		profileID := token.ProfileID
+		if profileID == "" {
+			profileID = s.oauthClients[token.ClientID].ProfileID
+		}
+		if profileID == "" {
+			profileID = standbyOwnerProfile(bundle.Profiles)
+		}
+		if profileID != "" && token.RevokedAt == 0 {
+			bundle.Bindings[id] = standbyBinding{profileID, token.Scope, token.AccessMode}
+		}
+	}
 	s.mu.Unlock()
-	// Only the public decisions and profile restrictions cross this boundary.
-	// The distinct hash forces a first download after switching roles.
+	// Only the public decisions, profile restrictions and the approved machines
+	// cross this boundary. The distinct hash forces a first download after
+	// switching roles.
+	bundle.Machines = s.signedMachines(bundle.Key)
 	raw, _ := json.Marshal(bundle)
 	bundle.Revision = sha256Hex(raw)
 	d := &c.delivery

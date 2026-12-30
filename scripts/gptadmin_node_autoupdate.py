@@ -19,6 +19,7 @@ import shutil
 import ssl
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
@@ -775,6 +776,12 @@ def latest_public_full_release_from_atom(deadline):
         raise RuntimeError('no accepted public full release exists')
     version, _, tag = max(entries, key=lambda row: (row[0], row[1]))
     return tag, version
+
+
+def refused_turn(result):
+    """Why another server goes first, '' if the manager did not stop for that."""
+    found = re.search(r'update turn refused: (.+)', result.stderr.decode('utf-8', 'replace'))
+    return found[1].strip() if found and 'cancel is unverified' not in found[1] else ''
 
 
 def safely_deferred_for_busy_node(result):
@@ -1565,31 +1572,51 @@ def reconcile_completed_hold(manager, names):
         return False
 
 
-def reconcile_native_timer(manager,names):
-    """Repair only an explicitly enrolled, already enabled native timer.
-    Never unmask or enable a disabled unit, overwrite drop-ins, or start an update.
-    """
+def reconcile_native_state(manager,names):
+    """Prove what an earlier run left behind. Downloads and installs nothing."""
     if (STATE/'hold.json').exists() and not (settle_hold(manager,names) or reconcile_completed_hold(manager,names)):
         return {'ok':False,'code':'native_recovery_hold','retryable':False}
-    runner=manager.Runner()
-    if set(manager.active_node_names(runner))!=set(names):
+    if set(manager.active_node_names(manager.Runner()))!=set(names):
         return {'ok':False,'code':'native_enrollment_mismatch','retryable':False}
-    manager.active_node_versions(manager.DEFAULT_LAYOUT,names)
-    enabled=runner.run(['systemctl','is-enabled',manager.AUTOUPDATE_TIMER],timeout=5)
-    if enabled.returncode or enabled.stdout.strip()!='enabled':
-        return {'ok':False,'code':'native_timer_not_enabled','retryable':False}
-    active=runner.run(['systemctl','is-active',manager.AUTOUPDATE_TIMER],timeout=5)
-    if active.returncode==0 and active.stdout.strip()=='active':
-        return {'ok':True,'code':'native_timer_healthy','changed':False}
-    if active.stdout.strip() not in ('inactive','failed'):
-        return {'ok':False,'code':'native_timer_state_unknown','retryable':True}
-    # PID 1 owns scheduling; this does not execute the updater in the Node.
-    # An operator's disabled/masked state always wins over reconciliation.
-    manager.systemctl(runner,'start','--no-block',manager.AUTOUPDATE_TIMER,timeout=5)
-    check=runner.run(['systemctl','is-active',manager.AUTOUPDATE_TIMER],timeout=5)
-    return {'ok':check.returncode==0 and check.stdout.strip()=='active',
-            'code':'native_timer_started' if check.returncode==0 and check.stdout.strip()=='active' else 'native_timer_start_pending',
-            'changed':True}
+    return {'ok':True,'code':'native_state_settled'}
+
+
+def outstanding_problem():
+    """Why the last run did not end with the newest release, '' when it did."""
+    try:
+        return str(json.loads((STATE/'hold.json').read_text()).get('reason') or 'hold')
+    except FileNotFoundError:
+        pass
+    except (OSError,ValueError,AttributeError):
+        return 'hold.json is unreadable'
+    try:
+        return str(json.loads((STATE/'retry.json').read_text()).get('reason') or 'retry')
+    except FileNotFoundError:
+        return ''
+    except (OSError,ValueError,AttributeError):
+        return 'retry.json is unreadable'
+
+
+def write_last_check(path, problem):
+    """The node reads this: it starts the next check and shows the result."""
+    pending = path.with_name(path.name+'.new')
+    pending.write_text(json.dumps({'at':int(time.time()),'problem':problem[:240]})+'\n')
+    pending.chmod(0o600)
+    os.replace(pending,path)
+
+
+def main(**options):
+    """One run of update(), and its result for the node that asked for it."""
+    if options.get('shadow') is not None or {'--check','--reconcile-only','-h','--help'} & set(sys.argv[1:]):
+        return update(**options)
+    try:
+        problem = update(**options) or outstanding_problem()
+    except BlockingIOError:
+        raise  # The run that holds the lock writes the result.
+    except Exception as error:
+        write_last_check(STATE/'last-check.json', str(error) or type(error).__name__)
+        raise
+    write_last_check(STATE/'last-check.json', problem)
 
 
 def plan_readers(stdout):
@@ -1641,7 +1668,7 @@ def site_upgrade_receipt(raw,source):
     return {k:result[k] for k in ('ok','command','target_revision','readers','writers') if k in result}
 
 
-def main(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
+def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
     if shadow is not None:
         # In-process only until authority and adapters are deployed. Return
         # before config, updater state, manager, downloads, or installation.
@@ -1650,7 +1677,8 @@ def main(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
     parser = argparse.ArgumentParser(description=__doc__)
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--check', action='store_true', help='verify the public package without restarting a service')
-    mode.add_argument('--reconcile-only', action='store_true', help='verify native recovery state and restore an enabled inactive timer without downloading or updating')
+    # REMOVE_AFTER(1280): a Node of 1279 still calls this; from 1280 on every check does it.
+    mode.add_argument('--reconcile-only', action='store_true', help='verify what an earlier run left behind without downloading or updating')
     args = parser.parse_args()
     if os.geteuid() != 0:
         raise ValueError('root is required for the existing native Node manager')
@@ -1673,7 +1701,7 @@ def main(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
         manager = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(manager)
         if args.reconcile_only:
-            result=reconcile_native_timer(manager,names)
+            result=reconcile_native_state(manager,names)
             print(json.dumps(result,sort_keys=True))
             return
         # A package check is read-only. Reconcile completed readback evidence
@@ -1743,8 +1771,9 @@ def main(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
         except ReleaseIndexDeferred as error:
             # Leave any prior install receipt/hold alone. The regular timer,
             # not this run, can try again with a fresh complete release index.
-            print(json.dumps(release_index_deferred_receipt(error.retry_after), sort_keys=True))
-            return
+            receipt = release_index_deferred_receipt(error.retry_after)
+            print(json.dumps(receipt, sort_keys=True))
+            return receipt['reason']
         version = release.get('build_version')
         if version is None:
             version = int(release['tag_name'].split('-')[1][1:])
@@ -1892,6 +1921,14 @@ def main(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
                     raise RuntimeError('manager cleanup unverified; no further automatic update') from None
                 (STATE/(name+'-last-private.log')).write_bytes(result.stdout+result.stderr)
                 if result.returncode:
+                    if turn := refused_turn(result):
+                        # Nothing was changed, and the next check asks again.
+                        restore_helpers(source)
+                        clear_hold()
+                        print(json.dumps({'updated':bool(results),'complete':False,'deferred':True,'source':source,
+                                          'verified_instances':results,'reason':'another_server_first','detail':turn},
+                                         ensure_ascii=False))
+                        return 'ждёт очереди: '+turn
                     if safely_deferred_for_busy_node(result):
                         receipt={'updated':bool(results),'complete':False,'source':source,
                                  'verified_instances':results,'instance':name,

@@ -10,6 +10,21 @@ import (
 	"strings"
 )
 
+// connectionRecordProfileID returns the profile ID stored on the caller's own
+// connection record. It reads the live store; callers use it for identity
+// reporting only, never for a rights decision.
+func (s *Server) connectionRecordProfileID(claims map[string]any) string {
+	if len(claims) == 0 {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if record, managed := s.managedMCP[firstString(claims, "jti")]; managed {
+		return record.ProfileID
+	}
+	return s.oauthClients[oauthConnectionID(claims)].ProfileID
+}
+
 // Reuse the existing owner endpoints with the caller's original credentials.
 func (s *Server) callAccessClientTool(r *http.Request, name string, args map[string]any) (map[string]any, int) {
 	if r == nil {
@@ -21,7 +36,14 @@ func (s *Server) callAccessClientTool(r *http.Request, name string, args map[str
 	action, id := firstString(args, "action"), firstString(args, "id")
 	if name == "access_clients" && action == "whoami" {
 		claims, _ := r.Context().Value(authClaimsContextKey{}).(map[string]any)
-		return map[string]any{"client_id": firstString(claims, "client_id"), "token_id": firstString(claims, "jti"), "admin": s.requestHasAdminRole(r), "access_mode": requestAccessMode(r), "profile_id": AccessProfileIDFromRequest(r)}, 200
+		profileID := AccessProfileIDFromRequest(r)
+		if profileID == "" {
+			// An owner-role connection keeps full access without a bound
+			// profile (accessProfileBinding), but its record may still name
+			// one; report that stored value without applying it.
+			profileID = s.connectionRecordProfileID(claims)
+		}
+		return map[string]any{"client_id": firstString(claims, "client_id"), "token_id": firstString(claims, "jti"), "admin": s.requestHasAdminRole(r), "access_mode": requestAccessMode(r), "profile_id": profileID}, 200
 	}
 	if strings.ContainsAny(id, "/\\") {
 		return map[string]any{"detail": "id must be one identifier"}, 400

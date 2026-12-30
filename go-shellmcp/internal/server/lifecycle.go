@@ -237,7 +237,18 @@ func (s *Server) selfRepairSettled(state string, problem error) {
 	s.selfRepairState.Store(state)
 }
 
+// ReportUpdatesFrom names who updates a program that embeds this executor: its
+// own updater is off there. Nil leaves the executor's own report. Call it
+// before serving.
+func (s *Server) ReportUpdatesFrom(source func() (state, problem string, checkedAt int64)) {
+	s.updateReport = source
+}
+
 func (s *Server) reportUpdates(beat *hub.Beat) {
+	if s.updateReport != nil {
+		beat.SelfRepairState, beat.SelfRepairProblem, beat.SelfRepairCheckedAt = s.updateReport()
+		return
+	}
 	beat.SelfRepairDesired = int(s.selfRepairDesired.Load())
 	beat.SelfRepairState, _ = s.selfRepairState.Load().(string)
 	beat.SelfRepairProblem, _ = s.selfRepairProblem.Load().(string)

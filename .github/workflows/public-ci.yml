@@ -461,6 +461,14 @@ jobs:
       if: matrix.suite == 'general'
       timeout-minutes: 5
       run: sudo python3 -B tests/e2e/node/update_continuity.py .tmp/node-packages/bezhands-full-linux-amd64.tar.gz
+    - name: Gate normal TLS ingress to a separate WebSocket Node
+      if: matrix.suite == 'general'
+      timeout-minutes: 5
+      run: sudo python3 -B tests/e2e/node/update_continuity.py .tmp/node-packages/bezhands-full-linux-amd64.tar.gz --remote-ingress
+    - name: Gate one exact write through the alternate executor with the writer route closed
+      if: matrix.suite == 'general'
+      timeout-minutes: 5
+      run: sudo python3 -B tests/e2e/node/update_continuity.py .tmp/node-packages/bezhands-full-linux-amd64.tar.gz --remote-ingress --alternate-preflight
     - name: Gate publication on OAuth and direct MCP on the packaged Node
       if: matrix.suite == 'general'
       timeout-minutes: 4
@@ -540,6 +548,27 @@ jobs:
         # refuses a command that does not share its own limits.
         "${mesh[@]}" unshare -m sh -ec 'mount -t tmpfs none /run/systemd; exec "$@"' sh \
           python3 -B tests/e2e/node/ordered_member_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+    - name: Verify a standby serves while all of home is lost
+      if: matrix.suite == 'general'
+      timeout-minutes: 12
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'sudo rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        # Three candidates, the entry, a standby outside home and a machine
+        # outside home. All candidates go away, then return under load.
+        sudo unshare -n python3 -B tests/e2e/node/home_loss.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+    - name: Update three voters one after another
+      if: matrix.suite == 'ordered'
+      timeout-minutes: 15
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        hub=github.com/megamen32/gptadmin/go-hub/internal/hub
+        (cd go-hub && CGO_ENABLED=0 go build -trimpath -o "$fixture/next" \
+          -ldflags "-X $hub.BuildVersion=$(( $(cat ../VERSION) + 1 )) -X $hub.GitCommit=$(printf %040d 1)" ./cmd/gptadmin-node)
+        sudo unshare -n python3 -B tests/e2e/node/ordered_update_turns.py "$fixture/bin/gptadmin-node" "$fixture/next" "$fixture/bin"
     - name: Verify ordered task transport isolation
       if: matrix.suite == 'ordered'
       timeout-minutes: 4
@@ -575,6 +604,16 @@ jobs:
         done
         # The coordinator, still running, loses the network and must catch up when it returns.
         sudo unshare -n python3 -B tests/e2e/node/ordered_cut_off.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+    - name: Gate publication on floating MCP calls while Hubs lead, die and return
+      if: matrix.suite == 'restart-upgrade'
+      timeout-minutes: 5
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        # No call may run twice, and a new one must work as soon as some Hub leads,
+        # also after all three were killed at once.
+        sudo unshare -n python3 -B tests/e2e/node/floating_mesh.py "$fixture/bin/gptadmin-node" "$fixture/bin"
     - name: Gate installed updater history selection through isolated HTTPS and package verification
       if: matrix.suite == 'restart-upgrade'
       timeout-minutes: 2
@@ -607,13 +646,19 @@ jobs:
         candidate="$(jq -er '.git_commit | select(test("^[0-9a-f]{40}$"))' "$fixture/manifest.json")"
         candidate_version="$(jq -er '.build_version | tostring | select(test("^[0-9]+$"))' "$fixture/manifest.json")"
         # The previous executable owns the live input until the successor is
-        # prepared. Exercise both listener modes, original MCP reads and rollback.
+        # prepared. The updater test first makes package verification hit its
+        # deadline, then makes the installed candidate's systemd start hit its
+        # deadline. It proves the old service still answers and the next update
+        # completes without operator intervention.
         python3 -B tests/e2e/node/planned_replacement_controller.py \
           "$old/bin/gptadmin-node" "$fixture/bin/gptadmin-node" "$candidate" \
           --previous-version "${tag##*v}" --candidate-version "$candidate_version"
         python3 -B tests/e2e/node/planned_replacement_controller.py \
           "$old/bin/gptadmin-node" "$fixture/bin/gptadmin-node" "$candidate" \
           --previous-version "${tag##*v}" --candidate-version "$candidate_version" --exercise-rollback
+        # Last, since it installs a real service here: the previous Full takes this one, which then updates by itself.
+        sudo python3 -B tests/e2e/update/full_updates_itself.py \
+          "$old/previous.tar.gz" .tmp/node-packages/bezhands-full-linux-amd64.tar.gz
     - name: Install the browser and system dependencies for OAuth acceptance
       if: matrix.suite == 'general'
       timeout-minutes: 15
@@ -750,54 +795,6 @@ jobs:
       run: |
         test -s dist/index.html
         grep -q '/admin/assets/' dist/index.html
-  failover-e2e:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
-    name: Real failover (${{ matrix.suite }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        suite:
-        - legacy
-        - member-outage
-        - public-app-binding
-    steps:
-    - name: Checkout exact source
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        ref: ${{ github.sha }}
-        persist-credentials: false
-    - name: Setup Docker Buildx
-      uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-      with:
-        cleanup: false
-    - name: Verify the clean exact checkout used by Docker
-      run: |
-        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-        test -z "$(git status --porcelain --untracked-files=all)"
-    - name: Build exact source with reusable Docker layers
-      uses: docker/bake-action@5be5f02ff8819ecd3092ea6b2e6261c31774f2b4
-      with:
-        source: .
-        files: tests/e2e/failover/docker-compose.yml
-        targets: failover-e2e
-        load: true
-        set: |
-          *.context=.
-          failover-e2e.cache-from=type=gha,scope=public-failover-base-v1
-          failover-e2e.tags=gptadmin-ci-failover:${{ github.sha }}
-      env:
-        DOCKER_BUILD_RECORD_UPLOAD: 'false'
-    - name: Expose scoped Docker cache runtime
-      if: matrix.suite == 'member-outage'
-      continue-on-error: true
-      uses: megamen32/bezhands/.github/actions/cache-runtime@36322c5f522630d619e4e4d485690e674e989e1c
-    - name: Run real scenario alongside optional cache upload
-      env:
-        SUITE: ${{ matrix.suite }}
-      run: |
-        bash tools/ci_failover.sh "$SUITE"
   installer-e2e-linux:
     needs: [release-platform-critical]
     runs-on: ubuntu-latest
@@ -928,7 +925,7 @@ jobs:
         if-no-files-found: error
         retention-days: 7
   macos-build:
-    needs: macos-release-packages
+    needs: [macos-release-packages, node-artifact]
     runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
@@ -989,6 +986,27 @@ jobs:
       run: |
         cd go-hub
         GOOS=linux GOARCH=amd64 go build ./...
+    - name: Download this run's Full package for this Mac
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        pattern: gptadmin-node-darwin-amd64-${{ github.sha }}-*
+        path: .tmp/node-attempts
+        merge-multiple: false
+    - name: Let the previous Full take this one, which then updates by itself
+      timeout-minutes: 15
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        python3 tools/ci_newest_artifacts.py gptadmin-node-darwin-amd64 --directory .tmp/node-attempts \
+          --source "$GITHUB_SHA" --attempt "$GITHUB_RUN_ATTEMPT" --output .tmp/node-packages
+        previous="$(gh api --paginate --slurp 'repos/megamen32/bezhands/releases?per_page=100' |
+          python3 tools/select_node_upgrade_base.py "$(cat VERSION)" --machine darwin-amd64)"
+        read -r tag sha archive <<< "$previous"
+        curl --fail --location --retry 2 --max-time 120 \
+          "https://github.com/megamen32/bezhands/releases/download/$tag/$archive" --output "$RUNNER_TEMP/previous.tar.gz"
+        printf '%s  %s\n' "$sha" "$RUNNER_TEMP/previous.tar.gz" | shasum -a 256 --check
+        python3 -B tests/e2e/update/full_updates_itself.py "$RUNNER_TEMP/previous.tar.gz" \
+          .tmp/node-packages/bezhands-full-darwin-amd64.tar.gz
     name: Run exact macOS release package
   windows-shellmcp:
     needs: [node-artifact]
@@ -1041,6 +1059,13 @@ jobs:
       run: |
         ./tests/e2e/install/windows_roles.ps1
         ./tests/e2e/install/windows_release_resolution.ps1
+    - name: Keep a running command through a Windows Node restart
+      shell: pwsh
+      timeout-minutes: 8
+      run: |
+        Set-Location go-hub
+        go test ./cmd/gptadmin-node -run '^TestWindowsCommandSurvivesNodeRestart$' -v -count=1 -timeout 7m
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Exercise Windows standalone polling and successor policy
       shell: pwsh
       run: |
@@ -1278,7 +1303,6 @@ jobs:
     - node-runtime-acceptance
     - android-dns
     - admin-ui-build
-    - failover-e2e
     - installer-e2e-linux
     - candidate-client-contract
     - macos-release-packages
@@ -1336,40 +1360,6 @@ jobs:
         python3 tools/ci_node_acceptance.py all --archive .tmp/node-packages/bezhands-full-linux-amd64.tar.gz \
           --source "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
           --version "$(cat VERSION)" --receipts .tmp/node-acceptance-receipts
-  dev-release:
-    name: Publish the tested build to the dev channel
-    needs: ci-gate
-    if: ${{ needs.ci-gate.result == 'success' && github.repository_id == '1235588595' && github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # The only job of this workflow that may write: a manual full run of a release branch.
-    permissions:
-      contents: write
-    concurrency:
-      group: gptadmin-dev-release
-      cancel-in-progress: false
-    env:
-      GH_TOKEN: ${{ github.token }}
-      DEV_RELEASES_KEEP: ${{ vars.GPTADMIN_DEV_RELEASES_KEEP || '3' }}
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Download the four Full packages of this run
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-      with:
-        pattern: gptadmin-node-*-${{ github.sha }}-*
-        path: .tmp/node-attempts
-        merge-multiple: false
-    - name: Publish the prerelease and remove old dev builds
-      run: |
-        version="$(cat VERSION)"
-        test "$GITHUB_REF" = "refs/heads/release/$version"
-        python3 tools/ci_newest_artifacts.py gptadmin-node-linux-amd64 gptadmin-node-linux-arm64 \
-          gptadmin-node-darwin-amd64 gptadmin-node-darwin-arm64 --directory .tmp/node-attempts \
-          --source "$GITHUB_SHA" --attempt "$GITHUB_RUN_ATTEMPT" --output .tmp/node-packages
-        python3 tools/publish_dev_release.py --directory .tmp/node-packages --source "$GITHUB_SHA" \
-          --version "$version" --keep "$DEV_RELEASES_KEEP"
   release-platform-critical:
     if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Release bundles (${{ matrix.pair }})

@@ -11,6 +11,7 @@ func TestExecutionOriginChildMCPCallPreservesKnownCaller(t *testing.T) {
 	for _, route := range []string{"execute-child", "legacy-child-proxy", "native-shell-control", "pty-terminal-spawn"} {
 		t.Run(route, func(t *testing.T) {
 			s, child := childSchemaFixture(t, t.TempDir())
+			s.settings.Values[childCallWaitSetting] = 1
 			childTool := "hello"
 			if route == "pty-terminal-spawn" {
 				s.mu.Lock()

@@ -157,7 +157,25 @@ class MacNodeUpdaterTests(unittest.TestCase):
             job = plistlib.loads(plist.read_bytes())
             self.assertEqual(job['ProgramArguments'][1], str(script))
             self.assertTrue(job['RunAtLoad'])
+            self.assertNotIn('StartInterval', job)
+            # A throttle would also hold back the check that the Full asks for.
+            self.assertEqual((job['KeepAlive'], 'ThrottleInterval' in job), ({'SuccessfulExit': False}, False))
             self.assertTrue(json.loads((root / 'autoupdate.json').read_text())['enabled'])
+
+    def test_launchd_repeats_a_failed_check_only_for_an_unloaded_full(self):
+        for loaded in (True, False):
+            with self.subTest(loaded=loaded), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                (root / 'node.plist').touch()
+                with patch.object(updater, 'ROOT', root), patch.object(updater, 'update', side_effect=ValueError('no release')), \
+                     patch.object(manager, 'roots', return_value=(root, root / 'node.plist')), \
+                     patch.object(manager, 'loaded', return_value=loaded):
+                    if loaded:
+                        updater.main()
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'no release'):
+                            updater.main()
+                self.assertEqual(json.loads((root / 'last-check.json').read_text())['problem'], 'no release')
 
     def test_large_release_window_is_read_in_bounded_pages(self):
         # Local read/selection logic only. A 100-release response exceeds the
