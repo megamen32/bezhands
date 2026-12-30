@@ -13,6 +13,8 @@ role. With --stall N the first coordinator's disk stops N times instead of the
 program; the role may move once.
 With --fall b or c another server stops first and stays off for --observe
 seconds. The entry lives on b: without it the client must find another way.
+With --other-key c signs sign-ins with a secret of its own, and the coordinator
+must name it, and only it, while c still follows.
 With --waiting the member is away or refused while commands are sent to it, and
 the role stays. What waited too long must not run after the coordinator or the
 member restarts, and the panel cancels only what has not started.
@@ -123,6 +125,20 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
         grants.append(answer.get('grant') if status == 200 else None)
         return grants[-1]
     wait('the entry works', lambda: ask('/admin/api/nodes')[0] == 200)
+    if args.other_key:
+        def named():
+            return re.findall(r'(\S+): this server signs sign-ins with another key', (root / 'a' / 'dev.log').read_text())
+        time.sleep(15)
+        assert not named(), named()
+        configs[2]['OAUTH_CLIENT_SECRET'] = other = secret()
+        stop(processes[2][1])
+        start_hub(2)
+        wait('the coordinator names the server with another key', named)
+        time.sleep(15)
+        print('servers with another key:', named(), flush=True)
+        assert set(named()) == {'shell:c'} and owner(0) == nodes[0]['node_id']
+        assert not any(other in (root / name / 'dev.log').read_text() for name in 'abc'), 'the secret is in a log'
+        return
     if args.own_addresses:
         # Both servers that lead have two rows here, as in a grown network: the one
         # a coordinator writes for itself and the one from its enrollment.
@@ -442,6 +458,7 @@ if __name__ == '__main__':
     parser.add_argument('--stall', type=int, default=0, help="stop the first coordinator's disk this many times instead of its programs")
     parser.add_argument('--fall', choices=['b', 'c'], help='another server falls instead of the first coordinator; with --own-addresses')
     parser.add_argument('--waiting', action='store_true', help='commands wait for a member that is away or refused')
+    parser.add_argument('--other-key', action='store_true', help='one voter has another OAUTH_CLIENT_SECRET')
     parser.add_argument('--observe', type=float, default=40)
     parser.add_argument('--report', action='store_true', help='print what happens instead of failing')
     args = parser.parse_args()

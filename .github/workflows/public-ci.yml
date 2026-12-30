@@ -613,8 +613,9 @@ jobs:
         tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
         # What waited too long, or was cancelled, must not run when the machine returns,
         # also after an update of the coordinator or of the client meanwhile. Every
-        # voter with an address of its own must keep getting its commands.
-        for client in --waiting "--observe 20 --own-addresses"; do
+        # voter with an address of its own must keep getting its commands,
+        # and one that would sign sign-ins with another key is named before it leads.
+        for client in --waiting --other-key "--observe 20 --own-addresses"; do
           sudo unshare -n python3 -B tests/e2e/node/ordered_source_change.py \
             "$fixture/bin/gptadmin-node" "$fixture/bin" $client
         done
