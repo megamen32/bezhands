@@ -5,6 +5,13 @@ All notable changes to BezHands are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.8.0] — не выпущен
+
+### Исправлено
+
+- Узел с сотнями открытых соединений больше не считается неработающим: проверка входа идёт отдельно от подключений клиентов. После внезапного перезапуска соседа вход сам открывает новое соединение.
+- Узел на macOS ищет адреса реле через системный DNS, поэтому не теряет реле при включённом VPN.
+
 ## [1.2.7.9] — 2026-12-29
 
 ### Добавлено
