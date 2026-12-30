@@ -291,8 +291,8 @@ requires the same principal and rechecks the originating target/tool access
 and current target availability. Text indexed directly with `index(text)` is
 owned by that principal and has no external origin.
 
-The Hub settings \`content_source_max_bytes\`, \`content_total_max_bytes\`,
-\`content_max_sources\` and \`content_ttl_seconds\` apply when the store opens.
+The Hub settings `content_source_max_bytes`, `content_total_max_bytes`,
+`content_max_sources` and `content_ttl_seconds` apply when the store opens.
 By default they allow 64 MiB per source, 256 MiB and 1,000 sources per
 principal, with a 24-hour TTL (maximum 7 days). The shared store is limited to
 256 MiB of source payload and 1,000 sources across all principals, not the
