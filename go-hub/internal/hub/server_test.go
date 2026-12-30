@@ -1675,6 +1675,11 @@ func TestMCPListServersSurvivesHubRestartWithDirectStructuredContent(t *testing.
 	}
 }
 
+func pkceChallenge(verifier string) string {
+	sum := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
 func TestCompatibilityEndpoints(t *testing.T) {
 	tmp := t.TempDir()
 	artifactDir := filepath.Join(tmp, "build")
