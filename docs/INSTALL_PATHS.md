@@ -32,6 +32,18 @@ The installer auto-detects the mode:
 | Service | LaunchAgents (`~/Library/LaunchAgents/`) | LaunchDaemons (`/Library/LaunchDaemons/`) |
 | CLI | `~/.local/bin/bezhands` | `/usr/local/bin/bezhands` |
 
+Native **full** uses \`~/Library/Application Support/GPTAdmin/Node\` and the
+\`com.gptadmin.node\` LaunchAgent. On this Mac, \`bezhands status\` reports full,
+and \`bezhands setup\` and the bootstrap installer refuse a second installation.
+For a root-owned standalone client, status prints the administrator command to
+stop its LaunchDaemon and set aside its plist without deleting client data.
+
+Full can [archive a compatible user-mode client](components/NODE.md#macos-full-and-an-existing-client).
+The private \`legacy-client-*\` directory under the full installation contains
+the original client files and \`restore.sh\`. Keep that directory while the old
+GrepMesh LaunchAgent is in use: its original wrapper, binary and config paths
+refer to the backup.
+
 ### Windows
 
 | | user-mode | system-mode |

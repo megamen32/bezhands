@@ -19,7 +19,10 @@ import (
 )
 
 // RunWithDirect binds an optional local service to the registered executor for its lifetime.
-func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, cfg hub.Config, executorConfig shell.Config, start func(context.Context, *shell.Server) (func(), error)) error {
+func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, cfg hub.Config, executorConfig shell.Config,
+	start func(context.Context, *shell.Server) (func(), error),
+	maintenance func(context.Context, hub.Config, shell.Config, *hub.Server, *shell.Server, string) func(),
+) error {
 	defer listener.Close()
 	if err := executorConfig.Validate(); err != nil {
 		return err
@@ -131,6 +134,9 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 	updates, stopUpdates := startFullUpdates(ctx)
 	defer stopUpdates()
 	executor.ReportUpdatesFrom(updates)
+	if maintenance != nil {
+		defer maintenance(ctx, cfg, executorConfig, router, executor, name)()
+	}
 	if activated {
 		var shellErr error
 		var stopping atomic.Int64

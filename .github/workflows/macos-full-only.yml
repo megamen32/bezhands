@@ -39,3 +39,4 @@ jobs:
         run: |
           (cd go-hub && go build -o "$RUNNER_TEMP/full-after" ./cmd/gptadmin-node)
           python3 tests/e2e/install/macos_full_retires_client.py "$RUNNER_TEMP/full-after"
+          (cd go-hub && go test ./internal/node -run '^Test(LegacyBlocker|PlanLegacyChildren)$')

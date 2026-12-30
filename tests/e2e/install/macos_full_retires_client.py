@@ -5,11 +5,14 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
+from shlex import quote
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 DOMAIN = f'gui/{os.getuid()}'
@@ -85,6 +88,9 @@ def scenario(binary, case, baseline=False):
             workers = etc / 'shellmcp-sequence-workers'
             workers.mkdir()
             workers.joinpath('active').touch()
+        if case == 'rollback':
+            etc.parent.chmod(0o500)
+            cleanup.callback(etc.parent.chmod, 0o700)
         if case == 'root':
             assert not ROOT_PLIST.exists(), 'requires disposable runner'
             root_fixture = home / 'root-fixture.plist'
@@ -106,12 +112,11 @@ def scenario(binary, case, baseline=False):
             grep_bin.write_text('#!/bin/sh\n[ -f "$2" ] && exec /bin/sleep 300\n')
             grep_bin.chmod(0o700)
             grep = install / 'bin/run_grepmesh.sh'
-            from shlex import quote
             grep.write_text(f'#!/bin/sh\nexec {quote(str(grep_bin))} --config {quote(str(config))}\n')
             grep.chmod(0o700)
             load_agent(agents, GREP, [str(grep)])
             cleanup.callback(run, 'launchctl', 'bootout', f'{DOMAIN}/{GREP}')
-        env = dict(os.environ, HOME=tmp, GPTADMIN_USER_HOME=tmp, GPTADMIN_INSTALL_MODE='user',
+        env = dict(os.environ, HOME=str(home), GPTADMIN_USER_HOME=str(home), GPTADMIN_INSTALL_MODE='user',
                    GPTADMIN_CONFIG_DIR=str(full / 'config'), GPTADMIN_ROOT=str(full),
                    GPTADMIN_ENV_FILE=str(full / 'fixture-no-env'), GPTADMIN_MESH_MODE='off',
                    GPTADMIN_HUB_HOST='127.0.0.1', GPTADMIN_HUB_PORT=str(port), PUBLIC_ORIGIN=origin,
@@ -143,15 +148,24 @@ def scenario(binary, case, baseline=False):
                 print(exc)
                 return 42
             raise AssertionError('Expected the old product to leave the standalone client running')
+        cli = str(Path(__file__).resolve().parents[3] / 'cli.py')
+        if case == 'root':
+            load_agent(agents, FULL, ['/bin/sleep', '300'])
+            cleanup.callback(run, 'launchctl', 'bootout', f'{DOMAIN}/{FULL}')
+            status = json.loads(run(sys.executable, cli, 'status', '--json', env=env, check=True).stdout)
+            assert 'sudo' in status['legacy_root_client']['command']
         if case != 'same':
             reason = {'other': 'different hub', 'busy': 'worker directories are not empty',
-                      'offline': 'full is not ready', 'credential': 'legacy-child', 'root': 'LaunchDaemon'}[case]
+                      'offline': 'full is not ready', 'credential': 'legacy-child', 'root': 'LaunchDaemon',
+                      'rollback': 'archive gptadmin'}[case]
             wait(lambda: reason in log.read_text(), reason, log)
             assert etc.joinpath('gptadmin.env').exists() and install.is_dir()
             if case != 'root':
                 assert all(loaded(label) and (agents / f'{label}.plist').exists() for label in LABELS)
             else:
                 assert ROOT_PLIST.read_bytes() == root_fixture.read_bytes()
+                assert status['legacy_root_client']['command'] in log.read_text()
+            assert not (full / 'config/shellmcp-mcp.json').exists()
             return
         wait(lambda: 'legacy client archived' in log.read_text(), 'retirement did not complete', log)
         assert not any(loaded(label) or (agents / f'{label}.plist').exists() for label in LABELS)
@@ -160,19 +174,32 @@ def scenario(binary, case, baseline=False):
         assert list(backups[0].parent.rglob('gptadmin.env'))
         registry = json.loads((full / 'config/shellmcp-mcp.json').read_text())
         assert [item['ref'] for item in registry] == ['legacy-child'], registry
-        job = request(origin, '/mcp-relay/call', {'target': 'shell:full-fixture', 'tool': 'shell_exec',
-                       'args': {'cmd': 'printf full-still-works'}})
-        assert 'full-still-works' in json.dumps(job), job
+        body = {'target': 'shell:full-fixture', 'tool': 'shell_exec', 'background': True,
+                'args': {'cmd': 'printf full-still-works'}}
+        try:
+            job = request(origin, '/mcp-relay/call', body)
+        except urllib.error.HTTPError as error:
+            if error.code != 428:
+                raise
+            body['context'] = re.search(rb'"context"\s*:\s*"([^"]+)"', error.read())[1].decode()
+            job = request(origin, '/mcp-relay/call', body)
+        def completed():
+            receipt = request(origin, '/mcp-relay/job/' + job['job_id'])
+            return receipt['status'] == 'completed' and 'full-still-works' in json.dumps(receipt)
+
+        wait(completed, 'Full did not return a successful command receipt', log)
         if not loaded(FULL):
             # Registration is required by the CLI, which should not infer an
             # installation merely from files on disk.
             load_agent(agents, FULL, ['/bin/sleep', '300'])
             cleanup.callback(run, 'launchctl', 'bootout', f'{DOMAIN}/{FULL}')
-        cli = str(Path(__file__).resolve().parents[3] / 'cli.py')
         status = run(sys.executable, cli, 'status', '--json', env=env, check=True)
         assert json.loads(status.stdout)['role'] == 'full', status.stdout
         setup = run(sys.executable, cli, 'setup', '--role', 'client', env=env)
-        assert setup.returncode and 'full' in (setup.stderr + setup.stdout).lower(), setup
+        assert setup.returncode and 'уже установлен BezHands full' in setup.stderr + setup.stdout, setup
+        installer = str(Path(cli).parent / 'deploy/install.sh')
+        boot = run('bash', installer, env=dict(env, GPTADMIN_INSTALL_ROLE='client'))
+        assert boot.returncode and 'уже установлен BezHands full' in boot.stderr, boot
         assert loaded(GREP) and config.read_text() == 'fixture'
         run('launchctl', 'kickstart', '-k', f'{DOMAIN}/{GREP}', check=True)
         wait(lambda: 'state = running' in run('launchctl', 'print', f'{DOMAIN}/{GREP}').stdout,
@@ -190,6 +217,6 @@ if __name__ == '__main__':
     assert not any(loaded(label) for label in (*LABELS, FULL, GREP))
     if '--baseline' in sys.argv:
         sys.exit(scenario(sys.argv[1], 'same', baseline=True))
-    for variant in ('other', 'busy', 'offline', 'credential', 'root', 'same'):
+    for variant in ('other', 'busy', 'offline', 'credential', 'root', 'rollback', 'same'):
         scenario(sys.argv[1], variant)
         print(f'{variant}: passed', flush=True)

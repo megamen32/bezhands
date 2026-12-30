@@ -6204,7 +6204,70 @@ def _probe_hub_status(url: str, timeout: float = 4.0) -> tuple[str, int, str]:
     except (OSError, ValueError, urllib.error.URLError):
         return 'unreachable', round((time.monotonic() - started) * 1000), ''
 
+_MAC_FULL_LABEL = 'com.gptadmin.node'
+_MAC_ROOT_CLIENT = 'com.gptadmin.shellmcp'
+_MAC_ROOT_CLIENT_RETIRE = (
+    "sudo sh -c 'p=/Library/LaunchDaemons/com.gptadmin.shellmcp.plist; "
+    "launchctl disable system/com.gptadmin.shellmcp && "
+    "{ launchctl bootout system/com.gptadmin.shellmcp || "
+    "! launchctl print system/com.gptadmin.shellmcp >/dev/null 2>&1; } && "
+    "{ [ ! -e \"$p\" ] || { mv -n \"$p\" \"$p.disabled\" && [ ! -e \"$p\" ]; }; }'"
+)
+_MAC_FULL_SETUP_MESSAGE = 'На этом Mac уже установлен BezHands full (хаб и клиент). Отдельный клиент не нужен; проверь bezhands status.'
+
+
+def _mac_full_installation():
+    if not IS_MACOS:
+        return None
+    root = USER_HOME / 'Library/Application Support/GPTAdmin/Node'
+    plist = USER_HOME / 'Library/LaunchAgents' / f'{_MAC_FULL_LABEL}.plist'
+    return root if plist.is_file() and (root / 'node.env.json').is_file() else None
+
+
+def _mac_full_status(root):
+    # This package uses the user LaunchAgent even when status is invoked via sudo.
+    uid = os.environ.get('SUDO_UID') or str(os.getuid())
+    loaded = any(run(['/bin/launchctl', 'print', f'{domain}/{uid}/{_MAC_FULL_LABEL}'],
+                     check=False, capture=True, timeout=3).returncode == 0
+                 for domain in ('gui', 'user'))
+    root_client = (
+        Path(f'/Library/LaunchDaemons/{_MAC_ROOT_CLIENT}.plist').is_file()
+        or run(['/bin/launchctl', 'print', f'system/{_MAC_ROOT_CLIENT}'],
+               check=False, capture=True, timeout=3).returncode == 0
+    )
+    try:
+        values = json.loads((root / 'node.env.json').read_text())
+        origin = _machine_url(values.get('PUBLIC_ORIGIN')) if isinstance(values, dict) else None
+    except (OSError, ValueError):
+        origin = None
+    health = None
+    ok = False
+    if loaded and origin:
+        state, latency, detail = _probe_hub_status(origin)
+        health = {'state': state, 'latency_ms': latency, 'detail': detail}
+        ok = state == 'reachable'
+    result = {'installed': True, 'role': 'full', 'ok': ok, 'hub_url': origin,
+              'hub_health': health,
+              'services': [{'name': _MAC_FULL_LABEL, 'status': 'ok' if ok else 'error'}]}
+    if not ok:
+        result['error'] = 'unhealthy'
+    if root_client:
+        result['legacy_root_client'] = {'status': 'manual_retirement_required', 'command': _MAC_ROOT_CLIENT_RETIRE}
+    return result
+
+
 def cmd_status(args):
+    full = _mac_full_installation()
+    if full is not None:
+        status = _mac_full_status(full)
+        if getattr(args, 'json', False):
+            return status
+        print_header('BezHands Status')
+        print('  BezHands full (хаб и клиент): ' + ('работает' if status['ok'] else 'не отвечает'))
+        if 'legacy_root_client' in status:
+            print_warn('Отдельный клиент установлен через root LaunchDaemon. Отключить и убрать из автозапуска:')
+            print('  ' + status['legacy_root_client']['command'])
+        return
     units = installed_units()
     if getattr(args, 'json', False):
         env = env_read()
@@ -11351,6 +11414,8 @@ def _run_server_update(args, path):
 
 
 def _run_install_command(args):
+    if args.func is setup_interactive and _mac_full_installation() is not None:
+        die(_MAC_FULL_SETUP_MESSAGE)
     # Lock this installation's directory, not the replaceable env file.
     # The update's snapshot, rollback and service restarts must share one lock.
     import fcntl

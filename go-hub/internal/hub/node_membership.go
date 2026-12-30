@@ -1991,8 +1991,9 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 	localName, localID, localFingerprint := s.memberLocalExecutorIdentity()
 	executorMeta := executorMetaForWriter(s.memberLocalExecutorMeta(), writerBuild)
 	generation := s.writerAuthGeneration()
+	reportedState := s.membershipReportedState()
 	payload := map[string]any{
-		"revision": viewRevision, "state": s.membershipReportedState(), "build": GitCommit,
+		"revision": viewRevision, "state": reportedState, "build": GitCommit,
 		"hub_build_version": machineBuild(BuildVersion),
 		"outbound_ws":       true, "storage_ok": true, "snapshot_revision": generation,
 		"endpoint": s.cfg.NodePublicURL, "local_name": localName, "local_id": localID, "local_fingerprint": localFingerprint,
@@ -2126,6 +2127,9 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		s.membershipApplyControlSnapshot(client, writer)
 	}
 	s.pullConnectionRights(client, writer, true)
+	if !heartbeatResponse.Follower && reportedState == nodeStateReady {
+		s.memberReadyHeartbeat.Store(s.now().UnixNano())
+	}
 }
 
 func (s *Server) membershipReportedState() string {
