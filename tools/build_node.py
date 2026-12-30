@@ -209,6 +209,9 @@ def ordered_tools(stage: Path) -> dict[str, Path]:
         raise RuntimeError('mesh-core source archive checksum mismatch')
     with tarfile.open(archive, 'r:') as package:
         package.extractall(source, filter='data')
+    # The pinned upstream observer has no durable restart budget yet.
+    subprocess.run(['git', 'apply', '--', ROOT / 'tools/mesh_core_watchdog.patch'],
+                   cwd=source, env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(stage)), check=True)
 
     triple = 'x86_64-unknown-linux-musl'
     target = stage / 'mesh-target'

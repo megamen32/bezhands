@@ -1,0 +1,205 @@
+--- a/src/bin/service.rs
++++ b/src/bin/service.rs
+@@ -446,7 +446,7 @@
+             (_, None) => response(&mut stream,"400 Bad Request",json!({"error":"invalid_period"})).await,
+             (Some(mesh), Some((period, restart_after))) => {
+                 mesh.ready(period);
+-                let restarts = service_watch::watch(stream.peer_cred()?.pid(), restart_after);
++                let restarts = service_watch::watch(stream.peer_cred()?.pid(), restart_after, service_watch::socket());
+                 response(&mut stream,"200 OK",json!({"ok":true, "restarts":restarts})).await
+             }
+         };
+@@ -868,6 +868,7 @@
+             None => None,
+         });
+         let listener = UnixListener::bind(&socket).context("bind private core socket")?;
++        service_watch::set_socket(socket.clone());
+         let owned = std::fs::symlink_metadata(&socket)?;
+         let generation = OwnedSocket { path: socket.clone(), dev: owned.dev(), inode: owned.ino(), uid: owned.uid() };
+         std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+--- a/src/bin/service_watch/mod.rs
++++ b/src/bin/service_watch/mod.rs
+@@ -3,15 +3,37 @@
+ //! asked for that itself. Its number is compared with our parent's right before
+ //! each signal: while the kernel names it as our parent, no stranger has it.
+ use serde::Deserialize;
+-use std::sync::{Mutex, Once};
+-use std::time::{Duration, Instant};
++use std::fs::{File, OpenOptions};
++use std::io::{self, Write};
++use std::os::unix::fs::OpenOptionsExt;
++use std::path::{Path, PathBuf};
++use std::sync::{Mutex, Once, OnceLock};
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+ const MAX_SILENCE_MS: u64 = 3_600_000;
+ /// How long the stopped service may write down where it hung.
+ const LAST_WORDS: Duration = Duration::from_secs(10);
+
+-static DEADLINE: Mutex<Option<(i32, Instant)>> = Mutex::new(None);
++const RESTART_COOLDOWN: Duration = Duration::from_secs(3600);
++
++#[derive(Clone, PartialEq)]
++struct Watch {
++    pid: i32,
++    deadline: Instant,
++    socket: PathBuf,
++}
++
++static DEADLINE: Mutex<Option<Watch>> = Mutex::new(None);
+ static WATCHING: Once = Once::new();
++static SOCKET: OnceLock<PathBuf> = OnceLock::new();
++
++pub fn set_socket(socket: PathBuf) {
++    let _ = SOCKET.set(socket);
++}
++
++pub fn socket() -> Option<&'static Path> {
++    SOCKET.get().map(PathBuf::as_path)
++}
+
+ /// How long the service vouches for itself, and after how much silence it wants
+ /// to be restarted.
+@@ -25,45 +47,102 @@
+ }
+
+ /// Tells whether the caller will be restarted when it falls silent.
+-pub fn watch(caller: Option<i32>, restart_after: Option<Duration>) -> bool {
++pub fn watch(caller: Option<i32>, restart_after: Option<Duration>, socket: Option<&Path>) -> bool {
+     // Somebody else's call says nothing about the watched process.
+     if caller != Some(parent()) { return false; }
+-    let watched = caller.zip(restart_after);
+-    *DEADLINE.lock().unwrap() = watched.and_then(|(pid, after)| Some((pid, Instant::now().checked_add(after)?)));
+-    if watched.is_some() {
++    let watched = (|| Some(Watch {
++        pid: caller?,
++        deadline: Instant::now().checked_add(restart_after?)?,
++        socket: socket?.to_owned(),
++    }))();
++    let armed = watched.is_some();
++    *DEADLINE.lock().unwrap() = watched;
++    if armed {
+         // A thread of its own: the daemon's runtime has other work to do.
+         WATCHING.call_once(|| { std::thread::spawn(guard); });
+     }
+-    watched.is_some()
++    armed
++}
++
++/// The journal spans both process lifetimes. A clock rollback does not make
++/// a previous restart eligible again.
++fn cooldown(now: u128, previous: u128) -> Duration {
++    let elapsed = now.saturating_sub(previous).min(RESTART_COOLDOWN.as_millis());
++    RESTART_COOLDOWN - Duration::from_millis(elapsed as u64)
++}
++
++/// Reserve before signalling. No journal I/O runs on the readiness path.
++fn reserve(socket: &Path) -> io::Result<Duration> {
++    let dir = socket.parent().ok_or_else(|| io::Error::other("restart journal needs a local socket directory"))?;
++    let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
++        .mode(0o600).custom_flags(libc::O_NOFOLLOW).open(socket.with_extension("restart.lock"))?;
++    lock.lock()?;
++    let journal = socket.with_extension("restart.last");
++    let previous = match std::fs::read_to_string(&journal) {
++        Ok(value) => Some(value.parse::<u128>().map_err(io::Error::other)?),
++        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
++        Err(error) => return Err(error),
++    };
++    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_millis();
++    let remaining = previous.map_or(Duration::ZERO, |previous| cooldown(now, previous));
++    if !remaining.is_zero() {
++        return Ok(remaining);
++    }
++    let mut next = tempfile::NamedTempFile::new_in(dir)?;
++    write!(next, "{now}")?;
++    next.as_file().sync_all()?;
++    next.persist(journal)?;
++    File::open(dir)?.sync_all()?;
++    Ok(Duration::ZERO)
+ }
+
+ fn guard() {
++    // Defer only this silence generation; a refreshed watch has a new deadline.
++    let mut deferred: Option<(Watch, Instant)> = None;
+     loop {
+         std::thread::sleep(Duration::from_millis(500));
+         let Some(due) = overdue() else { continue };
+-        let pid = due.0;
+-        eprintln!("mesh: the service that started this daemon (pid {pid}) went silent and is being restarted");
+-        if !end(due) { continue; }
+-        // The restarted service starts a daemon of its own. Leave in order, so that
+-        // no socket stays in its way; a daemon that hangs too just ends.
+-        unsafe { libc::kill(libc::getpid(), libc::SIGTERM); }
+-        std::thread::sleep(LAST_WORDS);
+-        std::process::exit(1);
++        if deferred.as_ref().is_some_and(|(watch, until)| *watch == due && Instant::now() < *until) {
++            continue;
++        }
++        let pid = due.pid;
++        if parent() != pid { return; }
++        let delay = match reserve(&due.socket) {
++            Ok(delay) if delay.is_zero() => {
++                if overdue().as_ref() != Some(&due) || parent() != pid { continue; }
++                eprintln!("mesh: the service that started this daemon (pid {pid}) went silent and is being restarted");
++                if end(&due) {
++                    // The restarted service starts a daemon of its own.
++                    unsafe { libc::kill(libc::getpid(), libc::SIGTERM); }
++                    std::thread::sleep(LAST_WORDS);
++                    std::process::exit(1);
++                }
++                continue;
++            }
++            Ok(delay) => {
++                eprintln!("mesh: restart suppressed by the one-hour cooldown for pid {pid}");
++                delay
++            }
++            Err(error) => {
++                eprintln!("mesh: restart suppressed: cannot reserve durable restart budget: {error}");
++                Duration::from_secs(60)
++            }
++        };
++        deferred = Some((due, Instant::now() + delay));
+     }
+ }
+
+-/// The watched process and when its time ran out, once it did.
+-fn overdue() -> Option<(i32, Instant)> {
+-    DEADLINE.lock().unwrap().filter(|(_, at)| Instant::now() >= *at)
++fn overdue() -> Option<Watch> {
++    DEADLINE.lock().unwrap().as_ref().filter(|watch| Instant::now() >= watch.deadline).cloned()
+ }
+
+ /// SIGABRT lets a program that still runs report its stacks; SIGKILL ends one
+ /// that does not. Tells whether the process is gone: one that survives SIGABRT
+ /// and calls again works after all.
+-fn end(due: (i32, Instant)) -> bool {
+-    let (pid, _) = due;
++fn end(due: &Watch) -> bool {
++    let pid = due.pid;
+     for signal in [libc::SIGABRT, libc::SIGKILL] {
+-        let renewed = overdue() != Some(due);
++        let renewed = overdue().as_ref() != Some(due);
+         if parent() != pid { return true; }
+         if renewed { return false; }
+         unsafe { libc::kill(pid, signal); }
+@@ -94,13 +173,14 @@
+
+     #[test]
+     fn only_the_process_that_started_the_daemon_is_restarted() {
+-        assert!(!watch(Some(std::process::id() as i32), Some(Duration::from_secs(3600))));
+-        assert!(!watch(None, Some(Duration::from_secs(3600))));
+-        assert!(!watch(Some(parent()), None));
++        let socket = Path::new("/tmp/example.sock");
++        assert!(!watch(Some(std::process::id() as i32), Some(Duration::from_secs(3600)), Some(socket)));
++        assert!(!watch(None, Some(Duration::from_secs(3600)), Some(socket)));
++        assert!(!watch(Some(parent()), None, Some(socket)));
+         assert!(DEADLINE.lock().unwrap().is_none());
+-        assert!(watch(Some(parent()), Some(Duration::from_secs(3600))));
+-        assert!(!watch(Some(std::process::id() as i32), None));
++        assert!(watch(Some(parent()), Some(Duration::from_secs(3600)), Some(socket)));
++        assert!(!watch(Some(std::process::id() as i32), None, Some(socket)));
+         assert!(DEADLINE.lock().unwrap().is_some(), "somebody else's call ended the watch");
+-        assert!(!watch(Some(parent()), None), "a call without the period ends the watch");
++        assert!(!watch(Some(parent()), None, Some(socket)), "a call without the period ends the watch");
+     }
+ }

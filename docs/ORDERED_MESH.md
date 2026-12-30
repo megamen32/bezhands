@@ -111,16 +111,24 @@ pauses moves the role once. Shorter pauses never move it. While any live member
 runs a MeshD without this call, the role stays where it is.
 
 A process that hangs as a whole can ask for nothing. So a node, whether it may
-lead or not, tells its MeshD every 2 seconds that it runs (`POST /v1/ready`),
-from a loop that waits for no lock and no disk. After 10 seconds of silence the
-MeshD withdraws the node by itself, until it hears from it again. On Linux, if the node started its own MeshD, after 5 minutes
-the daemon ends that parent process: SIGABRT first, which leaves the stacks of a process that
-still runs in the journal, SIGKILL 10 seconds later. The service manager then
-starts the node again. A fully stopped process cannot print a stack; in that
-case the daemon logs the watchdog action. No restart is armed until the first
-readiness call. A slow or stopped disk does not interrupt readiness. If the process runs, but its state locks stay
-taken for 5 minutes while no call for a file is under way, its requests wait for
-each other: it writes its stacks and ends itself.
+lead or not, tells its MeshD that it runs (`POST /v1/ready`) every two seconds,
+from a loop that waits for no lock and no disk. After ten seconds of silence the
+MeshD withdraws the node until it hears from it again. The majority and write
+fences still apply.
+
+On Linux, if the node started its own bundled MeshD, after five minutes of
+silence the daemon ends that parent process so its service manager starts it
+again. Before signalling, MeshD reserves one restart attempt for the hour in
+`core.restart.last` next to `core.sock`. The reservation survives restarts of
+both processes. If it cannot be saved, MeshD does not signal the process.
+MeshD sends SIGABRT first, to let the Hub write its stacks, and SIGKILL ten
+seconds later if the same Hub is still silent. A fully stopped process cannot
+print a stack; in that case MeshD logs the watchdog action. No restart is armed
+until the first readiness call.
+
+A slow or stopped disk does not interrupt readiness. If the process still
+checks in but its state locks stay taken for five minutes with no pending
+file call, the Hub writes its stacks and exits with an error.
 
 A change of rights that takes longer than a second asks the majority again before
 it counts. When the role moved meanwhile, the former coordinator puts its previous
