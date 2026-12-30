@@ -228,7 +228,7 @@ def start_standby(root, stack, namespaces, binary, mesh, configs, admin):
                GPTADMIN_HUB_PORT='4303', SHELL_NAME='d', SHELL_TOKEN=os.urandom(32).hex(),
                GPTADMIN_READER_OFFLINE_SHARED_SIGNER='0', GPTADMIN_ORIGIN_TLS_HOSTS='192.0.2.5,localhost',
                GPTADMIN_ORIGIN_TLS_CERT=str(d/'tls.crt'), GPTADMIN_ORIGIN_TLS_KEY=str(d/'tls.key'),
-               GPTADMIN_NODE_PUBLIC_URL=SPARE_URL, GPTADMIN_HTTPS_ENTRY='1')
+               GPTADMIN_NODE_PUBLIC_URL=SPARE_URL)
     started = []
     for command in ([mesh/'meshd', '--config', d/'meshd.toml'], [binary]):
         log = stack.enter_context((d/'dev.log').open('ab'))

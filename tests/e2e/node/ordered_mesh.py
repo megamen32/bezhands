@@ -254,7 +254,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
                        GPTADMIN_ORIGIN_TLS_KEY=str(d/'tls.key'), GPTADMIN_NODE_PUBLIC_URL=f'https://{addr}:{4300+i}',
                        GPTADMIN_NODE_WRITER_CONNECT_TO='192.0.2.2')
             if entry:
-                env.update(GPTADMIN_HTTPS_ENTRY='1', GPTADMIN_ORIGIN_TLS_HOSTS=addr+',localhost')
+                env.update(GPTADMIN_ORIGIN_TLS_HOSTS=addr+',localhost')
             if i == 1:
                 env['GPTADMIN_NODE_PEERS'] = json.dumps({'shell:a': {'url': writer_url, 'connect_to': '192.0.2.2'}})
         if connection_rights:
