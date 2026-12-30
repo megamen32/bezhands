@@ -432,6 +432,8 @@ It must name an existing bare repository with already reconciled
 confirmed history for the selected lane, owned by the publisher and
 not writable by other users. In the rehearsal a separate Node publication advances `stable`, and a Full
 publication advances `fleet`; this mapping is not used by installed updaters.
+The historical Node-only pointer cannot select a successor in Full shadow mode:
+its ordered rows use tags outside the final Full release series.
 Pending is written before the
 first GitHub mutation. Only a verified tag with the exact asset set
 confirms the generation. An unknown result keeps the head pending and

@@ -461,7 +461,8 @@ def test_bootstrap_replaces_file_and_symlink_and_cleans_temp(tmp_path):
 MANAGED_RELEASES = 'https://mirror.example/releases'
 
 
-def _managed_node_fixture(tmp_path, manifest_commit='a' * 40, matrix_commit=None, node_artifacts='1'):
+def _managed_node_fixture(tmp_path, manifest_commit='a' * 40, matrix_commit=None, node_artifacts='1',
+                          *, build_version=1260):
     """Fake host layout, release feed and Node package for managed-routing tests."""
     import io
     import json
@@ -534,7 +535,8 @@ else:
     archive = tmp_path / 'node-pkg.tar.gz'
     with tarfile.open(archive, 'w:gz') as tar:
         for name, data in (
-                ('manifest.json', json.dumps({'git_commit': manifest_commit, 'platform': 'linux', 'build_version': 1248}).encode()),
+                ('manifest.json', json.dumps({'git_commit': manifest_commit, 'platform': 'linux',
+                                              'build_version': build_version}).encode()),
                 ('scripts/gptadmin_node_manage.py', helper.encode()),
                 ('scripts/gptadmin_node_probe.py', b''), ('scripts/gptadmin_node_autoupdate.py', b''),
                 ('scripts/gptadmin_dns_sweb.py', b''), ('cli.py', b'')):
@@ -613,7 +615,7 @@ def test_managed_node_default_resolves_full_tag_before_matrix(tmp_path):
     (1277, '1277 1276', 1277), (1279, '1277 1276', 1277), (None, '1278 1277 1276', 1278)])
 def test_managed_node_moves_one_release_at_a_time(tmp_path, api_down, installed, published, chosen):
     import json
-    env = _managed_node_fixture(tmp_path)
+    env = _managed_node_fixture(tmp_path, build_version=chosen)
     download = f'https://github.com/megamen32/bezhands/releases/download/v{chosen}'
     del env['RELEASES_URL']
     # The fake network serves only this release; the installer has to choose it.
@@ -719,8 +721,9 @@ def test_managed_node_matrix_without_host_node_artifact_exits_before_package_dow
     """A matrix without a linux/<arch> node_artifacts entry must fail before any package download."""
     env = _managed_node_fixture(tmp_path, node_artifacts='arm64-only')
     result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
-    assert result.returncode == 1 and 'release lists no node package for linux/amd64' in result.stderr
+    assert result.returncode == 1 and 'release must list exactly one Full package for linux/amd64' in result.stderr
     assert (tmp_path / 'requests').read_text().splitlines() == [MANAGED_RELEASES + '/bezhands-release-matrix.json']
+    assert not (tmp_path / 'capture').exists()
 
 
 def test_android_installer_configures_github_self_repair():
