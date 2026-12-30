@@ -687,9 +687,11 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 		return
 	}
 	if string(request.Body) == `"ordered-admission-v1"` {
-		if s.ordered.currentPeer(context.Background(), request.Peer) {
-			_, _ = conn.Write(orderedJSON(s.orderedAdmission()))
-		}
+		// Admission is a diagnostic witness used to explain a stalled writer.
+		// Do not gate it on the live peer table: MeshD may be publishing the
+		// coordinator transition while the signed roster is still unchanged.
+		// The caller independently performs live-election and final fencing.
+		_, _ = conn.Write(orderedJSON(s.orderedAdmission()))
 		return
 	}
 	var have []controlstore.Digest

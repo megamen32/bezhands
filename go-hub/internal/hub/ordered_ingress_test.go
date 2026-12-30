@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net"
@@ -51,6 +52,7 @@ type ingressMesh struct {
 	firstStatusDelay   time.Duration
 	firstCoordinator   string
 	statusCoordinators []string
+	missingPeerOnce    string
 	failFirstSend      string
 
 	mu        sync.Mutex
@@ -84,6 +86,10 @@ func (m *ingressMesh) serve(w http.ResponseWriter, r *http.Request) {
 		m.firstStatusDelay = 0
 		alive := make(map[string]any, len(m.roster))
 		for _, id := range m.roster {
+			if id == m.missingPeerOnce {
+				m.missingPeerOnce = ""
+				continue
+			}
 			alive[id] = map[string]any{"status": "alive"}
 			if m.dead[id] {
 				alive[id] = map[string]any{"status": "dead"}
@@ -253,6 +259,27 @@ func TestOrderedIngressRecoversLostWriterWitness(t *testing.T) {
 	w := admit(ingressServer(t, mesh, "c", 7), "/admin/api/state")
 	if w.Code != http.StatusNoContent || w.Header().Get("X-GPTAdmin-Writer") != "b" {
 		t.Fatalf("writer witness lost: HTTP %d probes %v", w.Code, mesh.askedPeers())
+	}
+}
+
+// A transition in MeshD's liveness view must not silence an admission
+// observation. The observer remains a signed roster member, and the caller
+// still performs the live election and final fencing checks.
+func TestOrderedAdmissionAnswersDuringPeerViewTransition(t *testing.T) {
+	mesh := &ingressMesh{
+		coordinator:     "b",
+		roster:          ingressRoster,
+		missingPeerOnce: "c",
+		observations:    map[string]orderedObservation{"b": ingressWriter},
+	}
+	s := ingressServer(t, mesh, "a", 7)
+	conn := &entryTestConn{input: bytes.NewReader(orderedJSON(map[string]any{
+		"peer": "c", "body": json.RawMessage(`"ordered-admission-v1"`),
+	}))}
+	s.handleOrderedMesh(conn)
+	var got orderedObservation
+	if json.Unmarshal(conn.output.Bytes(), &got) != nil || got.Node != "a" || got.Writer != "b" {
+		t.Fatalf("admission observation was suppressed during transition: %q", conn.output.String())
 	}
 }
 
