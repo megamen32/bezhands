@@ -275,10 +275,8 @@ func (s *Server) standbyGate(next http.Handler) http.Handler {
 
 // standbyStartProblem refuses the role on a machine that would see requests
 // while home is alive, or that holds what only home may hold.
-func standbyStartProblem(secret, shellToken, leafEntry string, self rosterNode, local, entries []netip.Addr) error {
+func standbyStartProblem(secret, leafEntry string, self rosterNode, local, entries []netip.Addr) error {
 	switch {
-	case shellToken != "":
-		return errors.New("a standby must not have SHELL_TOKEN")
 	case secret != "":
 		return errors.New("a standby must not have OAUTH_CLIENT_SECRET")
 	case leafEntry != "" || self.leaf():

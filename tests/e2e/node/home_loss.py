@@ -223,9 +223,9 @@ def start_standby(root, stack, namespaces, binary, mesh, configs, admin):
     (d/'ordered.json').write_text(json.dumps(dict(
         node_id=spare['node_id'], status_file=str(d/'status'), node_config=str(d/'mesh.json'),
         mesh_socket=str(d/'core.sock'), service_socket=str(d/'control.sock'))))
-    env = {k: v for k, v in configs[1].items() if k not in ('ADMIN_PASSWORD', 'OAUTH_CLIENT_SECRET', 'GPTADMIN_NODE_PEERS', 'SHELL_TOKEN', 'SHELLMCP_TOKEN')}
+    env = {k: v for k, v in configs[1].items() if k not in ('ADMIN_PASSWORD', 'OAUTH_CLIENT_SECRET', 'GPTADMIN_NODE_PEERS')}
     env.update(HOME=str(d), GPTADMIN_ROOT=str(d), GPTADMIN_CONFIG_DIR=str(d), GPTADMIN_HUB_HOST='0.0.0.0',
-               GPTADMIN_HUB_PORT='4303', SHELL_NAME='d',
+               GPTADMIN_HUB_PORT='4303', SHELL_NAME='d', SHELL_TOKEN=os.urandom(32).hex(),
                GPTADMIN_READER_OFFLINE_SHARED_SIGNER='0', GPTADMIN_ORIGIN_TLS_HOSTS='192.0.2.5,localhost',
                GPTADMIN_ORIGIN_TLS_CERT=str(d/'tls.crt'), GPTADMIN_ORIGIN_TLS_KEY=str(d/'tls.key'),
                GPTADMIN_NODE_PUBLIC_URL=SPARE_URL, GPTADMIN_HTTPS_ENTRY='1')
@@ -264,7 +264,7 @@ def relaunch(root, stack, namespaces, configs, binary, mesh, processes, index):
     processes[index] = tuple(started)
 
 
-def connect_app(context, password):
+def connect_app(context, password, profile):
     origin = 'https://qa.test'
     callback = origin + '/connect/callback'
     status, registration = call(context, 'POST', WRITER + '/register', '', dict(redirect_uris=[callback]))
@@ -292,8 +292,8 @@ def connect_app(context, password):
     cookie = login['Set-Cookie'].split(';')[0]
     _, page = request(WRITER, login['Location'], 200, cookie=cookie)
     fields = dict(re.findall(r'name="(consent|onboarding_token)" value="([^"]+)"', page))
-    consent, _ = request(WRITER, '/oauth/authorize', 302, dict(params, **fields, connection_alias='Continuity',
-        customize_access='on', first_choice='profile', existing_profile='home-loss', existing_fleet_ack='on'), cookie)
+    consent, _ = request(WRITER, '/oauth/authorize', 302, dict(params, **fields, connection_alias='Continuity ' + profile,
+        customize_access='on', first_choice='profile', existing_profile=profile, existing_fleet_ack='on'), cookie)
     code = parse_qs(urlsplit(consent['Location']).query)['code'][0]
 
     def exchange(**grant):
@@ -325,6 +325,10 @@ def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node,
                          dict(access_mode='full', approval_mode='bounded_autonomous', allowed_tools=['shell_exec'],
                               allowed_targets=['*']), headers={'If-Match': '*'})
     assert status == 200, (status, reply)
+    status, reply = call(context, 'PUT', WRITER + '/admin/api/access-profiles/owner-superuser', admin,
+                         dict(access_mode='full', approval_mode='bounded_autonomous', allowed_tools=['*'],
+                              allowed_targets=['*']), headers={'If-Match': '*'})
+    assert status == 200, (status, reply)
 
     def issue(name):
         status, reply = call(context, 'POST', WRITER + '/admin/api/mcp/issue-token', admin,
@@ -334,8 +338,11 @@ def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node,
     allowed, revoked, home_only = issue('home-loss-allowed'), issue('home-loss-revoked'), issue('home-loss-home-only')
 
     outside = start_outside(root, stack, binary, context, admin)
-    client, access, renew = connect_app(context, configs[0]['ADMIN_PASSWORD'])
-    until('app at home', lambda: outside.run(access, 'app-home-' + os.urandom(4).hex()))
+    # An application with a profile, and the owner's own chat, which has none.
+    apps = {name: connect_app(context, configs[0]['ADMIN_PASSWORD'], profile)
+            for name, profile in (('app', 'home-loss'), ('chat', 'owner-full'))}
+    for name, (_, access, _) in apps.items():
+        until(name + ' at home', lambda: outside.run(access, f'{name}-home-{os.urandom(4).hex()}'))
     until('outside machine learned the home key', lambda: any((root/'outside').rglob('connection-home.pub')))
     start_standby(root, stack, namespaces, binary, mesh, configs, admin)
     until('standby holds signed decisions', lambda: len(records(root, 'd')) >= 3, 90)
@@ -368,9 +375,12 @@ def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node,
         until('entry falls back to the standby', lambda: served_by(root, context) == 'd', 120)
         first = len(load.jobs)
         until('allowed commands through the standby', load.more(3), 120)
-        local = renew(access)
-        assert 'refresh_token' not in local and 0 < local['expires_in'] <= 3600
-        outside.run(local['access_token'], 'app-standby')
+        local = {}
+        for name, (_, access, renew) in apps.items():
+            local[name] = renew(access)
+            assert 'refresh_token' not in local[name] and 0 < local[name]['expires_in'] <= 3600
+            outside.run(local[name]['access_token'], name + '-standby')
+        print('The application and the owner chat work through the standby', flush=True)
         print(f'Home lost: commands to the outside machine run through the standby after {time.monotonic() - lost:.1f}s', flush=True)
         denied = ('401', '403', 'revoked', 'unauthorized')
         print('Revoked connection refused:', outside.refuse(revoked, 'spare-revoked', denied), flush=True)
@@ -393,7 +403,8 @@ def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node,
         until('entry routes to home again', lambda: served_by(root, context) == 'a', 180)
         until('former leader leads again', lambda: all(owner(i) == nodes[0]['node_id'] for i in range(3)), 120)
         until('commands after the return', load.more(5), 120)
-        outside.run(renew(local['access_token'])['access_token'], 'app-return')
+        for name, (_, _, renew) in apps.items():
+            outside.run(renew(local[name]['access_token'])['access_token'], name + '-return')
     print(f'Home returned under load: {len(load.ran)} commands ran, {load.lost} met a change', flush=True)
 
     counts = {}
@@ -421,7 +432,7 @@ def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node,
         status, page = call(context, 'GET', WRITER + '/admin/api/audit?security=1&limit=500', admin)
         events = page.get('events', []) if status == 200 else []
         return {e['fields'].get('client') for e in events if e.get('name') == 'standby_access'}
-    until('standby sign-ins reached the owner journal', lambda: standby_sign_ins() == {'home-loss-allowed', client}, 90)
+    until('standby sign-ins reached the owner journal', lambda: standby_sign_ins() == {'home-loss-allowed', *(app[0] for app in apps.values())}, 90)
 
 
 if __name__ == '__main__':

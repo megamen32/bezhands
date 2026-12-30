@@ -307,16 +307,15 @@ func TestStandbyRefusesToStart(t *testing.T) {
 	entry := netip.MustParseAddr("192.0.2.10")
 	spare := rosterNode{Roles: []string{standbyRole}}
 	for name, err := range map[string]error{
-		"shell":   standbyStartProblem("", "shell-secret", "", spare, nil, nil),
-		"secret":  standbyStartProblem("s", "", "", spare, nil, nil),
-		"leaf":    standbyStartProblem("", "", `{"listen":":443"}`, spare, nil, nil),
-		"address": standbyStartProblem("", "", "", spare, []netip.Addr{netip.MustParseAddr("::ffff:192.0.2.10")}, []netip.Addr{entry}),
+		"secret":  standbyStartProblem("s", "", spare, nil, nil),
+		"leaf":    standbyStartProblem("", `{"listen":":443"}`, spare, nil, nil),
+		"address": standbyStartProblem("", "", spare, []netip.Addr{netip.MustParseAddr("::ffff:192.0.2.10")}, []netip.Addr{entry}),
 	} {
 		if err == nil {
 			t.Errorf("%s: started", name)
 		}
 	}
-	if err := standbyStartProblem("", "", "", spare, []netip.Addr{netip.MustParseAddr("198.51.100.7")}, []netip.Addr{entry}); err != nil {
+	if err := standbyStartProblem("", "", spare, []netip.Addr{netip.MustParseAddr("198.51.100.7")}, []netip.Addr{entry}); err != nil {
 		t.Fatal(err)
 	}
 }

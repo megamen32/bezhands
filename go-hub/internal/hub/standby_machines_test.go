@@ -189,3 +189,33 @@ func TestStandbyRefusesHomeMachineCallAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// The standby node polls its own hub, as every node does. Its generated
+// SHELL_TOKEN must neither stop the start nor open a queue.
+func TestStandbyServesItsOwnExecutor(t *testing.T) {
+	s, _, _ := spareNode(t)
+	s.cfg.ShellToken = "generated-at-install"
+	local := strings.Repeat("l", 64)
+	identity := map[string]string{"server_id": "id-spare", "public_key": "public", "fingerprint": "print"}
+	if err := s.RegisterLocalExecutor("spare", identity, local); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		method, path, body, token string
+		want                      bool
+	}{
+		{"GET", "/queue/spare", "", local, true},
+		{"POST", "/heartbeat", `{"name":"spare"}`, local, true},
+		{"GET", "/queue/spare", "", s.cfg.ShellToken, false},
+		{"GET", "/queue/outside-a", "", local, false},
+		{"GET", "/queue/outside-a", "", s.cfg.ShellToken, false},
+	} {
+		passed := false
+		r := httptest.NewRequest(c.method, c.path, strings.NewReader(c.body))
+		r.Header.Set("Authorization", "Bearer "+c.token)
+		s.requireShell(func(http.ResponseWriter, *http.Request) { passed = true })(httptest.NewRecorder(), r)
+		if passed != c.want {
+			t.Errorf("%s %s with %.9s: passed=%v", c.method, c.path, c.token, passed)
+		}
+	}
+}

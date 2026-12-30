@@ -60,11 +60,20 @@ func (s *Server) signedMachines(key string) *connectionrights.MachineList {
 	return &list
 }
 
+// standbyShellAuthenticated accepts the node's own executor by the credential
+// made at start, and any other machine by the hash home signed. The node's
+// generated SHELL_TOKEN opens nothing here.
 func (s *Server) standbyShellAuthenticated(r *http.Request) bool {
 	target, err := executorTarget(r)
 	token := bearerToken(r)
 	if err != nil || target == "" || token == "" {
 		return false
+	}
+	s.mu.Lock()
+	local := s.localExecutorTokens[target]
+	s.mu.Unlock()
+	if local != "" {
+		return tokenMatches(r, local)
 	}
 	c := &s.connectionRights
 	c.mu.RLock()

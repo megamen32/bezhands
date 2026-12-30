@@ -52,7 +52,10 @@ whole lifetime, decisions expire and commands are refused until a leader returns
 Choose a machine outside the home network and add it to the signed node roster
 with the `standby` role: install it with a join grant from home and
 `--ordered-role standby` (the writer must be 1279 or later). It must not also be an entry, hold
-`OAUTH_CLIENT_SECRET` or `SHELL_TOKEN`, or run on an address used by the entry. The entry tries
+`OAUTH_CLIENT_SECRET`, or run on an address used by the entry. The `SHELL_TOKEN`
+that its install generated opens nothing on it; never copy one from home.
+Its node key opens only the signed rights at home, so agents do not see the
+standby itself as a machine; to run commands on it, install a separate client there. The entry tries
 all candidates first and the standby only after them. Every client that may use
 the standby must verify signed connection rights on its executor; otherwise the
 standby refuses to send it commands. After adding or changing the roster, wait
