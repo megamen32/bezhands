@@ -1222,11 +1222,12 @@ if IS_MACOS:
         os.chmod(script, 0o755)
         return script
 
-    def _make_plist(label: str, wrapper: Path, log_file: Path) -> str:
+    def _make_plist(label: str, wrapper: Path, log_file: Path, *, restart_on_success: bool = True) -> str:
         # Long-running launchd service plist (hub / shellmcp / frpc / cloudflared):
         # KeepAlive=true so launchd respawns the job if it exits, and RunAtLoad
         # so it boots with the system. The auto-update path does NOT use this
         # template — see _plist_oneshot at module level for oneshot semantics.
+        keep_alive = '<true/>' if restart_on_success else '<dict><key>SuccessfulExit</key><false/></dict>'
         return (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"'
@@ -1238,7 +1239,7 @@ if IS_MACOS:
             f'        <string>{wrapper}</string>\n'
             '    </array>\n'
             '    <key>RunAtLoad</key><true/>\n'
-            '    <key>KeepAlive</key><true/>\n'
+            f'    <key>KeepAlive</key>{keep_alive}\n'
             f'    <key>StandardOutPath</key><string>{log_file}</string>\n'
             f'    <key>StandardErrorPath</key><string>{log_file}</string>\n'
             '</dict></plist>\n'
@@ -1458,18 +1459,53 @@ if IS_MACOS:
         SERVICES_DIR.mkdir(parents=True, exist_ok=True)
         UNIT_PATH_SHELLMCP.write_text(_make_plist(SVC_SHELLMCP_LABEL, wrapper, LOG_DIR / 'shellmcp.log'))
 
+    def _grepmesh_launch_source(python: Path, binary: Path, config: Path) -> str:
+        command = shlex.join([str(python), '-I', '-', str(binary), str(config)])
+        # Let launchd retry genuine failures, not an occupied port. The daemon
+        # still owns the actual bind; if startup races another process after
+        # this check, the next launch sees the winner and exits successfully.
+        return f"#!/bin/sh\nexec {command} <<'GREPMESH_LAUNCH'\n" + """\
+import errno
+import ipaddress
+import json
+import os
+import socket
+import sys
+
+binary, config = sys.argv[1:]
+with open(config, encoding="utf-8") as source:
+    settings = json.load(source)
+for address in dict.fromkeys((settings.get("bind", "127.0.0.1:9419"), settings.get("local_bind"))):
+    if address is None:
+        continue
+    host, _, port = address.rpartition(":")
+    ip = ipaddress.ip_address(host.strip("[]"))
+    family = socket.AF_INET if ip.version == 4 else socket.AF_INET6
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((str(ip), int(port)))
+            probe.listen(1)
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+            print(f"GrepMesh not started: {address} is already in use", file=sys.stderr)
+            sys.exit(0)
+os.execv(binary, [binary, "--config", config])
+GREPMESH_LAUNCH
+"""
+
     def write_grepmesh_unit(enabled: bool, env: dict):
-        if not enabled or not (BIN_DIR / 'grepmesh-mcp').exists():
+        binary = BIN_DIR / 'grepmesh-mcp'
+        if not enabled or not binary.exists():
             return
         LOG_DIR.mkdir(parents=True, exist_ok=True)
-        wrapper = _wrapper_script('grepmesh', BIN_DIR / 'grepmesh-mcp')
-        wrapper.write_text(
-            f'#!/bin/sh\n'
-            f'exec {BIN_DIR / "grepmesh-mcp"} --config {GREPMESH_CONFIG_FILE}\n'
-        )
-        os.chmod(wrapper, 0o755)
+        wrapper = BIN_DIR / 'run_grepmesh.sh'
+        wrapper.write_text(_grepmesh_launch_source(Path(sys.executable).resolve(), binary, GREPMESH_CONFIG_FILE))
+        wrapper.chmod(0o755)
         SERVICES_DIR.mkdir(parents=True, exist_ok=True)
-        UNIT_PATH_GREPMESH.write_text(_make_plist(SVC_GREPMESH_LABEL, wrapper, LOG_DIR / 'grepmesh.log'))
+        UNIT_PATH_GREPMESH.write_text(_make_plist(
+            SVC_GREPMESH_LABEL, wrapper, LOG_DIR / 'grepmesh.log', restart_on_success=False))
 
     def svc_grepmesh_name(): return SVC_GREPMESH_LABEL
 
