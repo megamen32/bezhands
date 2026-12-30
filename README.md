@@ -22,6 +22,8 @@ iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 
 The installer sets up BezHands Full. Follow its prompts; when setup finishes, connect an MCP client to the printed Server address ending in `/mcp` and sign in. Ask it to run `pwd` on the approved Client to see your first result.
 
+Legacy connections stay valid until their owner explicitly rotates or removes them.
+
 ## Advanced
 
 - [Start here: setup and connect an AI client](docs/GETTING_STARTED.md)

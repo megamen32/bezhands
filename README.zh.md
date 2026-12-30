@@ -22,6 +22,8 @@ iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 
 安装程序会配置 BezHands Full。按提示完成设置，然后将 MCP 客户端连接到安装程序显示的、以 `/mcp` 结尾的 Server 地址并登录。让它在已批准的 Client 上运行 `pwd`，即可看到第一个结果。
 
+旧连接会一直有效，直到所有者明确轮换或移除它们。
+
 ## 进阶
 
 - [从这里开始：设置并连接 AI 客户端](docs/GETTING_STARTED.md)
