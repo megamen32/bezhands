@@ -16,18 +16,21 @@ OVERLAY = ROOT / ".gitpublic/public/.github/workflows"
 WORKFLOWS = OVERLAY if OVERLAY.is_dir() else ROOT / ".github/workflows"
 PUBLIC_CI = WORKFLOWS / "public-ci.yml"
 FAST_EXPR = "startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/')"
-FAST_JOBS = {"new-source-size", "go-unit-tests-linux", "public-python"}
+FAST_JOBS = {"new-source-size", "go-unit-tests-linux", "go-cross-compile-platforms", "platform-change-detect", "public-python"}
 
 
 def _ci():
     return yaml.safe_load(PUBLIC_CI.read_text())
 
 
-def _gate(results, full_tier):
+def _gate(results, full_tier, go_changed=None):
     step = next(step for step in _ci()["jobs"]["ci-gate"]["steps"]
                 if step.get("name") == "Require every public product gate of the selected tier")
+    payload = {name: {"result": result} for name, result in results.items()}
+    if go_changed is not None:
+        payload["platform-change-detect"]["outputs"] = {"go_changed": go_changed}
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "FULL_TIER": full_tier,
-           "RESULTS": json.dumps({name: {"result": result} for name, result in results.items()})}
+           "RESULTS": json.dumps(payload)}
     return subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, timeout=30).returncode == 0
 
 
@@ -70,6 +73,28 @@ def test_gate_table():
         ({**fast_ok, "node-artifact": "failure"}, "false", False),
         ({**fast_ok, "node-artifact": "cancelled"}, "false", False),
         (_all("success"), "", False),                              # unknown tier fails closed
+        ({**fast_ok, **dict.fromkeys({"node-artifact", "macos-release-packages", "macos-build", "windows-shellmcp"}, "success")}, "false", True),
     ]
     for results, tier, accepted in cases:
-        assert _gate(results, tier) is accepted, (tier, results)
+        changed = "true" if results.get("macos-build") == "success" else None
+        assert _gate(results, tier, changed) is accepted, (tier, results)
+
+
+def test_fast_tier_cross_compiles_go_without_native_platform_runners():
+    jobs = _ci()["jobs"]
+    cross = jobs["go-cross-compile-platforms"]
+    assert cross["runs-on"] == "ubuntu-latest"
+    assert cross["strategy"]["matrix"]["goos"] == ["windows", "darwin"]
+    compile_step = next(step for step in cross["steps"] if "Compile every Go module" in step.get("name", ""))
+    assert "go build ./..." in compile_step["run"]
+    assert "go test" not in compile_step["run"]
+    assert jobs["macos-build"]["runs-on"] == "macos-26-intel"
+    assert jobs["windows-shellmcp"]["runs-on"] == "windows-latest"
+    assert "platform-change-detect.outputs.go_changed == 'true'" in jobs["macos-build"]["if"]
+    assert "platform-change-detect.outputs.go_changed == 'true'" in jobs["windows-shellmcp"]["if"]
+
+
+def test_platform_native_checks_stay_mandatory_on_full_tier():
+    jobs = _ci()["jobs"]
+    for name in ("macos-build", "windows-shellmcp"):
+        assert "!" + FAST_EXPR in jobs[name]["if"]

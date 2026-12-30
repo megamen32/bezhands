@@ -53,6 +53,33 @@ jobs:
         python3 tools/ci_test_shards.py file-size --base "$base"
     - name: No replaced code past its removal term
       run: python3 scripts/check_remove_after.py
+  platform-change-detect:
+    name: Detect platform-specific source changes
+    runs-on: ubuntu-latest
+    outputs:
+      go_changed: ${{ steps.diff.outputs.go_changed }}
+    steps:
+    - name: Checkout complete history for the comparison
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        fetch-depth: 0
+    - name: Detect Go source changes
+      id: diff
+      shell: bash
+      env:
+        BEFORE: ${{ github.event.before }}
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.sha }}
+        EVENT: ${{ github.event_name }}
+      run: |
+        set -euo pipefail
+        if [[ "$EVENT" == pull_request ]]; then left="$BASE"; else left="$BEFORE"; fi
+        if [[ -z "$left" || "$left" =~ ^0+$ ]]; then echo "go_changed=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+        if git diff --name-only "$left" "$HEAD" | grep -Eq '(^|/)(go-[^/]+/.*\.go$|bezhook/.*\.go$)'; then
+          echo "go_changed=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "go_changed=false" >> "$GITHUB_OUTPUT"
+        fi
   go-unit-tests:
     if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Go source regressions (${{ matrix.os }}, shard ${{ matrix.shard }})
@@ -298,8 +325,38 @@ jobs:
           ${{ runner.temp }}/gptadmin-go-build
           ${{ runner.temp }}/gptadmin-go-mod
         key: ${{ steps.go-cache.outputs.cache-primary-key }}
+  go-cross-compile-platforms:
+    name: Go compile (${{ matrix.goos }})
+    if: ${{ startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [windows, darwin]
+    steps:
+    - name: Checkout exact source
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - name: Setup Go
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      with:
+        go-version: 1.27.2
+        cache: false
+    - name: Compile every Go module for the target platform (without running)
+      shell: bash
+      env:
+        GOOS: ${{ matrix.goos }}
+        CGO_ENABLED: '0'
+      run: |
+        set -euo pipefail
+        for module in go-*/; do
+          [[ -f "$module/go.mod" ]] || continue
+          echo "Compiling $module for $GOOS"
+          (cd "$module" && go build ./...)
+        done
   node-artifact:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    needs: [platform-change-detect]
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') || needs.platform-change-detect.outputs.go_changed == 'true' }}
     name: Exact Node package (${{ matrix.platform }}/${{ matrix.arch }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -860,7 +917,8 @@ jobs:
           --package build/gptadmin-hub.tar.gz \
           --local-origin
   macos-release-packages:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    needs: [platform-change-detect]
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') || needs.platform-change-detect.outputs.go_changed == 'true' }}
     name: Verify both macOS ShellMCP release packages
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -928,7 +986,8 @@ jobs:
         if-no-files-found: error
         retention-days: 7
   macos-build:
-    needs: macos-release-packages
+    needs: [macos-release-packages, platform-change-detect]
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') || needs.platform-change-detect.outputs.go_changed == 'true' }}
     runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
@@ -991,7 +1050,8 @@ jobs:
         GOOS=linux GOARCH=amd64 go build ./...
     name: Run exact macOS release package
   windows-shellmcp:
-    needs: [node-artifact]
+    needs: [node-artifact, platform-change-detect]
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') || needs.platform-change-detect.outputs.go_changed == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -1274,6 +1334,8 @@ jobs:
     - new-source-size
     - go-unit-tests
     - go-unit-tests-linux
+    - go-cross-compile-platforms
+    - platform-change-detect
     - node-artifact
     - node-runtime-acceptance
     - android-dns
@@ -1303,11 +1365,13 @@ jobs:
         results=json.loads(os.environ['RESULTS'])
         # Fast tier: these jobs must succeed and every other job may only be
         # skipped. Full tier: every job must succeed. Unknown tier fails.
-        fast={'new-source-size','go-unit-tests-linux','public-python'}
+        fast={'new-source-size','go-unit-tests-linux','go-cross-compile-platforms','platform-change-detect','public-python'}
         full={'true':True,'false':False}[os.environ['FULL_TIER']]
         assert results and (fast | {'node-runtime-acceptance'}) <= set(results), results
+        changed_go=results.get('platform-change-detect',{}).get('outputs',{}).get('go_changed')=='true'
+        conditional_platform={'node-artifact','macos-release-packages','macos-build','windows-shellmcp'}
         bad={name:job['result'] for name,job in results.items()
-             if job['result']!=('success' if full or name in fast else 'skipped')}
+             if job['result']!=('success' if full or name in fast or (changed_go and name in conditional_platform) else 'skipped')}
         assert not bad, bad
         PY
     - name: Checkout source for exact Linux Node acceptance attestation
