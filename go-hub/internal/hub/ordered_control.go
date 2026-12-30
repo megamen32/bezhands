@@ -51,6 +51,7 @@ type orderedControl struct {
 	mesh              *meshcore.Client
 	witnesses         singleflight.Group
 	doubted           atomic.Bool // no majority sees this node as the coordinator with the latest rights
+	turns             updateTurns
 	questioned        atomic.Bool // one member refused a vote, perhaps because it knows newer rights
 	sync              orderedSyncState
 	mirror            orderedMirror
@@ -404,6 +405,7 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	}
 	if s.ordered.mesh != nil {
 		go s.yieldStalledRole(ctx)
+		go s.followUpdateTurns(ctx, updateTurnLook)
 		if cfg.StatusFile != "" {
 			s.republishOrderedView(ctx, time.Second)
 			go s.mirrorOrderedStatus(ctx, time.Second, orderedStatusRefresh)
@@ -649,8 +651,13 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 			Write  *orderedWriteVote     `json:"ordered-write-v1"`
 			Renew  *renewalProposal      `json:"ordered-renew-v2"`
 			Rights *orderedRightsRequest `json:"ordered-rights-v1"`
+			Turn   *updateTurnAsk        `json:"node-update-turn-v1"`
 		}
 		if json.Unmarshal(request.Body, &vote) != nil {
+			return
+		}
+		if vote.Turn != nil {
+			_, _ = conn.Write(orderedJSON(s.answerUpdateTurn(request.Peer, *vote.Turn)))
 			return
 		}
 		if vote.Rights != nil {

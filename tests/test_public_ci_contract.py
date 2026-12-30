@@ -248,7 +248,7 @@ def test_macos_cross_compile_keeps_the_full_package_gate_in_the_smoke_job(tmp_pa
                    for step in jobs[name]['steps'])
     job = jobs['macos-build']
     assert job['runs-on'] == 'macos-26-intel'
-    assert job['needs'] == 'macos-release-packages'
+    assert job['needs'] == ['macos-release-packages', 'node-artifact']
     assert any(step.get('uses', '').startswith('actions/setup-go@') for step in job['steps'])
     step = next(step for step in job['steps']
                 if step.get('name') == 'Cross-compile Linux artifacts from Mac')

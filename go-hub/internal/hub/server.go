@@ -2085,6 +2085,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc(memberQueuePrefix, s.memberExecutorQueue)
 	mux.HandleFunc(meshCommandsPath, s.requireCtl(s.meshCommandsHTTP))
 	mux.HandleFunc("/admin/api/node/drain", s.requireCtl(s.nodeDrainHTTP))
+	mux.HandleFunc(updateTurnPath, s.requireCtl(s.updateTurnHTTP))
 	mux.HandleFunc(plannedCapabilityPath, s.plannedCapabilityHTTP)
 	mux.HandleFunc("/admin/api/node/handoff", s.requireCtl(s.nodeHandoffHTTP))
 	mux.HandleFunc("/admin/api/agents/connect-info", s.requireCtl(s.trackAccessOperation(s.adminAgentConnectInfo)))

@@ -373,6 +373,7 @@ type Server struct {
 	selfRepairLastCeiling atomic.Int64
 	selfRepairState       atomic.Value // string
 	selfRepairProblem     atomic.Value // string: why the last check or update failed
+	updateReport          func() (state, problem string, checkedAt int64)
 	selfRepairCheckedAt   atomic.Int64 // unix seconds of the last check that got an answer or an error
 }
 

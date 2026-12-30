@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -1780,7 +1781,10 @@ func (s *Server) memberNodeKey() string {
 // capability gates observe the same fields for remote executors.
 var nodeExecutorMetaIntKeys = []string{"build_version", "file_transfer_version", "file_stream_version", "filesystem_acl_version", "cores", "mem_mb", rootDoorMeta}
 
-var nodeExecutorMetaStringKeys = []string{"git_commit", "os", "hostname", "backend", "mode", "default_user", "default_home", "default_cwd", "physical_machine_id", rootRunsAsMeta, rootChildrenMeta}
+var nodeExecutorMetaStringKeys = []string{"git_commit", "os", "hostname", "backend", "mode", "default_user", "default_home", "default_cwd", "physical_machine_id", rootRunsAsMeta, rootChildrenMeta,
+	"self_repair_state", "self_repair_problem", updateCheckedAt}
+
+const updateCheckedAt = "self_repair_checked_at"
 
 var nodeExecutorMetaKeys = append(append([]string{}, nodeExecutorMetaIntKeys...), nodeExecutorMetaStringKeys...)
 
@@ -1823,6 +1827,18 @@ func validateNodeExecutorMeta(meta map[string]any) (map[string]any, error) {
 	return out, nil
 }
 
+// executorMetaForWriter leaves out what the writer would refuse the whole
+// heartbeat for.
+func executorMetaForWriter(meta map[string]any, writerBuild int) map[string]any {
+	// REMOVE_AFTER(1280): a writer of 1279 does not know the update report.
+	if writerBuild < 1280 {
+		for _, key := range []string{"self_repair_state", "self_repair_problem", updateCheckedAt} {
+			delete(meta, key)
+		}
+	}
+	return meta
+}
+
 // memberLocalExecutorMeta reads the pinned local executor's advertised
 // capability meta. Only whitelisted bounded fields leave the node.
 func (s *Server) memberLocalExecutorMeta() map[string]any {
@@ -1849,6 +1865,12 @@ func (s *Server) memberLocalExecutorMeta() map[string]any {
 		}
 		if len(meta) == 0 {
 			return nil
+		}
+		// A time does not fit the bound of the integer fields.
+		if checked := intFromAny(meta[updateCheckedAt]); checked > 0 {
+			meta[updateCheckedAt] = strconv.Itoa(checked)
+		} else {
+			delete(meta, updateCheckedAt)
 		}
 		return meta
 	}

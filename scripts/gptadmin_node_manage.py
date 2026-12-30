@@ -13,7 +13,7 @@ import argparse
 import ctypes
 import errno
 import fcntl
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import threading
 import hashlib
 from http.client import HTTPException
@@ -92,6 +92,8 @@ SOCKET_START_TIMEOUT_SECS = 45.0
 ELF_MAGIC = b'\x7fELF'
 DEFAULT_BIND = ('127.0.0.1', 9001)
 DRAIN_ENDPOINT = '/admin/api/node/drain'
+UPDATE_TURN_ENDPOINT = '/admin/api/node/update-turn'
+UPDATE_TURN_REFUSED = 'update turn refused: '
 HANDOFF_ENDPOINT = '/admin/api/node/handoff'
 JOIN_ENDPOINT = '/admin/api/nodes/join'
 GRANT_ENDPOINT = '/admin/api/nodes/grant'
@@ -142,6 +144,8 @@ ProtectSystem=full
 '''
 
 
+# REMOVE_AFTER(1280): 1279 and older had systemd start the updates. From 1280 on
+# the node starts them; a rollback to 1279 needs its timer again.
 AUTOUPDATE_TIMER_TEXT = '''[Unit]
 Description=Periodic public BezHands Full updates
 
@@ -153,6 +157,29 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 '''
+
+
+def restore_former_timer(runner, manifest):
+    """After a rollback to a release that does not start its own updates."""
+    if (manifest.get('build_version') or 0) >= 1280 or AUTOUPDATE_TIMER_PATH.is_file():
+        return
+    try:
+        enabled = json.loads(AUTOUPDATE_CONFIG.read_text()).get('enabled') is True
+    except (OSError, ValueError, AttributeError):
+        enabled = False
+    if enabled:
+        atomic_write(AUTOUPDATE_TIMER_PATH, AUTOUPDATE_TIMER_TEXT, 0o644)
+        systemctl(runner, 'daemon-reload')
+        systemctl(runner, 'enable', '--now', AUTOUPDATE_TIMER)
+
+
+def remove_former_timer(runner):
+    if AUTOUPDATE_TIMER_PATH.exists():
+        runner.run(['systemctl', 'disable', '--now', AUTOUPDATE_TIMER], timeout=30)
+        AUTOUPDATE_TIMER_PATH.unlink()
+        systemctl(runner, 'daemon-reload')
+
+
 PRIMARY_ENV_FILE = Path('/etc/gptadmin/nodes/primary.env')
 PRIMARY_BASE_ENV_FILE = Path('/etc/gptadmin/gptadmin.env')
 PRIMARY_BINARY = Path('/opt/gptadmin/bin/gptadmin-node')
@@ -1105,6 +1132,7 @@ def refresh_installed_helpers(verified_root, destination=None):
     helpers stay root owned and not group/other writable.
     """
     destination = Path(destination) if destination is not None else HELPER_INSTALL_DIR
+    destination.mkdir(mode=0o755, parents=True, exist_ok=True)
     for name in ('gptadmin_node_manage.py', 'gptadmin_node_probe.py',
                  'gptadmin_node_autoupdate.py', 'gptadmin_dns_sweb.py'):
         source = Path(verified_root) / 'scripts' / name
@@ -3253,6 +3281,29 @@ def wait_ordered_observer(layout, name, env, slot, origin, pid):
     raise RuntimeFailure(f'packaged {observer} did not confirm fresh signed membership for the installed identity')
 
 
+def update_turn(origin: str, token: str, action: str, manifest: dict | None = None) -> None:
+    """Hubs that vote update one after another: the running Hub asks the others."""
+    target = {key: (manifest or {}).get(key) for key in ('build_version', 'git_commit')}
+    try:
+        status, payload = http_json('POST', origin + UPDATE_TURN_ENDPOINT, token=token,
+                                    body={'action': action, **({'target': target} if manifest else {})}, timeout=20)
+    except (OSError, HTTPException) as error:
+        if isinstance(getattr(error, 'reason', error), ConnectionRefusedError):
+            return  # Nobody loses a Hub that does not run, and an update may repair it.
+        raise RuntimeFailure(UPDATE_TURN_REFUSED + 'сервер не ответил') from None
+    if status == 409:
+        raise RuntimeFailure(UPDATE_TURN_REFUSED + str((payload or {}).get('detail') or 'без причины'))
+    if status != 404 and not 200 <= status < 300:  # A Hub of 1279 or older has no such question.
+        raise RuntimeFailure(f'{UPDATE_TURN_REFUSED}HTTP {status}')
+
+
+def package_target(package) -> dict:
+    """What the package calls itself. Whether that is true is verified later."""
+    with suppress(OSError, KeyError, ValueError, tarfile.TarError), tarfile.open(package, 'r:gz') as archive:
+        return json.load(archive.extractfile('manifest.json'))
+    return {}
+
+
 def drain_begin(origin: str, token: str) -> bool:
     """Start node drain; returns False (with a warning) for binaries without the endpoint."""
     status, payload = http_json('POST', origin + DRAIN_ENDPOINT, token=token, body={'action': 'begin'}, timeout=DRAIN_HTTP_TIMEOUT_SECS)
@@ -3306,7 +3357,7 @@ def drain_cancel(origin: str, token: str) -> bool:
 
 
 def prepare_update_drain(origin: str, token: str, wait_secs: float, require_drain: bool, budget: UpdateBudget, *,
-                         receipt: dict | None = None) -> bool:
+                         receipt: dict | None = None, last_question=None) -> bool:
     """Enter a verified drain, cancelling it if an admission response is lost."""
     active = False
     try:
@@ -3319,6 +3370,8 @@ def prepare_update_drain(origin: str, token: str, wait_secs: float, require_drai
                 raise RuntimeFailure('drain readiness unavailable; automatic update refused')
             if receipt is not None:
                 receipt.update(disposition)
+            if last_question:
+                last_question()  # The drain may have taken minutes.
         return active
     except Exception as error:
         budget.cleanup()
@@ -4974,8 +5027,15 @@ def cmd_update(args, layout: Layout, runner: Runner) -> None:
         return
     require_root()
     with lifecycle_lock(layout):
-        with UpdateBudget(getattr(args, 'operation_deadline_secs', None)) as budget:
-            return update_with_budget(args, layout, runner, budget)
+        args.turn = None
+        try:
+            with UpdateBudget(getattr(args, 'operation_deadline_secs', None)) as budget:
+                return update_with_budget(args, layout, runner, budget)
+        finally:
+            # Also after a failure: the former version runs again by now.
+            if args.turn:
+                with suppress(RuntimeFailure):
+                    update_turn(*args.turn, 'release')
 
 
 def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudget) -> None:
@@ -5025,6 +5085,9 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     require_startable_with_leftovers(runner, layout.unit_instance(name))
     arch = host_arch()
     check_disk_floor(layout.opt_root, 'install root')
+    target = package_target(args.package)
+    update_turn(origin, token, 'take', target)
+    args.turn = origin, token
 
     snapshot = deadline_preflight_snapshot(layout, runner, name, current, previous_manifest)
     staging_owner = {}
@@ -5126,8 +5189,8 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     # The compatibility correction is limited to the exact installed unified
     # node revision pinned by the existing compare-and-swap contract.
     drain_active = prepare_update_drain(origin, token, args.wait_secs,
-                                        getattr(args, 'require_drain', False), budget,
-                                        receipt=drain_receipt)
+                                        getattr(args, 'require_drain', False), budget, receipt=drain_receipt,
+                                        last_question=lambda: update_turn(origin, token, 'take', target))
 
     final = None
     env_updated = False
@@ -5241,6 +5304,14 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     }, sort_keys=True))
 
 
+def last_update_check(path):
+    try:
+        check = json.loads(path.read_text())
+        return {'at': int(check['at']), 'problem': str(check['problem'])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def cmd_rollback(args, layout: Layout, runner: Runner) -> None:
     require_planned_argument_pair(args)
     require_root()
@@ -5249,7 +5320,8 @@ def cmd_rollback(args, layout: Layout, runner: Runner) -> None:
         raise UsageError('planned rollback requires --expected-revision of the current installed release')
     with lifecycle_lock(layout):
         require_current_revision(layout, expected_revision)
-        return rollback_locked(args, layout, runner)
+        rollback_locked(args, layout, runner)
+        restore_former_timer(runner, manifest_summary(current_target(layout)) or {})
 
 
 def rollback_locked(args, layout, runner):
@@ -6250,13 +6322,10 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
     except (OSError, ValueError):
         raise PreflightError('automatic update config is unreadable') from None
     if action == 'status':
-        active = runner.run(['systemctl', 'is-active', AUTOUPDATE_TIMER], timeout=5)
-        enabled = runner.run(['systemctl', 'is-enabled', AUTOUPDATE_TIMER], timeout=5)
         print(json.dumps({'enabled': existing.get('enabled') is True,
                           'names': existing.get('names', []),
                           'channel': existing.get('channel', 'stable'),
-                          'timer_active': active.returncode == 0,
-                          'timer_enabled': enabled.returncode == 0,
+                          'last_check': last_update_check(layout.state('autoupdate')/'last-check.json'),
                           'last_observed_admission': last_autoupdate_admission(runner),
                           'retry_status': retry_status_for_display(read_protected_update_record(layout.state('autoupdate')/'retry.json')),
                           'protected_hold': protected_hold_status(read_protected_update_record(layout.state('autoupdate')/'hold.json'))}, sort_keys=True))
@@ -6266,7 +6335,7 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
         if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
             raise PreflightError('automatic update config has invalid instance names')
         atomic_write(AUTOUPDATE_CONFIG, json.dumps({'enabled': False, 'names': names}, sort_keys=True) + '\n', 0o600)
-        runner.run(['systemctl', 'disable', '--now', AUTOUPDATE_TIMER], timeout=30)
+        remove_former_timer(runner)
         print(json.dumps({'enabled': False, 'names': names}, sort_keys=True))
         return
     if action == 'run':
@@ -6318,7 +6387,7 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
             else:
                 data, mode = backup
                 atomic_write(destination, data, mode)
-        raise PreflightError('public Full package verification failed; existing timer state was preserved')
+        raise PreflightError('public Full package verification failed; existing update state was preserved')
     prepare_primary_node(layout, runner)
     service = render_autoupdate_service(machine_mib())
     for name in names:
@@ -6333,10 +6402,11 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
             directory.mkdir(parents=True, exist_ok=True)
             service += f'ReadWritePaths={directory}\n'
     atomic_write(AUTOUPDATE_SERVICE_PATH, service, 0o644)
-    atomic_write(AUTOUPDATE_TIMER_PATH, AUTOUPDATE_TIMER_TEXT, 0o644)
     systemctl(runner, 'daemon-reload')
-    systemctl(runner, 'enable', '--now', AUTOUPDATE_TIMER)
-    print(json.dumps({'enabled': True, 'names': names, 'timer': AUTOUPDATE_TIMER,
+    remove_former_timer(runner)
+    # The running nodes start every later check.
+    systemctl(runner, 'start', '--no-block', AUTOUPDATE_SERVICE)
+    print(json.dumps({'enabled': True, 'names': names, 'service': AUTOUPDATE_SERVICE,
                       'minimum_build_version': config['minimum_build_version']}, sort_keys=True))
 
 
