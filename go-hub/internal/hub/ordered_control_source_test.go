@@ -57,6 +57,14 @@ func TestNewestRights(t *testing.T) {
 func TestSuccessorNumbersItsFirstChangeApart(t *testing.T) {
 	writer, _, _, _ := bearerAdmissionNodes(t)
 	orderedMemberFixtureView(t, writer, "member-mesh")
+	// Another node took over from the same rights a minute ago. It jumped too,
+	// and only a plain member has seen its changes.
+	now := time.Now()
+	writer.cfg.Now = func() time.Time { return now.Add(-time.Minute) }
+	writer.authState.TakenOver = true
+	former := writer.ownGenerationLocked(writer.authState.Generation + 1)
+	writer.authState.TakenOver = false
+	writer.cfg.Now = func() time.Time { return now }
 	source, received := writer.authState.WriterID, writer.authState.Generation
 	writer.authLocalID, writer.authState.ReadOnly = "successor", true
 	if err := writer.reconcileOrderedAuthority(); err != nil {
@@ -65,7 +73,11 @@ func TestSuccessorNumbersItsFirstChangeApart(t *testing.T) {
 	if writer.authState.Generation != received || !writer.authState.TakenOver {
 		t.Fatal("taking over alone must not make members fetch anything")
 	}
-	for i, want := range []uint64{received + orderedTakeoverStep, received + orderedTakeoverStep + 1} {
+	first := uint64(now.Unix())
+	if first < former+30 || former < received+orderedTakeoverStep {
+		t.Fatalf("the former coordinator numbered its change %d, this one %d", former, first)
+	}
+	for i, want := range []uint64{first, first + 1} {
 		if got := membershipHTTP(writer, "POST", "/admin/api/auth-snapshot/export", "fixture-owner", nil); got.Code != 200 {
 			t.Fatal(got.Code, got.Body.String())
 		}

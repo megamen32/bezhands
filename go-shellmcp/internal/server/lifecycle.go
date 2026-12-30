@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/hub"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/update"
 )
 
@@ -121,7 +122,7 @@ func (s *Server) triggerGitHubSelfRepair(ceiling int, repo string, autonomous bo
 	current := parseBuildVersion(BuildVersion)
 	if !autonomous && ceiling <= current {
 		s.selfRepairDesired.Store(int64(ceiling))
-		s.selfRepairState.Store("up_to_date")
+		s.selfRepairSettled("up_to_date", nil)
 		return
 	}
 	now := time.Now().Unix()
@@ -152,19 +153,19 @@ func (s *Server) triggerGitHubSelfRepair(ceiling int, repo string, autonomous bo
 			desired, err = resolveDesiredBuildBelow(ctx, repo, ceiling)
 		}
 		if err != nil {
-			s.selfRepairState.Store("failed")
+			s.selfRepairSettled("failed", err)
 			log.Printf("self-repair: next published build check deferred: %v", err)
 			return
 		}
 		if desired <= current {
-			s.selfRepairState.Store("up_to_date")
+			s.selfRepairSettled("up_to_date", nil)
 			return
 		}
 		s.selfRepairDesired.Store(int64(desired))
 		s.selfRepairState.Store("updating")
 		launch, err := currentUpdateLaunch()
 		if err != nil {
-			s.selfRepairState.Store("failed")
+			s.selfRepairSettled("failed", err)
 			log.Printf("self-repair: executable: %v", err)
 			return
 		}
@@ -184,7 +185,7 @@ func (s *Server) triggerGitHubSelfRepair(ceiling int, repo string, autonomous bo
 		}
 		result, err := update.ApplyGitHubRelease(ctx, cfg)
 		if err != nil {
-			s.selfRepairState.Store("failed")
+			s.selfRepairSettled("failed", err)
 			log.Printf("self-repair: GitHub v%d failed: %v", desired, err)
 			return
 		}
@@ -194,7 +195,7 @@ func (s *Server) triggerGitHubSelfRepair(ceiling int, repo string, autonomous bo
 		if result.NeedsHelper {
 			s.selfRepairState.Store("staged")
 			if err := update.ScheduleWindowsReplace(launch.binary, result.StagedPath, os.Args[1:]); err != nil {
-				s.selfRepairState.Store("failed")
+				s.selfRepairSettled("failed", err)
 				log.Printf("self-repair: windows helper failed: %v", err)
 				return
 			}
@@ -211,7 +212,7 @@ func (s *Server) triggerGitHubSelfRepair(ceiling int, repo string, autonomous bo
 			// in place keeps the container alive without a Supervisor restart.
 			// Android's existing unsupervised launch path also needs re-exec.
 			if err := syscall.Exec(launch.program, launch.argv, os.Environ()); err != nil {
-				s.selfRepairState.Store("failed")
+				s.selfRepairSettled("failed", err)
 				log.Printf("self-repair: exec updated binary: %v", err)
 				if runtime.GOOS == "linux" {
 					// Keep the old process available if exec fails. The normal
@@ -222,6 +223,25 @@ func (s *Server) triggerGitHubSelfRepair(ceiling int, repo string, autonomous bo
 		}
 		os.Exit(0)
 	}()
+}
+
+// selfRepairSettled records how a check ended, for the Hub to show. Without it
+// a client that cannot update looks the same as one with nothing to install.
+func (s *Server) selfRepairSettled(state string, problem error) {
+	text := ""
+	if problem != nil {
+		text = strings.TrimPrefix(problem.Error(), "self-repair: ")
+	}
+	s.selfRepairProblem.Store(strings.ToValidUTF8(text[:min(len(text), 240)], ""))
+	s.selfRepairCheckedAt.Store(time.Now().Unix())
+	s.selfRepairState.Store(state)
+}
+
+func (s *Server) reportUpdates(beat *hub.Beat) {
+	beat.SelfRepairDesired = int(s.selfRepairDesired.Load())
+	beat.SelfRepairState, _ = s.selfRepairState.Load().(string)
+	beat.SelfRepairProblem, _ = s.selfRepairProblem.Load().(string)
+	beat.SelfRepairCheckedAt = s.selfRepairCheckedAt.Load()
 }
 
 func selfRepairDisabled() bool {
