@@ -1,4 +1,4 @@
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !windows
 
 package server
 
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/hub"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/shell"
+	"io/fs"
 	"time"
 )
 
@@ -22,3 +23,5 @@ func (s *Server) runDetachedShellCallback(context.Context, string, string, shell
 func (s *Server) cancelDetachedWorkerByJob(string) {}
 func (s *Server) releaseDetachedOperation(string)  {}
 func (s *Server) sweepWorkerStorage(time.Time)     {}
+
+func privateWorkerMode(info fs.FileInfo, perm fs.FileMode) bool { return info.Mode().Perm() == perm }
