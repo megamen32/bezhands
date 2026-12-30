@@ -2441,8 +2441,21 @@ func (s *Server) withCloudOSAuth(next http.Handler) http.HandlerFunc {
 }
 
 func (s *Server) cloudOSAuthOk(w http.ResponseWriter, r *http.Request) bool {
-	if strings.TrimSpace(r.Header.Get("Authorization")) != "" {
-		return s.mcpAuth(w, r)
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
+		if !s.mcpAuth(w, r) {
+			return false
+		}
+		// The control token is the owner's own credential. Every other
+		// connection needs the rights requireCtl demands for the admin API.
+		if s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken) {
+			return true
+		}
+		if !s.clientHTTPPathAllowed(r) {
+			s.authAudit("cloudos_auth_denied", r, map[string]any{"reason": "connection rights"})
+			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "Cloud OS requires an administrator connection"})
+			return false
+		}
+		return true
 	}
 	if s.cfg.AdminPassword != "" && s.adminSessionValid(r) {
 		s.authAudit("cloudos_auth_ok", r, map[string]any{"auth_kind": "admin_cookie"})
