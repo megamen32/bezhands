@@ -3646,11 +3646,11 @@ def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoi
     body = build_join_body(identity, membership_target(name), endpoints, connect_to, manifest, ordered_node_id)
     if ordered_role and not ordered_node_id:
         raise PreflightError('--ordered-role requires an installed ordered node')
-    if ordered_node_id and ordered_role not in ('candidate', 'leaf'):
-        raise PreflightError('choose --ordered-role candidate or --ordered-role leaf')
+    if ordered_node_id and ordered_role not in ('candidate', 'leaf', 'standby'):
+        raise PreflightError('choose --ordered-role candidate, leaf or standby')
     if ordered_role == 'leaf' and urllib.parse.urlsplit(origin).scheme != 'https':
         raise PreflightError('leaf requires HTTPS preflight with a role-aware writer')
-    if ordered_role == 'leaf':
+    if ordered_role in ('leaf', 'standby'):
         body['ordered_role'] = ordered_role
     final_origin = origin.rstrip('/')
     if ordered_node_id:
@@ -3675,8 +3675,8 @@ def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoi
                     raise PreflightError('leaf requires an ordered writer')
                 body.pop('ordered_node_id')
             elif probe.get('ordered') is True:
-                if ordered_role == 'leaf' and probe.get('ordered_roles') is not True:
-                    raise PreflightError('update the writer to 1279 or later before adding a leaf')
+                if ordered_role in ('leaf', 'standby') and probe.get('ordered_roles') is not True:
+                    raise PreflightError(f'update the writer to 1279 or later before adding a {ordered_role}')
                 remote = ordered_key(probe.get('ordered_domain_pubkey'))
                 if pin and remote != pin:
                     raise PreflightError('writer domain differs from independently pinned root')
@@ -6538,7 +6538,7 @@ def build_parser() -> argparse.ArgumentParser:
                             help='channel to enable; omit to keep the current one')
     autoupdate.set_defaults(func=cmd_autoupdate)
     for command in (install, join):
-        command.add_argument('--ordered-role', choices=('candidate', 'leaf'), help='voting candidate or non-voting public entry')
+        command.add_argument('--ordered-role', choices=('candidate', 'leaf', 'standby'), help='voting candidate, non-voting public entry, or standby outside home')
     for command in (install, join, update):
         command.add_argument('--ordered-domain-pubkey', metavar='HEX',
                              help='independently trusted ordered domain public key (64 lowercase hex digits)')

@@ -44,6 +44,19 @@ it("shows the newest audit records first and requests the full recent window", a
   expect(fetchMock).toHaveBeenCalledWith("/admin/api/audit?limit=500&offset=0", expect.anything());
 });
 
+it("shows standby sign-ins and their client in the security view", async () => {
+  const event = { time: "2026-12-28T12:00:00Z", name: "standby_access", fields: { client_id: "outside-client" } };
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ events: [event], total: 1 }), {
+    status: 200, headers: { "Content-Type": "application/json" }
+  }));
+  render(<AuditScreen />);
+  const row = (await screen.findAllByRole("article"))[0];
+  expect(within(row).getByText("Вход через запасной узел")).toBeInTheDocument();
+  expect(within(row).getByText("outside-client")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Только входы и секреты" }));
+  expect(fetchMock).toHaveBeenLastCalledWith("/admin/api/audit?limit=500&offset=0&security=1", expect.anything());
+});
+
 it("searches the retained history through server q when the match is outside the newest page", async () => {
   const historicEvent = {
     time: "2026-10-20T10:00:00Z",

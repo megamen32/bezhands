@@ -793,6 +793,9 @@ type Server struct {
 	foundWriter               atomic.Pointer[string] // host:port that the writer's pin does not cover
 	membership                *nodeMembershipState
 	membershipView            *nodeMembershipView
+	standbyVerifiers          sync.Map // executors that polled this standby asking for signed access
+	standbyAccess             standbyAccess
+	standbyKey                func() []byte
 	membershipRoutes          map[string]nodePeerRoute
 	membershipRouteMeta       map[string]map[string]any
 	authMu                    sync.RWMutex
@@ -946,6 +949,11 @@ func New(cfg Config) *Server {
 		webauthnState = defaultWebAuthnState()
 	}
 	s := &Server{
+		standbyKey: sync.OnceValue(func() []byte {
+			key := make([]byte, 32)
+			rand.Read(key)
+			return key
+		}),
 		taskRuntimeStop:   make(chan struct{}),
 		nodeConns:         newNodeConnRegistry(),
 		fileShares:        fileShareStore{path: filepath.Join(cfg.ConfigDir, "file-shares.json")},
@@ -2255,7 +2263,7 @@ func (s *Server) Handler() http.Handler {
 		operationalErrors = &operationalErrorStore{dir: filepath.Join(s.cfg.ConfigDir, "operational-errors"), segmentBytes: segment, now: s.now}
 	}
 	handler := withRequestTrace(withIngressAudit(withCORS(s.withCloudOSAuth(s.withMemberAdmission(s.authSnapshotGate(mux)))), operationalErrors))
-	return s.withLocalIngressReadiness(s.withExposeIngress(s.trackAnswers(handler)))
+	return s.withLocalIngressReadiness(s.withExposeIngress(s.trackAnswers(s.standbyGate(handler))))
 }
 
 // cloudOSUI serves the locally installed CloudOS UI (cloudos-ui build output
@@ -2693,6 +2701,16 @@ func (s *Server) requireArtifact(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) requireShell(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if s.localStandby() {
+			r.Header.Del(selfEnrollTokenHeader)
+			r.Header.Del(globalShellAuthHeader)
+			if !s.standbyShellAuthenticated(r) {
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "unauthorized"})
+				return
+			}
+			next(w, r)
+			return
+		}
 		expected := s.cfg.ShellToken
 		credentialClass := durableProbeNoCredential
 		if expected != "" {
@@ -3600,6 +3618,10 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := url.PathUnescape(parts[0])
+	if checksConnectionRights(r) {
+		// Authenticated by requireShell: a standby may send this executor commands.
+		s.standbyVerifiers.Store(canonicalShellQueueName(name), true)
+	}
 	origin := s.memberPollOriginFallback()
 	if len(parts) == 2 && parts[1] == "durable-capability" && r.Method == http.MethodGet {
 		s.mu.Lock()
@@ -4169,6 +4191,9 @@ func shellIdentityFromMap(values map[string]any) map[string]string {
 }
 
 func (s *Server) shellIdentityApprovedLocked(agentID string, identity map[string]string) bool {
+	if s.localStandby() {
+		return s.standbyMachineApproved(agentID, identity)
+	}
 	if len(identity) == 0 {
 		return true
 	}
@@ -5522,6 +5547,10 @@ func (s *Server) mcpRelayCall(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, status, map[string]any{"detail": "personal MCP ownership reservation failed", "executed": false})
 		return
 	}
+	if refusal := s.standbyTargetRefusal(target); refusal != "" {
+		writeJSON(w, http.StatusConflict, standbyFailure(target, refusal))
+		return
+	}
 	if s.forwardNodePeerCall(w, r, target, originalBody.Bytes()) {
 		return
 	}
@@ -6380,7 +6409,7 @@ func (s *Server) mcpRelayJob(w http.ResponseWriter, r *http.Request) {
 	}
 	relay := s.relayJobs[jobID]
 	shell := s.shellJobs[jobID]
-	if needsClientReceipt(r, shell) {
+	if s.needsClientReceipt(r, shell) {
 		relay, shell = nil, nil
 	}
 	var relayCaller, shellCaller *taskCaller
@@ -6969,6 +6998,9 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	}
 	if toolName == "" {
 		return map[string]any{"server_id": target, "status": "failed", "error": "missing tool name"}
+	}
+	if refusal := s.standbyShellRefusal(server, len(secretValues) > 0); refusal != "" {
+		return standbyFailure(target, refusal)
 	}
 	if toolName == "shell_exec" {
 		if _, hasStdin := args["stdin"]; hasStdin {
@@ -12067,7 +12099,7 @@ func (s *Server) mcpTaskGetForRequest(r *http.Request, taskID, owner string) (an
 			s.mu.Unlock()
 			return nil, map[string]any{"code": -32602, "message": "invalid taskId for this MCP server"}
 		}
-		if needsClientReceipt(r, j) {
+		if s.needsClientReceipt(r, j) {
 			s.mu.Unlock()
 			if stored, complete := s.clientHistoryTask(r, taskID, owner); stored != nil {
 				return s.detailedShellTask(stored), nil
@@ -12993,6 +13025,9 @@ func (s *Server) verifyBearerJWTFromRequest(r *http.Request) (map[string]any, er
 }
 
 func (s *Server) verifyJWTForRequest(r *http.Request, token string) (map[string]any, error) {
+	if s.localStandby() {
+		return s.verifyStandbyBearer(token)
+	}
 	if offlineShellMCP(r) && !strings.HasPrefix(token, "gptk_") && strings.Count(token, ".") != 2 {
 		return nil, errors.New("offline shell requires a durable bearer or signed OAuth JWT")
 	}

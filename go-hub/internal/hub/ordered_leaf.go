@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +16,20 @@ import (
 )
 
 const LeafService = "bezhands-executor"
+
+// leafEntry is the entry this node serves. A leaf is the public entry, so it
+// listens for the network's own name unless the setting says otherwise.
+func leafEntry(setting, origin string) string {
+	if setting != "" {
+		return setting
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || (u.Port() != "" && u.Port() != "443") {
+		return ""
+	}
+	raw, _ := json.Marshal(map[string]any{"listen": "0.0.0.0:443", "sites": []string{strings.ToLower(u.Hostname())}})
+	return string(raw)
+}
 
 // StartOrderedLeaf runs before opening a Hub listener or loading its stores.
 // Only the pinned roster decides whether the local executor runs alone.
@@ -85,7 +99,7 @@ func StartOrderedLeaf(ctx context.Context, cfg Config) (string, error) {
 		return "", err
 	}
 	daemon["services"] = map[string]string{LeafService: filepath.Join(cfg.ConfigDir, "direct-mcp", "service.sock")}
-	if input := os.Getenv("GPTADMIN_LEAF_HTTPS_ENTRY"); input != "" {
+	if input := leafEntry(os.Getenv("GPTADMIN_LEAF_HTTPS_ENTRY"), cfg.PublicOrigin); input != "" {
 		var entry struct {
 			Listen    string   `toml:"listen"`
 			Sites     []string `toml:"sites"`
@@ -100,7 +114,7 @@ func StartOrderedLeaf(ctx context.Context, cfg Config) (string, error) {
 			return "", errors.New("leaf HTTPS entry requires listen and sites")
 		}
 		entry.Service = entryService
-		entry.Nodes = slices.Sorted(maps.Keys(r.members))
+		entry.Nodes = entryNodes(r)
 		if len(entry.Nodes) > 0 {
 			daemon["https_entry"] = entry
 		}
@@ -109,7 +123,7 @@ func StartOrderedLeaf(ctx context.Context, cfg Config) (string, error) {
 			if err != nil {
 				return false, err
 			}
-			ids := slices.Sorted(maps.Keys(next.members))
+			ids := entryNodes(next)
 			if !next.nodes[c.NodeID].leaf() {
 				ids = nil
 			}
