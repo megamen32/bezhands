@@ -34,7 +34,7 @@ func adminMachinesWithMembershipFile(t *testing.T, nodes ...*nodeMember) (*Serve
 	s := New(Config{AuthMode: "writer", CtlToken: "compact-admin", ConfigDir: dir})
 	// Pin the writer auth identity without adding an executor observation to
 	// this fixture, which exercises rows from the membership file alone.
-	s.localExecutors["shell:writer"] = map[string]string{"server_id": "writer"}
+	s.localExecutors = map[string]map[string]string{"shell:writer": {"server_id": "writer"}}
 	if err := s.InitializeAuthContinuity(); err != nil {
 		t.Fatal(err)
 	}

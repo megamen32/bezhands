@@ -207,7 +207,7 @@ func TestMachineCardReportsCallerCommandsNotExecutorRights(t *testing.T) {
 		Meta: map[string]any{"approved": true, "executor_checks_signed_rights": false}}
 	s.mu.Unlock()
 	owner := requestWithAuthClaims(httptest.NewRequest(http.MethodGet, "/mcp-relay/servers?query=spare", nil),
-		map[string]any{"sub": "owner", "client_id": "owner", "scope": "gptadmin.read gptadmin.exec", "access_mode": accessModeFull})
+		map[string]any{"sub": "owner", "client_id": "owner", "connection_id": "owner", "scope": "gptadmin.read gptadmin.exec", "access_mode": accessModeFull})
 	w := httptest.NewRecorder()
 	s.mcpRelayServers(w, owner)
 	var out map[string]any

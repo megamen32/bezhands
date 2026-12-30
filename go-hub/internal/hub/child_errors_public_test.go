@@ -106,7 +106,11 @@ func TestChildMissingExecutablePublicSchema(t *testing.T) {
 			data, _ := json.Marshal(got)
 			failure := mapValue(got["error"])
 			next := mapValue(failure["next_call"])
-			if got["server_id"] != target || got["status"] != "failed" || failure["code"] != "child_schema_unavailable" ||
+			// A schema answer names its target the short way where that is unique.
+			tc.hub.mu.Lock()
+			short := shortTargetFromAgents(target, targetAgentMap(tc.hub.publicAgentsLocked(nil)))
+			tc.hub.mu.Unlock()
+			if got["server_id"] != short || got["status"] != "failed" || failure["code"] != "child_schema_unavailable" ||
 				failure["reason"] != "executable_not_found" || !strings.Contains(firstString(failure, "message"), "executable was not found") {
 				t.Fatalf("schema did not diagnose the missing executable on the online client: %s", data)
 			}
@@ -115,7 +119,7 @@ func TestChildMissingExecutablePublicSchema(t *testing.T) {
 				t.Fatalf("expected one targeted read-only next call with no command/path or sibling disclosure: %s", data)
 			}
 			discovered := call(tc.hub, firstString(next, "tool"), mapValue(next["arguments"]))
-			if data, _ := json.Marshal(discovered); !bytes.Contains(data, []byte(target)) || bytes.Contains(data, []byte("shell:sibling")) {
+			if data, _ := json.Marshal(discovered); !bytes.Contains(data, []byte(short)) || bytes.Contains(data, []byte("shell:sibling")) {
 				t.Fatalf("next_call did not find only the requested child: %s", data)
 			}
 		})
