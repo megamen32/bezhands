@@ -3287,10 +3287,10 @@ def update_turn(origin: str, token: str, action: str, manifest: dict | None = No
     try:
         status, payload = http_json('POST', origin + UPDATE_TURN_ENDPOINT, token=token,
                                     body={'action': action, **({'target': target} if manifest else {})}, timeout=20)
-    except TimeoutError:
+    except (OSError, HTTPException) as error:
+        if isinstance(getattr(error, 'reason', error), ConnectionRefusedError):
+            return  # Nobody loses a Hub that does not run, and an update may repair it.
         raise RuntimeFailure(UPDATE_TURN_REFUSED + 'сервер не ответил') from None
-    except OSError:
-        return  # Nobody loses a Hub that does not run.
     if status == 409:
         raise RuntimeFailure(UPDATE_TURN_REFUSED + str((payload or {}).get('detail') or 'без причины'))
     if status != 404 and not 200 <= status < 300:  # A Hub of 1279 or older has no such question.

@@ -645,7 +645,7 @@ class NodeAutoupdateTests(unittest.TestCase):
                 return manifest
             for name,value in [('require_root',None),('resolve_instance_name','primary'),
                 ('read_installed_env',{'GPTADMIN_PUBLIC_DIR':str(public)}),('read_admin_token','unit-only'),
-                ('origin_from_env','http://unit.invalid'),('host_arch','amd64'),('check_disk_floor',None),
+                ('origin_from_env','http://unit.invalid'), ('update_turn',None),('host_arch','amd64'),('check_disk_floor',None),
                 ('verify_elf_binary',None),('manifest_summary',{'git_commit':'a'*40}),
                 ('drain_begin',True),('drain_wait_ready',{'ready_to_stop':True}),('wait_healthy',None),
                 ('drain_cancel',True)]:
@@ -692,7 +692,7 @@ class NodeAutoupdateTests(unittest.TestCase):
                     calls.append(args)
                 for name,value in [('require_root',None),('resolve_instance_name','primary'),
                     ('read_installed_env',{}),('read_admin_token','unit-only'),
-                    ('origin_from_env','http://unit.invalid'),('host_arch','amd64'),
+                    ('origin_from_env','http://unit.invalid'), ('update_turn',None),('host_arch','amd64'),
                     ('check_disk_floor',None),('verify_elf_binary',None),
                     ('manifest_summary',{'git_commit':'a'*40}),
                     ('drain_wait_ready',{'ready_to_stop':True}),('wait_healthy',None),
@@ -1502,7 +1502,7 @@ class NodeAutoupdateTests(unittest.TestCase):
                 return manifest
             for name,value in [('require_root',None),('resolve_instance_name','one'),
                                ('read_installed_env',{}),('read_admin_token','unit-only'),
-                               ('origin_from_env','http://unit.invalid'),('host_arch','amd64'),
+                               ('origin_from_env','http://unit.invalid'), ('update_turn',None),('host_arch','amd64'),
                                ('check_disk_floor',None),('verify_elf_binary',None),
                                ('drain_begin',True),
                                ('drain_wait_ready',{'ready_to_stop':True}),('wait_healthy',None)]:
@@ -1546,7 +1546,7 @@ class NodeAutoupdateTests(unittest.TestCase):
                 (target/'manifest.json').write_text(json.dumps(manifest))
                 return manifest
             for name,value in [('require_root',None),('resolve_instance_name','one'),
-                ('read_admin_token','unit-only'),('origin_from_env','https://app.example.test'),
+                ('read_admin_token','unit-only'),('origin_from_env','https://app.example.test'),('update_turn',None),
                 ('host_arch','amd64'),('check_disk_floor',None),('verify_elf_binary',None),
                 ('drain_begin',True),
                 ('drain_wait_ready',{'ready_to_stop':True})]:
@@ -1599,7 +1599,7 @@ class NodeAutoupdateTests(unittest.TestCase):
                 (target/'manifest.json').write_text(json.dumps(manifest))
                 return manifest
             for name,value in [('require_root',None),('resolve_instance_name','one'),
-                ('read_admin_token','unit-only'),('origin_from_env','https://app.example.test'),
+                ('read_admin_token','unit-only'),('origin_from_env','https://app.example.test'),('update_turn',None),
                 ('host_arch','amd64'),('check_disk_floor',None),('verify_elf_binary',None),
                 ('drain_begin',True),
                 ('drain_wait_ready',{'ready_to_stop':True})]:
@@ -1626,7 +1626,7 @@ class NodeAutoupdateTests(unittest.TestCase):
             old=layout.versions_root()/'old-1';old.mkdir(parents=True);manager.switch_current(layout,old)
             def extract(package,arch,target):return release_fixture(target,'2'*40,1271)
             for name,value in [('require_root',None),('resolve_instance_name','one'),
-                ('read_installed_env',{}),('read_admin_token','unit-only'),('origin_from_env','http://unit.invalid'),
+                ('read_installed_env',{}),('read_admin_token','unit-only'),('origin_from_env','http://unit.invalid'), ('update_turn',None),
                 ('host_arch','amd64'),('check_disk_floor',None),('verify_elf_binary',None),
                 ('manifest_summary',{'git_commit':'1'*40})]:
                 stack.enter_context(patch.object(manager,name,return_value=value))
@@ -1660,7 +1660,7 @@ class NodeAutoupdateTests(unittest.TestCase):
                 old=layout.versions_root()/'old-1';old.mkdir(parents=True);manager.switch_current(layout,old)
                 def extract(package,arch,target):return release_fixture(target,'2'*40,1271)
                 for name,value in [('require_root',None),('resolve_instance_name','one'),
-                    ('read_installed_env',{}),('read_admin_token','unit-only'),('origin_from_env','http://unit.invalid'),
+                    ('read_installed_env',{}),('read_admin_token','unit-only'),('origin_from_env','http://unit.invalid'), ('update_turn',None),
                     ('host_arch','amd64'),('check_disk_floor',None),('verify_elf_binary',None),
                     ('manifest_summary',{'git_commit':'1'*40}),('drain_begin',True)]:
                     stack.enter_context(patch.object(manager,name,return_value=value))
