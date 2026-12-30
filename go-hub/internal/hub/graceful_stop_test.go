@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func startStoppingNode(t *testing.T, grace time.Duration, executorStop func()) s
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { held.Close() })
-	s := New(Config{Addr: listener.Addr().String(), ConfigDir: t.TempDir(), OutputDir: t.TempDir(), CtlToken: "fixture-owner", ShutdownGrace: grace})
+	s := New(Config{Addr: listener.Addr().String(), ConfigDir: t.TempDir(), OutputDir: t.TempDir(), CtlToken: "fixture-owner", ShutdownGrace: grace, ActionSyncWait: 30 * time.Second})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	node := stoppingNode{Server: s, url: "http://" + listener.Addr().String(), stop: cancel, done: make(chan error, 1)}
@@ -169,16 +170,14 @@ func TestPlannedStopAnswersCallsFromTheWriter(t *testing.T) {
 	}
 }
 
-func TestPlannedStopNamesTheTaskThatGoesOn(t *testing.T) {
-	node := startStoppingNode(t, 3*time.Second, func() {})
-	identity := map[string]string{"server_id": "local-id", "public_key": "local-key", "fingerprint": "local-fingerprint"}
-	if err := node.RegisterLocalExecutor("local", identity, strings.Repeat("t", 32)); err != nil {
-		t.Fatal(err)
-	}
+var localIdentity = map[string]string{"server_id": "local-id", "public_key": "local-key", "fingerprint": "local-fingerprint"}
+
+func (n stoppingNode) command(cmd string) <-chan map[string]any {
 	result := make(chan map[string]any, 1)
 	go func() {
 		var answer map[string]any
-		r, _ := http.NewRequest(http.MethodPost, node.url+"/mcp-relay/call", strings.NewReader(`{"target":"shell:local","tool":"shell_exec","arguments":{"cmd":"sleep 60"},"background":false,"timeout":30}`))
+		body, _ := json.Marshal(map[string]any{"target": "shell:local", "tool": "shell_exec", "arguments": map[string]any{"cmd": cmd}, "background": false, "timeout": 30})
+		r, _ := http.NewRequest(http.MethodPost, n.url+"/mcp-relay/call", strings.NewReader(string(body)))
 		r.Header.Set("Authorization", "Bearer fixture-owner")
 		if response, err := http.DefaultClient.Do(r); err == nil {
 			_ = json.NewDecoder(response.Body).Decode(&answer)
@@ -186,7 +185,38 @@ func TestPlannedStopNamesTheTaskThatGoesOn(t *testing.T) {
 		}
 		result <- answer
 	}()
-	time.Sleep(200 * time.Millisecond)
+	return result
+}
+
+// takeCommand is one poll of the embedded executor.
+func (n stoppingNode) takeCommand(ctx context.Context) string {
+	query := url.Values{"timeout": {"10"}, "task_history": {"1"}, "protected_output": {"1"}, "local_filter": {"1"}, "durable_accept": {"1"}}
+	for key, value := range localIdentity {
+		query.Set(key, value)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/queue/local?"+query.Encode(), nil).WithContext(context.WithValue(ctx, embeddedQueueKey{}, true))
+	r.Header.Set("Authorization", "Bearer "+strings.Repeat("t", 32))
+	w := httptest.NewRecorder()
+	n.Handler().ServeHTTP(w, r)
+	var job map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &job)
+	if id := firstString(job, "id"); id != "" {
+		accept := httptest.NewRequest(http.MethodPost, "/queue/local/accept", strings.NewReader(`{"id":"`+id+`"}`))
+		accept.Header = r.Header
+		n.Handler().ServeHTTP(httptest.NewRecorder(), accept)
+	}
+	return firstString(job, "cmd")
+}
+
+func TestPlannedStopNamesTheTaskThatGoesOn(t *testing.T) {
+	node := startStoppingNode(t, 3*time.Second, func() {})
+	if err := node.RegisterLocalExecutor("local", localIdentity, strings.Repeat("t", 32)); err != nil {
+		t.Fatal(err)
+	}
+	result := node.command("sleep 60")
+	if cmd := node.takeCommand(context.Background()); cmd != "sleep 60" {
+		t.Fatalf("the executor got %q", cmd)
+	}
 	node.stop()
 	select {
 	case answer := <-result:
@@ -197,6 +227,87 @@ func TestPlannedStopNamesTheTaskThatGoesOn(t *testing.T) {
 		t.Fatal("the caller still waits")
 	}
 	node.wait(t, 3*time.Second)
+}
+
+// A command nobody took lives only in this process. Its caller used to get a
+// task ID that no node knew a moment later.
+func TestPlannedStopRefusesTheCommandThatDidNotStart(t *testing.T) {
+	stopping, finish := make(chan struct{}), make(chan struct{})
+	node := startStoppingNode(t, 3*time.Second, func() { close(stopping); <-finish })
+	if err := node.RegisterLocalExecutor("local", localIdentity, strings.Repeat("t", 32)); err != nil {
+		t.Fatal(err)
+	}
+	waiting := node.command("before the stop")
+	time.Sleep(200 * time.Millisecond)
+	node.stop()
+	<-stopping
+	late := node.command("while the executor stops")
+	refused := func(name string, result <-chan map[string]any) {
+		t.Helper()
+		select {
+		case answer := <-result:
+			if answer["status"] != "failed" || answer["executed"] != false || answer["retryable"] != true || firstString(answer, "job_id") != "" {
+				t.Errorf("%s: %v", name, answer)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: the caller still waits", name)
+		}
+	}
+	refused("late", late)
+	close(finish)
+	refused("waiting", waiting)
+	node.wait(t, 5*time.Second)
+}
+
+// While the stop waits for an earlier request, the entrance is open again. What
+// comes in then must still reach the executor.
+func TestPlannedStopRunsTheCommandsItAccepted(t *testing.T) {
+	ctx, stopExecutor := context.WithCancel(context.Background())
+	defer stopExecutor()
+	taken := make(chan string, 8)
+	node := startStoppingNode(t, 12*time.Second, stopExecutor)
+	if err := node.RegisterLocalExecutor("local", localIdentity, strings.Repeat("t", 32)); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for ctx.Err() == nil {
+			if cmd := node.takeCommand(ctx); cmd != "" {
+				taken <- cmd
+			}
+			// The executor is busy between two polls.
+			select {
+			case <-ctx.Done():
+			case <-time.After(400 * time.Millisecond):
+			}
+		}
+	}()
+	// An earlier request: its body ends well after the entrance has reopened.
+	earlier, err := net.Dial("tcp", strings.TrimPrefix(node.url, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer earlier.Close()
+	if _, err := earlier.Write([]byte("POST /mcp-relay/call HTTP/1.1\r\nHost: node\r\nAuthorization: Bearer fixture-owner\r\nContent-Length: 2\r\n\r\n{")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	node.handoff(t)
+	node.stop()
+	time.Sleep(stopQuiet + 300*time.Millisecond)
+	first, second := node.command("first"), node.command("second")
+	time.Sleep(50 * time.Millisecond)
+	if _, err := earlier.Write([]byte("}")); err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range []<-chan map[string]any{first, second} {
+		if answer := <-result; answer["status"] != "running" || firstString(answer, "job_id") == "" {
+			t.Errorf("answer: %v", answer)
+		}
+	}
+	node.wait(t, 8*time.Second)
+	if len(taken) != 2 {
+		t.Fatalf("the executor took %d of 2 accepted commands", len(taken))
+	}
 }
 
 func TestActiveRequestsWaitsOnlyForEarlierOnes(t *testing.T) {

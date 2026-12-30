@@ -120,10 +120,23 @@ def idle_polls(hub, pool):
         assert len(polls) == 2, 'writer handoff was skipped'
 
 
+def accepted_handle(value):
+    """The task of a command that goes on, as while its Node restarts.
+
+    An unchanged receipt reaches the client as the next call to make.
+    """
+    if 'wait' in value:
+        return value['wait']['args']
+    code = value['next_call']['arguments']['code']
+    start, end = 'return await mcp.tasks.wait(', ')'
+    assert code.startswith(start) and code.endswith(end), code
+    return json.loads(code[len(start):-len(end)])
+
+
 def completion_read_code(value):
     if not isinstance(value, dict) or value.get('status') != 'running':
         return None
-    args = {**value['wait']['args'], 'timeout_ms': 8000}
+    args = {**accepted_handle(value), 'timeout_ms': 8000}
     return f'return await mcp.tasks.wait({json.dumps(args)});'
 
 
@@ -143,7 +156,7 @@ def read_write_receipt(call, seq, accepted):
     code = completion_read_code(accepted)
     if code is None:
         return accepted, False
-    handle = accepted['wait']['args']
+    handle = accepted_handle(accepted)
     try:
         receipt = require_receipt_identity(call(seq, 'exec', code), handle)
         return completed_receipt_result(receipt), False

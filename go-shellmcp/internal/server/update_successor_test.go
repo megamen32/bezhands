@@ -2,13 +2,14 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/hub"
 )
 
 type successorTransport func(*http.Request) (*http.Response, error)
@@ -21,23 +22,11 @@ func TestInstalledShellRuntimeElectsOnlyNextPublishedBuild(t *testing.T) {
 	t.Cleanup(func() { BuildVersion, http.DefaultTransport = previous, previousTransport })
 	t.Setenv("SHELLMCP_LATEST_BUILD", "")
 	http.DefaultTransport = successorTransport(func(r *http.Request) (*http.Response, error) {
-		var body string
-		switch r.URL.Path {
-		case "/owner/repo/releases/latest":
-			// The old final redirect commits a jump to 1251.
-			r = r.Clone(r.Context())
-			r.URL.Path = "/owner/repo/releases/tag/v1251"
-		case "/repos/owner/repo/releases":
-			builds := []int{1251, 1249, 1250}
-			var rows []string
-			for _, build := range builds {
-				rows = append(rows, fmt.Sprintf(`{"tag_name":"v%d","name":"Bez Hands v%d","published_at":"2026-12-18T19:00:00Z","draft":false,"prerelease":false}`, build, build))
-			}
-			body = "[" + strings.Join(rows, ",") + "]"
-		default:
-			t.Fatalf("unexpected release query: %s", r.URL)
+		status := http.StatusNotFound
+		if r.URL.Path == "/owner/repo/releases/download/v1250/bezhands-checksums.txt" {
+			status = http.StatusOK
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
 	})
 	build, err := resolveDesiredBuild(context.Background(), "owner/repo")
 	if err != nil || build != 1250 {
@@ -59,11 +48,7 @@ func TestHubDesiredBuildCannotSkipAnInterveningRelease(t *testing.T) {
 				http.DefaultTransport = successorTransport(func(r *http.Request) (*http.Response, error) {
 					status, body := 200, ""
 					switch r.URL.Path {
-					case "/repos/owner/repo/releases", "/repos/megamen32/bezhands/releases":
-						body = `[{"tag_name":"v1251","name":"Bez Hands v1251","published_at":"2026-12-18T19:00:00Z","draft":false,"prerelease":false},
-						         {"tag_name":"v1249","name":"Bez Hands v1249","published_at":"2026-12-18T19:00:00Z","draft":false,"prerelease":false},
-						         {"tag_name":"v1250","name":"Bez Hands v1250","published_at":"2026-12-18T19:00:00Z","draft":false,"prerelease":false}]`
-					case "/owner/repo/releases/download/v1250/gptadmin-checksums.txt", "/megamen32/bezhands/releases/download/v1250/gptadmin-checksums.txt":
+					case "/owner/repo/releases/download/v1250/bezhands-checksums.txt", "/megamen32/bezhands/releases/download/v1250/bezhands-checksums.txt":
 						// The catalog and manifest are reachable, but the selected
 						// release has no standalone package for this platform.
 						requested <- r.URL.Path
@@ -86,7 +71,7 @@ func TestHubDesiredBuildCannotSkipAnInterveningRelease(t *testing.T) {
 				}
 				select {
 				case got := <-requested:
-					if got != "/"+repo+"/releases/download/v1250/gptadmin-checksums.txt" {
+					if got != "/"+repo+"/releases/download/v1250/bezhands-checksums.txt" {
 						t.Errorf("%s jumped release: %s", route, got)
 					}
 				case <-time.After(45 * time.Second):
@@ -96,10 +81,14 @@ func TestHubDesiredBuildCannotSkipAnInterveningRelease(t *testing.T) {
 				if s.selfRepairBusy.Load() || s.selfRepairState.Load() != "failed" {
 					t.Fatal("missing selected artifact must fail safely")
 				}
-				select {
-				case got := <-requested:
-					t.Fatalf("unexpected fallback after missing selected checksum: %s", got)
-				default:
+				// The search for the release and its installation read the same file.
+				if got := <-requested; got != "/"+repo+"/releases/download/v1250/bezhands-checksums.txt" || len(requested) != 0 {
+					t.Fatalf("unexpected fallback after missing selected checksum: %s and %d more", got, len(requested))
+				}
+				var beat hub.Beat
+				s.reportUpdates(&beat)
+				if beat.SelfRepairState != "failed" || beat.SelfRepairCheckedAt == 0 || !strings.Contains(beat.SelfRepairProblem, "checksum for ") {
+					t.Fatalf("the hub is not told why this client stays behind: %+v", beat)
 				}
 			})
 		})

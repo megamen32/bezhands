@@ -226,7 +226,7 @@ func (s *Server) memberQueuePeerClient(origin string, executor bool) *http.Clien
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.nodeIdentity == nil || origin != s.effectiveMemberWriterOriginLocked() {
+	if s.nodeIdentity == nil || origin != s.effectiveMemberWriterOriginLocked() || origin != s.configuredWriterOriginLocked() {
 		return s.nodePeerClient
 	}
 	route := nodePeerRoute{URL: origin, ConnectTo: s.cfg.NodeWriterConnectTo}

@@ -20,6 +20,7 @@ func (s *Server) finishFRPRelayJoin(w http.ResponseWriter, r *http.Request, gran
 	firstJoin := !grant.Used
 	writerID, writerURL, revision := s.membership.WriterID, s.membership.WriterURL, s.membership.Revision
 	s.membershipMu.Unlock()
+	writerURL = s.sharedWriterURL(writerURL)
 	if member != nil {
 		if firstJoin {
 			s.rebuildMembershipRoutes()
