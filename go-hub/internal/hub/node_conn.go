@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"golang.org/x/time/rate"
 )
 
 // The node↔writer live connection. The member dials OUT to the writer and
@@ -37,8 +38,11 @@ const (
 	nodeConnWriteTimeout   = 15 * time.Second
 	nodeConnDialBackoffMin = 5 * time.Second
 	nodeConnDialBackoffMax = 60 * time.Second
-	nodeConnBodyLimit      = 64 << 20
-	nodeConnConnectPath    = "/admin/api/nodes/connect"
+	// Closed connections are dialed again at once, this many in a row; the
+	// allowance comes back one per nodeConnDialBackoffMin.
+	nodeConnImmediateRedials = 3
+	nodeConnBodyLimit        = 64 << 20
+	nodeConnConnectPath      = "/admin/api/nodes/connect"
 )
 
 // nodeConnFrame is the single JSON frame format on the wire.
@@ -469,27 +473,23 @@ func pinnedNodeConnOrigin(identity *nodeIdentity, source, pin string) string {
 
 func (s *Server) nodeConnDialLoop() {
 	backoff := nodeConnDialBackoffMin
-	var lastImmediate time.Time
+	immediate := rate.NewLimiter(rate.Every(nodeConnDialBackoffMin), nodeConnImmediateRedials)
 	reconnect := false
 	startupOrigin := s.initialNodeConnOrigin()
 	ordinary := newNodeConnDialClient(s.cfg.NodeWriterConnectTo, &s.foundWriter)
 	defer ordinary.CloseIdleConnections()
 	for {
 		eagerStartup := startupOrigin != ""
-		if eagerStartup || reconnect && time.Since(lastImmediate) >= nodeConnDialBackoffMin {
+		// Startup is one-shot and only for a previously enrolled, pinned route,
+		// so it takes nothing from the allowance of established connections.
+		if eagerStartup || reconnect && immediate.Allow() {
 			// A planned replacement may already own the same authenticated
-			// listener. Make one immediate transport-only attempt; rapid
+			// listener, and its rollback may follow within seconds. Rapid
 			// successful upgrades followed by closes still cannot spin.
 			select {
 			case <-s.membershipStop:
 				return
 			default:
-			}
-			// Startup is already one-shot and is only used for a previously
-			// enrolled, pinned route. Do not spend the established-session
-			// redial budget before the first authenticated connection closes.
-			if !eagerStartup {
-				lastImmediate = time.Now()
 			}
 		} else {
 			select {
