@@ -139,6 +139,41 @@ An atomic600 fsynced hold is persisted BEFORE the manager call and cleared only
 after live verification and a fsynced partial receipt. Crash/power loss retains
 the hold. No action or request is replayed to resolve an UNKNOWN outcome.
 
+### The outside check
+
+A green `/healthz` says the process is up, not that it still serves the owner.
+Before anything changes, the updater logs in through `PUBLIC_ORIGIN` with
+`ADMIN_PASSWORD` and runs `true` on this machine's own shell (`SHELL_NAME`)
+through `/api/v1/cloud-os/shell/exec`, exactly as the owner would from
+outside. After the new build is healthy and its observer is fresh, the updater
+repeats the same, up to three times ten seconds apart (`OUTSIDE_TRIES`,
+`OUTSIDE_RETRY_SECS`), while the common address keeps answering with a
+refusal. The new build goes back through the ordinary rollback only when the
+login and the command worked before the update and the address keeps refusing
+them after it. An address that does not answer, or answers with HTTP 5xx,
+says nothing about the build and never rolls back: an outage of the entry or
+of another node is not a reason to go back. An install without the three
+settings, or where the login or the command did not work before the update,
+is not asked at all. The JSON result and the release receipt carry the verdict
+as `outside`: `ok`, `refused`, `unreachable` or `skipped`. Each check leaves
+one `true` command in the call history and a few entries in the auth audit.
+
+A guarded site upgrade, the planned-profile path and the macOS manager do not
+ask: they verify their writer their own way.
+
+**Do separate clients and Windows roll back?** A separate client (the
+go-shellmcp self-repair from GitHub Releases) renames the new binary over the
+running one on Linux and macOS (`update.Apply`): no previous copy is kept, so
+after the swap there is nothing to go back to. Windows
+(`windows_replace_script.go`) keeps `shellmcp.exe.previous-<tag>` and restores
+it with a restart only when the new `shellmcp.exe` does not start within about
+20 seconds; neither checks registration or a command. The Hub-managed
+`shellmcp update` goes back on a failed version readback only. The macOS Full
+manager (`scripts/gptadmin_node_macos_manage.py`) goes back when `/version`
+does not read back the new build and commit; its default environment has a
+loopback `PUBLIC_ORIGIN` and no `ADMIN_PASSWORD`, so there the outside check
+would be `skipped`.
+
 A drain waits only for receipts that can still deliver. A receipt the Hub finally
 refuses (400, 404, 409) five times in a row moves byte for byte to the dead-letter
 directory beside the outbox (`<outbox>.dead`; an `.undeliverable` record beside it

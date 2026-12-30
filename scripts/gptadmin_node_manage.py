@@ -98,6 +98,20 @@ HANDOFF_ENDPOINT = '/admin/api/node/handoff'
 JOIN_ENDPOINT = '/admin/api/nodes/join'
 GRANT_ENDPOINT = '/admin/api/nodes/grant'
 NODES_ENDPOINT = '/admin/api/nodes'
+# The outside check proves the new build still serves the owner: a login and a
+# harmless command through the network's common address. Only a refusal that
+# was absent before the update and keeps answering rolls back.
+OUTSIDE_TRIES = 3
+OUTSIDE_RETRY_SECS = 10.0
+OUTSIDE_HTTP_TIMEOUT_SECS = 5.0
+# CloudOS waits at least 20 s for the executor's answer.
+OUTSIDE_COMMAND_TIMEOUT_SECS = 25.0
+OUTSIDE_COMMAND = 'true'
+OUTSIDE_SESSION_COOKIE = 'gptadmin_admin_session'
+OUTSIDE_OK = 'ok'
+OUTSIDE_REFUSED = 'refused'
+OUTSIDE_UNREACHABLE = 'unreachable'
+OUTSIDE_SKIPPED = 'skipped'
 NODE_CAPABILITIES = ['ingress', 'executor', 'replica']
 DEFAULT_BIND_TEXT = f'{DEFAULT_BIND[0]}:{DEFAULT_BIND[1]}'
 AUTOUPDATE_CONFIG = Path('/etc/gptadmin-node/autoupdate.json')
@@ -2742,7 +2756,8 @@ def update_planned_process_owned(layout, runner, *, name, staging, manifest, cur
 def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                      manifest: dict, env: dict, token: str,
                                      expected_revision: str | None = None, rollback: bool = False,
-                                     invitation=None, budget=None, site_current_activation=False) -> dict:
+                                     invitation=None, budget=None, site_current_activation=False,
+                                     outside_before: str | None = None) -> dict:
     """Socket-primary release state machine. Caller owns lifecycle_lock."""
     origin = origin_from_env(env)
     if not socket_activation_enabled(runner, origin, token):
@@ -2806,13 +2821,14 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                             expected_commit=target_commit,
                                             expected_dir=final)
         wait_ordered_observer(layout, 'primary', env, final, origin, inherited['pid'])
+        outside = OUTSIDE_SKIPPED if site_current_activation else verify_outside(outside_before, env)
         transition_release(layout, 'committed', previous_dir=current.name,
                            previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit,
                            canary=canary, handoff=handoff,
-                           runtime={'version': version, 'inherited': inherited})
+                           runtime={'version': version, 'inherited': inherited}, outside=outside)
         return {'ok': True, 'mode': 'socket-primary', 'version_dir': final.name,
-                'previous_dir': current.name, 'git_commit': target_commit}
+                'previous_dir': current.name, 'git_commit': target_commit, 'outside': outside}
     except (OSError, RuntimeFailure, PreflightError, urllib.error.URLError) as error:
         if budget is not None:
             budget.cleanup()
@@ -2865,7 +2881,8 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
 def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path,
                              manifest: dict, env: dict, token: str,
                              expected_revision: str | None = None, rollback: bool = False,
-                             invitation=None, budget=None, site_current_activation=False) -> dict:
+                             invitation=None, budget=None, site_current_activation=False,
+                             outside_before: str | None = None) -> dict:
     """Release any named node through its systemd-owned listening socket."""
     restore_invitation = None
     if name == 'primary':
@@ -2873,7 +2890,8 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
                                                 manifest=manifest, env=env, token=token,
                                                 expected_revision=expected_revision, rollback=rollback,
                                                 invitation=invitation, budget=budget,
-                                                site_current_activation=site_current_activation)
+                                                site_current_activation=site_current_activation,
+                                                outside_before=outside_before)
     origin = origin_from_env(env)
     if not socket_unit_ready_for(runner, name, env):
         raise PreflightError(f'{name} is not running through its canonical socket')
@@ -2924,11 +2942,12 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
         version = wait_healthy(origin, target_commit)
         inherited = verify_inherited_socket_for(runner, name, env, origin, token, target_commit, final)
         wait_ordered_observer(layout, name, env, final, origin, inherited['pid'])
+        outside = OUTSIDE_SKIPPED if site_current_activation else verify_outside(outside_before, env)
         transition_release(layout, 'committed', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit, canary=canary, handoff=handoff,
-                           runtime={'version': version, 'inherited': inherited})
+                           runtime={'version': version, 'inherited': inherited}, outside=outside)
         return {'ok': True, 'mode': 'socket', 'name': name, 'version_dir': final.name,
-                'previous_dir': current.name, 'git_commit': target_commit}
+                'previous_dir': current.name, 'git_commit': target_commit, 'outside': outside}
     except (OSError, RuntimeFailure, PreflightError, urllib.error.URLError) as error:
         if budget is not None:
             budget.cleanup()
@@ -3323,6 +3342,131 @@ def wait_ordered_observer(layout, name, env, slot, origin, pid):
                 return
         time.sleep(.5)
     raise RuntimeFailure(f'packaged {observer} did not confirm fresh signed membership for the installed identity')
+
+
+def outside_settings(env: dict) -> tuple[str, str, str] | None:
+    """The common address, the administrator password and this machine's own shell, or None."""
+    origin = env.get('PUBLIC_ORIGIN', '').strip().rstrip('/')
+    password = env.get('ADMIN_PASSWORD', '')
+    shell = env.get('SHELL_NAME', '').strip()
+    parts = urllib.parse.urlsplit(origin)
+    if not (password and shell and parts.scheme in ('http', 'https') and parts.netloc
+            and not (parts.path or parts.query or parts.fragment or parts.username or parts.password)):
+        return None
+    return origin, password, shell
+
+
+def outside_request(origin: str, method: str, path: str, *, form=None, body=None, cookie=None,
+                    timeout: float = OUTSIDE_HTTP_TIMEOUT_SECS):
+    """One request to the common address. Returns (status, headers, JSON or None); status None = nobody answered."""
+    headers = {'Accept': 'application/json'}
+    data = None
+    if form is not None:
+        data = urllib.parse.urlencode(form).encode()
+        headers['Content-Type'] = 'application/x-www-form-urlencoded'
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers['Content-Type'] = 'application/json'
+    if data is not None:
+        # urllib omits Content-Length behind some proxies; nginx wants it.
+        headers['Content-Length'] = str(len(data))
+    if cookie:
+        headers['Cookie'] = cookie
+
+    class DenyRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    request = urllib.request.Request(origin + path, data=data, headers=headers, method=method)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), DenyRedirect())
+    try:
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                status, answer_headers, raw = response.status, response.headers, response.read(1024 * 1024)
+        except urllib.error.HTTPError as error:  # the login's redirect and a refusal are answers too
+            status, answer_headers, raw = error.code, error.headers, error.read(1024 * 1024)
+    except (OSError, HTTPException):
+        return None, {}, None
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        payload = None
+    return status, answer_headers, payload
+
+
+def outside_cookie(headers) -> str | None:
+    """The administrator session out of a login answer, as a Cookie header value, or None."""
+    raw = headers.get('Set-Cookie') if headers else None
+    for part in (raw or '').split(';'):
+        part = part.strip()
+        if part.startswith(OUTSIDE_SESSION_COOKIE + '=') and len(part) > len(OUTSIDE_SESSION_COOKIE) + 1:
+            return part
+    return None
+
+
+def outside_target(payload, shell: str) -> str | None:
+    """The common address names this machine's own shell; its id is the command target."""
+    computers = payload.get('computers') if isinstance(payload, dict) else None
+    for computer in computers if isinstance(computers, list) else []:
+        if not isinstance(computer, dict):
+            continue
+        names = (computer.get('name'), computer.get('hostname'), str(computer.get('id') or '').removeprefix('shell:'))
+        if shell in names:
+            return computer.get('id') or None
+    return None
+
+
+def outside_verdict(answers) -> str:
+    """Pure. The first failing answer decides: no answer or HTTP >= 500 means the entry or another
+    node is down; an answer below 500 that does not do what was asked is a refusal."""
+    for status, passed in answers:
+        if status is None or status >= 500:
+            return OUTSIDE_UNREACHABLE
+        if not passed:
+            return OUTSIDE_REFUSED
+    return OUTSIDE_OK
+
+
+def outside_check(env: dict) -> str:
+    """Log in and run a harmless command on this machine's own shell through the common address,
+    as the owner would from outside."""
+    settings = outside_settings(env)
+    if settings is None:
+        return OUTSIDE_SKIPPED
+    origin, password, shell = settings
+    answers = []
+    session = target = payload = None
+    status, _, _ = outside_request(origin, 'GET', '/healthz')
+    answers.append((status, 200 <= (status or 0) < 300))
+    if outside_verdict(answers) == OUTSIDE_OK:
+        status, headers, _ = outside_request(origin, 'POST', '/admin/login',
+                                             form={'password': password, 'next': '/admin/'})
+        session = outside_cookie(headers)
+        answers.append((status, 300 <= (status or 0) < 400 and session is not None))
+    if outside_verdict(answers) == OUTSIDE_OK:
+        status, _, payload = outside_request(origin, 'GET', '/api/v1/cloud-os/shell/computers', cookie=session)
+        target = outside_target(payload, shell)
+        answers.append((status, status == 200 and target is not None))
+    if outside_verdict(answers) == OUTSIDE_OK:
+        status, _, payload = outside_request(origin, 'POST', '/api/v1/cloud-os/shell/exec', cookie=session,
+                                             body={'target': target, 'cmd': OUTSIDE_COMMAND, 'timeout': 3},
+                                             timeout=OUTSIDE_HTTP_TIMEOUT_SECS + OUTSIDE_COMMAND_TIMEOUT_SECS)
+        answers.append((status, status == 200 and isinstance(payload, dict)
+                        and payload.get('status') == 'completed' and not payload.get('error')))
+    return outside_verdict(answers)
+
+
+def verify_outside(before: str, env: dict) -> str:
+    """After the switch: a refusal that was absent before and keeps answering after several tries
+    is a RuntimeFailure, so the caller's ordinary rollback restores the previous release."""
+    if before != OUTSIDE_OK:
+        return OUTSIDE_SKIPPED
+    for attempt in range(OUTSIDE_TRIES):
+        after = outside_check(env)
+        if after != OUTSIDE_REFUSED:
+            return after
+        if attempt + 1 < OUTSIDE_TRIES:
+            time.sleep(OUTSIDE_RETRY_SECS)
+    raise RuntimeFailure(f'new build answers the common address but refuses login or commands ({OUTSIDE_TRIES} tries)')
 
 
 def update_turn(origin: str, token: str, action: str, manifest: dict | None = None) -> None:
@@ -5198,6 +5342,8 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     candidate_slot = reuse_slot or staging
     try:
         refresh_installed_helpers(candidate_slot)
+        # The owner's own proof of the running build, taken before anything changes.
+        outside_before = None if site_current_activation else outside_check(env)
     except UpdateDeadlineExceeded:
         budget.cleanup()
         if snapshot is not None and cleanup_deadline_staging(layout, staging, staging_owner):
@@ -5219,7 +5365,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         result = update_socket_controller(layout, runner, name=name, staging=candidate_slot,
                                            manifest=manifest, env=env, token=token,
                                            expected_revision=expected_revision, invitation=ordered_invitation,
-                                           budget=budget, **existing)
+                                           budget=budget, outside_before=outside_before, **existing)
         print(json.dumps(result, sort_keys=True))
         return
 
@@ -5277,6 +5423,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         systemctl(runner, 'restart', unit)
         wait_managed_healthy(origin, new_commit, runner, unit, final)
         wait_ordered_observer(layout, name, env, final, origin, service_identity(runner, unit)['pid'])
+        outside = verify_outside(outside_before, env)
         if name == 'primary' and has_admin_ui:
             ui_source, ui_manifest = verify_ui_payload(final)
             public_root = Path(env.get('GPTADMIN_PUBLIC_DIR') or (Path(env.get('GPTADMIN_ROOT') or '.') / 'public'))
@@ -5356,6 +5503,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         'version_dir': final.name, 'previous_dir': current.name,
         'git_commit': new_commit, 'build_version': manifest.get('build_version'),
         'node_public_url': requested_node_url, 'admin_ui': ui_receipt, 'drain': drain_receipt,
+        'outside': outside,
     }, sort_keys=True))
 
 

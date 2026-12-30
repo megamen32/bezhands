@@ -121,7 +121,7 @@ def test_green_health_but_refusing_new_build_rolls_back_by_itself(tmp_path):
     hub = common_address(answers(), answers(session=False))
     with ExitStack() as stack:
         update = legacy_update(stack, tmp_path, hub)
-        with pytest.raises(manager.RuntimeFailure, match='rolled back.*refuses'):
+        with pytest.raises(manager.RuntimeFailure, match='refuses.*rolled back to'):
             update.run()
         assert manager.current_target(update.layout) == update.old
     assert new_build_paths(hub, '/admin/login') == ['/admin/login'] * manager.OUTSIDE_TRIES
@@ -297,7 +297,7 @@ def test_an_install_without_the_three_settings_asks_nothing(env):
 
 class Entry(BaseHTTPRequestHandler):
     """A loopback stand-in for the common address, served by a plain HTTP server."""
-    password = 'unit-password'
+    expected = 'unit-password'
 
     def log_message(self, *args):
         pass
@@ -329,7 +329,7 @@ class Entry(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get('Content-Length', '0')))
         if self.path == '/admin/login':
             form = urllib.parse.parse_qs(raw.decode())
-            if form.get('password') == [self.password]:
+            if form.get('password') == [self.expected]:
                 return self.answer(302, cookie='gptadmin_admin_session=real-session; Path=/; HttpOnly')
             return self.answer(200, {'detail': 'неверный пароль'})
         if self.path == EXEC_PATH:
@@ -348,7 +348,7 @@ def test_real_login_and_command_through_a_loopback_entry():
     try:
         assert manager.outside_check(env) == 'ok'
         assert server.commands == [COMMAND]
-        Entry.password = 'changed'
+        Entry.expected = 'changed'
         assert manager.outside_check(env) == 'refused'
         assert server.commands == [COMMAND]
     finally:
