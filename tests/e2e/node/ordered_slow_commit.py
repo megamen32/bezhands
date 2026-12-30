@@ -269,10 +269,15 @@ def frozen(root, stack, nodes, processes, token, control, in_node):
     assert successor == {second} and issued == 200, (successor, issued)
     assert gap < 20, answers['call']
     wait('late commit ends', lambda: late)
-    held = re.findall(r'ordered state is .*', (root / 'a' / 'dev.log').read_text())
     # The journals must name the cause: who is stuck, and on what.
+    held = []
+
+    def stall_reported():
+        held[:] = re.findall(r'ordered state is .*', (root / 'a' / 'dev.log').read_text())
+        return len(held) == 2
+    wait('the former coordinator reports its disk', stall_reported)
     assert reasons['writer_stalled'], reasons
-    assert len(held) == 2 and 'waiting for the disk: ' in held[0] and not held[0].endswith(': ') and 'usable again' in held[1], held
+    assert 'waiting for the disk: ' in held[0] and not held[0].endswith(': ') and 'usable again' in held[1], held
     print(f'the registration the former coordinator was writing: HTTP {late[0]}', flush=True)
     assert late[0] >= 400, 'the successor does not know this registration'
     wait('the former coordinator follows', lambda: len(authorities()) == 1)
