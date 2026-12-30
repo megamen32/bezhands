@@ -15,7 +15,7 @@ import (
 const oauthBindingPrefix = "oauth-connection-"
 
 // Labels are presentation only; selection carries an explicit connection ID.
-func (s *Server) oauthConnectionOptions(registration string, form url.Values) string {
+func (s *Server) oauthConnectionOptions(lang browserLocale, registration string, form url.Values) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var ids []string
@@ -29,7 +29,7 @@ func (s *Server) oauthConnectionOptions(registration string, form url.Values) st
 	}
 	sort.Strings(ids)
 	var out strings.Builder
-	out.WriteString(`<details><summary>Выберите существующее подключение</summary>`)
+	out.WriteString(`<details><summary>` + lang.text("Select an existing connection", "Выберите существующее подключение") + `</summary>`)
 	for _, id := range ids {
 		label := nameOAuthConnection(id, s.oauthClients).Name
 		query := copyOAuthForm(form)

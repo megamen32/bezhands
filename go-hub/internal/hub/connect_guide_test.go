@@ -64,7 +64,7 @@ func TestConnectGuideFor(t *testing.T) {
 func renderConnectGuide(t *testing.T, origin string) string {
 	t.Helper()
 	var page bytes.Buffer
-	if err := connectGuidePage.Execute(&page, connectGuideFor(origin)); err != nil {
+	if err := connectGuidePage[browserRussian].Execute(&page, connectGuideFor(origin)); err != nil {
 		t.Fatal(err)
 	}
 	return page.String()

@@ -17,7 +17,7 @@ def authorize(cid=client, uri=callback):
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel='chrome')
-    page = browser.new_page()
+    page = browser.new_page(locale="ru-RU")
     page.set_default_timeout(4000)
     page.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin + '/') else route.abort())
     api = page.request

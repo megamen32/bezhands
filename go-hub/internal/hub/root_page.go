@@ -119,19 +119,37 @@ func rootRefuse(w http.ResponseWriter, status int, detail string) {
 func (s *Server) rootPageFile(w http.ResponseWriter, r *http.Request, name string) {
 	kind, known := rootPageTypes[name]
 	if !known {
-		http.NotFound(w, r)
+		writeBrowserNotFound(w, r)
 		return
 	}
 	data, err := rootPageFiles.ReadFile(path.Join("rootpage", name))
 	if err != nil {
-		http.NotFound(w, r)
+		writeBrowserNotFound(w, r)
 		return
+	}
+	if name == "index.html" || name == "app.webmanifest" {
+		data = localizeRootPage(browserPageLanguage(w, r), data)
 	}
 	w.Header().Set("Content-Type", kind)
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+}
+
+var rootPageEnglish = strings.NewReplacer(
+	`lang="ru"`, `lang="en"`,
+	`"lang": "ru"`, `"lang": "en"`,
+	"Разрешения root", "Root approvals",
+	"разрешения root", "root approvals",
+	"Загружаю…", "Loading…",
+)
+
+func localizeRootPage(lang browserLocale, data []byte) []byte {
+	if lang == browserEnglish {
+		return []byte(rootPageEnglish.Replace(string(data)))
+	}
+	return data
 }
 
 func (s *Server) rootViewer(r *http.Request) bool {

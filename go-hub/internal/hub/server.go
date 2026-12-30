@@ -2267,6 +2267,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/admin/legacy/", s.adminLegacyStatic)
 	mux.HandleFunc("/admin/", s.adminStatic)
 	mux.HandleFunc("/admin", s.adminIndex)
+	mux.HandleFunc("/", writeBrowserNotFound)
 	var operationalErrors *operationalErrorStore
 	if s.cfg.ConfigDir != "" {
 		segment, valid := operationalSegmentBytes(strings.TrimSpace(os.Getenv("GPTADMIN_OPERATIONAL_ERROR_SEGMENT_BYTES")))
@@ -8679,7 +8680,7 @@ const adminSessionTTL = 12 * time.Hour
 
 func (s *Server) adminIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/admin" && r.URL.Path != "/admin/" {
-		http.NotFound(w, r)
+		writeBrowserNotFound(w, r)
 		return
 	}
 	if !s.adminSessionValid(r) {
@@ -8727,14 +8728,15 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		s.renderAdminLogin(w, r, "")
 	case http.MethodPost:
 		if err := r.ParseForm(); err != nil {
-			s.renderAdminLogin(w, r, "bad request")
+			s.renderAdminLogin(w, r, browserLanguage(r).text("Invalid request.", "Неверный запрос."))
 			return
 		}
 		if !s.adminCredentialOK(r, r.FormValue("password"), r.FormValue("mfa_code")) {
 			reason := "bad_password"
-			message := "неверный пароль"
+			lang := browserLanguage(r)
+			message := lang.text("Incorrect password.", "неверный пароль")
 			if hmac.Equal([]byte(r.FormValue("password")), []byte(s.cfg.AdminPassword)) {
-				reason, message = "mfa_required_or_invalid", "нужен корректный MFA-код"
+				reason, message = "mfa_required_or_invalid", lang.text("Enter a valid MFA code.", "нужен корректный MFA-код")
 			}
 			s.authAudit("admin_login_denied", r, map[string]any{"reason": reason})
 			if s.authFailureRateLimited(w, r) {
@@ -9441,7 +9443,7 @@ func (s *Server) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		s.oauthAuthorizePost(w, r)
 	default:
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusMethodNotAllowed, map[string]any{"detail": "method not allowed"})
+		writeOAuthAuthorizeResponse(w, r, http.StatusMethodNotAllowed, map[string]any{"detail": "method not allowed"})
 	}
 }
 
@@ -9453,7 +9455,7 @@ func (s *Server) oauthAuthorizeGet(w http.ResponseWriter, r *http.Request) {
 // asked for one order on every connect and reconnect: the password screen
 // first, then the rights screen (current rights, editable), then the redirect
 // with the code. A POST that is refused re-renders the rights screen with a
-// Russian explanation instead of a JSON error.
+// localized explanation instead of a JSON error.
 func (s *Server) renderOAuthAuthorize(w http.ResponseWriter, r *http.Request, q url.Values, errMsg string) {
 	redirectURI := q.Get("redirect_uri")
 	resource := strings.TrimRight(q.Get("resource"), "/")
@@ -9467,32 +9469,32 @@ func (s *Server) renderOAuthAuthorize(w http.ResponseWriter, r *http.Request, q 
 			s.renderRegistrationRecovery(w, r, q, resource)
 			return
 		}
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusBadRequest, map[string]any{"error": "invalid_client", "error_description": "OAuth registration is missing; restore its verified registration or register again"})
+		writeOAuthAuthorizeResponse(w, r, http.StatusBadRequest, map[string]any{"error": "invalid_client", "error_description": "OAuth registration is missing; restore its verified registration or register again"})
 		return
 	}
 	connectionID := q.Get("connection_id")
 	if s.cfg.AdminPassword != "" && !s.authenticatedAdminCookie(r) {
 		if connectionID != "" {
-			writeOAuthJSON(w, oauthDiagnosticAuthorize, 403, map[string]any{"error": "access_denied"})
+			writeOAuthAuthorizeResponse(w, r, 403, map[string]any{"error": "access_denied"})
 			return
 		}
 	}
 	if connectionID != "" && !s.oauthConnectionBelongs(q.Get("client_id"), connectionID) {
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, 400, map[string]any{"error": "invalid_request", "error_description": "connection does not belong to this registration"})
+		writeOAuthAuthorizeResponse(w, r, 400, map[string]any{"error": "invalid_request", "error_description": "connection does not belong to this registration"})
 		return
 	}
 	redirectAllowed := s.allowedRedirect(redirectURI) || (registeredClient && registeredRedirect && isHTTPSOAuthRedirect(redirectURI))
 	if !redirectAllowed || !s.allowedResource(resource, r) {
 		s.authAudit("oauth_authorize_denied", r, map[string]any{"reason": "invalid redirect_uri or resource", "redirect_uri": redirectURI, "resource": resource, "form": s.formForAudit(r)})
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "invalid redirect_uri or resource"})
+		writeOAuthAuthorizeResponse(w, r, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "invalid redirect_uri or resource"})
 		return
 	}
 	if registeredClient && !registeredRedirect {
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "redirect_uri is not registered for client"})
+		writeOAuthAuthorizeResponse(w, r, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "redirect_uri is not registered for client"})
 		return
 	}
 	if s.effectiveBearerSecurityProfile().RequirePKCE && !validPKCEParameters(q.Get("code_challenge"), q.Get("code_challenge_method"), redirectURI) {
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "invalid PKCE parameters"})
+		writeOAuthAuthorizeResponse(w, r, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "invalid PKCE parameters"})
 		return
 	}
 	hidden := ""
@@ -9522,12 +9524,13 @@ func (s *Server) renderOAuthAuthorize(w http.ResponseWriter, r *http.Request, q 
 		s.renderOAuthPasswordPage(w, r, q, "")
 		return
 	}
-	credentialField := `<label>Пароль владельца</label><input type="password" name="password" autofocus required autocomplete="current-password">`
+	lang := browserPageLanguage(w, r)
+	credentialField := `<label>` + lang.text("Owner password", "Пароль владельца") + `</label><input type="password" name="password" autofocus required autocomplete="current-password">`
 	signedIn := s.authenticatedAdminCookie(r)
 	if signedIn || s.cfg.AdminPassword == "" {
 		credentialField = reconnectHidden("consent", s.oauthConsentToken(consentForm))
 		if signedIn {
-			credentialField += `<p class="muted">Вы вошли как владелец BezHands.</p>`
+			credentialField += `<p class="muted">` + lang.text("You’re signed in as the BezHands owner.", "Вы вошли как владелец BezHands.") + `</p>`
 		}
 	}
 	selectedConnection := connectionID
@@ -9535,7 +9538,7 @@ func (s *Server) renderOAuthAuthorize(w http.ResponseWriter, r *http.Request, q 
 		connectionID = q.Get("client_id")
 	}
 	snapshot := s.snapshotOAuthConsent(connectionID)
-	application := "Приложение"
+	application := lang.text("Application", "Приложение")
 	if registration := s.snapshotOAuthConsent(q.Get("client_id")); registration != nil && registration.client.ClientName != "" {
 		application = registration.client.ClientName
 	}
@@ -9544,7 +9547,7 @@ func (s *Server) renderOAuthAuthorize(w http.ResponseWriter, r *http.Request, q 
 		snapshot.client = oauthClientMetadata{Role: "client", RedirectURIs: snapshot.client.RedirectURIs}
 	}
 	summary, controls := s.oauthConsentAccess(r, consentForm, scope, snapshot)
-	heading, button := "Права нового подключения", "Подтвердить и подключить"
+	heading, button := lang.text("Permissions for the new connection", "Права нового подключения"), lang.text("Confirm and connect", "Подтвердить и подключить")
 	if signedIn && selectedConnection != "" && snapshot != nil && oauthReconnectEligible(snapshot.client, consentForm) {
 		controls, heading = s.oauthReconnectControls(r, consentForm, scope, snapshot), ""
 	} else if selectedConnection == "" && signedIn && oauthOnboardingPKCE(consentForm) {
@@ -9552,25 +9555,25 @@ func (s *Server) renderOAuthAuthorize(w http.ResponseWriter, r *http.Request, q 
 		if r.Method == http.MethodPost {
 			alias = r.PostForm.Get("connection_alias")
 		}
-		controls = `<label>Название подключения <input type="text" name="connection_alias" maxlength="80" placeholder="Например, рабочий чат" value="` + html.EscapeString(alias) + `"></label>` + controls + s.oauthConnectionOptions(q.Get("client_id"), consentForm)
+		controls = `<label>` + lang.text("Connection name <input type=", "Название подключения <input type=") + `"text" name="connection_alias" maxlength="80" placeholder="` + lang.text("For example, work chat", "Например, рабочий чат") + `" value="` + html.EscapeString(alias) + `"></label>` + controls + s.oauthConnectionOptions(lang, q.Get("client_id"), consentForm)
 	} else if selectedConnection == "" {
-		controls = `<p class="muted">Этот способ подключения не создаёт отдельную запись с именем. Для имени подключитесь через современный OAuth-клиент.</p>` + controls
+		controls = `<p class="muted">` + lang.text("This connection method does not create a separate named entry. To name the connection, use a modern OAuth client.", "Этот способ подключения не создаёт отдельную запись с именем. Для имени подключитесь через современный OAuth-клиент.") + `</p>` + controls
 	}
 	errorNote := ""
 	if errMsg != "" {
 		errorNote = `<p class="error" role="alert">` + html.EscapeString(errMsg) + `</p>`
 	}
-	page := `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Подключение к BezHands</title><style>body{font-family:system-ui,sans-serif;background:#070a12;color:#e5eefc;display:grid;place-items:center;min-height:100vh;margin:0}.card{max-width:560px;padding:28px;border:1px solid #1e293b;border-radius:24px;background:#0f1623}.hint{margin:16px 0;padding:12px 14px;border-radius:16px;background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.18);color:#cbd5e1;line-height:1.45}input[type=password],button{width:100%;box-sizing:border-box;padding:14px;border-radius:14px;margin-top:10px}input[type=password],select,textarea{background:#111827;color:#fff;border:1px solid #334155}a{color:#7dd3fc}button{border:0;background:linear-gradient(135deg,#7c3aed,#06b6d4);color:#fff;font-weight:800}.muted{color:#94a3b8;overflow-wrap:anywhere}.error{color:#fca5a5}fieldset{margin:12px 0}fieldset label{display:block;margin:6px 0}textarea{width:100%;box-sizing:border-box}.rights{width:100%;border-collapse:collapse;font-size:14px;margin:10px 0}.rights td{padding:6px 0;border-bottom:1px solid #1e293b;vertical-align:top}.rights td:first-child{color:#94a3b8;width:180px}.rights tr:last-child td{border-bottom:0}.level{font-size:12px;color:#7dd3fc;text-transform:uppercase;letter-spacing:.06em;margin:16px 0 6px}.box.common{border:1px solid #7c3aed;border-radius:14px;margin:8px 0;padding:10px 14px}.rule .row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0;font-size:14px}.seg{display:inline-flex;border:1px solid #334155;border-radius:999px;overflow:hidden;margin-left:8px}.seg label{display:inline-block!important;padding:5px 12px;margin:0!important;font-size:13px;font-weight:400;cursor:pointer}.seg label:has(input:checked){background:#7c3aed;color:#fff}.seg input{position:absolute;opacity:0;width:0;height:0;margin:0}.seg input:disabled+*{opacity:.4}.seg label:has(input:disabled){opacity:.4;cursor:not-allowed}.folders{width:100%;box-sizing:border-box;margin-top:6px;padding:8px 10px;border-radius:10px;background:#0b111e;color:#fff;border:1px solid #334155;font:13px/1.4 ui-monospace,monospace;resize:vertical}.fold{border:1px solid #334155;border-radius:14px;margin:10px 0;padding:8px 12px}.fold>summary{cursor:pointer;font-weight:700}.fold .fold{margin:6px 0}.fold .muted{font-weight:400;font-size:13px}.os{font-weight:400;color:#94a3b8;font-size:13px}.inherited{padding:8px 0 4px 20px;color:#cbd5e1;font-size:14px;line-height:1.6}.fine{margin:8px 0!important}.own{padding:0 0 4px 20px}.save{display:block;margin:8px 0}.save input[type=text]{margin-left:8px;padding:6px 10px;border-radius:10px;background:#111827;color:#fff;border:1px solid #334155}.machine.excluded{opacity:.45}#rights-effect ul{margin:4px 0;padding-left:20px;line-height:1.55}#rights-effect li ul{list-style:none;padding-left:14px;color:#94a3b8}#rights-effect b{color:#fff}</style></head><body><main class="card"><h1>Подключение к BezHands</h1><p class="muted">Приложение подключается к BezHands с правами, которые вы подтвердите на этом экране.</p><p class="muted">Подключение: ` + html.EscapeString(q.Get("client_id")) + `</p><p class="muted">Возврат: ` + html.EscapeString(redirectURI) + `</p><p class="muted">Ресурс: ` + html.EscapeString(resource) + `</p>` + errorNote + `<form method="POST" action="/oauth/authorize">` + hidden + credentialField + controls + map[bool]string{true: `<h2>` + heading + `</h2><div class="hint" id="access-effect" aria-live="polite">` + summary + `</div>`}[heading != ""] + `<button type="submit">` + button + `</button></form></main></body></html>`
+	page := `<!doctype html><html ` + `lang="` + string(lang) + `"` + `><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + lang.text("Connect to BezHands", "Подключение к BezHands") + `</title><style>body{font-family:system-ui,sans-serif;background:#070a12;color:#e5eefc;display:grid;place-items:center;min-height:100vh;margin:0}.card{max-width:560px;padding:28px;border:1px solid #1e293b;border-radius:24px;background:#0f1623}.hint{margin:16px 0;padding:12px 14px;border-radius:16px;background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.18);color:#cbd5e1;line-height:1.45}input[type=password],button{width:100%;box-sizing:border-box;padding:14px;border-radius:14px;margin-top:10px}input[type=password],select,textarea{background:#111827;color:#fff;border:1px solid #334155}a{color:#7dd3fc}button{border:0;background:linear-gradient(135deg,#7c3aed,#06b6d4);color:#fff;font-weight:800}.muted{color:#94a3b8;overflow-wrap:anywhere}.error{color:#fca5a5}fieldset{margin:12px 0}fieldset label{display:block;margin:6px 0}textarea{width:100%;box-sizing:border-box}.rights{width:100%;border-collapse:collapse;font-size:14px;margin:10px 0}.rights td{padding:6px 0;border-bottom:1px solid #1e293b;vertical-align:top}.rights td:first-child{color:#94a3b8;width:180px}.rights tr:last-child td{border-bottom:0}.level{font-size:12px;color:#7dd3fc;text-transform:uppercase;letter-spacing:.06em;margin:16px 0 6px}.box.common{border:1px solid #7c3aed;border-radius:14px;margin:8px 0;padding:10px 14px}.rule .row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0;font-size:14px}.seg{display:inline-flex;border:1px solid #334155;border-radius:999px;overflow:hidden;margin-left:8px}.seg label{display:inline-block!important;padding:5px 12px;margin:0!important;font-size:13px;font-weight:400;cursor:pointer}.seg label:has(input:checked){background:#7c3aed;color:#fff}.seg input{position:absolute;opacity:0;width:0;height:0;margin:0}.seg input:disabled+*{opacity:.4}.seg label:has(input:disabled){opacity:.4;cursor:not-allowed}.folders{width:100%;box-sizing:border-box;margin-top:6px;padding:8px 10px;border-radius:10px;background:#0b111e;color:#fff;border:1px solid #334155;font:13px/1.4 ui-monospace,monospace;resize:vertical}.fold{border:1px solid #334155;border-radius:14px;margin:10px 0;padding:8px 12px}.fold>summary{cursor:pointer;font-weight:700}.fold .fold{margin:6px 0}.fold .muted{font-weight:400;font-size:13px}.os{font-weight:400;color:#94a3b8;font-size:13px}.inherited{padding:8px 0 4px 20px;color:#cbd5e1;font-size:14px;line-height:1.6}.fine{margin:8px 0!important}.own{padding:0 0 4px 20px}.save{display:block;margin:8px 0}.save input[type=text]{margin-left:8px;padding:6px 10px;border-radius:10px;background:#111827;color:#fff;border:1px solid #334155}.machine.excluded{opacity:.45}#rights-effect ul{margin:4px 0;padding-left:20px;line-height:1.55}#rights-effect li ul{list-style:none;padding-left:14px;color:#94a3b8}#rights-effect b{color:#fff}</style></head><body><main class="card"><h1>` + lang.text("Connect to BezHands", "Подключение к BezHands") + `</h1><p class="muted">` + lang.text("The application will connect to BezHands with the permissions you confirm here.", "Приложение подключается к BezHands с правами, которые вы подтвердите на этом экране.") + `</p><p class="muted">` + lang.text("Connection:", "Подключение:") + ` ` + html.EscapeString(q.Get("client_id")) + `</p><p class="muted">` + lang.text("Callback:", "Возврат:") + ` ` + html.EscapeString(redirectURI) + `</p><p class="muted">` + lang.text("Resource:", "Ресурс:") + ` ` + html.EscapeString(resource) + `</p>` + errorNote + `<form method="POST" action="/oauth/authorize">` + hidden + credentialField + controls + map[bool]string{true: `<h2>` + heading + `</h2><div class="hint" id="access-effect" aria-live="polite">` + summary + `</div>`}[heading != ""] + `<button type="submit">` + button + `</button></form></main></body></html>`
 	page = strings.Replace(page, `</style>`, `body{place-items:start center;padding:24px 12px}.card{max-width:720px;width:100%;box-sizing:border-box}h1{font-size:22px;margin:0 0 6px}h2{font-size:17px;margin:22px 0 8px}fieldset{padding:12px 14px;border:1px solid #334155;border-radius:14px}label.choice{padding:10px 12px;border-radius:12px;border:1px solid #1e293b;cursor:pointer}label.choice:has(input:checked){border-color:#7c3aed;background:rgba(124,58,237,.12)}input[type=radio],input[type=checkbox]{accent-color:#7c3aed;width:17px;height:17px;vertical-align:-3px;margin-right:6px}.sub{margin:8px 0 4px 26px;padding:10px 12px;border-left:2px solid #7c3aed}select{max-width:100%;padding:10px;border-radius:12px}[hidden]{display:none!important}</style>`, 1)
 	if strings.Contains(controls, `id="rights-tree"`) {
 		page = strings.Replace(page, `<button type="submit">`, `<div class="hint" id="rights-effect" aria-live="polite"></div><button type="submit">`, 1)
 	}
 	page = strings.Replace(page, `</style>`, `.card{min-width:0;overflow-wrap:anywhere}fieldset{min-width:0}</style>`, 1)
-	page = strings.Replace(page, `<p class="muted">Подключение: `+html.EscapeString(q.Get("client_id"))+`</p>`, `<p class="muted">Приложение: <b>`+html.EscapeString(application)+`</b></p>`, 1)
-	page = strings.Replace(page, `<p class="muted">Приложение подключается к BezHands с правами, которые вы подтвердите на этом экране.</p>`, "", 1)
-	page = strings.Replace(page, `</button></form></main>`, `</button></form><p class="muted">После подтверждения вы вернётесь в приложение; новые права начнут действовать сразу.</p></main>`, 1)
+	page = strings.Replace(page, `<p class="muted">`+lang.text("Connection:", "Подключение:")+` `+html.EscapeString(q.Get("client_id"))+`</p>`, `<p class="muted">`+lang.text("Application:", "Приложение:")+` <b>`+html.EscapeString(application)+`</b></p>`, 1)
+	page = strings.Replace(page, `<p class="muted">`+lang.text("The application will connect to BezHands with the permissions you confirm here.", "Приложение подключается к BezHands с правами, которые вы подтвердите на этом экране.")+`</p>`, "", 1)
+	page = strings.Replace(page, `</button></form></main>`, `</button></form><p class="muted">`+lang.text("After you confirm, you’ll return to the application. The new permissions take effect immediately.", "После подтверждения вы вернётесь в приложение; новые права начнут действовать сразу.")+`</p></main>`, 1)
 	page = strings.Replace(page, `</style>`, `.profile-select{display:block;width:100%;box-sizing:border-box;margin-top:6px}.choice small{display:block;margin-left:22px;color:#94a3b8;font-size:13px}p.muted{margin:6px 0;font-size:14px;overflow-wrap:anywhere}@media(max-width:480px){.card{padding:22px 20px}fieldset{padding:10px}.sub{margin-left:14px}h1{overflow-wrap:anywhere}}</style>`, 1)
-	page = strings.Replace(page, `</body>`, oauthSubmitOnce+`</body>`, 1)
+	page = strings.Replace(page, `</body>`, oauthSubmitOnce(lang)+`</body>`, 1)
 	setOAuthConsentHeaders(w)
 	_, _ = w.Write([]byte(page))
 }
@@ -9593,12 +9596,12 @@ func (s *Server) oauthConsentToken(form url.Values) string {
 
 func (s *Server) oauthAuthorizePost(w http.ResponseWriter, r *http.Request) {
 	if !s.authWriterHTTPWithResponse(w, func(w http.ResponseWriter, status int, fields map[string]any) {
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, status, fields)
+		writeOAuthAuthorizeResponse(w, r, status, fields)
 	}) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
+		writeOAuthAuthorizeResponse(w, r, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
 		return
 	}
 	if r.Form.Get("oauth_step") == oauthLoginStep {
@@ -9608,7 +9611,7 @@ func (s *Server) oauthAuthorizePost(w http.ResponseWriter, r *http.Request) {
 	sessionConsent := s.authenticatedAdminCookie(r) && hmac.Equal([]byte(r.Form.Get("consent")), []byte(s.oauthConsentToken(r.Form)))
 	if !sessionConsent && !s.adminPasswordOK(r.Form.Get("password")) {
 		s.authAudit("oauth_authorize_denied", r, map[string]any{"reason": "invalid password", "form": s.formForAudit(r)})
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusForbidden, map[string]any{"error": "access_denied", "error_description": "invalid password"})
+		writeOAuthAuthorizeResponse(w, r, http.StatusForbidden, map[string]any{"error": "access_denied", "error_description": "invalid password"})
 		return
 	}
 	redirectURI := r.Form.Get("redirect_uri")
@@ -9619,33 +9622,33 @@ func (s *Server) oauthAuthorizePost(w http.ResponseWriter, r *http.Request) {
 	registeredRedirect, registeredClient := s.oauthClientRedirectPolicy(r.Form.Get("client_id"), redirectURI)
 	if !registeredClient || !s.oauthRegistrationValid(r.Form.Get("client_id")) {
 		s.auditMissingOAuthRegistration(r)
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusBadRequest, map[string]any{"error": "invalid_client", "error_description": "OAuth registration is missing; restore its verified registration or register again"})
+		writeOAuthAuthorizeResponse(w, r, http.StatusBadRequest, map[string]any{"error": "invalid_client", "error_description": "OAuth registration is missing; restore its verified registration or register again"})
 		return
 	}
 	if sessionConsent && oauthOnboardingPKCE(r.Form) && !s.oauthConsentSameOrigin(r) {
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, 403, map[string]any{"error": "access_denied"})
+		writeOAuthAuthorizeResponse(w, r, 403, map[string]any{"error": "access_denied"})
 		return
 	}
 	if (r.Form.Has("reconnect_action") || r.Form.Get("connection_id") != "") && (!sessionConsent || !oauthOnboardingPKCE(r.Form)) {
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, 403, map[string]any{"error": "access_denied"})
+		writeOAuthAuthorizeResponse(w, r, 403, map[string]any{"error": "access_denied"})
 		return
 	}
 	if id := r.Form.Get("connection_id"); id != "" && !s.oauthConnectionBelongs(r.Form.Get("client_id"), id) {
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, 400, map[string]any{"error": "invalid_request"})
+		writeOAuthAuthorizeResponse(w, r, 400, map[string]any{"error": "invalid_request"})
 		return
 	}
 	redirectAllowed := s.allowedRedirect(redirectURI) || (registeredClient && registeredRedirect && isHTTPSOAuthRedirect(redirectURI))
 	if !redirectAllowed || !s.allowedResource(resource, r) {
 		s.authAudit("oauth_authorize_denied", r, map[string]any{"reason": "invalid redirect_uri or resource", "redirect_uri": redirectURI, "resource": resource, "form": s.formForAudit(r)})
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "invalid redirect_uri or resource"})
+		writeOAuthAuthorizeResponse(w, r, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "invalid redirect_uri or resource"})
 		return
 	}
 	if registeredClient && !registeredRedirect {
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "redirect_uri is not registered for client"})
+		writeOAuthAuthorizeResponse(w, r, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "redirect_uri is not registered for client"})
 		return
 	}
 	if s.effectiveBearerSecurityProfile().RequirePKCE && !validPKCEParameters(r.Form.Get("code_challenge"), r.Form.Get("code_challenge_method"), redirectURI) {
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "invalid PKCE parameters"})
+		writeOAuthAuthorizeResponse(w, r, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "invalid PKCE parameters"})
 		return
 	}
 	sent := &oauthSubmission{}
@@ -9666,7 +9669,7 @@ func (s *Server) oauthAuthorizePost(w http.ResponseWriter, r *http.Request) {
 	var err error
 	connectionID := r.Form.Get("connection_id")
 	if r.Form.Has("reconnect_action") != (connectionID != "") {
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, 403, map[string]any{"error": "access_denied"})
+		writeOAuthAuthorizeResponse(w, r, 403, map[string]any{"error": "access_denied"})
 		return
 	}
 	if connectionID == "" && sessionConsent && oauthOnboardingPKCE(r.Form) {
@@ -9689,16 +9692,16 @@ func (s *Server) oauthAuthorizePost(w http.ResponseWriter, r *http.Request) {
 		// no audit event, so the failed reconnect could not be read back.
 		s.authAudit("oauth_authorize_denied", r, map[string]any{"reason": err.Error(), "form": s.formForAudit(r)})
 		if wantsHTML(r) {
-			s.renderOAuthAuthorize(w, r, copyOAuthForm(r.Form), oauthDenialText(err))
+			s.renderOAuthAuthorize(w, r, copyOAuthForm(r.Form), oauthDenialText(browserLanguage(r), err))
 			return
 		}
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusForbidden, map[string]any{"error": "access_denied", "error_description": err.Error()})
+		writeOAuthAuthorizeResponse(w, r, http.StatusForbidden, map[string]any{"error": "access_denied", "error_description": err.Error()})
 		return
 	}
 	s.mu.Lock()
 	if reconnect != nil && !s.useOAuthReconnectChoiceLocked(reconnect) {
 		s.mu.Unlock()
-		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusForbidden, map[string]any{"error": "access_denied", "error_description": "reconnect choice expired, already used, or busy"})
+		writeOAuthAuthorizeResponse(w, r, http.StatusForbidden, map[string]any{"error": "access_denied", "error_description": "reconnect choice expired, already used, or busy"})
 		return
 	}
 	s.oauthCodes[code] = oauthCode{Created: time.Now(), Challenge: r.Form.Get("code_challenge"), ClientID: r.Form.Get("client_id"), ConnectionID: connectionID, Alias: alias, RedirectURI: redirectURI, Resource: resource, Scope: scope, State: r.Form.Get("state"), FirstGrant: firstGrant, Onboarding: grant, Reconnect: reconnect}
