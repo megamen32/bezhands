@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import secrets
 from shlex import quote
 import socket
 import subprocess
@@ -121,7 +122,7 @@ def scenario(binary, case, baseline=False):
                    GPTADMIN_ENV_FILE=str(full / 'fixture-no-env'), GPTADMIN_MESH_MODE='off',
                    GPTADMIN_HUB_HOST='127.0.0.1', GPTADMIN_HUB_PORT=str(port), PUBLIC_ORIGIN=origin,
                    CTL_TOKEN=CTL, SHELL_TOKEN='disposable-shell', SHELL_NAME='full-fixture',
-                   ADMIN_PASSWORD='disposable-admin', SHELL_DEFAULT_CWD=tmp, QUEUE_LONG_POLL_TIMEOUT_S='2')
+                   ADMIN_PASSWORD=secrets.token_urlsafe(24), SHELL_DEFAULT_CWD=tmp, QUEUE_LONG_POLL_TIMEOUT_S='2')
         if case == 'offline':
             env['GPTADMIN_NODE_SEED'] = hub_url
         full.joinpath('node.env.json').write_text(json.dumps({'PUBLIC_ORIGIN': origin}))

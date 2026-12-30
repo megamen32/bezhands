@@ -38,8 +38,8 @@ have(){ command -v "$1" >/dev/null 2>&1; }
 # Reject a second installation before downloading anything or overwriting the
 # CLI from the native Full package. A sudo invocation checks its caller's home.
 if [ "$_os" = darwin ]; then
-  _full_home="\${GPTADMIN_USER_HOME:-$HOME}"
-  if [ -z "\${GPTADMIN_USER_HOME:-}" ] && [ "$(id -u)" -eq 0 ] && [ -n "\${SUDO_USER:-}" ]; then
+  _full_home="${GPTADMIN_USER_HOME:-$HOME}"
+  if [ -z "${GPTADMIN_USER_HOME:-}" ] && [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
     _full_home="$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory 2>/dev/null | sed 's/^NFSHomeDirectory: //' || true)"
   fi
   if [ -n "$_full_home" ] && [ -f "$_full_home/Library/LaunchAgents/com.gptadmin.node.plist" ] &&
