@@ -61,8 +61,6 @@ func TestCommandDoesNotStartAfterItsOwnTimeout(t *testing.T) {
 	long := start(600, false, minCommandWait+1)
 	unlimited := start(0, false, 600)
 	deferred := start(5, true, 600)
-	handed := start(5, false, 600)
-	handed.offered = true
 	s.mu.Lock()
 	s.expireRequestsLocked()
 	s.mu.Unlock()
@@ -72,7 +70,7 @@ func TestCommandDoesNotStartAfterItsOwnTimeout(t *testing.T) {
 	if text := firstString(s.detailedShellTask(late), "statusMessage"); !strings.HasPrefix(text, "not executed") {
 		t.Fatalf("its author reads %q", text)
 	}
-	for name, job := range map[string]*shellJob{"after a restart": restarted, "long": long, "without a timeout": unlimited, "started on purpose": deferred, "handed over": handed} {
+	for name, job := range map[string]*shellJob{"after a restart": restarted, "long": long, "without a timeout": unlimited, "started on purpose": deferred} {
 		if job.Status != "queued" {
 			t.Errorf("%s: %s", name, job.Status)
 		}
@@ -88,26 +86,86 @@ func TestCommandDoesNotStartAfterItsOwnTimeout(t *testing.T) {
 	}
 }
 
-// An executor that took a keyed command may be running it although its answer
-// is still on the way.
-func TestOfferedCommandIsNotCalledUnstarted(t *testing.T) {
-	s := New(Config{ConfigDir: t.TempDir()})
-	defer s.Close()
-	s.mu.Lock()
-	job := &shellJob{ID: "keyed", Server: "mac", Status: "queued", CreatedAt: nowFloat(), ToolName: "shell_exec", Cmd: "true", RequestKey: "key", waitLimit: minCommandWait}
-	s.shellJobs[job.ID], s.shellQueues["mac"] = job, []string{job.ID}
-	s.mu.Unlock()
+func pollShell(s *Server, name string) string {
 	w := httptest.NewRecorder()
-	s.pollShellQueue(w, httptest.NewRequest(http.MethodGet, "/queue/mac?timeout=1&durable_accept=1&receipt_redaction=1&protected_output=1&sealed_output=1", nil), "mac")
+	s.pollShellQueue(w, httptest.NewRequest(http.MethodGet, "/queue/"+name+"?timeout=1&durable_accept=1&receipt_redaction=1&protected_output=1&sealed_output=1", nil), name)
+	var envelope map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &envelope)
+	return firstString(envelope, "id")
+}
+
+// The limit belongs to the command, not to the Hub process that took it. Only a
+// command with a stored record outlives that process.
+func TestLateCommandDoesNotStartAfterTheHubRestarts(t *testing.T) {
+	dir := t.TempDir()
+	s := New(Config{ConfigDir: dir})
+	now := nowFloat()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	job = s.shellJobs["keyed"]
-	if !strings.Contains(w.Body.String(), `"keyed"`) || job.Status != "queued" {
-		t.Fatalf("not offered: %s, %s", job.Status, w.Body.String())
+	owner, err := s.ensureTaskOwnerLocked()
+	if err != nil {
+		t.Fatal(err)
 	}
-	job.CreatedAt -= 600
-	if job.waitsTooLong() || len(s.waitingCommandsLocked("shell:mac", 0)) != 0 {
-		t.Fatal("a command that may be running is taken for one that has not started")
+	for id, job := range map[string]*shellJob{
+		"late":      {CreatedAt: now, WaitLimit: 1}, // over while the Hub is away
+		"fresh":     {CreatedAt: now - 1, WaitLimit: minCommandWait},
+		"released":  {CreatedAt: now - 600, WaitLimit: minCommandWait, ReleasedAt: now}, // the owner allowed root a moment ago
+		"unlimited": {CreatedAt: now - 600},
+	} {
+		job.ID, job.OwnerID, job.Server, job.ToolName, job.Status, job.Cmd = id, owner, "mac", "shell_exec", "queued", "true"
+		s.shellJobs[id] = job
+	}
+	err = s.saveTaskStateLocked("late", "fresh", "released", "unlimited")
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	s = New(Config{ConfigDir: dir})
+	defer s.Close()
+	got := map[string]bool{}
+	for id := pollShell(s, "mac"); id != ""; id = pollShell(s, "mac") {
+		got[id] = true
+	}
+	if len(got) != 3 || got["late"] {
+		t.Fatalf("dispatched %v", got)
+	}
+	if text := firstString(s.detailedShellTask(s.shellJobs["late"]), "statusMessage"); !strings.HasPrefix(text, "not executed") {
+		t.Fatalf("its author reads %q", text)
+	}
+}
+
+// A machine may take a command and go away before it can say so. It starts only
+// after the Hub has confirmed the acceptance, so the answer decides.
+func TestLateAcceptanceDoesNotStartTheCommand(t *testing.T) {
+	for _, c := range []struct {
+		wait              float64
+		updated, terminal bool
+	}{{1, false, false}, {600, false, true}, {1, true, false}, {600, true, true}} {
+		s := New(Config{ConfigDir: t.TempDir()})
+		s.mu.Lock()
+		job := &shellJob{ID: "keyed" + historySuffix("mac"), ClientOperation: true, Server: "mac", Status: "queued", CreatedAt: nowFloat(), ToolName: "shell_exec", Cmd: "true", RequestKey: "key", WaitLimit: minCommandWait}
+		s.shellJobs[job.ID], s.shellQueues["mac"] = job, []string{job.ID}
+		s.mu.Unlock()
+		if pollShell(s, "mac") != job.ID || job.Status != "queued" {
+			t.Fatalf("not offered: %s", job.Status)
+		}
+		job.CreatedAt -= c.wait
+		if c.updated { // the machine was updated with it and starts again
+			job.drainOperation = "operation"
+		}
+		w := httptest.NewRecorder()
+		s.queue(w, httptest.NewRequest(http.MethodPost, "/queue/mac/accept", strings.NewReader(`{"id":"`+job.ID+`"}`)))
+		var ack map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &ack); err != nil || w.Code != http.StatusOK || ack["terminal"] != c.terminal {
+			t.Errorf("%+v: %d %s", c, w.Code, w.Body.String())
+		}
+		if text := firstString(s.detailedShellTask(job), "statusMessage"); c.terminal && !strings.HasPrefix(text, "not executed") {
+			t.Errorf("its author reads %q", text)
+		}
+		s.Close()
 	}
 }
 
@@ -124,6 +182,15 @@ func (d *drainStageFixture) StageLocalDrain(_, _ string, data []byte) error {
 func (*drainStageFixture) LocalDrainRoutes(func(string, string, string, []byte)) {}
 func (*drainStageFixture) CancelLocalDrain(string) error                         { return nil }
 
+func restoredFromUpdate(t *testing.T, job *shellJob) (after shellJob) {
+	t.Helper()
+	metadata, err := json.Marshal(historyRecord(job)["Metadata"])
+	if err != nil || json.Unmarshal(metadata, &after) != nil {
+		t.Fatal(err)
+	}
+	return after
+}
+
 // An update of the machine hands its queue to the executor, which runs it
 // right after the restart.
 func TestUpdateDoesNotRunLateCommands(t *testing.T) {
@@ -139,12 +206,15 @@ func TestUpdateDoesNotRunLateCommands(t *testing.T) {
 	}
 	for id, age := range map[string]float64{"late": 600, "fresh": 1} {
 		s.shellJobs[id] = &shellJob{ID: id, Server: "mac", Status: "queued", CreatedAt: nowFloat() - age, ToolName: "shell_exec", Cmd: "true", ReceiptTarget: "shell:mac",
-			RequestKey: "key-" + id, ClientOperation: true, OwnerID: owner, waitLimit: minCommandWait}
+			RequestKey: "key-" + id, ClientOperation: true, OwnerID: owner, WaitLimit: minCommandWait}
 		s.shellQueues["mac"] = append(s.shellQueues["mac"], id)
 	}
 	s.mu.Unlock()
 	executor := &drainStageFixture{}
 	s.stageLocalDrain(executor)
+	if after := restoredFromUpdate(t, s.shellJobs["fresh"]); after.WaitLimit != minCommandWait {
+		t.Fatalf("the update forgot the limit: %v", after.WaitLimit)
+	}
 	if len(executor.staged) != 1 || executor.staged[0] != "fresh" || s.shellJobs["late"].Status != "cancelled" {
 		t.Fatalf("handed over: %v, the late one is %s", executor.staged, s.shellJobs["late"].Status)
 	}

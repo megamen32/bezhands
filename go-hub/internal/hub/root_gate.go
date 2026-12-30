@@ -358,7 +358,7 @@ func (s *Server) releaseRootLocked(id string, once bool) error {
 		return errRootGone
 	}
 	change := s.beginTaskMutationLocked(id)
-	job.Status, job.RootAllowed, job.rootOnce, job.releasedAt = "queued", true, once, nowFloat()
+	job.Status, job.RootAllowed, job.rootOnce, job.ReleasedAt = "queued", true, once, nowFloat()
 	if err := change.commit(); err != nil {
 		s.root.requests[id] = request
 		return err

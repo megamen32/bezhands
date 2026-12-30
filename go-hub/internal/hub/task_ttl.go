@@ -19,30 +19,31 @@ func (s *Server) requestTTLExpiredLocked(created float64) bool {
 
 // waitingSince starts anew when the owner allows root: they have a day to
 // answer, and that time is not the machine's.
-func (j *shellJob) waitingSince() float64 { return max(j.CreatedAt, j.releasedAt) }
+func (j *shellJob) waitingSince() float64 { return max(j.CreatedAt, j.ReleasedAt) }
 
 // minCommandWait covers a restart of the machine or a change of coordinator.
 const minCommandWait = 60
 
-// waitsTooLong is true for a command that its caller wanted at once and that
-// has waited longer than it was allowed to run. A task started on purpose
-// (background) has no waitLimit and lives for request_ttl_seconds. A command
-// already handed to the machine may be running, so it is never judged here.
-func (j *shellJob) waitsTooLong() bool {
-	limit := j.queueLimit()
-	return limit > 0 && nowFloat()-j.waitingSince() >= limit
+// overdue is true for a command that its caller wanted at once and that has
+// waited longer than it was allowed to run. A task started on purpose
+// (background) has no WaitLimit and lives for request_ttl_seconds.
+func (j *shellJob) overdue() bool {
+	return j.Status == "queued" && j.StartedAt == 0 && !j.originalPush && j.WaitLimit > 0 && nowFloat()-j.waitingSince() >= j.WaitLimit
 }
+
+func (j *shellJob) waitsTooLong() bool { return j.notHandedOver() && j.overdue() }
 
 func (j *shellJob) queueLimit() float64 {
 	if j.notHandedOver() {
-		return j.waitLimit
+		return j.WaitLimit
 	}
 	return 0
 }
 
-// notHandedOver is certain: nobody can have started this command.
+// notHandedOver is certain: nobody can have started this command. A machine
+// that was offered it starts only after the Hub has confirmed its acceptance.
 func (j *shellJob) notHandedOver() bool {
-	return j.Status == "queued" && j.StartedAt == 0 && !j.offered && !j.originalPush && j.drainOperation == ""
+	return j.Status == "queued" && j.StartedAt == 0 && !j.originalPush && j.drainOperation == ""
 }
 
 // Expiration is cancellation, not deletion or retry. The executor's existing
@@ -64,11 +65,11 @@ func (s *Server) expireRequestLocked(id string) {
 		s.finishTaskRecordsLocked(id, job.Status, job.Error)
 		return
 	}
-	late := shellActive && s.shellJobs[id].waitsTooLong()
+	late := shellActive && s.shellJobs[id].overdue()
 	s.cancelTaskLocked(id)
 	detail := map[string]any{"code": "request_ttl_expired", "message": "Срок ожидания запроса истёк; повторное выполнение не запускалось", "ttl_seconds": s.hubSettingIntLocked("request_ttl_seconds")}
 	if late {
-		detail = map[string]any{"code": "waited_too_long", "message": fmt.Sprintf("not executed: the command waited for the machine longer than %.0f s; send it again if it is still needed", s.shellJobs[id].waitLimit), "executed": false}
+		detail = map[string]any{"code": "waited_too_long", "message": fmt.Sprintf("not executed: the command waited for the machine longer than %.0f s; send it again if it is still needed", s.shellJobs[id].WaitLimit), "executed": false}
 	}
 	if j := s.shellJobs[id]; j != nil && shellActive && j.Status == "cancelled" {
 		j.Error = detail

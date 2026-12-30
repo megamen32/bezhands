@@ -13,6 +13,9 @@ role. With --stall N the first coordinator's disk stops N times instead of the
 program; the role may move once.
 With --fall b or c another server stops first and stays off for --observe
 seconds. The entry lives on b: without it the client must find another way.
+With --waiting the member is away or refused while commands are sent to it, and
+the role stays. What waited too long must not run after the coordinator or the
+member restarts, and the panel cancels only what has not started.
 Run inside a fresh network namespace:
 sudo unshare -n python3 ordered_source_change.py NODE MESH_BIN_DIR [--asleep | [--lost-entry] --own-addresses [--stall N]]
 """
@@ -22,6 +25,7 @@ from contextlib import ExitStack
 import json
 from pathlib import Path
 import re
+import signal
 import subprocess as sp
 from tempfile import TemporaryDirectory
 import threading
@@ -30,6 +34,7 @@ import time
 from ordered_ingress import start_ingress
 from ordered_mesh import main, stop, wait
 from ordered_slow_commit import CLIENT, daemon, status_of, stop_disk
+from topology_fixture import Service, secret
 
 ENTRY = 'https://localhost:4444'
 TARGET = 'shell:m'
@@ -181,6 +186,86 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     down = set()
     targets = (TARGET, 'shell:a', 'shell:b', 'shell:c') if args.own_addresses else (TARGET,)
 
+    def waiting():
+        """A plain client polls the network through the shared entry."""
+        client = Service(stack, root, 'w', args.mesh / 'shellmcp')
+        client.env.update(HUB_URL=ENTRY, SHELLMCP_TOKEN=secret(), SHELLMCP_MODE='long_poll', SHELLMCP_QUEUE='1',
+                          SHELLMCP_HEARTBEAT='0', SSL_CERT_FILE=str(root / 'nginx.crt'))
+        client.start()
+
+        def approve():
+            answer = ask('/mcp-relay/call', dict(target='hub', tool='approve_pending_server', arguments=dict(server_id=client.target)))
+            return answer[0] == 200 and answer[1].get('status') == 'completed'
+        wait('the owner approves the client', approve)
+        wait('the client serves commands', lambda: command(client.target) == 'ran')
+
+        def send(name, timeout, before='', target=client.target):
+            status, answer = ask('/mcp-relay/call', dict(target=target, tool='shell_exec', arguments=dict(
+                argv=['/bin/sh', '-c', f'{before} echo {name} >> {runs}'], timeout=timeout, run_as_user='root')), token)
+            return answer
+
+        def ran(name):
+            return name in runs.read_text().split()
+
+        def queued(target=client.target, body=None):
+            status, answer = ask('/admin/api/waiting?target=' + target, body)
+            assert status == 200, answer
+            return answer
+
+        def back(label):
+            client.start()
+            wait('the client serves again', lambda: command(client.target) == 'ran')
+            time.sleep(3)
+            print(f'{label}: ran {[line for line in runs.read_text().split() if not line.isdigit()]}', flush=True)
+
+        def not_executed(job):
+            status, answer = ask('/mcp-relay/job/' + job, bearer=token)
+            print('its author reads', status, json.dumps(answer)[:300], flush=True)
+            assert 'not executed' in json.dumps(answer), answer
+
+        # The coordinator is updated while one command waits, another comes after
+        # that, and the client returns when both have waited too long.
+        client.stop()
+        first = send('late-1', 5)
+        assert first.get('job_id') and queued()['waiting'] == 1, first
+        stop(processes[0][1])
+        start_hub(0)
+        wait('the coordinator leads again', coordinates(0, (0, 1, 2)))
+        wait('the entry works again', lambda: ask('/healthz')[0] == 200)
+        print(f'after the restart of the coordinator {queued()["waiting"]} commands wait', flush=True)
+        late = send('late-2', 5)
+        assert late.get('job_id'), late
+        time.sleep(62)
+        back('client returned')
+        assert not ran('late-1') and not ran('late-2')
+        not_executed(late['job_id'])
+
+        # A command is running when the program stops taking new ones.
+        send('started', 60, f'echo begun >> {runs}; sleep 12;')
+        wait('it runs', lambda: ran('begun'))
+        client.proc.send_signal(signal.SIGSTOP)
+        dropped = [send(f'dropped-{i}', 600) for i in range(3)]
+        seen = queued()
+        cancelled = queued(body=dict(confirm=True, observed_at=seen['observed_at']))
+        client.proc.send_signal(signal.SIGCONT)
+        print('waited', seen['waiting'], 'cancelled', cancelled['cancelled'], flush=True)
+        assert seen['waiting'] == cancelled['cancelled'] == 3
+        wait('the started command ends', lambda: ran('started'))
+        wait('the client serves on', lambda: command(client.target) == 'ran')
+        assert not any(ran(f'dropped-{i}') for i in range(3))
+        not_executed(dropped[0]['job_id'])
+
+        # The member's own credential from another program, as after a reinstall.
+        stop(member)
+        key = json.loads((home / 'node-identity.json').read_text())['node_key']
+        for _ in range(12):
+            assert ask('/admin/api/nodes/executor/queue/m?timeout=1&server_id=other', bearer=key)[0] == 403
+            time.sleep(1)
+        refused = send('refused', 5, target=TARGET)
+        print('a command for a refused machine reads', refused, flush=True)
+        assert refused['executed'] is False and not refused.get('job_id') and queued(TARGET)['waiting'] == 0
+        assert owner(2) == nodes[0]['node_id'], 'the role moved'
+
     def observe(label, seconds, strict=True):
         # A server whose programs are stopped has nobody to run a command.
         alive = [target for target in targets if target not in down]
@@ -253,6 +338,9 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     wait('member serves commands', lambda: command() == 'ran')
     observe('before', 4)
     assert new_rights('before')
+    if args.waiting:
+        waiting()
+        return
     if args.lost_entry:
         saved = json.loads((home / 'node-identity.json').read_text())
         print('the member knows', saved['writer_url'], 'and', saved.get('writer_candidates'), flush=True)
@@ -353,6 +441,7 @@ if __name__ == '__main__':
     parser.add_argument('--own-addresses', action='store_true', help='voters state their own addresses, b is tied to the first coordinator')
     parser.add_argument('--stall', type=int, default=0, help="stop the first coordinator's disk this many times instead of its programs")
     parser.add_argument('--fall', choices=['b', 'c'], help='another server falls instead of the first coordinator; with --own-addresses')
+    parser.add_argument('--waiting', action='store_true', help='commands wait for a member that is away or refused')
     parser.add_argument('--observe', type=float, default=40)
     parser.add_argument('--report', action='store_true', help='print what happens instead of failing')
     args = parser.parse_args()

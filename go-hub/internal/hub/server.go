@@ -535,7 +535,6 @@ type shellControl struct {
 
 type shellJob struct {
 	originalPush              bool
-	waitLimit                 float64 // seconds in the queue, 0: request_ttl_seconds
 	originalCommand           []byte
 	originalCommandStored     [32]byte
 	sequenceAdmissionSelector string
@@ -588,7 +587,8 @@ type shellJob struct {
 	ApprovalActor             string               `json:"-"`
 	ApprovalProfileID         string               `json:"-"`
 	FilesystemACL             *filesystemACLPolicy `json:"filesystem_acl,omitempty"`
-	releasedAt                float64              // when the owner allowed it, zero without a question
+	WaitLimit                 float64              `json:"wait_limit,omitempty"`  // seconds in the queue, 0: request_ttl_seconds
+	ReleasedAt                float64              `json:"released_at,omitempty"` // when the owner allowed it, zero without a question
 	rootStored                bool                 // it waits for the owner in a file of its own
 	RootAllowed               bool                 `json:"root_allowed,omitempty"` // the owner was asked and stands behind root here
 	rootOnce                  bool                 // they answered for this very command, so a closed permission does not matter
@@ -4372,6 +4372,19 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 			}
 		}
 		if job.Status == "queued" {
+			// The machine took the offer in time, but may have been away since,
+			// or was updated with it. It starts only after this answer.
+			if job.overdue() {
+				change := s.beginTaskMutationLocked(job.ID)
+				s.expireRequestLocked(job.ID)
+				if err := change.commit(); err != nil {
+					writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task state unavailable; retry"})
+					return
+				}
+				s.cond.Broadcast()
+			}
+		}
+		if job.Status == "queued" {
 			if !s.commitShellQueueDispatchLocked(w, job) {
 				return
 			}
@@ -7156,7 +7169,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		job.Timeout = intFromAny(args["timeout"])
 		job.Env = mapValue(args["env"])
 		if !background && job.Timeout > 0 {
-			job.waitLimit = float64(max(job.Timeout, minCommandWait))
+			job.WaitLimit = float64(max(job.Timeout, minCommandWait))
 		}
 	}
 	if len(requestKeys) > 0 {
