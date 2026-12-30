@@ -1757,6 +1757,9 @@ func (s *Server) runCallbackTool(runCtx context.Context, jobID, traceID, tracePa
 			payload.Result, err = s.callHubTool(toolCtx, name, args)
 			if err != nil {
 				payload.Result = map[string]any{"error": err.Error()}
+				if name == "mcp_tools" && errors.Is(err, mcpclient.ErrStdioExecutableNotFound) {
+					payload.Error = map[string]any{"code": "executable_not_found", "message": mcpclient.ErrStdioExecutableNotFound.Error()}
+				}
 			}
 			return payload
 		}, record, nil)

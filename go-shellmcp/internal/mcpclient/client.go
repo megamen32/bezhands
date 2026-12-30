@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -675,7 +676,7 @@ func startStdioProcess(ctx context.Context, agent supervisor.Agent, frozenEnv []
 	session = &stdioClient{grouped: grouped, cmd: cmd, stdin: stdin, enc: json.NewEncoder(stdin), dec: json.NewDecoder(reader), responseReader: reader, responseLimit: limit, nextID: 1, startedAt: time.Now(), done: make(chan struct{}), protectedEnvironment: agent.EnvCredential != "", protectedValues: protectedStdioSecretValues(protectedValues)}
 	cmd.Stderr = &session.stderr
 	if err := nodebudget.Start(cmd); err != nil {
-		return nil, fmt.Errorf("mcp child %q start: %w", agent.Ref, err)
+		return nil, stdioLaunchError(cmd, agent.Ref, err)
 	}
 	go func() {
 		_ = cmd.Wait()
@@ -697,6 +698,31 @@ func startStdioProcess(ctx context.Context, agent supervisor.Agent, frozenEnv []
 		return session, stdioTransportError(err, contextErr)
 	}
 	return session, nil
+}
+
+// ErrStdioExecutableNotFound is safe across the child credential boundary.
+var ErrStdioExecutableNotFound = errors.New("the configured MCP executable was not found")
+
+func stdioLaunchError(cmd *exec.Cmd, ref string, launchErr error) error {
+	var probeErr error
+	// ENOENT may refer to the working directory or the executable's interpreter.
+	// Only claim a missing executable if the command itself cannot be found.
+	if errors.Is(launchErr, os.ErrNotExist) {
+		path := cmd.Path
+		if cmd.Dir != "" && !filepath.IsAbs(path) {
+			path = filepath.Join(cmd.Dir, path)
+		}
+		_, probeErr = os.Stat(path)
+	}
+	return classifyStdioLaunchError(ref, launchErr, probeErr)
+}
+
+func classifyStdioLaunchError(ref string, launchErr, probeErr error) error {
+	if errors.Is(launchErr, exec.ErrNotFound) ||
+		(errors.Is(launchErr, os.ErrNotExist) && errors.Is(probeErr, os.ErrNotExist)) {
+		return ErrStdioExecutableNotFound
+	}
+	return fmt.Errorf("mcp child %q start: %w", ref, launchErr)
 }
 
 func modernRequestParams(method string, params any) map[string]any {
