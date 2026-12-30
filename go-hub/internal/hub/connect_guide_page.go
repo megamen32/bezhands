@@ -17,7 +17,7 @@ p,li{line-height:1.5}.muted{color:#6e6e73}
 .warn{border-color:#d70015;background:#fff5f5}
 .picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
 .picks label{display:block;border:1px solid #d2d2d7;border-radius:12px;padding:14px;cursor:pointer;background:#fff}
-.picks label b{display:block;font-size:16px}.picks label span{color:#6e6e73;font-size:14px}
+.picks label b{display:block;font-size:16px;white-space:nowrap}.picks label span{color:#6e6e73;font-size:14px}
 .pick{position:absolute;opacity:0;pointer-events:none}
 #pick-chatgpt:checked~.choose label[for=pick-chatgpt],#pick-claude:checked~.choose label[for=pick-claude],#pick-program:checked~.choose label[for=pick-program]{border-color:#0071e3;box-shadow:0 0 0 2px #0071e3 inset}
 .pick:focus-visible~.choose label{outline:none}
@@ -26,16 +26,18 @@ p,li{line-height:1.5}.muted{color:#6e6e73}
 ol{padding-left:22px}ol>li{margin:12px 0}
 .value{border:1px solid #d2d2d7;border-radius:10px;background:#f5f5f7;padding:10px 12px;margin:8px 0}
 .value .field{display:block;font-size:13px;color:#6e6e73;margin-bottom:4px}
-.value code{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;word-break:break-all;white-space:pre-wrap}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;background:#f0f0f2;border-radius:6px;padding:1px 5px;word-break:break-all}
+.value code{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;white-space:pre-wrap;word-break:normal;overflow-wrap:normal;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;background:#f0f0f2;border-radius:6px;padding:1px 5px;white-space:nowrap}
 .value code{background:none;padding:0}
 button.copy{margin-top:8px;min-height:36px;padding:6px 14px;border:0;border-radius:8px;background:#0071e3;color:#fff;font:inherit;font-size:14px;cursor:pointer}
 a{color:#0071e3}a.go{display:inline-block;margin:6px 0;font-weight:600}
 details{margin-top:8px}summary{cursor:pointer;font-weight:600}
-@media (max-width:520px){main{padding:20px 12px 40px}h1{font-size:24px}.card{padding:16px}}
+.program details{border:1px solid #d2d2d7;border-radius:10px;padding:10px 12px;margin:8px 0}.program details ol{margin:8px 0 0}
+@media (max-width:520px){main{padding:12px 12px 40px}h1{font-size:22px}.card{padding:14px;margin:10px 0}.picks{grid-template-columns:1fr;gap:8px}.picks label{padding:10px 12px}}
 </style></head><body><main>
 <h1>Подключите свой ИИ к BezHands</h1>
-<p class="muted">Адрес этого хаба: <code>{{.Origin}}</code>. Всё, что нужно вставить, уже подставлено ниже: нажмите «Скопировать» и вставьте в поле с тем же названием.</p>
+<p>Хаб — это BezHands на вашем сервере: через него ИИ видит ваши компьютеры и работает на них.</p>
+<p class="muted">Адрес вашего хаба: <code>{{.Origin}}</code> — по этому адресу ИИ находит ваш хаб. Всё, что нужно вставить, уже подставлено ниже: нажмите «Скопировать» и вставьте в поле с тем же названием.</p>
 {{if .Missing}}<section class="card warn" data-reach="missing"><h2>Сначала нужен публичный HTTPS-адрес</h2>
 <p>{{if eq .Reach "no_https"}}Хаб открыт без HTTPS{{else}}Адрес <code>{{.Origin}}</code> виден только в вашей сети{{end}}. ChatGPT и Claude на сайте работают на своих серверах и до такого адреса не достучатся.</p>
 <p>Что сделать: на компьютере с хабом выполните <code>sudo bezhands tunnel enable</code>, потом <code>bezhands urls</code> и откройте эту страницу по адресу из строки «public hub». Программа на этом же компьютере (Claude Code, Codex) подключится и по нынешнему адресу.</p></section>{{end}}
@@ -47,12 +49,12 @@ details{margin-top:8px}summary{cursor:pointer;font-weight:600}
 </div></section>
 <section class="card ai" data-ai="chatgpt"><h2>ChatGPT</h2>
 <ol>
-<li>Откройте настройки ChatGPT: «Настройки» → «Приложения» → «Дополнительные настройки» и включите «Режим разработчика».<br><a class="go" href="https://chatgpt.com/#settings/Connectors" target="_blank" rel="noopener">Открыть настройки ChatGPT</a><br><span class="muted">Режим разработчика есть не во всех аккаунтах. Если пункта нет, его не даёт ваш аккаунт или его выключил администратор рабочего пространства.</span></li>
+<li>Откройте настройки ChatGPT: «Настройки» → «Приложения» → «Дополнительные настройки» и включите «Режим разработчика».<br><a class="go" href="https://chatgpt.com/#settings/Connectors" target="_blank" rel="noopener">Открыть настройки ChatGPT</a><br><span class="muted">Режим разработчика есть не во всех аккаунтах. Если пункта нет, его не даёт ваш аккаунт или его выключил администратор рабочего пространства.</span><br><span class="muted">Зачем: без этого режима ChatGPT подключает только приложения из своего каталога, а BezHands там нет. Режим добавляет кнопку «Создать» для своего приложения; остальное в ChatGPT работает как раньше, а перед действиями, которые что-то меняют, ChatGPT спрашивает подтверждение. Чтобы выключить, снимите тот же переключатель в «Дополнительных настройках».</span></li>
 <li>Нажмите «Создать» и заполните поля:
 <div class="value"><span class="field">Поле «Название» (Name)</span><code>BezHands</code><button class="copy" type="button" data-copy="BezHands">Скопировать</button></div>
 <div class="value"><span class="field">Поле «URL сервера MCP» (MCP Server URL)</span><code>{{.MCP}}</code><button class="copy" type="button" data-copy="{{.MCP}}">Скопировать</button></div>
 В поле «Аутентификация» (Authentication) выберите OAuth. Отметьте, что доверяете этому приложению, и нажмите «Создать».</li>
-<li>Откроется окно входа этого хаба. Ключ не нужен: введите пароль администратора, выберите уровень доступа (подсказка ниже) и подтвердите.</li>
+<li>Откроется окно входа этого хаба. Ключ не нужен: введите пароль администратора <span class="muted">(его задали при установке BezHands; <a href="#admin-password">не помните?</a>)</span>, выберите уровень доступа (подсказка ниже) и подтвердите.</li>
 <li>В новом чате нажмите «+» и включите BezHands.</li>
 </ol></section>
 <section class="card ai" data-ai="claude"><h2>Claude</h2>
@@ -62,25 +64,35 @@ details{margin-top:8px}summary{cursor:pointer;font-weight:600}
 <div class="value"><span class="field">Поле «Название» (Name)</span><code>BezHands</code><button class="copy" type="button" data-copy="BezHands">Скопировать</button></div>
 <div class="value"><span class="field">Поле «URL удалённого MCP-сервера» (Remote MCP server URL)</span><code>{{.MCP}}</code><button class="copy" type="button" data-copy="{{.MCP}}">Скопировать</button></div>
 Дополнительные настройки OAuth оставьте пустыми и нажмите «Добавить».</li>
-<li>Нажмите «Подключить» (Connect). Откроется окно входа этого хаба. Ключ не нужен: введите пароль администратора, выберите уровень доступа (подсказка ниже) и подтвердите.</li>
+<li>Нажмите «Подключить» (Connect). Откроется окно входа этого хаба. Ключ не нужен: введите пароль администратора <span class="muted">(его задали при установке BezHands; <a href="#admin-password">не помните?</a>)</span>, выберите уровень доступа (подсказка ниже) и подтвердите.</li>
 <li>В чате нажмите «+» или значок инструментов и включите BezHands.</li>
 </ol></section>
-<section class="card ai" data-ai="program"><h2>Программа на компьютере</h2>
+<section class="card ai program" data-ai="program"><h2>Программа на компьютере</h2>
 <p>Программе нужен токен подключения. Его выдаёт панель этого хаба, сразу вместе с готовой командой или настройками.</p>
 <ol>
-<li>Откройте панель хаба и войдите с паролем администратора. Слева выберите раздел «Подключения».<br><a class="go" href="{{.Connections}}" target="_blank" rel="noopener">Открыть панель</a></li>
-<li>Нажмите «+ Добавить подключение», придумайте название (например, <code>claude-code-noutbuk</code>), выберите уровень доступа (подсказка ниже) и нажмите «Выдать токен».</li>
-<li>В списке «Какую программу подключаете» выберите свою и нажмите «Скопировать». В тексте уже есть адрес и токен.
-<ul><li>Claude Code: выполните команду в терминале и перезапустите Claude Code.</li>
-<li>Codex: допишите текст в конец файла <code>~/.codex/config.toml</code> и перезапустите Codex.</li>
-<li>Другая программа: вставьте в её настройки MCP и перезапустите её.</li></ul></li>
+<li>Откройте панель хаба и войдите с паролем администратора <span class="muted">(его задали при установке BezHands; <a href="#admin-password">не помните?</a>)</span>. Слева выберите раздел «Подключения».<br><a class="go" href="{{.Connections}}" target="_blank" rel="noopener">Открыть панель</a></li>
+<li>Нажмите «+ Добавить подключение», придумайте название (например, <code>noutbuk</code>), выберите уровень доступа (подсказка ниже) и нажмите «Выдать токен».</li>
+<li>Дальше откройте свою программу:</li>
 </ol>
-<p>Если программа спросит адрес отдельно:</p>
-<div class="value"><span class="field">Адрес MCP (URL)</span><code>{{.MCP}}</code><button class="copy" type="button" data-copy="{{.MCP}}">Скопировать</button></div>
-<p class="muted">Токен работает как пароль: не отправляйте его в чат и не публикуйте. Закрыли окно, не скопировав, — выдайте новый токен.</p></section>
-<section class="card after"><h2>Пароль администратора</h2>
+<details><summary>Claude Code</summary><ol>
+<li>В панели в списке «Какую программу подключаете» оставьте Claude Code и нажмите «Скопировать».</li>
+<li>Вставьте команду в терминал и нажмите Enter.</li>
+<li>Перезапустите Claude Code.</li>
+</ol></details>
+<details><summary>Codex</summary><ol>
+<li>В панели в списке «Какую программу подключаете» выберите Codex и нажмите «Скопировать».</li>
+<li>Откройте файл <code>~/.codex/config.toml</code> (нет файла — создайте) и вставьте текст в конец.</li>
+<li>Сохраните файл и перезапустите Codex.</li>
+</ol></details>
+<details><summary>Другая программа</summary><ol>
+<li>В панели выберите свою программу или «Другая» и нажмите «Скопировать».</li>
+<li>Вставьте текст в настройки MCP этой программы и перезапустите её.</li>
+<li>Если программа спросит адрес отдельно:<div class="value"><span class="field">Адрес MCP (URL)</span><code>{{.MCP}}</code><button class="copy" type="button" data-copy="{{.MCP}}">Скопировать</button></div></li>
+</ol></details>
+<p class="muted">В скопированном тексте уже есть адрес и токен. Токен работает как пароль: не отправляйте его в чат и не публикуйте. Закрыли окно, не скопировав, — выдайте новый токен.</p></section>
+<section class="card after" id="admin-password"><h2>Пароль администратора</h2>
 <p>Его задали при установке BezHands; пароля по умолчанию нет. Эта страница пароль не показывает.</p>
-<details><summary>Забыли пароль?</summary>
+<details id="admin-password-help"><summary>Не помните пароль?</summary>
 <p>На компьютере, где установлен хаб, пароль записан в файле настроек. Установка для всей системы:</p>
 <div class="value"><code>sudo grep ADMIN_PASSWORD /etc/gptadmin/gptadmin.env</code><button class="copy" type="button" data-copy="sudo grep ADMIN_PASSWORD /etc/gptadmin/gptadmin.env">Скопировать</button></div>
 <p>Установка для одного пользователя:</p>
@@ -92,6 +104,9 @@ details{margin-top:8px}summary{cursor:pointer;font-weight:600}
 <p>Напишите ИИ первое задание:</p>
 <div class="value"><code>Покажи, какие машины подключены к BezHands. Ничего не изменяй.</code><button class="copy" type="button" data-copy="Покажи, какие машины подключены к BezHands. Ничего не изменяй.">Скопировать</button></div>
 <p>Правильный ответ: ИИ обращается к BezHands и перечисляет машины по именам, как в панели в разделе «Машины и MCP». На новом хабе, где машин ещё нет, правильный ответ — «машин пока нет»: ИИ до хаба достучался. Если ИИ отвечает, что не видит BezHands, проверьте, что BezHands включён в этом чате, и подключите заново.</p>
+<p>Если сервер перестал отвечать — ИИ только посмотрит и расскажет:</p>
+<div class="value"><code>Мой сервер перестал отвечать. Посмотри, что с ним, и найди причину. Ничего не изменяй и не перезапускай.</code><button class="copy" type="button" data-copy="Мой сервер перестал отвечать. Посмотри, что с ним, и найди причину. Ничего не изменяй и не перезапускай.">Скопировать</button></div>
+<p class="muted">Если не отвечает сам хаб, ИИ до машин не достучится: проверьте, что компьютер с хабом включён и в сети.</p>
 <p>Пример настоящей задачи, когда сломался сайт:</p>
 <div class="value"><code>Мой сайт example.com не открывается. Найди причину, ничего не изменяй.</code><button class="copy" type="button" data-copy="Мой сайт example.com не открывается. Найди причину, ничего не изменяй.">Скопировать</button></div>
 <p class="muted">Вместо example.com напишите адрес своего сайта. ИИ посмотрит службы и журналы на машинах и расскажет, что нашёл.</p></section>
@@ -102,7 +117,15 @@ details{margin-top:8px}summary{cursor:pointer;font-weight:600}
 <li>Схема действий для Custom GPT: <a href="{{.OpenAPI}}">{{.OpenAPI}}</a></li></ul></details></section>
 </main>
 <script>
+var openPasswordHelp = function () {
+  if (location.hash !== '#admin-password') return;
+  var help = document.getElementById('admin-password-help');
+  if (help) help.open = true;
+};
+window.addEventListener('hashchange', openPasswordHelp);
+openPasswordHelp();
 document.addEventListener('click', function (event) {
+  if (event.target.closest('a[href="#admin-password"]')) { var help = document.getElementById('admin-password-help'); if (help) help.open = true; return; }
   var button = event.target.closest('button.copy');
   if (!button) return;
   var text = button.getAttribute('data-copy');

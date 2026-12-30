@@ -211,3 +211,54 @@ def test_connect_json_answer_is_unchanged(hub_name: str, request: pytest.Fixture
         assert status == 200
         assert headers["Content-Type"].startswith("application/json")
         assert json.loads(body) == _manifest(hub.origin)
+
+
+PASSWORD_ASKS = re.compile(r"(?:введите|войдите с) парол\w* администратора")
+
+
+def test_every_place_asking_for_the_password_links_to_its_explanation(public_hub: Hub) -> None:
+    _, page, _ = public_hub.get("/connect")
+    asks = [m.end() for m in PASSWORD_ASKS.finditer(page)]
+    assert len(asks) >= 3, "chatgpt, claude and program steps ask for the password"
+    for ai in ("chatgpt", "claude", "program"):
+        assert PASSWORD_ASKS.search(_section(page, ai)), ai
+    for end in asks:
+        nearby = page[end:end + 200]
+        assert 'href="#admin-password"' in nearby, page[end - 80:end + 200]
+        assert "задали при установке" in nearby
+    block = re.search(r'<section[^>]*id="admin-password"[^>]*>(.*?)</section>', page, re.S)
+    assert block and "<details" in block.group(1)
+    assert "#admin-password" in page[page.index("<script>"):], "following the link opens the folded help"
+
+
+def test_page_says_what_the_hub_and_its_address_are(public_hub: Hub) -> None:
+    _, page, _ = public_hub.get("/connect")
+    top = page[:page.index('class="pick"')]
+    assert "Хаб — это BezHands на вашем сервере: через него ИИ видит ваши компьютеры" in top
+    address = top.index("<code>" + PUBLIC + "</code>")
+    assert "ИИ" in top[address - 120:address + 200] and "адрес" in top[address - 120:address + 200].lower()
+
+
+def test_chatgpt_steps_say_why_developer_mode_and_how_to_turn_it_off(public_hub: Hub) -> None:
+    steps = _section(public_hub.get("/connect")[1], "chatgpt")
+    assert "Зачем:" in steps
+    assert "выключить" in steps.lower()
+
+
+def test_both_example_requests_only_look(public_hub: Hub) -> None:
+    _, page, _ = public_hub.get("/connect")
+    examples = re.findall(r'data-copy="([^"]+)"', page)
+    machines = [e for e in examples if "какие машины подключены" in e]
+    stalled = [e for e in examples if "сервер перестал отвечать" in e]
+    assert machines and stalled
+    for example in machines + stalled:
+        assert "ничего не изменяй" in example.lower(), example
+
+
+def test_program_steps_fold_per_program_and_never_break_commands(public_hub: Hub) -> None:
+    _, page, _ = public_hub.get("/connect")
+    steps = _section(page, "program")
+    summaries = re.findall(r"<details[^>]*><summary>([^<]+)</summary>", steps)
+    assert summaries[:3] == ["Claude Code", "Codex", "Другая программа"], summaries
+    style = page[page.index("<style>"):page.index("</style>")]
+    assert "break-all" not in style and "overflow-wrap:anywhere" not in style
