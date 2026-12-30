@@ -1059,6 +1059,9 @@ jobs:
       run: |
         ./tests/e2e/install/windows_roles.ps1
         ./tests/e2e/install/windows_release_resolution.ps1
+    - name: Take the administrator away from ordinary commands
+      shell: pwsh
+      run: ./tests/e2e/windows_signed_in.ps1
     - name: Keep a running command through a Windows Node restart
       shell: pwsh
       timeout-minutes: 8
