@@ -14,7 +14,7 @@ OLD = '1' * 40
 NEW = '2' * 40
 
 
-@pytest.mark.parametrize('stage', ['extract','refresh'])
+@pytest.mark.parametrize('stage', ['package','turn','extract','refresh'])
 @pytest.mark.parametrize('case', ['verified', 'changed-helpers', 'wrong-receipt', 'wrong-process'])
 def test_preflight_timeout_no_replacement(tmp_path, capsys, case, stage):
     layout = m.Layout(opt_root=tmp_path/'opt', config_root=tmp_path/'conf', state_root=tmp_path/'state')
@@ -38,7 +38,10 @@ def test_preflight_timeout_no_replacement(tmp_path, capsys, case, stage):
             stack.enter_context(patch.object(m,key,return_value=value))
         stack.enter_context(patch.object(m,'service_identity',side_effect=[healthy,changed,changed]))
         stack.enter_context(patch.object(m,'deadline_helper_snapshot',side_effect=[('before',), ('changed',) if case=='changed-helpers' else ('before',), ('before',)],create=True))
-        if stage == 'extract':
+        if stage in ('package','turn'):
+            stack.enter_context(patch.object(m,dict(package='package_target',turn='update_turn')[stage],
+                                             side_effect=m.UpdateDeadlineExceeded('fixture deadline')))
+        elif stage == 'extract':
             stack.enter_context(patch.object(m,'verify_and_extract',side_effect=m.UpdateDeadlineExceeded('fixture deadline')))
         else:
             stack.enter_context(patch.object(m,'verify_and_extract',return_value={'git_commit':NEW,'build_version':1275,'files':{}}))

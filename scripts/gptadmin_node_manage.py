@@ -5129,10 +5129,6 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     require_startable_with_leftovers(runner, layout.unit_instance(name))
     arch = host_arch()
     check_disk_floor(layout.opt_root, 'install root')
-    target = package_target(args.package)
-    update_turn(origin, token, 'take', target)
-    args.turn = origin, token
-
     snapshot = deadline_preflight_snapshot(layout, runner, name, current, previous_manifest)
     staging_owner = {}
     staging = None
@@ -5143,6 +5139,10 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
             return verified_site_current_slot(layout, manifest, expected_revision)
         return reusable_release_slot(layout, name, manifest)
     try:
+        # Here a deadline is still answered with the proof that nothing was replaced.
+        target = package_target(args.package)
+        update_turn(origin, token, 'take', target)
+        args.turn = origin, token
         # Preflight: full digest + ELF verification into a staging dir (no install mutation yet).
         versions_root = layout.versions_root()
         staging = versions_root / f'.staging-{secrets.token_hex(12)}'
