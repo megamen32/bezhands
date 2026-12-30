@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -258,6 +260,45 @@ func (s *Server) localNodeExecutorCatalog() (json.RawMessage, map[string]int, er
 	return encoded, counts, nil
 }
 
+// childrenByOwner splits a member's children into those whose owner is the one
+// reserved here and the refs of the rest. nil stays nil: no catalog was sent.
+func childrenByOwner(items []nodeExecutorDescriptor, owners map[string]any) (kept []nodeExecutorDescriptor, withheld []string) {
+	if items == nil {
+		return nil, nil
+	}
+	kept = make([]nodeExecutorDescriptor, 0, len(items))
+	for _, item := range items {
+		if item.OwnerProfileID == firstString(owners, item.Ref) {
+			kept = append(kept, item)
+		} else {
+			withheld = append(withheld, item.Ref)
+		}
+	}
+	return kept, withheld
+}
+
+// withholdForeignChildren keeps a child with another owner out of the catalog.
+// The machine itself stays connected: one wrong entry must not cut it off.
+func (s *Server) withholdForeignChildren(target string, items []nodeExecutorDescriptor, owners map[string]any) []nodeExecutorDescriptor {
+	kept, withheld := childrenByOwner(items, owners)
+	if len(withheld) == 0 {
+		if items != nil {
+			s.memberTroubles.clear(target, troubleChildren)
+		}
+		return kept
+	}
+	names := strings.Join(withheld, ", ")
+	mark := fnv.New64a()
+	mark.Write([]byte(names))
+	// The card is open to profiles that may not see these servers: it gives
+	// their number, and only the log of this Hub names them.
+	if s.memberTroubles.note(target, troubleChildren, fmt.Sprintf("personal MCP servers hidden: %d. The network has another owner or none on record for them. "+
+		"The leading Hub's log names them; add each again through that Hub with its owner profile", len(withheld)), mark.Sum64(), s.now()) {
+		log.Printf("personal MCP servers hidden member=%s refs=%q reason=owner_not_on_record", target, names)
+	}
+	return kept
+}
+
 // Lock order matches registry readers: registry first, then membership.
 // Revocation cannot race registry publication.
 // Names are taken solely from the authenticated enrollment, never the body.
@@ -281,11 +322,7 @@ func (s *Server) applyNodeExecutorCatalog(member *nodeMember, items []nodeExecut
 		if member.LocalID == "" {
 			return false, nil
 		}
-		for _, item := range items {
-			if item.OwnerProfileID != "" {
-				return false, errors.New("route-only executor catalog cannot claim an owner profile")
-			}
-		}
+		items = s.withholdForeignChildren(member.Name, items, nil)
 		oldJSON, _ := json.Marshal(member.ExecutorCatalog)
 		newJSON, _ := json.Marshal(items)
 		changed := !member.ExecutorCatalogSet || !bytes.Equal(oldJSON, newJSON) || (items == nil && member.CatalogFresh)
@@ -338,12 +375,7 @@ func (s *Server) applyNodeExecutorCatalog(member *nodeMember, items []nodeExecut
 	if len(owners) > 1024 {
 		return false, errors.New("executor catalog owner history limit exceeded")
 	}
-	for _, item := range items {
-		expected := firstString(owners, item.Ref)
-		if item.OwnerProfileID != expected {
-			return false, fmt.Errorf("executor catalog owner mapping differs for %s", item.Ref)
-		}
-	}
+	items = s.withholdForeignChildren(member.Name, items, owners)
 	next := nodeExecutorCatalogMaps(items)
 	oldJSON, _ := json.Marshal(parent.Meta["mcp_agents"])
 	newJSON, _ := json.Marshal(next)

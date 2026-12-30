@@ -81,7 +81,11 @@ func TestPersonalCatalogOwnerEnrollment(t *testing.T) {
 		body, _ := json.Marshal(map[string]string{"name": "shell:peer", "local_id": identity, "ref": "UserIO", "owner_profile_id": owner})
 		return membershipHTTP(s, "POST", "/admin/api/nodes/catalog-owner", token, body).Code
 	}
-	if beat() != 403 || pin(key, "peer-identity", "owner-superuser") == 200 || pin("fixture-owner", "wrong", "owner-superuser") == 200 || beat() != 403 {
+	// The member stays connected, only its unreserved private child is hidden.
+	hidden := func() bool {
+		return beat() == 200 && len(childMCPAgents(*s.agents["shell:peer"])) == 0 && hiddenWithoutName(s.memberTroubles.text("shell:peer", s.now()), "UserIO")
+	}
+	if !hidden() || pin(key, "peer-identity", "owner-superuser") == 200 || pin("fixture-owner", "wrong", "owner-superuser") == 200 || !hidden() {
 		t.Fatal("unapproved personal catalog accepted")
 	}
 	install := func(token string) int {
@@ -97,11 +101,11 @@ func TestPersonalCatalogOwnerEnrollment(t *testing.T) {
 		resp := membershipHTTP(s, "POST", "/mcp-relay/call", token, body)
 		return resp.Code
 	}
-	if install(key) == 200 || beat() != 403 {
+	if install(key) == 200 || !hidden() {
 		t.Fatal("member self-enrolled private child")
 	}
 	status := install("fixture-owner")
-	if status != 200 || beat() != 200 {
+	if status != 200 || beat() != 200 || len(childMCPAgents(*s.agents["shell:peer"])) != 1 || s.memberTroubles.text("shell:peer", s.now()) != "" {
 		t.Fatalf("authenticated installation did not reserve owner, install HTTP %d", status)
 	}
 	if code := pin("fixture-owner", "peer-identity", "owner-superuser"); code != 200 {
@@ -157,13 +161,26 @@ func TestMembershipExecutorCatalogValidation(t *testing.T) {
 		{"null", nil},
 		{"foreign parent", []any{map[string]any{"ref": "new", "parent_server_id": "shell:other", "enabled": true}}},
 		{"secret fields", []any{map[string]any{"ref": "new", "url": "http://example", "enabled": true}}},
-		{"owner downgrade", []any{map[string]any{"ref": "private", "enabled": true}}},
-		{"owner transfer", []any{map[string]any{"ref": "private", "owner_profile_id": "bob", "enabled": true}}},
-		{"unknown owner", []any{map[string]any{"ref": "new", "owner_profile_id": "alice", "enabled": true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if status := post(key, tc.catalog); status < 400 {
 				t.Fatalf("accepted %d", status)
+			}
+		})
+	}
+	// A child with a wrong owner is hidden, its neighbour and the machine work.
+	for name, wrong := range map[string]map[string]any{
+		"owner downgrade": {"ref": "private", "enabled": true},
+		"owner transfer":  {"ref": "private", "owner_profile_id": "bob", "enabled": true},
+		"unknown owner":   {"ref": "new", "owner_profile_id": "alice", "enabled": true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if status := post(key, []any{wrong, map[string]any{"ref": "shared", "enabled": true}}); status != 200 {
+				t.Fatalf("one wrong child cut the machine off: %d", status)
+			}
+			shown := childMCPAgents(*s.agents["shell:peer"])
+			if len(shown) != 1 || firstString(shown[0].Meta, "child_ref") != "shared" {
+				t.Fatalf("wrong owner became visible: %v", shown)
 			}
 		})
 	}
@@ -181,7 +198,7 @@ func TestMembershipExecutorCatalogValidation(t *testing.T) {
 	if status := post(key, []any{}); status != 200 {
 		t.Fatal(status)
 	}
-	if status := post(key, []any{map[string]any{"ref": "private", "enabled": true}}); status != 403 {
+	if status := post(key, []any{map[string]any{"ref": "private", "enabled": true}}); status != 200 || len(childMCPAgents(*s.agents["shell:peer"])) != 0 {
 		t.Fatalf("removed private resurrected public: %d", status)
 	}
 	s.agents["shell:peer"].Meta["approved"] = false
@@ -369,7 +386,7 @@ func TestMembershipExecutorCatalogRouteOnlyProjection(t *testing.T) {
 	member.agents["shell:peer"].Meta["mcp_agents"] = []any{map[string]any{
 		"ref": "VibeMacMiniLocal", "name": "Vibe MCP - Mac mini", "enabled": true,
 		"transport": "streamable-http", "catalog_digest": "v1",
-	}}
+	}, map[string]any{"ref": "Unreserved", "enabled": true, "transport": "streamable-http", "owner_profile_id": "someone"}}
 	member.mu.Unlock()
 	client := &http.Client{Timeout: 5 * time.Second}
 	member.membershipMemberTick(client, true)
@@ -385,6 +402,10 @@ func TestMembershipExecutorCatalogRouteOnlyProjection(t *testing.T) {
 	child, ok := findAgentForReconcile(agents, "mcp:shell:peer:VibeMacMiniLocal")
 	if !ok || child.Status != "online" || exposedAgentSlug(child) != "shell-peer-vibemacminilocal" {
 		t.Fatalf("route-only child was not exposed live: %+v found=%v", child, ok)
+	}
+	parent, _ := findAgentForReconcile(agents, "shell:peer")
+	if _, shown := findAgentForReconcile(agents, "mcp:shell:peer:Unreserved"); shown || !hiddenWithoutName(firstString(parent.Meta, "connection_problem"), "Unreserved") {
+		t.Fatalf("unreserved child shown=%v problem=%q", shown, parent.Meta["connection_problem"])
 	}
 	writer.mu.Lock()
 	route := writer.membershipRoutes["shell:peer"]
@@ -447,8 +468,8 @@ func TestMembershipRejectedCatalogStillRebuildsReadyRoute(t *testing.T) {
 	if joined := membershipJoin(t, s, grant, nodeID, key, "shell:peer", "http://peer.example"); joined["__status"] != 200 {
 		t.Fatal(joined)
 	}
-	s.agents["shell:peer"] = &Agent{AgentID: "shell:peer", Kind: "virtual_shell", Status: "online", Meta: map[string]any{"approved": true}}
-	body, _ := json.Marshal(map[string]any{"state": "ready", "snapshot_revision": s.writerAuthGeneration(), "executor_catalog": []any{map[string]any{"ref": "private", "owner_profile_id": "unknown", "enabled": true}}})
+	s.agents["shell:peer"] = &Agent{AgentID: "shell:peer", Kind: "virtual_shell", Status: "online", Meta: map[string]any{"approved": false}}
+	body, _ := json.Marshal(map[string]any{"state": "ready", "snapshot_revision": s.writerAuthGeneration(), "executor_catalog": []any{map[string]any{"ref": "shared", "enabled": true}}})
 	result := membershipHTTP(s, http.MethodPost, "/admin/api/nodes/heartbeat", key, body)
 	if result.Code != http.StatusForbidden {
 		t.Fatal(result.Code)
@@ -504,4 +525,10 @@ func TestMembershipOwnerTombstoneProtectsParentFacade(t *testing.T) {
 	if err := s.authorizeMCPConnectionOwner(r, "shell:peer", "mcp_tools", map[string]any{"ref": "shared"}); err != nil {
 		t.Fatalf("unrelated shared ref blocked: %v", err)
 	}
+}
+
+// hiddenWithoutName: the card counts one hidden server and does not name it,
+// since profiles that may not see the server read the card too.
+func hiddenWithoutName(problem, ref string) bool {
+	return strings.Contains(problem, "hidden: 1.") && !strings.Contains(problem, ref)
 }
