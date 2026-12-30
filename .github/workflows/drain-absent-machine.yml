@@ -38,4 +38,6 @@ jobs:
       - name: Existing drain and pending queue contracts
         run: go -C go-hub test ./internal/hub -run '^(TestNodeDrain|TestDrain|TestLocalPending|Test.*Root.*Restart)' -count=1
       - name: Confirm last-deferred metadata
+        env:
+          PYTHONPATH: ${{ github.workspace }}
         run: python3 -B tests/test_node_autoupdate_guarded.py -k busy_drain_deferral
