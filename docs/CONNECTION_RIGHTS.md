@@ -47,6 +47,73 @@ standby grants) or the owner switches off the standby.
 A command that has already started is not stopped. When no node can lead for the
 whole lifetime, decisions expire and commands are refused until a leader returns.
 
+## Using a standby outside home
+
+Choose a machine outside the home network and add it to the signed node roster
+with the `standby` role: install it with a join grant from home and
+`--ordered-role standby` (the writer must be 1279 or later). It must not also be an entry, hold
+`OAUTH_CLIENT_SECRET`, or run on an address used by the entry. The `SHELL_TOKEN`
+that its install generated opens nothing on it; never copy one from home.
+Its node key opens only the signed rights at home, so agents do not see the
+standby itself as a machine; to run commands on it, install a separate client there. The entry tries
+all candidates first and the standby only after them. Every client that may use
+the standby must verify signed connection rights on its executor; otherwise the
+standby refuses to send it commands. After adding or changing the roster, wait
+one full signed-rights signature lifetime before relying on the standby, so all candidates
+and the standby have observed the signed change.
+
+While all home candidates are unavailable, the standby can accept existing
+connections and queue ordinary commands only to outside machines that check
+signed rights. It cannot issue or renew access, revoke access, handle secrets,
+or command home machines. Access and queued commands stop when the signed
+connection rights expire. Commands already started are not stopped. To disable
+the standby, remove its role from the signed roster; it stops being selected
+after the roster update reaches the entry. This does not replace revocation:
+if home disappears before a revocation reaches the standby, the old grant can
+remain usable until its signed expiry (up to seven days). The standby keeps
+the first and last sign-in of each connection in `standby-access.json` and
+hands them to the leader when home is back. They then appear in the admin
+Journal's security-only filter as «Вход через запасной узел» with the client,
+the times and the standby. Replace only those client tokens; BezHands does not
+revoke or replace them automatically.
+
+Home sends `token_profiles` with the profiles: each token ID refers to a
+profile ID and carries the token's scope and access mode. The standby refuses
+a missing binding or unknown profile. It applies the same tool, folder and
+job ownership checks as home. A connection home does not narrow, such as the
+owner's own chat, is bound to `owner-superuser` while that profile has no
+limits; otherwise it has no access on the standby. Reading every file as root
+(`inspect_all_files`) works only at home.
+
+OAuth applications are listed in the same bundle without their refresh token or
+its digest. The standby accepts the token by the commitment in the signed
+decision and answers `/oauth/token` with its own access token for at most an
+hour. It does not rotate or return the refresh token, so the application keeps
+the one that home accepts.
+
+The standby approves no machine itself. With the signed decisions, home sends
+it `approved_machines`: the machines the owner approved that report a device
+key, signed with the key of the decisions. Each entry is
+`{"shell_token_hash", "name", "server_id", "public_key", "fingerprint"}`,
+sorted by name. `shell_token_hash` is the hex SHA-256 of the machine's own
+credential, or of the shared credential for machines without an individual
+binding. A missing hash disables login. The executor reports the remaining
+fields in every poll; `fingerprint` is `SHA256:` and the
+unpadded base64url SHA-256 of the raw `public_key`. The ed25519 signature covers
+`bezhands/approved-machines/v1\n` followed by the JSON of the `machines` array
+(Go `connectionrights.SignMachines` and `VerifyMachines`). A machine polling the
+standby is approved only when its name, device ID and key all match an entry:
+the shared shell token and a name alone prove nothing. A machine approved at
+home without a device key (an executor older than the key) cannot use the
+standby; a machine approved after the last delivery waits for the next one.
+The executor does not yet prove that it holds the key on each poll.
+
+Checked end to end in `tests/e2e/node/home_loss.py` (GitHub only): all three
+candidates go away, the standby runs an allowed command on an outside machine,
+refuses a revoked connection, home machines and any new access; home returns
+under load, the entry routes home again, no command runs twice and the
+Journal lists only the connection that used the standby.
+
 A revocation has to reach one more node before the leader is lost. If the leader
 dies within that heartbeat, the next leader does not know of it, and access stays
 until the former leader returns or the connection is revoked again.
@@ -91,7 +158,9 @@ The first poll with signed decisions saves `connection-home.pub` only if absent.
 An unreadable or damaged file stops queue polling. The executor reports the
 failure by heartbeat so `discover` shows `problem` even on a queue-only client.
 Older Hubs cannot enroll a
-client. Check `connection_rights` in `discover` before switching to a spare.
+client. Check `executor_checks_signed_rights` in `discover` with `detail=full`
+before switching to a spare; the brief card shows only the caller's own
+`commands_allowed`, never the executor's check.
 
 When changing `OAUTH_CLIENT_SECRET`, set `OAUTH_CLIENT_SECRET_PREVIOUS` to the
 old value on every potential leader. Each can sign the new public key. Only

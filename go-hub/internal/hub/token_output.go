@@ -485,7 +485,7 @@ func (s *Server) presentTokenOutput(r *http.Request, name string, args map[strin
 	}
 	switch name {
 	case "discover", "list_mcp_servers", "listMcpServers":
-		out = discoveryView(payload, args, r != nil && r.URL.Path == "/mcp-relay/servers")
+		out = discoveryView(payload, args, r != nil && r.URL.Path == "/mcp-relay/servers", r)
 	case "schema", "list_mcp_tools", "listMcpTools":
 		out = compactSchema(payload, args)
 	default:
@@ -835,7 +835,9 @@ func shortChildDiscovery(out map[string]any) {
 	common["hint"] = "Use server_id for schema and exec. For the endpoint use discover(query=server_id, detail=full)."
 	out["child_defaults"] = common
 	for _, row := range children {
-		for _, key := range []string{"last_seen", "public_mcp_endpoint", "next_action"} {
+		// A child connector is not a shell executor; keep command access
+		// on the host card instead of repeating it on every child.
+		for _, key := range []string{"last_seen", "public_mcp_endpoint", "next_action", "commands_allowed"} {
 			delete(row, key)
 		}
 		if row["ref"] == row["name"] {
@@ -850,7 +852,7 @@ func shortChildDiscovery(out map[string]any) {
 	}
 }
 
-func discoveryView(raw, args map[string]any, relayREST bool) map[string]any {
+func discoveryView(raw, args map[string]any, relayREST bool, r *http.Request) map[string]any {
 	servers := make([]map[string]any, 0)
 	query := strings.ToLower(firstString(args, "query"))
 	status := firstString(args, "status")
@@ -867,7 +869,7 @@ func discoveryView(raw, args map[string]any, relayREST bool) map[string]any {
 		if !discoveryRowMatchesQuery(server, query) {
 			continue
 		}
-		entry := machineCardFromRow(server, firstString(server, "match"))
+		entry := machineCardFromRow(server, firstString(server, "match"), callerCommandsAllowed(r, firstString(server, "server_id")))
 		if entry == nil {
 			continue
 		}

@@ -44,7 +44,7 @@ https://hub.example.com
 | Схема OpenAPI Action в JSON | `https://hub.example.com/server/{slug}/actions/openapi.json` |
 | Вызов инструмента через OpenAPI Action | `POST https://hub.example.com/server/{slug}/actions/tools/{tool_name}` |
 
-Старый маршрут `/agent/{slug}/...` оставлен как алиас для совместимости, но новым клиентам следует использовать `/server/{slug}/...`.
+Канонический MCP-маршрут — `/server/{slug}/...`; прежний алиас `/agent/` удалён в выпуске 1280.
 
 ## Пример: дать Custom GPT только OpenMemory
 

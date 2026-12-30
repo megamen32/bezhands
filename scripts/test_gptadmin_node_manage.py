@@ -691,6 +691,22 @@ class TestJoin(BaseTempCase):
         self.assertEqual(merged['node_id'], identity['node_id'])
         self.assertEqual(os.stat(identity_path).st_mode & 0o777, 0o600)
 
+    def test_join_as_standby_asks_the_writer_for_the_standby_role(self):
+        captured = []
+
+        class Handler(QuietHandler):
+            def do_POST(self):
+                captured.append(read_body(self))
+                respond_json(self, 200, {'revision': 3, 'ordered_invitation': '{"envelope":{}}'})
+
+        server = self.start(Handler)
+        origin = f'http://127.0.0.1:{server.server_address[1]}'
+        mgr.perform_join(origin, 'g-secret', self.layout.identity_file('spare'), 'spare',
+                         [], None, None, 'e' * 64, config=self.tmp / 'spare-config',
+                         pin='f' * 64, ordered_role='standby')
+        self.assertEqual(captured[-1]['ordered_role'], 'standby')
+        self.assertEqual(captured[-1]['ordered_node_id'], 'e' * 64)
+
     def test_join_stdin_supports_external_node_state_without_printing_credentials(self):
         captured = []
 

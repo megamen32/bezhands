@@ -5,6 +5,7 @@ import io
 import os
 from pathlib import Path
 import stat
+import sys
 import tarfile
 import tempfile
 import time
@@ -644,7 +645,7 @@ class NodeAutoupdateTests(unittest.TestCase):
                 return manifest
             for name,value in [('require_root',None),('resolve_instance_name','primary'),
                 ('read_installed_env',{'GPTADMIN_PUBLIC_DIR':str(public)}),('read_admin_token','unit-only'),
-                ('origin_from_env','http://unit.invalid'),('host_arch','amd64'),('check_disk_floor',None),
+                ('origin_from_env','http://unit.invalid'), ('update_turn',None),('host_arch','amd64'),('check_disk_floor',None),
                 ('verify_elf_binary',None),('manifest_summary',{'git_commit':'a'*40}),
                 ('drain_begin',True),('drain_wait_ready',{'ready_to_stop':True}),('wait_healthy',None),
                 ('drain_cancel',True)]:
@@ -691,7 +692,7 @@ class NodeAutoupdateTests(unittest.TestCase):
                     calls.append(args)
                 for name,value in [('require_root',None),('resolve_instance_name','primary'),
                     ('read_installed_env',{}),('read_admin_token','unit-only'),
-                    ('origin_from_env','http://unit.invalid'),('host_arch','amd64'),
+                    ('origin_from_env','http://unit.invalid'), ('update_turn',None),('host_arch','amd64'),
                     ('check_disk_floor',None),('verify_elf_binary',None),
                     ('manifest_summary',{'git_commit':'a'*40}),
                     ('drain_wait_ready',{'ready_to_stop':True}),('wait_healthy',None),
@@ -1419,10 +1420,10 @@ class NodeAutoupdateTests(unittest.TestCase):
                 'minimum_sources':['1'*40,'2'*40],'channel':'dev',
             })
             self.assertTrue(script.is_file());self.assertTrue(installed_manager.is_file());self.assertTrue(installed_probe.is_file())
-            self.assertTrue(service.is_file());self.assertTrue(timer.is_file())
+            self.assertTrue(service.is_file());self.assertFalse(timer.exists())
             self.assertEqual(check.call_args.args[0][1],str(script))
             self.assertEqual(order,['enumerate','versions','check','adopt'])
-            self.assertEqual(calls,[('daemon-reload',),('enable','--now',manager.AUTOUPDATE_TIMER)])
+            self.assertEqual(calls,[('daemon-reload',),('start','--no-block',manager.AUTOUPDATE_SERVICE)])
 
     def test_channel_dev_needs_the_release_right_before_its_builds(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1501,7 +1502,7 @@ class NodeAutoupdateTests(unittest.TestCase):
                 return manifest
             for name,value in [('require_root',None),('resolve_instance_name','one'),
                                ('read_installed_env',{}),('read_admin_token','unit-only'),
-                               ('origin_from_env','http://unit.invalid'),('host_arch','amd64'),
+                               ('origin_from_env','http://unit.invalid'), ('update_turn',None),('host_arch','amd64'),
                                ('check_disk_floor',None),('verify_elf_binary',None),
                                ('drain_begin',True),
                                ('drain_wait_ready',{'ready_to_stop':True}),('wait_healthy',None)]:
@@ -1545,7 +1546,7 @@ class NodeAutoupdateTests(unittest.TestCase):
                 (target/'manifest.json').write_text(json.dumps(manifest))
                 return manifest
             for name,value in [('require_root',None),('resolve_instance_name','one'),
-                ('read_admin_token','unit-only'),('origin_from_env','https://app.example.test'),
+                ('read_admin_token','unit-only'),('origin_from_env','https://app.example.test'),('update_turn',None),
                 ('host_arch','amd64'),('check_disk_floor',None),('verify_elf_binary',None),
                 ('drain_begin',True),
                 ('drain_wait_ready',{'ready_to_stop':True})]:
@@ -1598,7 +1599,7 @@ class NodeAutoupdateTests(unittest.TestCase):
                 (target/'manifest.json').write_text(json.dumps(manifest))
                 return manifest
             for name,value in [('require_root',None),('resolve_instance_name','one'),
-                ('read_admin_token','unit-only'),('origin_from_env','https://app.example.test'),
+                ('read_admin_token','unit-only'),('origin_from_env','https://app.example.test'),('update_turn',None),
                 ('host_arch','amd64'),('check_disk_floor',None),('verify_elf_binary',None),
                 ('drain_begin',True),
                 ('drain_wait_ready',{'ready_to_stop':True})]:
@@ -1625,7 +1626,7 @@ class NodeAutoupdateTests(unittest.TestCase):
             old=layout.versions_root()/'old-1';old.mkdir(parents=True);manager.switch_current(layout,old)
             def extract(package,arch,target):return release_fixture(target,'2'*40,1271)
             for name,value in [('require_root',None),('resolve_instance_name','one'),
-                ('read_installed_env',{}),('read_admin_token','unit-only'),('origin_from_env','http://unit.invalid'),
+                ('read_installed_env',{}),('read_admin_token','unit-only'),('origin_from_env','http://unit.invalid'), ('update_turn',None),
                 ('host_arch','amd64'),('check_disk_floor',None),('verify_elf_binary',None),
                 ('manifest_summary',{'git_commit':'1'*40})]:
                 stack.enter_context(patch.object(manager,name,return_value=value))
@@ -1659,7 +1660,7 @@ class NodeAutoupdateTests(unittest.TestCase):
                 old=layout.versions_root()/'old-1';old.mkdir(parents=True);manager.switch_current(layout,old)
                 def extract(package,arch,target):return release_fixture(target,'2'*40,1271)
                 for name,value in [('require_root',None),('resolve_instance_name','one'),
-                    ('read_installed_env',{}),('read_admin_token','unit-only'),('origin_from_env','http://unit.invalid'),
+                    ('read_installed_env',{}),('read_admin_token','unit-only'),('origin_from_env','http://unit.invalid'), ('update_turn',None),
                     ('host_arch','amd64'),('check_disk_floor',None),('verify_elf_binary',None),
                     ('manifest_summary',{'git_commit':'1'*40}),('drain_begin',True)]:
                     stack.enter_context(patch.object(manager,name,return_value=value))
@@ -1773,26 +1774,51 @@ class TestNativeReconcileCompletedManager(unittest.TestCase):
         self.assertIsNotNone(update.completed_manager_receipt(json.dumps(socket).encode(),'primary',src))
         self.assertIsNone(update.completed_manager_receipt(json.dumps(socket).encode(),'one',src))
 
-    def test_native_timer_repairs_only_enabled_and_enrolled_state(self):
-        with tempfile.TemporaryDirectory() as d, patch.object(update,'STATE',Path(d)):
-            for enabled,active,want in [('enabled','inactive',True),('enabled','failed',True),('enabled','active',False),('disabled','inactive',False),('masked','inactive',False)]:
-                with self.subTest(enabled=enabled,active=active):
-                    runner=SimpleNamespace(run=lambda args,**kw:SimpleNamespace(returncode=0 if (args[1]=='is-enabled' and enabled=='enabled') or (args[1]=='is-active' and active=='active') else 1,stdout=enabled+'\n' if args[1]=='is-enabled' else active+'\n'))
-                    with patch.object(manager,'Runner',return_value=runner),patch.object(manager,'active_node_names',return_value=['one']),patch.object(manager,'active_node_versions',return_value={'one':{}}),patch.object(manager,'systemctl') as control:
-                        update.reconcile_native_timer(manager,['one'])
-                        self.assertEqual(control.called,want)
-                        if want:
-                            control.assert_called_once_with(runner,'start','--no-block',manager.AUTOUPDATE_TIMER,timeout=5)
-
-    def test_native_timer_preserves_unknown_hold_and_foreign_enrollment(self):
+    def test_reconcile_preserves_unknown_hold_and_foreign_enrollment(self):
         with tempfile.TemporaryDirectory() as d,patch.object(update,'STATE',Path(d)),patch.object(manager,'systemctl') as control:
             update.record(Path(d)/'hold.json',{'reason':'manager_in_progress'})
-            self.assertEqual(update.reconcile_native_timer(manager,['one'])['code'],'native_recovery_hold')
+            self.assertEqual(update.reconcile_native_state(manager,['one'])['code'],'native_recovery_hold')
             self.assertTrue((Path(d)/'hold.json').exists())
             (Path(d)/'hold.json').unlink()
             with patch.object(manager,'active_node_names',return_value=['foreign']):
-                self.assertEqual(update.reconcile_native_timer(manager,['one'])['code'],'native_enrollment_mismatch')
+                self.assertEqual(update.reconcile_native_state(manager,['one'])['code'],'native_enrollment_mismatch')
+            with patch.object(manager,'active_node_names',return_value=['one']):
+                self.assertTrue(update.reconcile_native_state(manager,['one'])['ok'])
             control.assert_not_called()
+
+    def test_every_run_leaves_its_result_for_the_node(self):
+        def ends_with(result=None, **left):
+            with tempfile.TemporaryDirectory() as d, patch.object(update,'STATE',Path(d)), patch.object(sys,'argv',['updater']), \
+                 patch.object(update,'update',**({'side_effect':result} if isinstance(result,Exception) else {'return_value':result})):
+                for name,value in left.items():
+                    (Path(d)/(name+'.json')).write_text(json.dumps(value))
+                try:
+                    update.main()
+                except Exception as error:
+                    self.assertIs(error,result)
+                check=Path(d)/'last-check.json'
+                return json.loads(check.read_text())['problem'] if check.exists() else None
+        self.assertEqual(ends_with(),'')
+        self.assertEqual(ends_with(ValueError('HTTP 503')),'HTTP 503')
+        self.assertEqual(ends_with('release_index_rate_limited'),'release_index_rate_limited')
+        self.assertEqual(ends_with(retry={'reason':'busy'}),'busy')
+        self.assertEqual(ends_with(hold={'reason':'unproven'},retry={'reason':'busy'}),'unproven')
+        # Another run holds the lock and will write the result itself.
+        self.assertIsNone(ends_with(BlockingIOError()))
+
+    def test_a_rollback_to_1279_gets_its_timer_back(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);config=root/'autoupdate.json';timer=root/'the.timer'
+            with patch.object(manager,'AUTOUPDATE_CONFIG',config),patch.object(manager,'AUTOUPDATE_TIMER_PATH',timer), \
+                 patch.object(manager,'systemctl') as control:
+                config.write_text('{"enabled":false}')
+                manager.restore_former_timer(manager.Runner(),{'build_version':1279})
+                config.write_text('{"enabled":true}')
+                manager.restore_former_timer(manager.Runner(),{'build_version':1280})
+                self.assertFalse(timer.exists());control.assert_not_called()
+                manager.restore_former_timer(manager.Runner(),{'build_version':1279})
+                self.assertIn('OnCalendar=',timer.read_text())
+                self.assertEqual(control.call_args.args[1:],('enable','--now',manager.AUTOUPDATE_TIMER))
 
     def test_legacy_hold_requires_protected_fresh_exact_success_and_live_proof(self):
         src='3'*40

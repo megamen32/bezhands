@@ -6,9 +6,13 @@ from pathlib import Path
 import secrets
 import socket
 import subprocess
+import sys
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from live_canary_native import exact_stdout
 
 
 def secret():
@@ -128,6 +132,6 @@ def execute(entry, destination, worker, token=None):
             result = destination.api("/mcp-relay/job/" + job, token=token)
             return result.get("status") == "completed"
         wait("executor receipt", completed)
-    assert marker in json.dumps(result.get("response", result))
+    assert exact_stdout(result.get("response", result)) == marker
     assert (worker.path / marker).read_text() == marker
     return worker.target

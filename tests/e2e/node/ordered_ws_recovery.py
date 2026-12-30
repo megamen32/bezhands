@@ -129,8 +129,12 @@ class UpgradeHandler(socketserver.BaseRequestHandler):
 def upgrade_retry_allowed(kind, receipt, now, started, healthy):
     if now >= started + 195 or (healthy is not None and now >= healthy + 30):
         return False
-    if not isinstance(receipt, dict) or receipt.get('outcome') == 'unknown':
+    if not isinstance(receipt, dict):
         return False
+    if receipt.get('outcome') == 'unknown':
+        return (kind == 'write'
+                and 'retry the same idempotency_key at owner' in str(receipt.get('retry_policy'))
+                and healthy is not None and now >= healthy)
     if kind == 'read':
         return receipt.get('code') == 'owner_unavailable' and receipt.get('retryable') is True
     if kind != 'write' or receipt.get('http_status') != 503 or receipt.get('retryable') is not True:
@@ -274,6 +278,7 @@ class UpgradeProber:
         try:
             import secrets
             nonce = 'probe-' + secrets.token_hex(8)
+            unknown_retry_used = False
             while True:
                 try:
                     task = self.recovery.start('probe', nonce=nonce)
@@ -282,17 +287,26 @@ class UpgradeProber:
                     failure = error.args[0] if error.args else None
                     detail = failure[2] if isinstance(failure, tuple) and len(failure) > 2 else None
                     receipt = detail.get('receipt') if isinstance(detail, dict) else None
-                    if not upgrade_retry_allowed('write', receipt, time.monotonic(), self.started_at, self.healthy_at):
+                    allowed = upgrade_retry_allowed('write', receipt, time.monotonic(), self.started_at, self.healthy_at)
+                    if not allowed or (isinstance(receipt, dict) and receipt.get('outcome') == 'unknown'
+                                       and unknown_retry_used):
                         raise
+                    if isinstance(receipt, dict) and receipt.get('outcome') == 'unknown':
+                        unknown_retry_used = True
                     self.refused(receipt)
                     time.sleep(0.2)
                 except self.recovery.transport_error as error:
                     # A transport-level 503 is an explicit not-executed answer only when its
                     # body is the structured drain refusal; a body-less 503 stays unknown.
-                    if not upgrade_retry_allowed('write', getattr(error, 'receipt', None), time.monotonic(),
-                                                self.started_at, self.healthy_at):
+                    receipt = getattr(error, 'receipt', None)
+                    allowed = upgrade_retry_allowed('write', receipt, time.monotonic(),
+                                                    self.started_at, self.healthy_at)
+                    if not allowed or (isinstance(receipt, dict) and receipt.get('outcome') == 'unknown'
+                                       and unknown_retry_used):
                         raise
-                    self.refused(error.receipt)
+                    if isinstance(receipt, dict) and receipt.get('outcome') == 'unknown':
+                        unknown_retry_used = True
+                    self.refused(receipt)
                     time.sleep(0.2)
             self.recovery.receipt(task, 'probe', read_task=self.retry_read)
             with self.lock:

@@ -12,12 +12,12 @@
 - Verification: GitHub label and assignments read back separately; no new issue, tag or release created. Next: release owners classify ambiguous existing fixes without delaying 1.2.4.8.
 
 This is the canonical cross-agent handoff log. It is append-only: add a new
-dated entry, never rewrite another agent's historical entry. The execution
-plan is [`PROJECT_PLAN.md`](./PROJECT_PLAN.md).
+dated entry, never rewrite another agent's historical entry. Open work is
+listed in [`ROADMAP.md`](../ROADMAP.md).
 
 ## Workflow for every agent
 
-1. Read `PROJECT_PLAN.md`, this file and the relevant subsystem documentation
+1. Read `ROADMAP.md`, this file and the relevant subsystem documentation
    before changing code.
 2. Select one milestone and one bounded slice. If another active entry owns an
    overlapping file or runtime surface, coordinate before editing.
@@ -28,7 +28,7 @@ plan is [`PROJECT_PLAN.md`](./PROJECT_PLAN.md).
 5. Replace the active entry with a **completed**, **blocked** or **handed-off**
    entry. Include changed paths, commit, CI run, deployment state and one
    concrete next action.
-6. Update the status in `PROJECT_PLAN.md` only when the milestone exit gate has
+6. Update the status in `ROADMAP.md` only when the milestone exit gate has
    evidence. Do not mark a stage complete from an implementation claim.
 
 ## 2026-12-07 - GPTAdmin AI-facing artificial limits - completed

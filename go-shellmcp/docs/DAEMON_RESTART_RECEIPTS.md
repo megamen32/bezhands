@@ -11,13 +11,40 @@ process is impossible or did not start, and the program decides that itself.
 | Linux service with systemd, run as root | a transient unit. If the service has a CPU, memory or task limit, the units share the same limit in `system-gptadmin\x2dcommands.slice` |
 | Linux user service, or a system service with `User=` | a transient unit of that user's own manager. A system service needs that manager running: `loginctl enable-linger USER`. Without it commands take the ordinary path |
 | macOS, Linux without systemd, or an executor started by hand | a new session. It survives the death of the executor process. A service manager that kills the whole control group still kills it |
-| SSH executor, Windows | not supported; commands take the ordinary path |
+| Windows | a process of its own, outside the executor's console and process group. It leaves the executor's job object, so stopping the scheduled task or service does not end it. A job that forbids leaving keeps the worker: it then survives an update by the executor's own exit, but a stop of the whole job ends it and the answer is `task_outcome_unknown` |
+| SSH executor | not supported, see below |
 
 The worker keeps the user, groups, resource limits, capabilities,
 `NoNewPrivileges`, seccomp and namespaces of the executor. If it would get
 different ones, for example under `PrivateTmp=yes`, it refuses before the
-command starts, the command takes the ordinary path, and new commands do so for
-five minutes.
+command starts and the command takes the ordinary path.
+
+One worker that does not start in five seconds, for example under a busy disk
+or service manager, sends only its own command the ordinary path; the next
+command again gets a worker. After three such failures in a row new commands
+take the ordinary path for five minutes, so a broken manager does not delay
+each command. A command that ran the ordinary path says so in its answer:
+`"restart": "ran inside the executor, ..."`. A restart during it would have
+ended it with `task_outcome_unknown`; it never runs a second time.
+
+### Cases that stay inside the executor, and why
+
+- **SSH executor.** The command runs on another machine through an SSH session
+  of the executor. A process of its own would have to be placed on that
+  machine, which the SSH executor deliberately does not install anything on.
+  A restart ends the session; the answer is `task_outcome_unknown`.
+- **Linux system service with `User=` and no lingering user manager.** Only
+  the user's own manager may start a unit for that user, and the system manager
+  kills every process of the service's control group when it stops. Enable it
+  with `loginctl enable-linger USER`.
+- **Commands of the native signed queue** (the original command envelope). Its
+  claim does not yet carry the verified original authorization a worker would
+  need, see the last section.
+- **A full worker store** (128 open commands) or a disk the executor cannot
+  write.
+
+In all of them the answer carries the `restart` note, and a restart during the
+command answers `task_outcome_unknown`, never a repeat.
 
 A program that a command leaves in the background (`nohup`, `setsid`, `&`) goes
 on after the command and through a restart of the executor. It keeps the shared
@@ -68,7 +95,12 @@ forever either way. Directories without a slot stay for at least a day. At most 
 be open at once; finished ones no longer count.
 
 `go test ./cmd/gptadmin-node -run 'Command'` in `go-hub` restarts a real Node
-under a running command, with SIGKILL and SIGTERM.
+under a running command, with SIGKILL and SIGTERM. On Windows
+`TestWindowsCommandSurvivesNodeRestart` runs the Node in a job object, ends the
+whole job under a one-minute command and starts the Node again: one answer,
+one effect and one worker directory. On Linux
+`TestOneFailedWorkerStartKeepsTheNextCommandSafe` makes one worker start fail
+and restarts the Node under the very next command.
 
 ## Verified baseline and host capability
 

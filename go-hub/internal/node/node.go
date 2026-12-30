@@ -128,8 +128,9 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 	reader := managedReaderStart(hubCtx, cfg)
 	shellCtx, cancelShell := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelShell()
-	stopNativeReconcile := startNativeLifecycleReconcile(ctx)
-	defer stopNativeReconcile()
+	updates, stopUpdates := startFullUpdates(ctx)
+	defer stopUpdates()
+	executor.ReportUpdatesFrom(updates)
 	if activated {
 		var shellErr error
 		var stopping atomic.Int64

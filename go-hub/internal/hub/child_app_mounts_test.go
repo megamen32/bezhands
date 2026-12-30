@@ -157,6 +157,7 @@ func rootRPCProfile(t *testing.T, s *Server, method string, params map[string]an
 
 func TestRootConnectorMountsChildAppTools(t *testing.T) {
 	s := New(Config{ConfigDir: t.TempDir(), CtlToken: "mount-owner", DefaultTimeout: 50 * time.Millisecond})
+	s.settings.Values[childCallWaitSetting] = 1
 	t.Cleanup(func() { s.Close() })
 	parent := Agent{AgentID: "shell:dom", Kind: "virtual_shell", Status: "online", Meta: map[string]any{"approved": true,
 		"mcp_agents": []any{map[string]any{"ref": "dombrowser", "enabled": true, "name": "dombrowser", "transport": "streamable-http"}}}}

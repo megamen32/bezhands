@@ -156,7 +156,7 @@ Client 代理凭据是独立的，不受此规则的影响。
 重新启动边界。不要通过暴露来解决客户端刷新失败
 或复制内部凭据。改变这个边界需要
 授权持久性回归和实时客户端接受度定义在
-[集成控制合同](./INTEGRATION_CONTROL_CONTRACT.md#authorization-durability)。
+[集成控制合同](../INTEGRATION_CONTROL_CONTRACT.md#authorization-durability)。
 OAuth 访问 JWT 的寿命仍然短暂； Hub颁发的不透明刷新凭证
 使用寿命为五个日历年，并轮换使用。新管理的 MCP 承载者
 如果没有明确的 `ttl_days` 默认为五年。现有已签名的 JWT

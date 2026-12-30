@@ -85,7 +85,7 @@ func (s *Server) publishRoute(target string) string {
 	if agent := s.agents[target]; agent != nil {
 		local = localSlotChoice(firstString(agent.Meta, "slot_choices"), publishSlot)
 	}
-	return effectiveSlot(publishSlot, firstString(mapValue(settings["defaults"]), publishSlot), firstString(mapValue(settings[target]), publishSlot), local)
+	return effectiveSlot(publishSlot, firstString(mapValue(settings["defaults"]), publishSlot), firstString(mapValue(settings[target]), publishSlot), local, slotDefaults[publishSlot])
 }
 
 // exposeAdapter names the external provider of a machine, or "" for the own gateway.

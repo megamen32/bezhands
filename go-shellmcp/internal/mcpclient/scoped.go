@@ -35,6 +35,8 @@ type scopedPartition struct {
 	idle                    chan struct{}
 	closeAttempt            *scopeCloseAttempt
 	ref, scope, fingerprint string
+	key                     string
+	reopen                  bool
 	stateless               bool
 	stdio                   bool
 	client                  *Client
@@ -43,7 +45,6 @@ type scopedPartition struct {
 	active                  int
 	lastUsed                time.Time
 	closing                 bool
-	catalogFailed           bool
 }
 
 // ValidateScope accepts only opaque Hub-created connection partitions.
@@ -118,6 +119,7 @@ func (c *Client) acquireScope(agent supervisor.Agent, scope string, contexts ...
 	scope = strings.ToLower(scope)
 	effective, environment, fingerprint := effectiveDefinition(agent)
 	key := agent.Ref + "\x00" + scope + "\x00" + fingerprint
+	reopen := len(contexts) > 0 && contexts[0].Value(reopenedScopeKey{}) == true
 	c.mu.Lock()
 	if len(contexts) > 0 {
 		if expected, ok := contexts[0].Value(expectedGenerationKey{}).(uint64); ok && c.generations[agent.Ref] != expected {
@@ -142,7 +144,7 @@ func (c *Client) acquireScope(agent supervisor.Agent, scope string, contexts ...
 	var expired []*scopedPartition
 	now := time.Now()
 	for _, p := range c.scoped {
-		if p.ref == agent.Ref && p.scope == scope && p.fingerprint != fingerprint && (!p.stateless || p.active > 0) {
+		if p.ref == agent.Ref && p.scope == scope && p.fingerprint != fingerprint && !p.abandoned() && (!p.stateless || p.active > 0) {
 			c.mu.Unlock()
 			return nil, agent, errors.New("mcp connection configuration changed; initialize a new connection")
 		}
@@ -175,6 +177,7 @@ func (c *Client) acquireScope(agent supervisor.Agent, scope string, contexts ...
 			p.idle = make(chan struct{})
 		}
 		p.active++
+		p.reopen = p.reopen || reopen
 		return p, effective, nil
 	}
 	if len(c.scoped) >= maxScopedPartitions {
@@ -211,7 +214,7 @@ func (c *Client) acquireScope(agent supervisor.Agent, scope string, contexts ...
 		return currentGeneration == generation && (currentValidator == nil || currentValidator(agent))
 	})
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &scopedPartition{ref: agent.Ref, scope: scope, fingerprint: fingerprint, stateless: agent.ConnectionMode == "stateless", stdio: agent.Transport == "stdio", client: child, ctx: ctx, cancel: cancel, active: 1, idle: make(chan struct{}), lastUsed: now}
+	p := &scopedPartition{key: key, reopen: reopen, ref: agent.Ref, scope: scope, fingerprint: fingerprint, stateless: agent.ConnectionMode == "stateless", stdio: agent.Transport == "stdio", client: child, ctx: ctx, cancel: cancel, active: 1, idle: make(chan struct{}), lastUsed: now}
 	if c.scoped == nil {
 		c.scoped = make(map[string]*scopedPartition)
 	}
@@ -229,14 +232,31 @@ func (c *Client) releaseScope(p *scopedPartition) {
 	c.mu.Unlock()
 }
 
-type failedCatalogScope struct{ error }
+type reopenedScopeKey struct{}
 
-func (e failedCatalogScope) Unwrap() error { return e.error }
+// WithReopenedScope marks calls whose scope the Hub keeps for its caller, not
+// one that a client opened itself. Such a caller cannot initialize again, so a
+// failed connection is dropped and the next call opens a new one.
+func WithReopenedScope(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reopenedScopeKey{}, true)
+}
 
-// Only the request that invalidated this scope may initiate catalog recovery.
-func FailedCatalogScope(err error) bool {
-	var failed failedCatalogScope
-	return errors.As(err, &failed)
+// abandoned: replaced after a failure, only finishing the calls it still has.
+func (p *scopedPartition) abandoned() bool { return p.closing && p.reopen }
+
+// abandonScopeLocked frees the scope for a new connection. Parallel calls on
+// the old one finish by themselves; it stays in the pool until it is closed.
+func (c *Client) abandonScopeLocked(p *scopedPartition) {
+	p.closing = true
+	p.closeAttempt = &scopeCloseAttempt{done: make(chan struct{})}
+	delete(c.scoped, p.key)
+	c.abandonedScopes++
+	p.key = fmt.Sprintf("%s\x00abandoned-%d", p.key, c.abandonedScopes)
+	c.scoped[p.key] = p
+	go func() {
+		<-p.idle
+		_ = c.disposePartitions([]*scopedPartition{p})
+	}()
 }
 
 // RequestScoped preserves native methods and parameters within one partition.
@@ -264,18 +284,6 @@ func (c *Client) RequestScoped(ctx context.Context, agent supervisor.Agent, scop
 	}
 	p, effective, err := c.acquireScope(agent, scope, ctx)
 	if err != nil {
-		// The first DELETE may itself have failed. Allow DirectChildTools to
-		// retry cleanup for this exact failed catalog, never a normal close.
-		if method == "tools/list" && ValidateScope(scope) == nil {
-			c.mu.Lock()
-			for _, prior := range c.scoped {
-				if prior.ref == agent.Ref && prior.scope == strings.ToLower(scope) && prior.catalogFailed && prior.closing {
-					err = failedCatalogScope{err}
-					break
-				}
-			}
-			c.mu.Unlock()
-		}
 		return nil, err
 	}
 	defer c.releaseScope(p)
@@ -288,19 +296,17 @@ func (c *Client) RequestScoped(ctx context.Context, agent supervisor.Agent, scop
 	}
 	result, callErr := p.client.session(callCtx, effective, method, params)
 	if callErr != nil && !reusableRPCError(callErr) {
-		// A failed mutable session cannot silently reconnect under the same
-		// downstream identity. CloseScope retries any remaining upstream cleanup.
 		c.mu.Lock()
-		if !p.closing {
+		if !p.closing && p.reopen {
+			c.abandonScopeLocked(p)
+		} else if !p.closing {
+			// A failed mutable session cannot silently reconnect under the same
+			// downstream identity. CloseScope retries any remaining upstream cleanup.
 			p.closing = true
 			p.cancel()
 			p.closeAttempt = &scopeCloseAttempt{done: make(chan struct{}), err: callErr}
 			close(p.closeAttempt.done)
 			callErr = errors.Join(callErr, c.rememberClosedScopeLocked(p.ref, p.scope, time.Now()))
-			if method == "tools/list" {
-				p.catalogFailed = true
-				callErr = failedCatalogScope{callErr}
-			}
 		}
 		c.mu.Unlock()
 	}
@@ -341,9 +347,9 @@ func (c *Client) disposePartitions(parts []*scopedPartition) error {
 		err := p.client.Close(p.ref)
 		cleanupErr = errors.Join(cleanupErr, err)
 		c.mu.Lock()
-		key := p.ref + "\x00" + p.scope + "\x00" + p.fingerprint
-		if err == nil && c.scoped[key] == p {
-			delete(c.scoped, key)
+		// An abandoned connection is not retried: its server ends it by itself.
+		if (err == nil || p.reopen) && c.scoped[p.key] == p {
+			delete(c.scoped, p.key)
 		}
 		p.closeAttempt.err = err
 		close(p.closeAttempt.done)
@@ -379,6 +385,7 @@ func (c *Client) closePartitions(ref, scope string) error {
 						continue
 					}
 				default:
+					p.cancel()
 					waiting = append(waiting, p.closeAttempt)
 					continue
 				}

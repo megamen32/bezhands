@@ -271,7 +271,7 @@ No additional runtime experiment. Two independent prerequisites are missing:
    both the existing writer and the nonwritable reader. The legacy
    `scripts/gptadmin_handover_local.sh` switches standalone Hub upstreams and
    sleeps; it supplies neither Node admission nor a fencing receipt.
-   [Offline handoff](../AUTHORITY_HANDOFF.md) requires stopped/fenced services.
+   [Offline handoff](../OFFLINE_RECOVERY.md) requires stopped/fenced services.
    [Ordered mesh](../ORDERED_MESH.md) explicitly distinguishes ingress checks
    from durable exclusion. A planned transfer would require a durable epoch or
    exclusive lease enforced by **both** writers at commit, a confirmed state

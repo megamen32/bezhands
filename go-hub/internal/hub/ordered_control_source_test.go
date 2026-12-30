@@ -12,23 +12,6 @@ import (
 	"time"
 )
 
-func TestRecordedNetworkSource(t *testing.T) {
-	for name, c := range map[string]struct {
-		state     authSnapshotState
-		pin, want string
-	}{
-		"no rights yet":                              {authSnapshotState{WriterID: "a"}, "p", ""},
-		"the id is recorded":                         {authSnapshotState{Generation: 5, WriterID: "b", ControlSource: "a"}, "p", "a"},
-		"1278 reader holds the announced id":         {authSnapshotState{Generation: 5, WriterID: "a", ReadOnly: true}, "", "a"},
-		"1278 first coordinator, its own id":         {authSnapshotState{Generation: 5, WriterID: "a"}, "", "a"},
-		"1278 successor with the installation's pin": {authSnapshotState{Generation: 5, WriterID: "b"}, "a", "a"},
-	} {
-		if got := recordedNetworkSource(c.state, c.pin); got != c.want {
-			t.Errorf("%s: got %q, want %q", name, got, c.want)
-		}
-	}
-}
-
 func TestNewestRights(t *testing.T) {
 	local := orderedObservation{Node: "a", Generation: 5, Digest: "x"}
 	at := func(node string, generation uint64, digest string) orderedObservation {
@@ -325,7 +308,7 @@ func TestLongRefusalShowsOnTheClientCard(t *testing.T) {
 		}
 	}
 	card := machineCardFromRow(map[string]any{"server_id": "shell:m", "name": "m", "status": "online",
-		"meta": map[string]any{"connection_problem": "for 12 min: why"}}, "")
+		"meta": map[string]any{"connection_problem": "for 12 min: why"}}, "", true)
 	if card["problem"] != "for 12 min: why" {
 		t.Fatalf("the card hides the problem: %v", card)
 	}
