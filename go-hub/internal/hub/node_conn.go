@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -168,6 +170,21 @@ func (r *nodeConnRegistry) remove(conn *nodeConn) {
 	}
 	r.mu.Unlock()
 	conn.close()
+}
+
+// closeIdle closes the connections that carry no call.
+func (r *nodeConnRegistry) closeIdle() {
+	r.mu.Lock()
+	conns := slices.Collect(maps.Values(r.conns))
+	r.mu.Unlock()
+	for _, conn := range conns {
+		conn.pendingMu.Lock()
+		idle := len(conn.pending) == 0
+		conn.pendingMu.Unlock()
+		if idle {
+			conn.close()
+		}
+	}
 }
 
 // closeAll tears down every live member connection; used on server shutdown
@@ -455,7 +472,7 @@ func (s *Server) nodeConnDialLoop() {
 	var lastImmediate time.Time
 	reconnect := false
 	startupOrigin := s.initialNodeConnOrigin()
-	ordinary := newNodeConnDialClient(s.cfg.NodeWriterConnectTo)
+	ordinary := newNodeConnDialClient(s.cfg.NodeWriterConnectTo, &s.foundWriter)
 	defer ordinary.CloseIdleConnections()
 	for {
 		eagerStartup := startupOrigin != ""
@@ -478,6 +495,8 @@ func (s *Server) nodeConnDialLoop() {
 			select {
 			case <-s.membershipStop:
 				return
+			case <-s.writerAnswered:
+				backoff = nodeConnDialBackoffMin
 			case <-time.After(backoff):
 			}
 		}
@@ -587,8 +606,8 @@ func nodeConnDialURL(writer string) string {
 
 // newNodeConnDialClient is the WebSocket handshake counterpart of the
 // membership client: same pinned physical dialing, handshake-sized timeout.
-func newNodeConnDialClient(connectTo string) *http.Client {
-	if transport := newNodeDialTransport(connectTo); transport != nil {
+func newNodeConnDialClient(connectTo string, found *atomic.Pointer[string]) *http.Client {
+	if transport := newNodeDialTransport(connectTo, found); transport != nil {
 		return &http.Client{Transport: transport, Timeout: 30 * time.Second}
 	}
 	return &http.Client{Timeout: 30 * time.Second}

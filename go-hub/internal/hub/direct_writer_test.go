@@ -82,7 +82,7 @@ func TestDirectWriterRecovery(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestDirectWriterRecovery$", "-test.v")
 	cmd.Env = append(os.Environ(), "DIRECT_READER_FIXTURE="+dir)
 	out, err := cmd.CombinedOutput()
-	if err != nil || foreignKey.Load() || recovered.Load() < 2 || !strings.Contains(string(out), `"membership_problem":"candidate control source differs`) || !strings.Contains(string(out), "membership heartbeat failed") {
+	if err != nil || foreignKey.Load() || recovered.Load() < 2 || !strings.Contains(string(out), "membership heartbeat failed") || !strings.Contains(string(out), "reason=candidate control source differs") {
 		t.Fatalf("%v foreign=%v recovered=%d %.1200s", err, foreignKey.Load(), recovered.Load(), out)
 	}
 }
@@ -162,5 +162,20 @@ func TestAddressFromTheLeaderReplacesTheFoundOne(t *testing.T) {
 	// A leader of the previous release sends no list; the saved one stays.
 	if saved := loadNodeIdentityFile(cfg.NodeIdentityFile); saved.WriterURL != moved || !slices.Equal(saved.WriterCandidates, known) {
 		t.Fatalf("%+v", saved)
+	}
+}
+
+// The role came to this node while it was still looking for the former
+// coordinator at the next address.
+func TestNewCoordinatorSurvivesItsOwnSearch(t *testing.T) {
+	writer, _, _, _ := bearerAdmissionNodes(t)
+	orderedMemberFixtureView(t, writer, "member-mesh")
+	if origin, client := writer.memberWriterRoute(http.DefaultClient); origin != "" || client != nil {
+		t.Fatal("the fixture does not lead")
+	}
+	writer.memberCandidate = "https://former.example"
+	writer.membershipMemberTick(http.DefaultClient, false)
+	if writer.memberCandidate != "" {
+		t.Fatal("the coordinator will ask the former one after its own term")
 	}
 }

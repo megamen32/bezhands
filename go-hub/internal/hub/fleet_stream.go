@@ -309,7 +309,7 @@ func (s *Server) openFleetSource(ctx context.Context, bearer string, grant fileS
 		client := *s.nodePeerClient
 		client.Timeout = 0
 		if request.URL.Scheme == "https" && (request.URL.Scheme+"://"+request.URL.Host) == strings.TrimRight(s.memberWriterURL(), "/") {
-			if transport := newNodeDialTransport(s.cfg.NodeWriterConnectTo); transport != nil {
+			if transport := newNodeDialTransport(s.cfg.NodeWriterConnectTo, &s.foundWriter); transport != nil {
 				defer transport.CloseIdleConnections()
 				client.Transport = transport
 			}

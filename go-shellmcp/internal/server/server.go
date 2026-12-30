@@ -372,6 +372,8 @@ type Server struct {
 	selfRepairLastAttempt atomic.Int64
 	selfRepairLastCeiling atomic.Int64
 	selfRepairState       atomic.Value // string
+	selfRepairProblem     atomic.Value // string: why the last check or update failed
+	selfRepairCheckedAt   atomic.Int64 // unix seconds of the last check that got an answer or an error
 }
 
 func New(cfg Config) *Server {
@@ -1482,10 +1484,7 @@ func (s *Server) newBeat() hub.Beat {
 	beat.QueuePollLatencyMS = s.queuePollLatencyMS.Load()
 	beat.OutboxRetryFailures = s.outboxRetryFailures.Load()
 	beat.OutboxDelivered = s.outboxDelivered.Load()
-	beat.SelfRepairDesired = int(s.selfRepairDesired.Load())
-	if v := s.selfRepairState.Load(); v != nil {
-		beat.SelfRepairState, _ = v.(string)
-	}
+	s.reportUpdates(&beat)
 	return beat
 }
 

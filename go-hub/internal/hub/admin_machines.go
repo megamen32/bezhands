@@ -101,6 +101,23 @@ func localMachineShellBuild(a *Agent, pin map[string]string) int {
 	return machineBuild(a.Meta["build_version"])
 }
 
+// clientUpdateView is what the client last said about its own updates: when it
+// checked, and why it stays behind if it does. Nil for one that never reported.
+func clientUpdateView(meta map[string]any) map[string]any {
+	checked := intFromAny(meta["self_repair_checked_at"])
+	if checked <= 0 {
+		return nil
+	}
+	return map[string]any{"checked_at": checked, "state": firstString(meta, "self_repair_state"), "problem": firstString(meta, "self_repair_problem")}
+}
+
+func clientUpdateReason(update map[string]any, build, target int) string {
+	if build <= 0 || build >= target || firstString(update, "problem") == "" {
+		return ""
+	}
+	return fmt.Sprintf("Клиент не смог обновиться до %d и попробует снова: %s", target, firstString(update, "problem"))
+}
+
 func machineStatusReason(o machineObservation, available bool) string {
 	switch o.Agent.Status {
 	case "awaiting_approval":
@@ -157,7 +174,7 @@ func machineCatalogKnown(meta map[string]any) bool {
 func machineAgentCopy(a Agent) Agent {
 	out := a
 	out.Meta = map[string]any{}
-	for _, key := range []string{"approved", "server_id", "fingerprint", "hostname", "parent_server_id", "child_ref", "enabled", "membership_catalog_status", "build_version", "physical_machine_id", "os"} {
+	for _, key := range []string{"approved", "server_id", "fingerprint", "hostname", "parent_server_id", "child_ref", "enabled", "membership_catalog_status", "build_version", "physical_machine_id", "os", "self_repair_checked_at", "self_repair_state", "self_repair_problem"} {
 		if value, present := a.Meta[key]; present {
 			out.Meta[key] = value
 		}
@@ -511,6 +528,9 @@ func projectAdminMachines(observations []machineObservation, registered map[stri
 		row["hub_build_version"] = machineBuildOrNull(current.HubBuild)
 		row["shell_build_version"] = machineBuildOrNull(host.Meta["build_version"])
 		row["status_reason"] = machineStatusReason(current, available)
+		if update := clientUpdateView(host.Meta); update != nil {
+			row["client_update"] = update
+		}
 		if !verified[id] {
 			row["identity_source"] = "unverified_registration"
 		}
@@ -556,6 +576,9 @@ func (s *Server) adminMachines(w http.ResponseWriter, r *http.Request) {
 	verified, completeCatalogs := 0, 0
 	for _, row := range rows {
 		row["target_build_version"] = targetBuild
+		if row["status_reason"] == "" {
+			row["status_reason"] = clientUpdateReason(mapValue(row["client_update"]), intFromAny(row["shell_build_version"]), intFromAny(targetBuild))
+		}
 		s.memberTroubles.showRefusal(row, firstString(row, "primary_target"), s.now())
 		if row["identity_verified"] == true {
 			verified++

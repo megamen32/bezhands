@@ -341,7 +341,7 @@ func TestNodeConnDialHonorsWriterConnectTo(t *testing.T) {
 	if joined["__status"] != http.StatusOK || joined["state"] != nodeStateJoining {
 		t.Fatalf("join failed: %v", joined)
 	}
-	client := newNodeMembershipClient(member.cfg.NodeWriterConnectTo)
+	client := newNodeMembershipClient(member.cfg.NodeWriterConnectTo, &member.foundWriter)
 	member.membershipMemberTick(client, true)
 	member.membershipMemberTick(client, false)
 
