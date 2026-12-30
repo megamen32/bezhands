@@ -1,6 +1,8 @@
 """Documentation hygiene: links resolve, finished plans are gone, WISHES is ordered."""
 import json
+import os
 import re
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,11 +20,9 @@ REMOVED = [
 
 
 def _markdown_files():
-    return [
-        p
-        for p in ROOT.rglob("*.md")
-        if not SKIP_PARTS.intersection(p.relative_to(ROOT).parts)
-    ]
+    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "*.md"], cwd=ROOT)
+    paths = (Path(os.fsdecode(name)) for name in tracked.split(b"\0") if name)
+    return [ROOT / path for path in paths if not SKIP_PARTS.intersection(path.parts)]
 
 
 def _relative_links(text):
