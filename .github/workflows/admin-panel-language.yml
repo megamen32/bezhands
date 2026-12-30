@@ -1,0 +1,41 @@
+name: Admin panel language
+on:
+  push:
+    branches: ['work/i18n-panel-base']
+  pull_request:
+    branches: ['release/**']
+    paths:
+      - 'admin-ui/**'
+      - 'go-hub/internal/hub/**'
+      - 'tests/e2e/admin_scenarios/**'
+      - '.github/workflows/admin-panel-language.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: 1.27.2
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin-ui/package-lock.json
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: |
+          (cd admin-ui && npm ci --no-audit --no-fund && npm run build -- --base=/admin/) & panel=$!
+          (cd go-hub && go build -buildvcs=false -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node) & node=$!
+          (cd go-shellmcp && go build -buildvcs=false -o "$RUNNER_TEMP/client" ./cmd/shellmcp-go) & client=$!
+          (uv sync && uv run python -m playwright install chromium) & browser=$!
+          wait "$panel" && wait "$node" && wait "$client" && wait "$browser"
+          uv run python tests/e2e/admin_scenarios/panel_language.py "$RUNNER_TEMP/node" "$RUNNER_TEMP/client" admin-ui/dist

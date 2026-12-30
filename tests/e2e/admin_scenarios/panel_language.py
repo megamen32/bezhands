@@ -1,0 +1,89 @@
+"""Check the panel's language at its real browser boundary."""
+import argparse
+from pathlib import Path
+import re
+import tempfile
+
+from playwright.sync_api import expect, sync_playwright
+
+from stand import PASSWORD, stand
+
+COPY = {
+    "en": dict(password="Administrator password", sign_in="Sign in", language="Language",
+               nav="Main navigation", overview="Overview", machines="Machines and MCP",
+               connections="Connections", new="Add connection", attach="Add MCP",
+               bootstrap="External agents"),
+    "ru": dict(password="Пароль администратора", sign_in="Войти", language="Язык",
+               nav="Основная навигация", overview="Обзор", machines="Машины и MCP",
+               connections="Подключения", new="Добавить подключение", attach="Добавить MCP",
+               bootstrap="Внешние агенты"),
+}
+
+
+def assert_copy(page, language):
+    # Names, acronyms, commands, URLs and IDs are not translated.
+    visible = page.locator("body").inner_text()
+    if language == "en":
+        assert not re.search(r"[А-Яа-яЁё]", visible), visible
+    else:
+        assert not re.search(r"(?m)^[^\n]*\b[A-Z][a-z]+(?: [a-z]+){2,}[.!?](?:\s|$)", visible), visible
+        for english in ("Sign in", "Administrator password", "Overview", "Add connection", "Add MCP"):
+            assert english not in visible, visible
+
+
+def walk(browser, origin, language):
+    copy = COPY[language]
+    context = browser.new_context(locale=f"{language}-{'US' if language == 'en' else 'RU'}", ignore_https_errors=True)
+    try:
+        page = context.new_page()
+        page.goto(origin + "/admin/")
+        expect(page.get_by_label(copy["password"], exact=True)).to_be_visible(timeout=5000)
+        expect(page.locator("html")).to_have_attribute("lang", language)
+        assert_copy(page, language)
+        page.get_by_label(copy["password"], exact=True).fill(PASSWORD)
+        page.get_by_role("button", name=copy["sign_in"], exact=True).click()
+        nav = page.get_by_role("navigation", name=copy["nav"])
+        expect(nav.get_by_role("link", name=copy["overview"], exact=True)).to_be_visible()
+        expect(page.get_by_role("main").get_by_role("heading", name=copy["overview"], exact=True)).to_be_visible()
+        assert_copy(page, language)
+        nav.get_by_role("link", name=copy["machines"], exact=True).click()
+        page.get_by_role("tab", name=re.compile("build-server")).click()
+        expect(page.get_by_role("tabpanel")).to_be_visible()
+        assert_copy(page, language)
+        page.get_by_role("button", name=re.compile(copy["attach"])).click()
+        expect(page.get_by_role("dialog")).to_be_visible()
+        assert_copy(page, language)
+        page.keyboard.press("Escape")
+        nav.get_by_role("link", name=copy["connections"], exact=True).click()
+        page.get_by_role("button", name=copy["new"], exact=True).click()
+        expect(page.get_by_role("dialog")).to_be_visible()
+        assert_copy(page, language)
+        page.keyboard.press("Escape")
+        page.goto(origin + "/admin/#bootstrap")
+        expect(page.get_by_role("heading", name=copy["bootstrap"], exact=True).first).to_be_visible()
+        assert_copy(page, language)
+        other = "ru" if language == "en" else "en"
+        page.get_by_label(copy["language"], exact=True).select_option(other)
+        expect(page.locator("html")).to_have_attribute("lang", other)
+        page.reload()
+        expect(page.locator("html")).to_have_attribute("lang", other)
+        expect(page.get_by_role("navigation", name=COPY[other]["nav"])).to_be_visible()
+    finally:
+        context.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("node", "client", "dist"):
+        parser.add_argument(name, type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="panel-language-") as root, \
+            stand(args.node, args.client, args.dist, Path(root)) as origin, sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        for language in ("en", "ru"):
+            walk(browser, origin, language)
+            print(f"PASS panel language: {language}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
