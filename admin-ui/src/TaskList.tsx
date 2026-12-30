@@ -3,7 +3,7 @@ import { shortId } from "./connections";
 import { taskOutputStreams } from "./taskOutput";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, cancelCompactTask, getCompactTasks, getTaskReceipt } from "./api";
-import { compactTaskDuration, compactTaskStatus, taskReceiptText, type CompactTask, type CompactTaskFilters, type CompactTaskPage, type TaskBucket } from "./compactTasks";
+import { compactTaskDuration, compactTaskStatus, queueContextView, taskReceiptText, type CompactTask, type CompactTaskFilters, type CompactTaskPage, type TaskBucket } from "./compactTasks";
 import { formatTimestamp, friendlyActionName } from "./ui/format";
 import { ErrorNotice } from "./ui/Primitives";
 import "./TaskList.css";
@@ -138,7 +138,7 @@ export default function TaskList({ initialFilters = {}, initialTaskId = "", comp
         <div className="compact-list">{visibleJobs.map((task) => <div key={task.task_id} className="task-row-with-actions">
           <button type="button" className={"job-native-row " + (selectedId === task.task_id ? "selected" : "")} aria-label={"Открыть задачу " + task.task_id} onClick={() => void open(task.task_id, task)}>
             <span className={"job-state job-" + task.status}>{compactTaskStatus(task)}</span>
-            <span className="job-native-main"><strong>{friendlyActionName(task.tool_name)}</strong><span>{task.caller.connection_name || task.caller.client_id || "Клиент: нет данных"}</span>{task.caller.connection_id && <code>{shortId(task.caller.connection_id)}</code>}<small>Профиль: {task.caller.profile_name || task.caller.profile_id || "нет данных"} · {compactTaskDuration(task, now)}</small><code>{task.target}</code><small>Машина: {task.machine_id ?? "не записана"} · В очереди с {formatTimestamp(task.queued_at ?? task.created_at)}</small></span>
+            <span className="job-native-main"><strong>{friendlyActionName(task.tool_name)}</strong><span>{task.caller.connection_name || task.caller.client_id || "Клиент: нет данных"}</span>{task.caller.connection_id && <code>{shortId(task.caller.connection_id)}</code>}<small>Профиль: {task.caller.profile_name || task.caller.profile_id || "нет данных"} · {compactTaskDuration(task, now)}</small><code>{task.target}</code><small>Машина: {task.machine_id ?? "не записана"} · В очереди с {formatTimestamp(task.queued_at ?? task.created_at)}</small>{(task.status === "queued" || task.status === "queued_offline") && <><small>{queueContextView(task).initiator} · Сессия: {queueContextView(task).session}</small>{task.caller.client_id && task.caller.connection_name && <small>Клиент: {task.caller.client_id}</small>}<small>Назначение: {queueContextView(task).purpose} · Класс операции: {queueContextView(task).operationClass} · Срок: {queueContextView(task).deadline}</small></>}</span>
           </button>{cancelButton(task)}
         </div>)}</div>
         {loading && !page && <p className="muted-help">Читаю…</p>}
@@ -148,9 +148,13 @@ export default function TaskList({ initialFilters = {}, initialTaskId = "", comp
       {selectedId && <aside className="card job-detail-pane"><div className="card-heading"><h2 className="job-detail-heading">{selectedId}</h2><button className="text-button" type="button" onClick={() => { detailRequest.current?.abort(); detailSequence.current += 1; selectedRef.current = ""; setSelectedId(""); setSelected(null); setReceipt(null); }}>Закрыть</button></div>
         {selected && <dl className="detail-facts"><div><dt>Состояние</dt><dd>{compactTaskStatus(selected)}</dd></div><div><dt>Клиент</dt><dd>{selected.caller.client_id ?? "не записан"}</dd></div><div><dt>Профиль</dt><dd>{selected.caller.profile_id ?? "не записан"}</dd></div><div><dt>Машина запуска</dt><dd>{selected.machine_id ?? "не записана"}</dd></div><div><dt>Цель</dt><dd><code>{selected.target}</code></dd></div><div><dt>В очереди</dt><dd>{formatTimestamp(selected.queued_at ?? selected.created_at)}</dd></div><div><dt>Начало</dt><dd>{selected.started_at ? formatTimestamp(selected.started_at) : "ещё не запущена"}</dd></div><div><dt>Окончание</dt><dd>{selected.completed_at ? formatTimestamp(selected.completed_at) : "не подтверждено"}</dd></div><div><dt>Длительность</dt><dd>{compactTaskDuration(selected, now)}</dd></div></dl>}
         {selected && <dl className="detail-facts">
+          <div><dt>Источник инициатора</dt><dd>{queueContextView(selected).initiator}</dd></div>
+          <div><dt>Назначение</dt><dd>{queueContextView(selected).purpose}</dd></div>
+          <div><dt>Класс операции</dt><dd>{queueContextView(selected).operationClass}</dd></div>
+          <div><dt>Срок</dt><dd>{queueContextView(selected).deadline}</dd></div>
           <div><dt>Кто запустил</dt><dd>{selected.caller.connection_name || "Имя не записано"} · {selected.caller.connection_id || "подключение неизвестно"}</dd></div>
           <div><dt>Профиль при запуске</dt><dd>{selected.caller.profile_name || "Имя не записано"}{!!selected.caller.profile_version && ` · v${selected.caller.profile_version}`}</dd></div>
-          <div><dt>Сессия клиента</dt><dd>{selected.caller.native_session_status === "not_supplied" ? "не передана" : selected.caller.native_session_status === "client_declared" ? "указана клиентом, не проверена" : "не записана"}</dd></div>
+          <div><dt>Сессия клиента</dt><dd>{queueContextView(selected).session}</dd></div>
           <div><dt>Процесс</dt><dd>{selected.caller.pid && selected.caller.process_started_at_ms ? `PID ${selected.caller.pid} · ${new Date(selected.caller.process_started_at_ms).toISOString()}` : "нет данных"}</dd></div>
         </dl>}
         {detailLoading ? <p role="status">Загружаем исходную квитанцию…</p> : receipt && <ReceiptView key={selectedId} id={selectedId} receipt={receipt} />}

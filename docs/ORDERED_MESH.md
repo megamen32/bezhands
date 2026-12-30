@@ -217,6 +217,32 @@ refuse other rights under the same number.
 first coordinator and back. A plain client, running or asleep, must keep its
 commands and receive the rights issued by each of them.
 
+## Which address a member uses
+
+A member keeps one address for the coordinator, and that must be the shared one,
+which follows the role. The coordinator names it in every heartbeat answer. A
+successor names the address it uses as a member itself, not its own.
+
+When a heartbeat fails, the member looks for the coordinator at once. A voter
+asks MeshD who leads and goes to the address that node states for itself, even
+if the installation ties it to another one with `GPTADMIN_NODE_SEED` and
+`GPTADMIN_NODE_WRITER_CONNECT_TO`. A client tries the shared address, its seed
+and the candidates of the signed list. Both ask `/healthz` without a key and
+switch their queue only after a heartbeat there. A command waits in one queue
+only, so it runs once.
+
+A coordinator that never joined the network has a row in the member list under its
+executor's id, without a credential. Once the same executor has an enrolled row,
+lookups by name skip the first one, and a member that takes the role writes no
+such row at all.
+
+A node whose disk stopped takes no role for 5 minutes after it recovers. If the
+disk stops again within an hour after that, the wait doubles, up to an hour.
+
+`ordered_source_change.py --own-addresses` checks this with a tied voter, a
+plain client and both servers that led; `--stall 3` stops the first coordinator's disk three times instead
+of its programs, and the role may move once.
+
 ## A client that is refused
 
 A client that has not taken the network's current rights for ten minutes, or has

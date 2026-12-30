@@ -185,12 +185,14 @@ func (s *Server) takeOverRightsLocked() error {
 
 // ownGenerationLocked numbers a change made here. The first one after a
 // takeover jumps: the former coordinator may have made a few that reached only
-// some members, and those would refuse other rights under the same number.
+// some members, and those would refuse other rights under the same number. The
+// clock keeps two takeovers from the same rights apart: the first of them may
+// have jumped too, and this node need not know.
 func (s *Server) ownGenerationLocked(next uint64) uint64 {
 	if !s.authState.TakenOver {
 		return next
 	}
-	return max(next, s.authState.Generation+orderedTakeoverStep)
+	return max(next, s.authState.Generation+orderedTakeoverStep, uint64(max(0, s.now().Unix())))
 }
 
 // confirmOwnRightsLocked spares a write that comes right after the start the
