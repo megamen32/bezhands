@@ -6,9 +6,10 @@ on:
       - 'go-hub/internal/hub/panelcopy/**'
       - 'go-hub/internal/hub/admin_login_page.go'
       - 'go-hub/internal/hub/panel_language.go'
+      - 'go-hub/internal/hub/server.go'
       - 'tests/e2e/admin_scenarios/**'
       - '.github/workflows/admin-panel-language.yml'
-    branches: ['work/*i18n-panel-base*', 'release/**', 'main']
+    branches: ['release/**', 'main']
   pull_request:
     branches: ['release/**', 'main']
     paths:
@@ -39,29 +40,27 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
-            BASE=$(git merge-base HEAD origin/release/1280)
-          fi
           node admin-ui/check-i18n.mjs "$BASE"
-      - name: Prove that new component copy is rejected
+      - name: Prove that new component copy and missing translations are rejected
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
-            BASE=$(git merge-base HEAD origin/release/1280)
-          fi
           file=admin-ui/src/LanguagePicker.tsx
+          dictionary=go-hub/internal/hub/panelcopy/ru.json
           cp "$file" "$RUNNER_TEMP/language-picker.original"
-          trap 'cp "$RUNNER_TEMP/language-picker.original" "$file"' EXIT
-          printf '\\nexport const copyGuardProbe = <p>Deliberately untranslated text.</p>;\\n' >> "$file"
+          cp "$dictionary" "$RUNNER_TEMP/ru.original"
+          trap 'cp "$RUNNER_TEMP/language-picker.original" "$file"; cp "$RUNNER_TEMP/ru.original" "$dictionary"' EXIT
+          printf '\nexport const copyGuardProbe = <p>Deliberately untranslated text.</p>;\n' >> "$file"
+          sed -i '/^  "language.label":/d' "$dictionary"
           if node admin-ui/check-i18n.mjs "$BASE" > "$RUNNER_TEMP/panel-copy-check" 2>&1; then
-            echo "Inline copy was accepted" >&2
+            echo "Invalid translations were accepted" >&2
             exit 1
           fi
           grep -F 'Move visible text to the panel dictionaries: "Deliberately untranslated text."' "$RUNNER_TEMP/panel-copy-check"
-      - name: Test language formatting and the consent form
+          grep -Fx 'Missing ru translation for language.label' "$RUNNER_TEMP/panel-copy-check"
+      - name: Test the panel, including language formatting and consent
         working-directory: admin-ui
-        run: npm test -- src/i18n.test.ts src/ConsentScreen.test.tsx
+        run: npm test
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: 1.27.2

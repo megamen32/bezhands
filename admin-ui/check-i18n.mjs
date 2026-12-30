@@ -85,7 +85,10 @@ function placeholders(value) {
 
 function translationIssues(en, ru) {
   const issues = [];
-  for (const key of new Set([...Object.keys(en), ...Object.keys(ru)])) {
+  // Go shares these dictionaries, but the TypeScript compiler cannot check its keys.
+  const loginKeys = ["admin_login_page.go", "server.go"].flatMap((file) =>
+    [...readFileSync(join(dictionaries, "..", file), "utf8").matchAll(/"(login\.[\w.-]+)"/gu)].map(([, key]) => key));
+  for (const key of new Set([...Object.keys(en), ...Object.keys(ru), ...loginKeys])) {
     if (typeof en[key] !== "string" || !en[key].trim()) issues.push(`Missing en translation for ${key}`);
     if (typeof ru[key] !== "string" || !ru[key].trim()) issues.push(`Missing ru translation for ${key}`);
     if (typeof ru[key] === "string" && typeof en[key] === "string" && placeholders(en[key]) !== placeholders(ru[key])) {
@@ -121,14 +124,14 @@ function review(base, found) {
 }
 
 function reviewBase(candidate) {
-  if (!candidate || candidate === adoptionBase) return adoptionBase;
+  if (!candidate || /^0{40}$/u.test(candidate) || candidate === adoptionBase) return adoptionBase;
   // The first branch and pre-adoption release heads have no ratchet file yet.
   // Never substitute a base for a missing object or a broken checkout.
   const previous = execFileSync("git", ["ls-tree", candidate, "--", exceptions], { encoding: "utf8" });
   if (previous.trim()) return candidate;
-  const adopted = execFileSync("git", ["merge-base", candidate, adoptionBase], { encoding: "utf8" }).trim();
-  if (adopted === adoptionBase) return adoptionBase;
-  return candidate;
+  const history = execFileSync("git", ["log", "-1", "--format=%H", candidate, "--", exceptions], { encoding: "utf8" });
+  if (history.trim()) throw new Error("Missing panel language ratchet at the comparison revision");
+  return adoptionBase;
 }
 
 const found = inventory();

@@ -13,12 +13,14 @@ COPY = {
                nav="Main navigation", overview="Overview", machines="Machines and MCP",
                connections="Connections", new="Add connection", attach="Add MCP",
                bootstrap="External agents", consent="OAuth consent", wrong_password="Incorrect password.",
-               by_url="By URL", connect_mcp="Connect MCP", hub_error="The hub request failed."),
+               by_url="By URL", connect_mcp="Connect MCP", hub_error="The hub request failed.",
+               offline="Could not reach the hub.", retry="Retry"),
     "ru": dict(password="Пароль администратора", sign_in="Войти", language="Язык",
                nav="Основная навигация", overview="Обзор", machines="Машины и MCP",
                connections="Подключения", new="Добавить подключение", attach="Добавить MCP",
                bootstrap="Внешние агенты", consent="Согласие OAuth", wrong_password="неверный пароль",
-               by_url="По адресу", connect_mcp="Подключить MCP", hub_error="Запрос к Hub не выполнен."),
+               by_url="По адресу", connect_mcp="Подключить MCP", hub_error="Не удалось выполнить запрос к хабу.",
+               offline="Не удалось связаться с хабом.", retry="Повторить"),
 }
 
 
@@ -75,9 +77,15 @@ def walk(browser, origin, language):
         # Exercise the client-owned error for an HTTP failure without a server detail.
         def fail_connections(route):
             route.fulfill(status=503, content_type="text/plain", body="")
-        page.route(re.compile(r"/admin/api/clients\?view=connections&"), fail_connections)
+        connections_api = re.compile(r"/admin/api/clients\?view=connections&")
+        page.route(connections_api, fail_connections)
         nav.get_by_role("link", name=copy["connections"], exact=True).click()
         expect(page.get_by_role("alert").filter(has_text=copy["hub_error"])).to_be_visible()
+        assert_copy(page, language)
+        page.unroute(connections_api, fail_connections)
+        page.route(connections_api, lambda route: route.abort())
+        page.get_by_role("button", name=copy["retry"], exact=True).click()
+        expect(page.get_by_role("alert").filter(has_text=copy["offline"])).to_be_visible()
         assert_copy(page, language)
         # This route has no OAuth transaction; it must explain that in the selected
         # language, rather than inventing consent or changing server grants.

@@ -51,6 +51,7 @@
   "api.invalid-available-profile": "Invalid available profile.",
   "api.invalid-combined-machine-list": "Invalid combined machine list.",
   "api.invalid-connections-page": "Invalid connections page.",
+  "api.could-not-reach-hub": "Could not reach the hub.",
   "api.invalid-instruction-set-name": "Invalid instruction set name.",
   "api.invalid-log-entry": "Invalid log entry.",
   "api.invalid-log-fields": "Invalid log fields.",
