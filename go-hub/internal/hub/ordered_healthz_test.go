@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -46,18 +45,13 @@ func TestOrderedHealthDuringTaskPersistence(t *testing.T) {
 }
 
 // Ingress gateways and the native update admission identify a node through
-// /healthz. In ordered mode the node has no Raft voter; it must still publish
-// its mesh mode, node and writer identity (and the enrolled cluster) instead
-// of a bare {"ok":true}.
+// /healthz. An ordered node publishes its mesh mode, node and writer
+// identity instead of a bare {"ok":true}.
 func TestOrderedHealthzPublishesIdentity(t *testing.T) {
 	cfg := FromEnv()
 	cfg.MeshMode = "ordered"
 	cfg.ConfigDir = t.TempDir()
 	cfg.OrderedConfigFile = filepath.Join(cfg.ConfigDir, "missing-ordered.json")
-	cfg.QuorumConfigFile = filepath.Join(cfg.ConfigDir, "legacy-raft.json")
-	if err := os.WriteFile(cfg.QuorumConfigFile, []byte(`{"cluster_id":"control-test","node_id":"node-100"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	cfg.AuthMode = "writer"
 	s := New(cfg)
 	if err := s.startOrdered(context.Background()); err != nil {
@@ -73,12 +67,9 @@ func TestOrderedHealthzPublishesIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	if body["ok"] != true || body["mesh_mode"] != "ordered" || body["role"] != "writer" ||
-		body["cluster_id"] != "control-test" || body["node_id"] == "" || body["node_id"] == nil ||
+		body["node_id"] == "" || body["node_id"] == nil ||
 		body["writer_id"] != body["node_id"] {
 		t.Fatalf("ordered healthz identity missing: %s", w.Body.String())
-	}
-	if _, legacy := body["quorum_mode"]; legacy {
-		t.Fatalf("ordered healthz must not claim a Raft quorum: %s", w.Body.String())
 	}
 
 	cfg.AuthMode = "reader"

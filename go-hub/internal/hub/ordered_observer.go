@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -12,11 +13,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 type orderedConfig struct {
-	quorum.Config
+	refreshEntry func(string) (bool, error)
+	peerConfig
 	StatusFile     string `json:"status_file"`
 	ObserverConfig string `json:"observer_config,omitempty"`
 	NodeConfig     string `json:"node_config,omitempty"`
@@ -145,7 +147,7 @@ func (s *Server) bootstrapOrdered(ctx context.Context) (orderedConfig, error) {
 // orderedInvitation extends the signed roster through the existing membership
 // join path. The invitation is public signed metadata, so it can be returned
 // with the one-time join response and persisted by the installer.
-func (s *Server) orderedInvitation(ctx context.Context, nodeID, name string) (string, error) {
+func (s *Server) orderedInvitation(ctx context.Context, nodeID, name, role string) (string, error) {
 	if nodeID == "" || name == "" {
 		return "", nil
 	}
@@ -162,17 +164,21 @@ func (s *Server) orderedInvitation(ctx context.Context, nodeID, name string) (st
 	}
 	o := s.ordered
 	if o == nil || o.signedRoster == nil || o.id != cfg.NodeID {
-		return "", quorum.ErrRosterLimited
+		return "", controlstore.ErrRosterLimited
 	}
 	current, err := o.signedRoster()
 	if err != nil {
 		return "", err
 	}
 	if current.state(cfg.NodeID, time.Now().Unix()).Limited {
-		return "", quorum.ErrRosterLimited
+		return "", controlstore.ErrRosterLimited
 	}
-	if !current.members[nodeID] {
-		current, err = o.publishRoster(ctx, current, nodeID, name)
+	if existing, ok := current.nodes[nodeID]; ok {
+		if len(existing.Roles) != 1 || existing.Roles[0] != role {
+			return "", fmt.Errorf("ordered role differs from signed roster")
+		}
+	} else {
+		current, err = o.publishRoster(ctx, current, nodeID, name, role)
 		if err != nil {
 			return "", err
 		}
@@ -261,10 +267,27 @@ func (s *Server) superviseOrdered(ctx context.Context, cfg orderedConfig) {
 			if len(running) > 0 {
 				// Both v2 observers watch the signed file live. Restarting on every
 				// renewal would drop the very connections needed to distribute it.
-				select {
-				case <-ctx.Done():
-				case <-running[0].done:
-					running = running[1:]
+				var changes <-chan time.Time
+				if cfg.refreshEntry != nil {
+					changes = time.Tick(2 * time.Second)
+				}
+			watch:
+				for {
+					select {
+					case <-ctx.Done():
+						break watch
+					case <-running[0].done:
+						running = running[1:]
+						break watch
+					case <-changes:
+						changed, err := cfg.refreshEntry(cfg.ObserverConfig)
+						if err != nil {
+							log.Printf("leaf entry roster: %v", err)
+						}
+						if changed {
+							break watch
+						}
+					}
 				}
 			}
 			stop()

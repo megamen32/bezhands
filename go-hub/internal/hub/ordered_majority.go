@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	meshcore "github.com/megamen32/mesh-core/bindings/go"
 )
 
@@ -42,7 +44,7 @@ func (o *orderedControl) currentPeer(ctx context.Context, peer string) bool {
 }
 
 // A lagging daemon must not shrink the signed electorate, even temporarily.
-func (o *orderedControl) matchesRoster(group orderedElectorate, r quorum.RosterState) bool {
+func (o *orderedControl) matchesRoster(group orderedElectorate, r controlstore.RosterState) bool {
 	if r.Serial == 0 {
 		return !r.Limited && !o.configured
 	}
@@ -59,16 +61,14 @@ func (o *orderedControl) matchesRoster(group orderedElectorate, r quorum.RosterS
 
 func electorate(raw json.RawMessage, now int64) (orderedElectorate, error) {
 	var roster struct {
-		Domain    string   `json:"domain_id"`
-		Format    string   `json:"format"`
-		Serial    uint64   `json:"serial"`
-		Issued    int64    `json:"issued_at"`
-		Expires   int64    `json:"expires_at"`
-		Staleness int64    `json:"max_staleness"`
-		Revoked   []string `json:"revoked_nodes"`
-		Nodes     []struct {
-			ID string `json:"node_id"`
-		} `json:"nodes"`
+		Domain    string       `json:"domain_id"`
+		Format    string       `json:"format"`
+		Serial    uint64       `json:"serial"`
+		Issued    int64        `json:"issued_at"`
+		Expires   int64        `json:"expires_at"`
+		Staleness int64        `json:"max_staleness"`
+		Revoked   []string     `json:"revoked_nodes"`
+		Nodes     []rosterNode `json:"nodes"`
 	}
 	var result orderedElectorate
 	if json.Unmarshal(raw, &roster) != nil || len(roster.Nodes) == 0 {
@@ -94,7 +94,9 @@ func electorate(raw json.RawMessage, now int64) (orderedElectorate, error) {
 			return result, errors.New("invalid or revoked ordered member")
 		}
 		seen[node.ID] = true
-		result.ids = append(result.ids, node.ID)
+		if node.candidate() {
+			result.ids = append(result.ids, node.ID)
+		}
 	}
 	digest := sha256.Sum256(raw)
 	result.fingerprint = hex.EncodeToString(digest[:])
@@ -128,12 +130,17 @@ func (o *orderedControl) confirmWrite(change string) error {
 }
 
 func (o *orderedControl) confirmWriteContext(parent context.Context, change string) error {
+	return o.confirmWriteAs(parent, change, o.admission)
+}
+
+// confirmWriteAs asks the majority with the authority that admission states.
+func (o *orderedControl) confirmWriteAs(parent context.Context, change string, admission func() *orderedObservation) error {
 	if err := parent.Err(); err != nil {
 		return err
 	}
 	roster := o.RosterState()
 	if roster.Limited {
-		return quorum.ErrRosterLimited
+		return controlstore.ErrRosterLimited
 	}
 	if o.sequencePromotion != nil {
 		if err := o.sequencePromotion(); err != nil {
@@ -165,13 +172,16 @@ func (o *orderedControl) confirmWriteContext(parent context.Context, change stri
 	if o.sequenceVoters != nil && o.sequenceVoters[writer] == "" {
 		return errSequenceProvision
 	}
-	if len(group.ids) < 3 {
+	if strings.HasPrefix(change, "entry:") && len(group.ids) < 2 {
+		return errors.New("entry requires another voter")
+	}
+	if len(group.ids) < 3 && !strings.HasPrefix(change, "entry:") {
 		return nil
 	}
 	vote := orderedWriteVote{Writer: writer, Roster: group.fingerprint, Challenge: rand.Text(), Change: change}
 	var state *orderedObservation
-	if o.admission != nil {
-		state = o.admission()
+	if admission != nil {
+		state = admission()
 		if state == nil {
 			return errors.New("ordered authority is not ready")
 		}
@@ -182,6 +192,7 @@ func (o *orderedControl) confirmWriteContext(parent context.Context, change stri
 	probe, stop := context.WithTimeout(ctx, orderedWitnessTimeout)
 	defer stop()
 	answers := make(chan bool, len(group.ids))
+	var refused atomic.Bool
 	for _, peer := range group.ids {
 		if peer == writer {
 			continue
@@ -191,10 +202,20 @@ func (o *orderedControl) confirmWriteContext(parent context.Context, change stri
 			continue
 		}
 		go func() {
-			request := meshcore.SendRequest{Peer: peer, Service: "gptadmin-control", TaskID: newRequestTraceID(), Body: map[string]any{orderedVoteKey: vote}}
+			key := orderedVoteKey
+			// Older witnesses must never acknowledge a diagnosis they cannot check.
+			if strings.HasPrefix(change, "entry:") {
+				key = "ordered-entry-write-v1"
+			}
+			request := meshcore.SendRequest{Peer: peer, Service: "gptadmin-control", TaskID: newRequestTraceID(), Body: map[string]any{key: vote}}
 			reply, err := o.mesh.Send(probe, request)
 			var ack orderedWriteAck
-			answers <- err == nil && json.Unmarshal(reply, &ack) == nil && ack.Node == peer && ack.Vote == vote
+			yes := err == nil && json.Unmarshal(reply, &ack) == nil && ack.Node == peer && ack.Vote == vote
+			if err == nil && !yes {
+				refused.Store(true)
+				o.questioned.Store(true)
+			}
+			answers <- yes
 		}()
 	}
 	// The writer has one vote. Each other roster ID can supply at most one.
@@ -211,10 +232,13 @@ func (o *orderedControl) confirmWriteContext(parent context.Context, change stri
 	}
 	stop()
 	if needed != 0 {
+		if refused.Load() {
+			o.doubted.Store(true)
+		}
 		return errors.New("ordered majority unavailable")
 	}
 	current, owner, reason := o.liveElection(ctx)
-	if reason != "" || owner != writer || current.fingerprint != group.fingerprint || ctx.Err() != nil || (o.admission != nil && o.admission() != state) {
+	if reason != "" || owner != writer || current.fingerprint != group.fingerprint || ctx.Err() != nil || (admission != nil && admission() != state) {
 		return errors.New("ordered authority changed during majority confirmation")
 	}
 	if o.sequencePromotion != nil {
@@ -250,8 +274,14 @@ func (s *Server) witnessOrderedWrite(peer string, vote orderedWriteVote) bool {
 // lookAtOrderedWrite judges a vote once. busy means that this Hub is changing
 // its own state right now and has no opinion yet.
 func (s *Server) lookAtOrderedWrite(ctx context.Context, peer string, vote orderedWriteVote) (yes, busy bool) {
+	if strings.HasPrefix(vote.Change, "entry:") && !s.ordered.acceptEntry(vote.Change, time.Now().Unix()) {
+		return false, false
+	}
 	group, writer, reason := s.ordered.liveElection(ctx)
-	if reason != "" || writer != peer || len(group.ids) < 3 || group.fingerprint != vote.Roster {
+	if reason == "" && writer == s.ordered.id {
+		s.ordered.doubted.Store(true) // the asking member leads in its own view
+	}
+	if reason != "" || writer != peer || (len(group.ids) < 3 && !strings.HasPrefix(vote.Change, "entry:")) || group.fingerprint != vote.Roster {
 		return false, false
 	}
 	if !s.authContinuityEnabled() {

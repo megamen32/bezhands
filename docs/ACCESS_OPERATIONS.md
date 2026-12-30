@@ -32,7 +32,7 @@ returned by get; creating an existing ID is rejected rather than overwritten.
 The `instruction_sets` tool supports list, get and update for the shared
 `default` and existing named instruction sets. Get returns the content and
 ETag; update requires that ETag and the full replacement content, reuses the
-quorum-backed admin handlers, and returns an operation receipt. Existing
+existing admin handlers, and returns an operation receipt. Existing
 admin/owner authority and profile target/tool/action rules remain required.
 
 On a Node host, root can use the installed local owner credential with
@@ -150,7 +150,7 @@ plan again. Each profile belongs to at most one tree. Device assignments accept
 concrete shell, file, control or child MCP targets. Inspect the source of an
 effective target list through the profile's `target_group` (root, parent and
 direct targets). This groups authorization at the Hub; network routes, peer
-trust and Raft membership are configured independently. When upgrading a
+trust and mesh membership are configured independently. When upgrading a
 replicated deployment, write tree-managed policies only through versions that
 preserve the target group fields.
 
@@ -183,7 +183,7 @@ not bypass an owner-confirmed reconnect requirement. A successful readback does
 not replace checking effective permissions with the existing client credential.
 
 `GET /admin/api/operations` and the `operations` tool list access changes newest
-first, with pagination. The "Операции доступа" screen uses that same API.
+first, with pagination. The "Изменения доступа" screen uses that same API.
 Operation records are appended to the existing `audit.jsonl`; this is not a
 second logging service. Every tracked change records a synced started event
 before applying the handler and a synced completed/failed event before replying.
@@ -322,15 +322,14 @@ delegated issuance, revocation and isolation; a screenshot alone is not proof.
 `access_management_test.go` checks owner MCP creation, connection binding,
 restart, operation history, interrupted operations and denial for ordinary MCP
 clients. `access_effective_mode_test.go` proves the read-only profile rule.
-Frontend contract tests use actual Go fields. `tests/e2e/unified_admin_ui.py`
-creates/edits a profile in a real browser, issues a bound connection, restarts
-its isolated real Hub, and verifies restored fields and visible history.
+Frontend contract tests use actual Go fields. `tests/e2e/admin_scenarios/run.py`
+issues, renames, limits and disconnects a connection in a real browser against an
+isolated real Hub.
 
 Shared-access regressions are `access_shared_state_test.go` and
 `access_shared_http_test.go`: concurrent issuance, same-record conflicts,
 immediate revocation/binding/role edits, atomic rotation failure, stored values,
-ordinary-client denial, and independent HTTP Hub processes. The real browser
-script also reads the same stored token and role after restarting its fixture.
+ordinary-client denial, and independent HTTP Hub processes.
 
 ## Deployment checkpoint — 2026-09-05
 

@@ -13,6 +13,7 @@ type shellMarkScan struct {
 	out  string
 	env  map[string]string // environment name -> mark key
 	left []string          // notes for marks that stayed text
+	here []string          // keys of marks in here-documents, which stay text
 	next int               // first environment index not used yet
 }
 
@@ -42,6 +43,7 @@ type markScanner struct {
 	names    map[string]string
 	next     int
 	left     []string
+	here     []string
 	seen     map[string]bool
 	pending  []heredocPending
 }
@@ -53,15 +55,7 @@ func scanShellMarks(script, reserved string, first int, rewrite bool) shellMarkS
 	sc := &markScanner{src: script, reserved: reserved, rewrite: rewrite, stack: []byte{'r'},
 		env: map[string]string{}, names: map[string]string{}, next: first, seen: map[string]bool{}}
 	sc.run()
-	return shellMarkScan{out: sc.out.String(), env: sc.env, left: sc.left, next: sc.next}
-}
-
-// rewriteShellMarks turns each mark in script into a reference to an
-// environment variable GPTADMIN_MARK_n, by quoting context. env maps the
-// variable names to the mark keys. Marks that stay text are listed in leftAsText.
-func rewriteShellMarks(script string) (out string, env map[string]string, leftAsText []string) {
-	scan := scanShellMarks(script, script, 1, true)
-	return scan.out, scan.env, scan.left
+	return shellMarkScan{out: sc.out.String(), env: sc.env, left: sc.left, here: sc.here, next: sc.next}
 }
 
 func (sc *markScanner) top() byte      { return sc.stack[len(sc.stack)-1] }
@@ -322,6 +316,7 @@ func (sc *markScanner) heredocBodies(start int) int {
 				sc.note(markNoteHidden())
 			} else {
 				sc.note(markNoteHeredoc(m[1]))
+				sc.here = append(sc.here, m[1])
 			}
 		}
 		sc.write(body)

@@ -56,7 +56,7 @@ func (s *Server) subscriptionAuthorized(r *http.Request, principal string) bool 
 	}
 	token := strings.TrimSpace(auth[7:])
 	if token == s.cfg.CtlToken && token != "" {
-		return s.legacyCtlTokenAllowed()
+		return true
 	}
 	claims, configured := s.existingMCPBearerClaims(token)
 	if !configured {

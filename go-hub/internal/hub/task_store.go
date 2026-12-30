@@ -5,13 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
-
-const taskStateFilename = "tasks_state.json"
 
 type persistedTaskState struct {
 	SavedAt     float64                              `json:"saved_at"`
@@ -81,13 +78,6 @@ type persistedShellTask struct {
 	ParentTaskID           string                      `json:"parent_task_id,omitempty"`
 }
 
-func (s *Server) taskStatePath() string {
-	if s.cfg.ConfigDir == "" {
-		return ""
-	}
-	return filepath.Join(s.cfg.ConfigDir, taskStateFilename)
-}
-
 // saveTaskStateLocked commits only the selected tasks and their idempotency
 // records. No IDs means an explicit full reconciliation (tests/imports only).
 // A group includes its children so parent links/cancellation commit atomically.
@@ -98,8 +88,7 @@ func (s *Server) saveTaskStateLocked(taskIDs ...string) error {
 	if s.taskRuntimeClosed {
 		return errors.New("task runtime is closed")
 	}
-	path := s.taskStatePath()
-	if path == "" {
+	if s.taskDatabasePath() == "" {
 		return nil
 	}
 	state := persistedTaskState{
@@ -185,7 +174,7 @@ func (s *Server) saveTaskStateLocked(taskIDs ...string) error {
 		}
 		sealedPending, err := s.sealPendingShellInput(j)
 		if err != nil {
-			return fmt.Errorf("seal queued quorum task input: %w", err)
+			return fmt.Errorf("seal queued task input: %w", err)
 		}
 		sealedReceipt, err := s.sealOriginalReceiptSecrets(j)
 		if err != nil {
@@ -276,8 +265,7 @@ func (s *Server) saveTaskStateLocked(taskIDs ...string) error {
 
 // deleteTaskRecordLocked durably consumes one completed receipt before the
 // HTTP acknowledgement is returned. Revision binding prevents a stale Hub
-// from deleting a newer task record, and the quorum tombstone keeps replicas
-// from resurrecting the acknowledged row.
+// from deleting a newer task record.
 func (s *Server) deleteTaskRecordLocked(kind, id string, revision int64) error {
 	if (kind != "shell" && kind != "relay") || id == "" {
 		return errors.New("invalid task receipt deletion key")
@@ -296,9 +284,6 @@ func (s *Server) deleteTaskRecordLocked(kind, id string, revision int64) error {
 		}
 		if currentRevision != revision {
 			return fmt.Errorf("%w: changed %s/%s receipt", errTaskConflict, kind, id)
-		}
-		if err := tx.captureQuorumRow("task_records/"+kind, id, nil, true); err != nil {
-			return err
 		}
 		result, err := tx.tx.Exec(`DELETE FROM task_records WHERE kind=? AND key=? AND revision=?`, kind, id, revision)
 		if err != nil {
@@ -325,10 +310,6 @@ func persistableTaskParams(params map[string]any) map[string]any {
 	return nil
 }
 
-func persistableShellResult(j *shellJob) any {
-	return compactPersistedOutput(redactSecretValues(j.Result, j.SecretValues))
-}
-
 // persistedResultLimit bounds the payload written to the task store. Live
 // responses and in-memory receipts keep the full result; only the durable
 // copy of pathological multi-megabyte outputs is replaced by a marker so one
@@ -338,9 +319,6 @@ const persistedResultLimit = 1 << 20
 const persistedStringLimit = 64 << 10
 const persistedSpillPreviewLimit = 8 << 10
 
-func boundPersistedResult(value any) (any, error) {
-	return boundPersistedResultWithLimit(value, persistedResultLimit)
-}
 func boundPersistedResultWithLimit(value any, limit int) (any, error) {
 	if value == nil {
 		return nil, nil
@@ -356,9 +334,6 @@ func boundPersistedResultWithLimit(value any, limit int) (any, error) {
 		"reason": fmt.Sprintf("result exceeds the %d-byte durable copy limit", limit)}, nil
 }
 
-func boundPersistedMapResult(value map[string]any) (map[string]any, error) {
-	return boundPersistedMapResultWithLimit(value, persistedResultLimit)
-}
 func boundPersistedMapResultWithLimit(value map[string]any, limit int) (map[string]any, error) {
 	if value == nil {
 		return nil, nil
@@ -476,8 +451,8 @@ func (s *Server) loadTaskState() error {
 		status := p.Status
 		errVal := p.Error
 		done := p.DoneAt
-		quorumPending := status == "queued" && p.StartedAt == 0 && len(p.SealedPending) > 0
-		if status == "queued" && !alive && !quorumPending {
+		pendingInput := status == "queued" && p.StartedAt == 0 && len(p.SealedPending) > 0
+		if status == "queued" && !alive && !pendingInput {
 			status = "failed"
 			errVal = map[string]any{"code": "hub_restarted_before_dispatch", "message": "Hub restarted before queued shell task was dispatched; task was not replayed"}
 			done = now
@@ -488,7 +463,7 @@ func (s *Server) loadTaskState() error {
 			done = now
 			recoveredIDs = append(recoveredIDs, id)
 		}
-		s.shellJobs[id] = &shellJob{sequenceAdmissionSelector: p.SequenceAdmissionSelector, VaultUse: p.VaultUse, receiptRedactionSealed: p.ReceiptRedactionSealed, LocalExecutor: p.LocalExecutor, ReceiptTarget: p.ReceiptTarget, ChildTaskPollOnly: p.ChildTaskPollOnly, quorumPendingSealed: append(json.RawMessage(nil), p.SealedPending...), quorumPendingUnmaterialized: quorumPending, Timeout: p.Timeout, ID: p.ID, RequestKey: p.RequestKey, Revision: p.Revision, OwnerID: p.OwnerID, Caller: p.Caller, MachineID: p.MachineID, Server: p.Server, TraceID: p.TraceID, TraceParent: p.TraceParent, ToolName: p.ToolName, CreatedAt: p.CreatedAt, StartedAt: p.StartedAt, DoneAt: done, Status: status, Result: p.Result, Error: errVal, ApprovalID: p.ApprovalID, ParentTaskID: p.ParentTaskID}
+		s.shellJobs[id] = &shellJob{sequenceAdmissionSelector: p.SequenceAdmissionSelector, VaultUse: p.VaultUse, receiptRedactionSealed: p.ReceiptRedactionSealed, LocalExecutor: p.LocalExecutor, ReceiptTarget: p.ReceiptTarget, ChildTaskPollOnly: p.ChildTaskPollOnly, pendingSealed: append(json.RawMessage(nil), p.SealedPending...), pendingUnmaterialized: pendingInput, Timeout: p.Timeout, ID: p.ID, RequestKey: p.RequestKey, Revision: p.Revision, OwnerID: p.OwnerID, Caller: p.Caller, MachineID: p.MachineID, Server: p.Server, TraceID: p.TraceID, TraceParent: p.TraceParent, ToolName: p.ToolName, CreatedAt: p.CreatedAt, StartedAt: p.StartedAt, DoneAt: done, Status: status, Result: p.Result, Error: errVal, ApprovalID: p.ApprovalID, ParentTaskID: p.ParentTaskID}
 		s.shellJobs[id].nativeReceiptSealed = p.NativeReceiptSealed
 		if status == "cancelled" && p.StartedAt > 0 && p.Server != "" {
 			s.shellControls[p.Server] = append(s.shellControls[p.Server], shellControl{TaskID: p.ID})
@@ -502,6 +477,7 @@ func (s *Server) loadTaskState() error {
 		close(done)
 		s.idempotency[key] = &idempotencyEntry{Fingerprint: p.Fingerprint, CreatedAt: p.CreatedAt, Done: done, JobID: p.JobID, Response: cloneMap(p.Response), Status: p.Status}
 	}
+	s.loadRootRequestsLocked()
 	if len(recoveredIDs) > 0 {
 		return s.saveTaskStateLocked(recoveredIDs...)
 	}

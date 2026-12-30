@@ -279,6 +279,10 @@ func (s *Server) writeDelegatedConnectionChange(w http.ResponseWriter, r *http.R
 	} else if status != http.StatusOK {
 		writeJSON(w, status, map[string]any{"detail": "connection or permission is outside the owner-approved delegation"})
 	} else {
-		writeJSON(w, status, map[string]any{"ok": true, "id": id, "profile_id": profileID, "revoked": revoke})
+		reply := map[string]any{"ok": true, "id": id, "profile_id": profileID, "revoked": revoke}
+		if revoke {
+			s.revokeReply(reply)
+		}
+		writeJSON(w, status, reply)
 	}
 }

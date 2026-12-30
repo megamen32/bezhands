@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	meshcore "github.com/megamen32/mesh-core/bindings/go"
 )
 
 // No file-only fallback for public routing: a stopped observer can leave a
@@ -104,6 +102,9 @@ type orderedObservation struct {
 	// Stalled is the coordinator's own word that it cannot use its state.
 	// Members of the previous version neither send nor read it.
 	Stalled bool `json:",omitempty"`
+	// ControlSource is the network's source id, stated in answers and never in
+	// a vote: a witness echoes the vote, and the previous version drops it.
+	ControlSource string `json:",omitempty"`
 }
 
 // agreementRefusal is why an ingress lookup must not name a writer from two
@@ -165,10 +166,15 @@ func (s *Server) publishAdmissionLocked() {
 		s.admissionState.Store(nil)
 		return
 	}
-	s.admissionState.Store(&orderedObservation{
+	next := orderedObservation{
 		Generation: s.authState.Generation, Digest: s.authState.Digest, Receipts: s.authState.ClientAccessDigest,
 		Writable: !s.authState.ReadOnly && s.authState.WriterID == s.authLocalID && s.authLocalID != "",
-	})
+	}
+	// A majority question counts a new pointer as a new authority, so the same one
+	// published again must not refuse it. Any commit in between left nil here.
+	if current := s.admissionState.Load(); current == nil || *current != next {
+		s.admissionState.Store(&next)
+	}
 }
 
 func (s *Server) markAuthPendingLocked() {
@@ -250,7 +256,8 @@ func (s *Server) describeAdmission(ctx context.Context, group orderedElectorate,
 	}
 	// A coordinator on a stopped disk says so at once: silence would cost every
 	// caller the whole resolver budget.
-	view.Writable = view.Writable && writer == view.Node
+	view.Writable = view.Writable && writer == view.Node && !s.rightsUnconfirmed.Load()
+	view.ControlSource = s.networkSource()
 	view.Stalled = view.Writable && s.stateLocks.stalled(time.Now())
 	view.Writable = view.Writable && !view.Stalled
 	return view, ""
@@ -308,20 +315,19 @@ const (
 	orderedWitnessTimeout = 2 * time.Second
 )
 
-func (s *Server) ingressWriter(r *http.Request) string {
-	writer, _ := s.rosterIngressDecision(r)
-	return writer
-}
-
 // rosterIngressDecision is the roster resolver's answer: the agreed writer,
 // or the reason it refused. One deadline covers admission, the roster read,
 // the witness requests and the live-writer re-check, so the answer stays
 // inside nginx's proxy_read_timeout.
 func (s *Server) rosterIngressDecision(r *http.Request) (string, string) {
+	return s.agreedWriter(r.Context())
+}
+
+func (s *Server) agreedWriter(parent context.Context) (string, string) {
 	if s.ordered == nil || s.ordered.mesh == nil {
 		return "", "observer_unavailable"
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), orderedIngressBudget)
+	ctx, cancel := context.WithTimeout(parent, orderedIngressBudget)
 	defer cancel()
 	for {
 		writer, reason := s.rosterIngressAttempt(ctx)
@@ -491,23 +497,10 @@ func (s *Server) rosterObservations(ctx context.Context, local orderedObservatio
 			// Share only an in-flight observation. A down member must not occupy
 			// every MeshD connection, including the live coordinator recheck.
 			flight := s.ordered.witnesses.DoChan(peer, func() (any, error) {
-				if !s.ordered.rosterPeer(peer) {
-					return orderedObservation{}, nil
-				}
 				probe, cancel := context.WithTimeout(context.Background(), orderedWitnessTimeout)
 				defer cancel()
-				request := meshcore.SendRequest{Peer: peer, Service: "gptadmin-control", TaskID: newRequestTraceID(), Body: "ordered-admission-v1"}
-				raw, err := s.ordered.mesh.Send(probe, request)
 				// Retry only a lost read of the named writer, never a dissenting observation.
-				if err != nil && peer == local.Writer && probe.Err() == nil && s.ordered.rosterPeer(peer) {
-					request.TaskID = newRequestTraceID()
-					raw, err = s.ordered.mesh.Send(probe, request)
-				}
-				var remote orderedObservation
-				if err != nil || json.Unmarshal(raw, &remote) != nil || remote.Node != peer {
-					return orderedObservation{}, nil
-				}
-				return remote, nil
+				return s.askPeerObservation(probe, peer, peer == local.Writer), nil
 			})
 			select {
 			case result := <-flight:
@@ -561,7 +554,7 @@ func (s *Server) independentRequest(r *http.Request) bool {
 				return false
 			}
 			job := s.shellJobs[id]
-			return job != nil && job.ToolName == systemResourceSummaryTool && job.ReceiptTarget == "shell:"+job.Server &&
+			return job != nil && (job.ToolName == systemResourceSummaryTool || job.ToolName == "shell_exec") && job.ReceiptTarget == "shell:"+job.Server &&
 				s.localShellIdentityLocked(job.ReceiptTarget) != nil && s.relayJobs[id] == nil
 		}
 		return r.URL.Path == "/mcp" || r.URL.Path == "/servers" || limitedAccessPath(r.URL.Path) && s.ordered.RosterState().Limited
@@ -577,6 +570,10 @@ func (s *Server) independentRequest(r *http.Request) bool {
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	if r.URL.Path == "/mcp" {
 		switch body["method"] {
+		case "tools/call":
+			name, _ := mapValue(body["params"])["name"].(string)
+			// A command that outlives the first answer is read back by its receipt.
+			return name == "exec" || name == "ro" || name == "job"
 		case "initialize", "notifications/initialized", "server/discover", "tools/list":
 			return true
 		}
@@ -584,7 +581,14 @@ func (s *Server) independentRequest(r *http.Request) bool {
 	}
 	target, _ := body["target"].(string)
 	args, ok := body["arguments"].(map[string]any)
-	if len(body) != 3 || !ok || len(args) != 0 || body["tool"] != "system_resource_summary" || !strings.HasPrefix(target, "shell:") {
+	if !ok || !strings.HasPrefix(target, "shell:") {
+		return false
+	}
+	if body["tool"] == "shell_exec" && body["ref"] == nil {
+		if _, signed := args["original_b64"]; !signed && (len(args) == 0 || validateShellExecArguments(args) != nil) {
+			return false
+		}
+	} else if len(body) != 3 || len(args) != 0 || body["tool"] != "system_resource_summary" {
 		return false
 	}
 	s.mu.Lock()

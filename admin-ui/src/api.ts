@@ -185,7 +185,13 @@ export type ProxyRouteScreenProps = {
   action: (action: ProxyRouteAction) => Promise<ProxyRouteState>;
 };
 
+/** How the Hub names a connection. The list, the commands and the timeline show the same name. */
+export type ConnectionName = { name: string; app: string; site?: string; named: boolean };
+
 export type ClientInventoryItem = {
+  standby_warning?: string;
+  display?: ConnectionName;
+  unfinished?: boolean;
   disabled_tools?: string[];
   bootstrap_label?: string;
   oauth_binding_id?: string;
@@ -556,6 +562,18 @@ function parseProfileEnvelope(body: unknown): AccessProfile[] {
   return value.profiles.map(parseAccessProfile);
 }
 
+export function parseConnectionName(body: unknown): ConnectionName | undefined {
+  if (typeof body !== "object" || body === null) return undefined;
+  const value = body as Record<string, unknown>;
+  if (typeof value.name !== "string" || typeof value.app !== "string") return undefined;
+  return { name: value.name, app: value.app, named: value.named === true, ...(typeof value.site === "string" && value.site ? { site: value.site } : {}) };
+}
+
+export function parseConnectionNames(body: unknown): Record<string, ConnectionName> {
+  if (typeof body !== "object" || body === null) return {};
+  return Object.fromEntries(Object.entries(body).flatMap(([id, value]) => { const name = parseConnectionName(value); return name ? [[id, name]] : []; }));
+}
+
 function parseClient(body: unknown): ClientInventoryItem {
   const value = asRecord(body, "Сервер вернул некорректную запись клиента.");
   if ("access_token" in value || "client_secret" in value) {
@@ -598,7 +616,10 @@ function parseClient(body: unknown): ClientInventoryItem {
     ? !(revokedAt && revokedAt > 0) ? tokenKind === "oauth" ? "registered" : tokenKind === "legacy_ctl" ? "legacy" : "active" : "revoked"
     : value.status;
   if (typeof status !== "string") throw new ApiError(502, "Сервер вернул некорректный статус клиента.");
+  const display = parseConnectionName(value.display);
   return {
+    ...(display ? { display } : {}),
+    ...(value.unfinished === true ? { unfinished: true } : {}),
     ...(typeof value.role === "string" ? { role: value.role } : {}),
     ...(value.capabilities === undefined ? {} : { capabilities: parseClientAccessCapabilities(value.capabilities) }),
     ...(typeof value.credentials_count === "number" ? { credentials_count: value.credentials_count } : {}),
@@ -628,7 +649,11 @@ function parseClientEnvelope(body: unknown): ClientInventoryItem[] {
   if (!Array.isArray(value.clients)) {
     throw new ApiError(502, "Сервер вернул неполный список клиентов.");
   }
-  return value.clients.map(parseClient);
+  const names = parseConnectionNames(value.names);
+  // A registration whose every sign-in is a connection of its own is the same application a second time.
+  const registrations = new Set(Array.isArray(value.registrations_only) ? value.registrations_only : []);
+  return value.clients.map(parseClient).filter((client) => client.token_kind !== "oauth" || !registrations.has(client.id))
+    .map((client) => names[client.id] ? { ...client, display: names[client.id] } : client);
 }
 
 function parseVirtualMCPs(body: unknown): VirtualMCP[] {
@@ -831,7 +856,7 @@ export async function putAccessProfile(profile: AccessProfile, etag: string): Pr
 }
 
 export async function getClients(signal?: AbortSignal): Promise<ClientInventoryItem[]> {
-  const response = await request(clientsEndpoint, { cache: "no-store", signal });
+  const response = await request(`${clientsEndpoint}?names=1`, { cache: "no-store", signal });
   return parseClientEnvelope(await responseJSON(response));
 }
 
@@ -1239,28 +1264,6 @@ export async function putMachineDisplay(revision: number, machineId: string, act
   await responseJSON(response);
 }
 
-export type FilesystemRoots = Record<string, string[]>;
-
-export async function getFilesystemRoots(): Promise<FilesystemRoots> {
-  const response = await request("/admin/api/filesystem-roots", { cache: "no-store" });
-  const body = asRecord(await responseJSON(response), "Некорректный список одобренных директорий.");
-  const machines = asRecord(body.machines ?? {}, "Некорректный список одобренных директорий.");
-  const roots: FilesystemRoots = {};
-  for (const [machine, values] of Object.entries(machines)) {
-    roots[machine] = Array.isArray(values) ? values.filter((value): value is string => typeof value === "string") : [];
-  }
-  return roots;
-}
-
-export async function putFilesystemRoots(machine: string, roots: string[]): Promise<void> {
-  const response = await request(`/admin/api/filesystem-roots/${encodeURIComponent(machine)}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ roots }),
-  });
-  await responseJSON(response);
-}
-
 export type ClientAccessCapabilities = {
   atomic_access: boolean;
   allowed_levels: string[];
@@ -1288,11 +1291,13 @@ export type ClientAccessRequest = {
   constraints?: ClientAccessConstraints; undo_of?: string; preset_targets?: string[];
 };
 export type ClientAccessOperation = {
+  standby_warning?: string;
   operation_id: string; request_key: string; client_id: string; outcome: "applied";
   access: ClientAccessState; previous_access: ClientAccessState; current_access: ClientAccessState;
   profile: AccessProfile | null; applied_at: number; replayed: boolean;
 };
 export type ConnectionPage = {
+  standby_warning?: string;
   clients: ClientInventoryItem[]; total: number; total_exact: true; snapshot: string; next_cursor: string | null;
 };
 function parseClientAccessCapabilities(body: unknown): ClientAccessCapabilities {
@@ -1332,7 +1337,7 @@ function parseClientAccessOperation(body: unknown): ClientAccessOperation {
   const previous = parseClientAccessState(value.previous_access);
   const current = parseClientAccessState(value.current_access);
   if ([access, previous, current].some((item) => item.client_id !== value.client_id)) throw new ApiError(502, "Результат относится к другому подключению.");
-  return { operation_id: value.operation_id, request_key: value.request_key, client_id: value.client_id, outcome: "applied", access, previous_access: previous, current_access: current, profile: value.profile == null ? null : parseAccessProfile(value.profile), applied_at: value.applied_at, replayed: value.replayed };
+  return { ...deliveryWarning(value), operation_id: value.operation_id, request_key: value.request_key, client_id: value.client_id, outcome: "applied", access, previous_access: previous, current_access: current, profile: value.profile == null ? null : parseAccessProfile(value.profile), applied_at: value.applied_at, replayed: value.replayed };
 }
 export async function getClientAccess(id: string): Promise<{ access: ClientAccessState; capabilities: ClientAccessCapabilities }> {
   const response = await request(`/admin/api/client-access/${encodeURIComponent(id)}`, { cache: "no-store" });
@@ -1361,10 +1366,34 @@ export async function getConnectionPage(options: { state?: "active" | "inactive"
   const response = await request(`${clientsEndpoint}?${query}`, { cache: "no-store", signal: options.signal });
   return parseConnectionPage(await responseJSON(response));
 }
+
+/** The whole list, so that it can be sorted by last contact and searched as one. */
+export async function getAllConnections(state: "active" | "all", signal?: AbortSignal, onDelivery?: (warning: string) => void): Promise<ClientInventoryItem[]> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const rows: ClientInventoryItem[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await getConnectionPage({ state, cursor, limit: 200, signal });
+        if (!signal?.aborted) onDelivery?.(page.standby_warning ?? "");
+        rows.push(...page.clients);
+        cursor = page.next_cursor ?? undefined;
+      } while (cursor);
+      return rows;
+    } catch (failure) {
+      // Somebody signed in between two pages: read the list again, but not for ever.
+      if (!(failure instanceof ApiError) || failure.status !== 409 || attempt >= 2) throw failure;
+    }
+  }
+}
 function parseConnectionPage(value: unknown): ConnectionPage {
   const body = asRecord(value, "Некорректная страница подключений.");
   if (!Array.isArray(body.clients) || !Number.isSafeInteger(body.total) || Number(body.total) < 0 || body.total_exact !== true || typeof body.snapshot !== "string" || (body.next_cursor !== undefined && typeof body.next_cursor !== "string")) throw new ApiError(502, "Сервер не подтвердил полноту страницы подключений.");
-  return { clients: body.clients.map(parseClient), total: Number(body.total), total_exact: true, snapshot: body.snapshot, next_cursor: typeof body.next_cursor === "string" ? body.next_cursor : null };
+  return { ...deliveryWarning(body), clients: body.clients.map(parseClient), total: Number(body.total), total_exact: true, snapshot: body.snapshot, next_cursor: typeof body.next_cursor === "string" ? body.next_cursor : null };
+}
+
+function deliveryWarning(body: Record<string, unknown>) {
+  return typeof body.standby_warning === "string" ? { standby_warning: body.standby_warning } : {};
 }
 
 export async function getConnectionCredentialsPage(clientId: string, options: { cursor?: string; limit?: number; signal?: AbortSignal } = {}): Promise<ConnectionPage> {

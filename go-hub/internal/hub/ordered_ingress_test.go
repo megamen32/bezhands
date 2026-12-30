@@ -40,6 +40,8 @@ func TestOrderedIngressAgreement(t *testing.T) {
 // ingressMesh doubles the mesh daemon: the verified roster view, the transport
 // peer list and the admission observation each member answers.
 type ingressMesh struct {
+	// answer replies for a peer to anything but the plain observation.
+	answer             func(peer string, body json.RawMessage) []byte
 	coordinator        string
 	roster             []string
 	peers              []string
@@ -51,14 +53,19 @@ type ingressMesh struct {
 	statusCoordinators []string
 	failFirstSend      string
 
-	mu    sync.Mutex
-	asked []string
+	mu        sync.Mutex
+	asked     []string
+	withdrawn []time.Duration
 }
 
 func (m *ingressMesh) signedView() json.RawMessage {
-	nodes := make([]map[string]string, len(m.roster))
+	nodes := make([]map[string]any, len(m.roster))
 	for i, id := range m.roster {
-		nodes[i] = map[string]string{"node_id": id}
+		role := "candidate"
+		if id == "entry" {
+			role = "leaf"
+		}
+		nodes[i] = map[string]any{"node_id": id, "roles": []string{role}}
 	}
 	return orderedJSON(map[string]any{"domain_id": "qa", "nodes": nodes, "format": "mesh-roster/2", "serial": 1, "issued_at": 1, "expires_at": 4102444800, "max_staleness": 4102444799})
 }
@@ -94,6 +101,13 @@ func (m *ingressMesh) serve(w http.ResponseWriter, r *http.Request) {
 			"alive_table": alive,
 			"roster":      m.signedView(),
 		})
+	case "/v1/withdraw":
+		var request struct {
+			For int64 `json:"for_ms"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		m.withdrawn = append(m.withdrawn, time.Duration(request.For)*time.Millisecond)
+		_, _ = w.Write([]byte(`{"ok":true}`))
 	case "/v1/peers":
 		_ = json.NewEncoder(w).Encode(map[string]any{"peers": m.peers})
 	default:
@@ -102,8 +116,27 @@ func (m *ingressMesh) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *ingressMesh) send(w http.ResponseWriter, r *http.Request) {
-	var request struct{ Peer, Service, Body string }
-	if json.NewDecoder(r.Body).Decode(&request) != nil || request.Service != "gptadmin-control" || request.Body != "ordered-admission-v1" {
+	var request struct {
+		Peer, Service string
+		Body          json.RawMessage
+	}
+	if json.NewDecoder(r.Body).Decode(&request) != nil || request.Service != "gptadmin-control" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if m.answer != nil {
+		if reply := m.answer(request.Peer, request.Body); reply != nil {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(reply)
+			return
+		}
+	}
+	var ask map[string]orderedWriteVote
+	if json.Unmarshal(request.Body, &ask) == nil && ask[orderedVoteKey].Writer != "" {
+		m.vote(w, request.Peer, ask[orderedVoteKey])
+		return
+	}
+	if string(request.Body) != `"ordered-admission-v1"` {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -128,6 +161,25 @@ func (m *ingressMesh) send(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(remote)
 	}
+}
+
+// vote is a member's answer to the coordinator's majority question.
+func (m *ingressMesh) vote(w http.ResponseWriter, peer string, vote orderedWriteVote) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	reader := m.observations[peer]
+	reader.Roster = vote.Authority.Roster
+	if m.coordinator != vote.Writer || agreementRefusal(vote.Authority, reader) != "" {
+		_, _ = w.Write([]byte("false"))
+		return
+	}
+	_ = json.NewEncoder(w).Encode(orderedWriteAck{Node: peer, Vote: vote})
+}
+
+func (m *ingressMesh) elect(coordinator string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.coordinator = coordinator
 }
 
 func (m *ingressMesh) askedPeers() []string {
@@ -289,6 +341,18 @@ func TestOrderedIngressSnapshotDeadline(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("snapshot blocked ingress past the request deadline")
+	}
+}
+
+func TestEntryCannotLead(t *testing.T) {
+	writer := ingressWriter
+	writer.Node, writer.Writer = "entry", "entry"
+	reader := ingressReader
+	reader.Writer = "entry"
+	mesh := &ingressMesh{coordinator: "entry", roster: []string{"a", "b", "c", "entry"}, observations: map[string]orderedObservation{"entry": writer, "a": reader}}
+	s := ingressServer(t, mesh, "c", 7)
+	if admit(s, "/oauth/token").Code == http.StatusNoContent {
+		t.Fatal("accepted leaf as writer")
 	}
 }
 
@@ -477,16 +541,17 @@ func TestOrderedIngressIndependentResourceReceipt(t *testing.T) {
 	s.localExecutors = map[string]map[string]string{"shell:c": {"server_id": "id", "public_key": "key", "fingerprint": "pin"}}
 	s.localExecutorTokens = map[string]string{"shell:c": "local"}
 	s.shellJobs = map[string]*shellJob{
-		"sample": {ID: "sample", Server: "c", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:c"},
-		"remote": {ID: "remote", Server: "a", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:a"},
-		"other":  {ID: "other", Server: "c", ToolName: "shell_exec", ReceiptTarget: "shell:c"},
+		"sample":  {ID: "sample", Server: "c", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:c"},
+		"remote":  {ID: "remote", Server: "a", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:a"},
+		"command": {ID: "command", Server: "c", ToolName: "shell_exec", ReceiptTarget: "shell:c"},
+		"other":   {ID: "other", Server: "c", ToolName: "mcp_call", ReceiptTarget: "shell:c"},
 	}
 	local, _ := encodeOwnerHandle("task", "c", "local")
 	foreign, _ := encodeOwnerHandle("task", "a", "foreign")
 	for _, id := range []string{local, foreign} {
 		s.shellJobs[id] = &shellJob{ID: id, Server: "c", ToolName: systemResourceSummaryTool, ReceiptTarget: "shell:c"}
 	}
-	for _, suffix := range []string{local, foreign, "sample?detail=full", "sample?ack=1", "remote", "other", "unknown"} {
+	for _, suffix := range []string{local, foreign, "sample?detail=full", "sample?ack=1", "command", "remote", "other", "unknown"} {
 		path := "/mcp-relay/job/" + suffix
 		if admit(s, path).Header().Get("X-GPTAdmin-Writer") != "independent" {
 			t.Fatal("no independent receipt route")
@@ -496,7 +561,7 @@ func TestOrderedIngressIndependentResourceReceipt(t *testing.T) {
 		w := httptest.NewRecorder()
 		s.withLocalIngressReadiness(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })).ServeHTTP(w, r)
 		want := http.StatusServiceUnavailable
-		if suffix == local || suffix == "sample?detail=full" {
+		if suffix == local || suffix == "sample?detail=full" || suffix == "command" {
 			want = http.StatusNoContent
 		}
 		if w.Code != want {

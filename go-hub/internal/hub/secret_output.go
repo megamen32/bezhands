@@ -17,8 +17,9 @@ import (
 var errOutputUnavailable = errors.New("secret masking unavailable; output withheld")
 var receiptAlias = regexp.MustCompile(`gptmask_[a-f0-9]{64}`)
 
-// receiptMark matches a mark stored by an older hub (<redacted:secret:ALIAS>)
-// or by this one (<secret:ALIAS>). Both render as the caller's label.
+// receiptMark matches a stored mark; it renders as the caller's label.
+// REMOVE_AFTER(1279): the form <redacted:secret:ALIAS> and legacyHiddenMark
+// stand only in output that 1277 stored.
 var receiptMark = regexp.MustCompile(`<(?:redacted:)?secret:(gptmask_[a-f0-9]{64})>`)
 var legacyHiddenMark = "<redacted:secret:hidden>"
 var serviceHandle = regexp.MustCompile(`^ot1\.[A-Za-z0-9_.-]+$`)
@@ -474,6 +475,9 @@ func (s *Server) maskOutput(r *http.Request, v any, internal bool) any {
 	m, err := s.outputMask(r, internal)
 	if err == nil {
 		if out, e := m.value(v); e == nil {
+			if r != nil && !internal {
+				out = s.hideFoundKeysIn(r, out)
+			}
 			return out
 		}
 	}

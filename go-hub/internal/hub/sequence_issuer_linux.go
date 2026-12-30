@@ -91,7 +91,7 @@ func sequenceReviewed(e sequenceEnvelope, reviewer ed25519.PublicKey) (sequenceG
 	if !sequenceAbsolute(r.ConfigDir) || !sequenceAbsolute(r.PhysicalIdentity) || !sequenceAbsolute(q.Executable) || !sequenceAbsolute(q.RegistryStateFile) ||
 		!sequenceText(q.BootID) || !sequenceText(r.AuthorityWriter) || !sequenceText(r.AuthorityDigest) || !sequenceText(r.LocalServerID) ||
 		!strings.HasPrefix(r.LocalTarget, "shell:") || r.QueueInode == 0 || (r.LocalRole != "current" && r.LocalRole != "promotable") ||
-		r.MaxManifestBytes <= 0 || r.MaxManifestBytes > authorityHandoffBudget || q.Manifest.Digest() != r.ManifestSHA256 ||
+		r.MaxManifestBytes <= 0 || r.MaxManifestBytes > stateFileBudget || q.Manifest.Digest() != r.ManifestSHA256 ||
 		q.IssuedAt < q.Manifest.IssuedAt || q.ExpiresAt > q.Manifest.ExpiresAt {
 		return g, errors.New("incomplete registration or lease outside approved manifest")
 	}
@@ -116,7 +116,7 @@ func (g sequenceGrant) validate(now time.Time) error {
 		return err
 	}
 	raw, _ := json.Marshal(g.manifest)
-	if int64(len(raw)) > r.MaxManifestBytes || int64(len(g.registration)) > authorityHandoffBudget {
+	if int64(len(raw)) > r.MaxManifestBytes || int64(len(g.registration)) > stateFileBudget {
 		return errors.New("sequence document exceeds approved budget")
 	}
 	a := sequenceLeaseApproval{g.lease.RegistrationSHA256, g.lease.BootID, r.LeaseKey}
@@ -161,7 +161,7 @@ func sequenceSign(path string, expected ed25519.PublicKey, message []byte) ([]by
 func IssueSequenceBundle(request, approval, manifestSource, leaseSeed string, renew bool) ([]byte, error) {
 	var e sequenceEnvelope
 	var err error
-	e.Request, err = sequenceInput(request, authorityHandoffBudget, false)
+	e.Request, err = sequenceInput(request, stateFileBudget, false)
 	if err != nil {
 		return nil, err
 	}

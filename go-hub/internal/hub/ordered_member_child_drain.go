@@ -1,12 +1,14 @@
 package hub
 
+import "maps"
+
 // lockOrderedMemberAdmissionLocked serializes queue publication with the
 // authoritative member record when it describes an exact enrolled remote
 // executor. s.mu is held by the caller. A local executor always keeps its
 // local admission rules; a sibling is not fenced by another member's drain.
 func (s *Server) lockOrderedMemberAdmissionLocked(target string) (bool, func()) {
 	noop := func() {}
-	if s.ordered == nil || s.quorumNode != nil || s.localExecutors[target] != nil {
+	if s.ordered == nil || s.localExecutors[target] != nil {
 		return false, noop
 	}
 	s.membershipMu.Lock()
@@ -20,13 +22,13 @@ func (s *Server) lockOrderedMemberAdmissionLocked(target string) (bool, func()) 
 // orderedMemberAdmissionFencedBothLocked reuses the same gate when the caller
 // already holds both s.mu and membershipMu for sequence admission.
 func (s *Server) orderedMemberAdmissionFencedBothLocked(target string) bool {
-	if s.ordered == nil || s.quorumNode != nil || s.localExecutors[target] != nil || s.membership == nil {
+	if s.ordered == nil || s.localExecutors[target] != nil || s.membership == nil {
 		return false
 	}
 	var member *nodeMember
 	var disabled bool
 	for id, candidate := range s.membership.Nodes {
-		if candidate == nil || candidate.Name != target || id == s.membership.WriterID {
+		if candidate == nil || candidate.Name != target || id == s.membership.WriterID || leftoverSelfRow(candidate, maps.Values(s.membership.Nodes)) {
 			continue
 		}
 		if id == "" || id != candidate.NodeID {

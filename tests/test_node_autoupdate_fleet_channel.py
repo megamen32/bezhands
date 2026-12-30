@@ -123,11 +123,17 @@ class FleetSelectionRuleTests(unittest.TestCase):
                          'https://github.com/' + update.REPOSITORY
                          + '/releases/download/v1248/bezhands-full-linux-amd64.tar.gz')
 
-    def test_fleet_channel_ignores_drafts_prereleases_and_unrelated_titles(self):
+    def test_fleet_channel_reads_the_tag_and_not_the_title(self):
+        for title in ('Bez Hands v1280', 'BezHands v1280'):
+            rows = [full_release(1280, title), full_release(1279)]
+            self.assertEqual(update.select_full_release(rows, 'amd64')[2], 1280)
+            self.assertEqual(update.one_published_release(rows, 1279, True), rows[:1])
+
+    def test_fleet_channel_ignores_drafts_prereleases_and_foreign_tags(self):
         rows = [full_release(1249, draft=True),
-                full_release(1250, 'Something else v1250', prerelease=True),
-                full_release(1251, 'Bez Hands dev'),
-                dict(full_release(1252), name='Bare v1252'),
+                full_release(1250, prerelease=True),
+                dict(full_release(1251), tag_name='client-v1251'),
+                dict(full_release(1252), tag_name='v01252'),
                 full_release(1248),
                 node_release('node-v1247-' + '3' * 12)]
         release, _, version = update.select_full_release(rows, 'amd64')

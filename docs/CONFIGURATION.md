@@ -41,6 +41,7 @@ Full environment-variable reference, auth model, and OAuth setup.
 | `GPTADMIN_PARTIAL_BYTES` | 65536 | Partial answers of one running call that the Hub keeps in memory (at most 8 MiB for all calls). |
 | `HEARTBEAT_TIMEOUT` | 60 | Seconds before an agent is marked offline |
 | `BACKGROUND_TASK_TTL` | 3600 | How long completed background jobs are kept (seconds) |
+| `GPTADMIN_MACHINE_ID_FILE` | — | Linux clients in a container: path to the host's `/etc/machine-id` mounted inside, so that the panel can suggest that two clients are on one computer. For display only, never for access. |
 | `GPTADMIN_STARTUP_INSTRUCTIONS_FILE` | `$GPTADMIN_CONFIG_DIR/startup_instructions.md` | Optional local Markdown startup instructions for MCP clients. |
 | `GPTADMIN_STARTUP_INSTRUCTIONS` | — | Optional environment override for startup instructions; takes precedence over the file. |
 | `GPTADMIN_INSTRUCTION_SETS_STATE_FILE` | `$GPTADMIN_CONFIG_DIR/instruction_sets_state.json` | Restrictive state file for named profile instruction sets. |
@@ -93,7 +94,7 @@ In a mesh of several Nodes the coordinator passes the lists to the others within
 seconds, so every Node offers the same tools. Without a majority of the signed
 Nodes the change is refused and nothing changes. Other server settings, such as
 storage limits, still belong to one Node. A Node older than 1278 keeps its own
-lists until it is updated. In `raft` mode apply the change on every Node.
+lists until it is updated.
 
 A client that caches its tool list, such as ChatGPT, shows the new list only
 after it refreshes the app's tools.
@@ -103,7 +104,7 @@ after you roll back to such a build and return.
 
 ### MCP startup instructions
 
-Bez Hands supplies generic system-administration guidance in the MCP `initialize`
+BezHands supplies generic system-administration guidance in the MCP `initialize`
 result. To customize it persistently, create
 `$GPTADMIN_CONFIG_DIR/startup_instructions.md` (normally
 `$GPTADMIN_ROOT/config/startup_instructions.md`). The file must be a regular file
@@ -143,7 +144,7 @@ See [Client → Environment variables](./SHELLMCP.md#environment-variables).
 
 ## Auth model
 
-Bez Hands has **three** auth mechanisms — they're different, don't mix them up.
+BezHands has **three** auth mechanisms — they're different, don't mix them up.
 
 ### 1. Legacy `CTL_TOKEN` (temporary compatibility only)
 
@@ -246,13 +247,13 @@ disconnect and recreate the MCP connection when its saved metadata is stale.
 
 ### Where to find the admin password
 
-There is no default admin password. Bez Hands setup generates `ADMIN_PASSWORD`
+There is no default admin password. BezHands setup generates `ADMIN_PASSWORD`
 unless the installer or operator supplied one. On Linux/macOS, the installer
 saves it in the protected `gptadmin.env` configuration file: by default this is
 `/etc/gptadmin/gptadmin.env` for a system install or
 `~/.config/gptadmin/gptadmin.env` for a user install. Windows setup displays
 the generated password when installation finishes. If someone else installed
-Bez Hands, ask that administrator for access to the password. Do not share the
+BezHands, ask that administrator for access to the password. Do not share the
 configuration file contents; it also contains other secrets.
 
 To change the password, an operator can set `ADMIN_PASSWORD` in the Server's

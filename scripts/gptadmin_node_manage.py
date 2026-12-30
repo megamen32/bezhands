@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bez Hands Full lifecycle manager: install, status, update, rollback, uninstall, grant, join, site-upgrade.
+"""BezHands Full lifecycle manager: install, status, update, rollback, uninstall, grant, join, site-upgrade.
 
 Portable, stdlib-only. Dispatched by the CLI as `bezhands full ...`.
 Layout: /opt/gptadmin-node/versions/<git_commit>-<n>/ + atomic `current` symlink,
@@ -83,6 +83,10 @@ DRAIN_HTTP_TIMEOUT_SECS = 20.0
 JOIN_HTTP_TIMEOUT_SECS = 15.0
 # A relay join can await the bounded publish and provider readback.
 JOIN_REGISTRATION_TIMEOUT_SECS = 100.0
+# The voters agree again within seconds after a restart or a change of coordinator.
+JOIN_ELECTION_WAIT_SECS = 20.0
+# These refusals come before the join itself: the grant is unused, no node is recorded.
+JOIN_ELECTION_REFUSALS = ('ordered authority changed', 'ordered majority', 'ordered write refused')
 SOCKET_STOP_TIMEOUT_SECS = 120.0
 SOCKET_START_TIMEOUT_SECS = 45.0
 ELF_MAGIC = b'\x7fELF'
@@ -103,8 +107,17 @@ AUTOUPDATE_TIMER = 'gptadmin-node-autoupdate.timer'
 AUTOUPDATE_SERVICE_TIMEOUT_SECS = 2400
 AUTOUPDATE_SERVICE_PATH = Path('/etc/systemd/system') / AUTOUPDATE_SERVICE
 AUTOUPDATE_TIMER_PATH = Path('/etc/systemd/system') / AUTOUPDATE_TIMER
-AUTOUPDATE_SERVICE_TEXT = f'''[Unit]
-Description=Verified public Bez Hands Full package update
+
+
+def machine_mib():
+    if not sys.platform.startswith('linux'):
+        return 8192
+    return os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE') // (1 << 20)
+
+
+def render_autoupdate_service(ram):
+    return f'''[Unit]
+Description=Verified public BezHands Full package update
 After=network-online.target
 Wants=network-online.target
 
@@ -112,8 +125,8 @@ Wants=network-online.target
 Type=oneshot
 ExecStart=/usr/bin/python3 /usr/local/lib/gptadmin/gptadmin_node_autoupdate.py
 TimeoutStartSec={AUTOUPDATE_SERVICE_TIMEOUT_SECS}
-MemoryHigh=512M
-MemoryMax=768M
+MemoryHigh={min(ram // 4, 512)}M
+MemoryMax={min(ram * 3 // 8, 768)}M
 MemorySwapMax=0
 CPUQuota=100%
 TasksMax=64
@@ -127,8 +140,10 @@ ReadWritePaths=/usr/local/lib/gptadmin
 ReadWritePaths=-/etc/systemd/system/gptadmin-hub.service.d
 ProtectSystem=full
 '''
+
+
 AUTOUPDATE_TIMER_TEXT = '''[Unit]
-Description=Periodic public Bez Hands Full updates
+Description=Periodic public BezHands Full updates
 
 [Timer]
 OnCalendar=*-*-* *:0/10:00
@@ -598,7 +613,7 @@ def verify_manifest_schema(manifest, expected_arch: str, *, stored: bool = False
 
 # Releases stay compatible with the previous one only, so a later Full may rely
 # on what this one migrated. Raise it with every release; a test compares it with VERSION.
-OLDEST_UPDATABLE_BUILD = 1277
+OLDEST_UPDATABLE_BUILD = 1278
 
 
 def update_path_refusal(installed, candidate: int) -> str | None:
@@ -3027,8 +3042,9 @@ def build_env_values(*, name: str, layout: Layout, bind_host: str, bind_port: in
 
 
 def render_unit_template(layout: Layout) -> str:
+    ram = machine_mib()
     return f'''[Unit]
-Description=Bez Hands Full %i
+Description=BezHands Full %i
 After=network-online.target
 Wants=network-online.target
 
@@ -3056,23 +3072,21 @@ RestartSec=3
 # (~100-250 MiB RSS each) next to the codex app-server reader, so the real
 # working set of the unit grew to ~850 MiB while MemoryHigh was still 768M.
 # The same throttle parked the Node threads in D on mem_cgroup_handle_over_high
-# again: /healthz answered only after ~4s and / never answered, which made the
-# peer endpoint quorum88-node.bezrabotnyi.com fail with curl 28 on every route.
+# again: /healthz answered only after ~4s and / never answered, which made
+# a peer endpoint fail with curl 28 on every route.
 # GOMEMLIMIT must stay clearly below MemoryHigh, otherwise Go keeps growing
 # the heap into the cgroup throttle instead of collecting in time.
 # MemoryHigh is sized for the measured reader fleet (Node + codex app-server +
 # Chrome bridge sessions) with headroom for growth; MemoryMax remains the
 # hard limit for the entire service.
-MemoryHigh=3072M
-MemoryMax=6144M
+MemoryHigh={min(ram * 3 // 4, 3072)}M
+MemoryMax={min(ram * 7 // 8, 6144)}M
 MemorySwapMax=0
 # Node sets independent one-core quotas on hub and work.
 TasksMax=1024
 IOWeight=10
 Environment=GOMAXPROCS=1
-# Go's soft target leaves room below the cgroup soft limit for non-Go memory
-# and children. MemoryMax remains the hard limit for the entire service.
-Environment=GOMEMLIMIT=640MiB
+# The binary sizes Go and hub separately at each start, including rollback.
 TimeoutStartSec=30s
 # SIGTERM stops active groups and preserves receipts (binary contract)
 TimeoutStopSec=120
@@ -3122,18 +3136,13 @@ def read_admin_token(layout: Layout, name: str, env: dict) -> str:
 
 
 def is_ordered_health(health) -> bool:
-    """True for the ordered-mesh /healthz body, which publishes no voter identity.
-
-    An ordered-mesh node has no Raft voter, so it answers {"ok":true} alone.
-    The shape is exact: an owner_local body also carries "ok":true, but beside
-    its identity fields.
-    """
+    """True for the /healthz body of an ordered-mesh node."""
     return (isinstance(health, dict) and health.get('ok') is True and
             (set(health) == {'ok'} or health.get('mesh_mode') == 'ordered'))
 
 
 def wait_healthy(origin: str, expected_commit: str, timeout: float = HEALTH_TIMEOUT_SECS,
-                 *, verify_voter=None) -> dict:
+                 *, verify_service=None) -> dict:
     """Wait for the expected version and the appropriate local readiness."""
     deadline = time.monotonic() + timeout
     detail = 'no response yet'
@@ -3141,28 +3150,14 @@ def wait_healthy(origin: str, expected_commit: str, timeout: float = HEALTH_TIME
         remaining = max(0.5, deadline - time.monotonic())
         try:
             status, health = http_json('GET', origin + '/healthz', timeout=min(3.0, remaining))
-            follower_ready = (
-                status == 503 and verify_voter is not None and bool(expected_commit)
-                and isinstance(health, dict) and health.get('role') == 'follower'
-                and health.get('replica_ready') is True and health.get('baseline_ready') is True
-                and isinstance(health.get('leader_id'), str) and bool(health['leader_id'])
-                and health['leader_id'] != health.get('node_id')
-            )
-            if 200 <= status < 300 or follower_ready:
+            if 200 <= status < 300:
                 vstatus, version = http_json('GET', origin + '/version', timeout=min(3.0, remaining))
                 if 200 <= vstatus < 300 and isinstance(version, dict):
-                    health_mode = health.get('quorum_mode') if isinstance(health, dict) else None
-                    version_mode = version.get('quorum_mode')
-                    # An ordered-mesh node publishes no mode and no identity, so
-                    # its own health body is what says which contract applies.
-                    ordered = is_ordered_health(health)
                     # An empty expectation accepts any healthy build (unknown old manifest).
                     if expected_commit and version.get('git_commit') != expected_commit:
                         detail = f'/version git_commit={version.get("git_commit")!r}, expected {expected_commit!r}'
-                    elif verify_voter is not None and (follower_ready or health_mode or version_mode or ordered) and (
-                        (not health_mode and not ordered) or health_mode != version_mode or not verify_voter(health)
-                    ):
-                        detail = 'quorum identity or service executable did not match the local node'
+                    elif verify_service is not None and is_ordered_health(health) and not verify_service():
+                        detail = 'service executable did not match the expected slot'
                     else:
                         return version
                 else:
@@ -3176,36 +3171,20 @@ def wait_healthy(origin: str, expected_commit: str, timeout: float = HEALTH_TIME
 
 
 def wait_managed_healthy(origin: str, expected_commit: str, runner, unit: str, slot: Path) -> dict:
-    # A legacy installation listening only on a specific interface retains its
-    # existing health contract. Replica readiness is accepted only on loopback.
+    # An installation listening only on a specific interface keeps its plain
+    # health contract; the local service is checked only on loopback.
     if urllib.parse.urlsplit(origin).hostname not in ('127.0.0.1', 'localhost', '::1'):
         return wait_healthy(origin, expected_commit)
 
-    def verify_voter(health):
+    def verify_service():
+        # Health names no executable, so the running one of the expected slot
+        # is the identity to prove.
         identity = service_identity(runner, unit)
-        if (not identity['active'] or not identity['pid']
-                or identity['executable'] != os.path.realpath(slot / 'bin' / 'gptadmin-node')):
-            return False
-        if is_ordered_health(health):
-            # An ordered-mesh node publishes no voter identity, so the running
-            # executable of the expected slot is the identity to prove.
-            return service_identity(runner, unit) == identity
-        proc = Path('/proc') / str(identity['pid'])
-        try:
-            env = dict(item.split(b'=', 1) for item in (proc / 'environ').read_bytes().split(b'\0') if b'=' in item)
-            config_path = Path(os.fsdecode(env[b'GPTADMIN_QUORUM_CONFIG_FILE'].strip()))
-            config = json.loads((proc / 'cwd' / config_path).read_text())
-            if not all(config.get(key) and config[key] == health.get(key) for key in ('node_id', 'cluster_id')):
-                return False
-            if health.get('role') == 'follower' and not any(
-                peer.get('id') == health['leader_id'] for peer in config.get('peers', [])
-            ):
-                return False
-            return service_identity(runner, unit) == identity
-        except (OSError, ValueError, KeyError, AttributeError, TypeError):
-            return False
+        return (identity['active'] and bool(identity['pid'])
+                and identity['executable'] == os.path.realpath(slot / 'bin' / 'gptadmin-node')
+                and service_identity(runner, unit) == identity)
 
-    return wait_healthy(origin, expected_commit, verify_voter=verify_voter)
+    return wait_healthy(origin, expected_commit, verify_service=verify_service)
 
 
 def ordered_observer_running(pid, slot, name):
@@ -3221,6 +3200,22 @@ def ordered_observer_running(pid, slot, name):
         except FileNotFoundError:
             continue
     return False
+
+
+def wait_leaf(config, slot, pid):
+    deadline = time.monotonic() + HEALTH_TIMEOUT_SECS
+    while time.monotonic() < deadline:
+        if ordered_observer_running(pid, slot, 'meshd'):
+            try:
+                for path in (config / 'ordered-mesh/core.sock', config / 'direct-mcp/control.sock'):
+                    with socket.socket(socket.AF_UNIX) as client:
+                        client.settimeout(1)
+                        client.connect(str(path))
+                return
+            except OSError:
+                pass
+        time.sleep(.5)
+    raise RuntimeFailure('leaf did not start meshd and its local executor')
 
 
 def wait_ordered_observer(layout, name, env, slot, origin, pid):
@@ -3269,46 +3264,8 @@ def drain_begin(origin: str, token: str) -> bool:
     return True
 
 
-LEGACY_FOLLOWER_DRAIN_REVISION = '90f89e96e6fac91dafc267a2b280086cb9c17fc8'
-
-
-def normalize_legacy_follower_drain(payload: object, current_manifest: dict | None) -> dict | None:
-    """Correct only build 1145's known synthetic follower count in one fenced snapshot.
-
-    This exact unified-node revision wires the local executor counters before
-    serving. Its empty begin reason can produce this fallback reason only when
-    NodeDrainStatus adds one synthetic unfinished execution after counting real
-    local work. Retain the original response as the compatibility receipt.
-    """
-    if (not isinstance(current_manifest, dict)
-            or current_manifest.get('schema') != PACKAGE_SCHEMA
-            or current_manifest.get('platform') != 'linux'
-            or current_manifest.get('build_version') != 1145
-            or current_manifest.get('git_commit') != LEGACY_FOLLOWER_DRAIN_REVISION):
-        return None
-    if (not isinstance(payload, dict) or payload.get('draining') is not True
-            or payload.get('ready_to_stop') is not False
-            or payload.get('reason') != 'quorum follower in-flight task verification unavailable'):
-        return None
-    expected = {'active_submissions': 0, 'active_callbacks': 0,
-                'unfinished_executions': 1, 'outbox_pending': 0}
-    counters = payload.get('counters')
-    if (not isinstance(counters, dict) or set(counters) != set(expected)
-            or any(type(counters[key]) is not int or counters[key] != value
-                   for key, value in expected.items())):
-        return None
-    return {
-        'normalized_ready_to_stop': True,
-        'normalization': 'build_1145_synthetic_follower_execution',
-        'git_commit': LEGACY_FOLLOWER_DRAIN_REVISION,
-        'build_version': 1145,
-        'raw_status': payload,
-    }
-
-
 def drain_wait_ready(origin: str, token: str, wait_secs: float,
-                     poll_interval: float = DRAIN_POLL_INTERVAL_SECS, *,
-                     current_manifest: dict | None = None) -> dict:
+                     poll_interval: float = DRAIN_POLL_INTERVAL_SECS) -> dict:
     """Poll drain status until ready_to_stop or timeout (caller must then cancel + abort)."""
     deadline = time.monotonic() + wait_secs
     while True:
@@ -3330,13 +3287,6 @@ def drain_wait_ready(origin: str, token: str, wait_secs: float,
             raise RuntimeFailure(f'drain status failed: HTTP {status}')
         if isinstance(payload, dict) and payload.get('ready_to_stop') is True:
             return payload
-        normalized = normalize_legacy_follower_drain(payload, current_manifest)
-        if normalized is not None:
-            # Emit before switching current so a later update failure still
-            # retains the original drain evidence in the manager's receipt.
-            print(json.dumps({'event': 'node_drain_legacy_normalized', **normalized},
-                             sort_keys=True), file=sys.stderr)
-            return normalized
         time.sleep(max(0.01, min(poll_interval, deadline - time.monotonic())))
     raise RuntimeFailure(f'drain did not reach ready_to_stop within {wait_secs:.0f}s')
 
@@ -3356,7 +3306,7 @@ def drain_cancel(origin: str, token: str) -> bool:
 
 
 def prepare_update_drain(origin: str, token: str, wait_secs: float, require_drain: bool, budget: UpdateBudget, *,
-                         current_manifest: dict | None = None, receipt: dict | None = None) -> bool:
+                         receipt: dict | None = None) -> bool:
     """Enter a verified drain, cancelling it if an admission response is lost."""
     active = False
     try:
@@ -3364,7 +3314,7 @@ def prepare_update_drain(origin: str, token: str, wait_secs: float, require_drai
         if not active and require_drain:
             raise RuntimeFailure('automatic update requires the supported drain endpoint')
         if active:
-            disposition = drain_wait_ready(origin, token, wait_secs, current_manifest=current_manifest)
+            disposition = drain_wait_ready(origin, token, wait_secs)
             if disposition.get('skipped') and require_drain:
                 raise RuntimeFailure('drain readiness unavailable; automatic update refused')
             if receipt is not None:
@@ -3672,13 +3622,36 @@ def stage_socket_invitation(layout, name, env, invitation):
     return undo
 
 
+def post_join(url: str, grant: str, body: dict):
+    """Send a join; repeat it while the hubs are only choosing their coordinator."""
+    deadline = time.monotonic() + JOIN_ELECTION_WAIT_SECS
+    while True:
+        status, payload = http_json('POST', url, token=grant, body=body,
+                                    timeout=JOIN_REGISTRATION_TIMEOUT_SECS, allow_redirects=False)
+        detail = payload.get('detail') if isinstance(payload, dict) else None
+        # The entry refuses without a body, a hub names the reason.
+        electing = (status == 503 and payload is None
+                    or status == 409 and isinstance(detail, str) and detail.startswith(JOIN_ELECTION_REFUSALS))
+        if not electing or time.monotonic() >= deadline:
+            return status, payload
+        time.sleep(1)
+
+
 def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoints: list[str],
                  connect_to: str | None, manifest: dict | None,
                  ordered_node_id: str | None = None, *, config: Path | None = None,
-                 pin: str | None = None) -> dict:
+                 pin: str | None = None, ordered_role: str | None = None) -> dict:
     """Join via the hub; on 409 writer redirect retry once against writer_url and persist it."""
     identity = ensure_identity(identity_path)
     body = build_join_body(identity, membership_target(name), endpoints, connect_to, manifest, ordered_node_id)
+    if ordered_role and not ordered_node_id:
+        raise PreflightError('--ordered-role requires an installed ordered node')
+    if ordered_node_id and ordered_role not in ('candidate', 'leaf'):
+        raise PreflightError('choose --ordered-role candidate or --ordered-role leaf')
+    if ordered_role == 'leaf' and urllib.parse.urlsplit(origin).scheme != 'https':
+        raise PreflightError('leaf requires HTTPS preflight with a role-aware writer')
+    if ordered_role == 'leaf':
+        body['ordered_role'] = ordered_role
     final_origin = origin.rstrip('/')
     if ordered_node_id:
         if config is None:
@@ -3687,18 +3660,23 @@ def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoi
             body['ordered_domain_pubkey'] = pin
         if urllib.parse.urlsplit(final_origin).scheme == 'https':
             for attempt in range(2):
-                status, probe = http_json('POST', final_origin + JOIN_ENDPOINT + '-preflight', token=grant,
-                                          body=body, allow_redirects=False, timeout=JOIN_REGISTRATION_TIMEOUT_SECS)
+                status, probe = post_join(final_origin + JOIN_ENDPOINT + '-preflight', grant, body)
                 if attempt or status != 409 or not isinstance(probe, dict) or not probe.get('writer_url'):
                     break
                 final_origin = validate_origin(str(probe['writer_url']), 'writer_url redirect')
                 if urllib.parse.urlsplit(final_origin).scheme != 'https':
                     raise PreflightError('ordered writer redirect requires HTTPS')
             if status != 200 or not isinstance(probe, dict):
+                if ordered_role == 'leaf' and status in (409, 503):
+                    raise PreflightError('leaf requires all candidates online and updated to 1279 or later')
                 raise PreflightError(f'ordered join preflight failed: HTTP {status}')
             if probe.get('ordered') is False and not pin:
+                if ordered_role == 'leaf':
+                    raise PreflightError('leaf requires an ordered writer')
                 body.pop('ordered_node_id')
             elif probe.get('ordered') is True:
+                if ordered_role == 'leaf' and probe.get('ordered_roles') is not True:
+                    raise PreflightError('update the writer to 1279 or later before adding a leaf')
                 remote = ordered_key(probe.get('ordered_domain_pubkey'))
                 if pin and remote != pin:
                     raise PreflightError('writer domain differs from independently pinned root')
@@ -3708,14 +3686,13 @@ def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoi
         elif not pin:
             raise PreflightError('ordered join needs HTTPS preflight or --ordered-domain-pubkey HEX')
         if pin:
+            body['ordered_role'] = ordered_role
             save_ordered_pin(config, pin)
             body['ordered_domain_pubkey'] = pin
-    status, payload = http_json('POST', final_origin + JOIN_ENDPOINT, token=grant, body=body,
-                                timeout=JOIN_REGISTRATION_TIMEOUT_SECS, allow_redirects=False)
+    status, payload = post_join(final_origin + JOIN_ENDPOINT, grant, body)
     if not ordered_node_id and status == 409 and isinstance(payload, dict) and payload.get('writer_url'):
         final_origin = validate_origin(str(payload['writer_url']), 'writer_url redirect')
-        status, payload = http_json('POST', final_origin + JOIN_ENDPOINT, token=grant, body=body,
-                                    timeout=JOIN_REGISTRATION_TIMEOUT_SECS, allow_redirects=False)
+        status, payload = post_join(final_origin + JOIN_ENDPOINT, grant, body)
     if not 200 <= status < 300:
         raise RuntimeFailure(f'join at {final_origin} failed: HTTP {status} {payload!r}')
     invitation = payload.get('ordered_invitation') if isinstance(payload, dict) else None
@@ -3999,6 +3976,8 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
         raise UsageError('--join-url and --join-grant must be given together')
     if getattr(args, 'ordered_domain_pubkey', None) is not None and not args.join_url:
         raise UsageError('--ordered-domain-pubkey requires --join-url')
+    if getattr(args, 'ordered_role', None) and not args.join_url:
+        raise UsageError('--ordered-role requires --join-url')
     if args.join_url:
         validate_origin(args.join_url, '--join-url')
     if args.public_origin:
@@ -4028,7 +4007,7 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
     if installed:
         preflight_ordered_upgrade(staging, Path(installed.get('GPTADMIN_CONFIG_DIR') or layout.config(args.name)), installed)
     refresh_installed_helpers(staging)
-    if not confirm(args.yes, f'Install Bez Hands Full {args.name!r} (commit {manifest.get("git_commit")})? [y/N] '):
+    if not confirm(args.yes, f'Install BezHands Full {args.name!r} (commit {manifest.get("git_commit")})? [y/N] '):
         shutil.rmtree(staging, ignore_errors=True)
         raise UsageError('install aborted; pass --yes for non-interactive installs')
 
@@ -4036,7 +4015,8 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
     final = next_version_dir(versions_root, manifest['git_commit'])
     os.rename(staging, final)
     unit = layout.unit_instance(args.name)
-    new_listener = args.name != 'primary' and existing_env is None
+    leaf = getattr(args, 'ordered_role', None) == 'leaf'
+    new_listener = args.name != 'primary' and existing_env is None and not leaf
     listener_installed = False
     pending = pin_pending_switch(layout, prior_target)
     try:
@@ -4090,7 +4070,8 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
             config = Path(values.get('GPTADMIN_CONFIG_DIR') or layout.config(args.name))
             ordered_node_id, pin = ordered_join_keys(final, config, values, getattr(args, 'ordered_domain_pubkey', None))
             joined = perform_join(args.join_url, args.join_grant, layout.identity_file(args.name),
-                                  args.name, endpoints, lan_ip, manifest, ordered_node_id, config=config, pin=pin)
+                                  args.name, endpoints, lan_ip, manifest, ordered_node_id, config=config, pin=pin,
+                                  ordered_role=getattr(args, 'ordered_role', None))
             post_env = read_installed_env(layout, args.name)
             writer_id = str((joined or {}).get('writer_id') or '').strip()
             if writer_id:
@@ -4106,8 +4087,11 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
             listener_installed = True
         systemctl(runner, 'restart' if existing_env else 'start', unit)
         origin = origin_from_env(values)
-        wait_healthy(origin, manifest['git_commit'])
-        wait_ordered_observer(layout, args.name, values, final, origin, service_identity(runner, unit)['pid'])
+        if leaf:
+            wait_leaf(config, final, service_identity(runner, unit)['pid'])
+        else:
+            wait_healthy(origin, manifest['git_commit'])
+            wait_ordered_observer(layout, args.name, values, final, origin, service_identity(runner, unit)['pid'])
         if new_listener:
             verify_inherited_socket_for(runner, args.name, values, origin, token, manifest['git_commit'], final)
         if prior_target:
@@ -5141,10 +5125,9 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     drain_receipt: dict = {}
     # The compatibility correction is limited to the exact installed unified
     # node revision pinned by the existing compare-and-swap contract.
-    drain_manifest = previous_manifest if expected_revision == LEGACY_FOLLOWER_DRAIN_REVISION else None
     drain_active = prepare_update_drain(origin, token, args.wait_secs,
                                         getattr(args, 'require_drain', False), budget,
-                                        current_manifest=drain_manifest, receipt=drain_receipt)
+                                        receipt=drain_receipt)
 
     final = None
     env_updated = False
@@ -5692,8 +5675,9 @@ def full_user_join_build(install: Path, home: Path, env: dict) -> dict:
             or not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit)
             or not re.fullmatch(r'[0-9a-f]{64}', str(marker.get('sha256', '')))
             or pkg.scheme != 'https' or pkg.netloc != 'github.com' or pkg.query or pkg.fragment
+            # REMOVE_AFTER(2027-03-31): the name before the rename, written by an install of 1278 or older.
             or not re.fullmatch(
-                r'/megamen32/gptadmin_opensource/releases/download/v' + version
+                r'/megamen32/(?:bezhands|gptadmin_opensource)/releases/download/v' + version
                 + r'/bezhands-[a-z0-9]+-[a-z0-9]+-full[.]tar[.]gz', pkg.path)
             or not 1 <= port <= 65535):
         raise PreflightError('user join requires an official installed Full release marker')
@@ -5891,7 +5875,8 @@ def join_node(args, layout: Layout) -> None:
     config = Path(env.get('GPTADMIN_CONFIG_DIR') or layout.config(args.name)) if installed_env is not None else None
     ordered_id, pin = ordered_join_keys(current, config, env, supplied_pin) if config else (None, None)
     payload = perform_join(origin, args.grant, identity_path, args.name,
-                           endpoints, connect_to, manifest, ordered_id, config=config, pin=pin)
+                           endpoints, connect_to, manifest, ordered_id, config=config, pin=pin,
+                           ordered_role=getattr(args, 'ordered_role', None))
     identity = json.loads(identity_path.read_text(encoding='utf-8'))
     if installed_env is not None:
         writer_id = str(identity.get('writer_id') or '').strip()
@@ -5919,10 +5904,10 @@ def active_node_names(runner: Runner) -> list[str]:
                             timeout=ACTIVE_NODE_DISCOVERY_TIMEOUT)
     except subprocess.TimeoutExpired as error:
         raise PreflightError(
-            'active Bez Hands Full discovery exceeded its finite deadline; retry later'
+            'active BezHands Full discovery exceeded its finite deadline; retry later'
         ) from error
     if result.returncode:
-        raise RuntimeFailure('could not enumerate active Bez Hands Full instances')
+        raise RuntimeFailure('could not enumerate active BezHands Full instances')
     names = []
     for line in result.stdout.splitlines():
         unit = line.split()[0] if line.split() else ''
@@ -5933,7 +5918,7 @@ def active_node_names(runner: Runner) -> list[str]:
     if primary_unified_node(runner) and 'primary' not in names:
         names.append('primary')
     if not 1 <= len(names) <= 8 or len(names) != len(set(names)):
-        raise PreflightError('automatic updates require 1..8 distinct active Bez Hands Full instances')
+        raise PreflightError('automatic updates require 1..8 distinct active BezHands Full instances')
     return sorted(names)
 
 
@@ -6335,7 +6320,7 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
                 atomic_write(destination, data, mode)
         raise PreflightError('public Full package verification failed; existing timer state was preserved')
     prepare_primary_node(layout, runner)
-    service = AUTOUPDATE_SERVICE_TEXT
+    service = render_autoupdate_service(machine_mib())
     for name in names:
         validate_name(name)
         installed = read_installed_env(layout, name)
@@ -6398,7 +6383,7 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument('--bind', default=None, metavar='HOST:PORT', help=f'default {DEFAULT_BIND_TEXT}')
     install.add_argument('--public-origin', default=None, metavar='URL')
     install.add_argument('--node-public-url', default=None, metavar='HTTPS-URL',
-                         help='public HTTPS URL used by quorum peers; separate from PUBLIC_ORIGIN')
+                         help='public HTTPS URL used by mesh peers; separate from PUBLIC_ORIGIN')
     install.add_argument('--join-url', default=None, metavar='ORIGIN')
     install.add_argument('--join-grant', default=None, metavar='GRANT')
     install.add_argument('--join-grant-stdin', action='store_true',
@@ -6552,6 +6537,8 @@ def build_parser() -> argparse.ArgumentParser:
     autoupdate.add_argument('--channel', choices=('stable', 'fleet', 'dev'),
                             help='channel to enable; omit to keep the current one')
     autoupdate.set_defaults(func=cmd_autoupdate)
+    for command in (install, join):
+        command.add_argument('--ordered-role', choices=('candidate', 'leaf'), help='voting candidate or non-voting public entry')
     for command in (install, join, update):
         command.add_argument('--ordered-domain-pubkey', metavar='HEX',
                              help='independently trusted ordered domain public key (64 lowercase hex digits)')

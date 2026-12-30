@@ -1,6 +1,6 @@
 # Install Paths
 
-Where Bez Hands lives on each OS, in user-mode and system-mode.
+Where BezHands lives on each OS, in user-mode and system-mode.
 
 ## Modes
 
@@ -45,16 +45,31 @@ The installer auto-detects the mode:
 
 ```bash
 # Linux / macOS — user-mode (default)
-curl -s https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh | bash
+curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | bash
 
 # Linux / macOS — system-mode (when you need root)
-curl -s https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh | sudo bash
+curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | sudo bash
 ```
 
 ```powershell
 # Windows — user-mode (no Administrator)
 iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 ```
+
+### Give an existing client root rights
+
+A client that already runs in user-mode becomes the system one with a single
+command. The person who uses that client runs it and types the sudo password
+once:
+
+```bash
+curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | sudo GPTADMIN_INSTALL_ROLE=client bash
+```
+
+The machine keeps its name, its key and its server, so nobody approves it again.
+Ordinary commands and child servers keep the rights of that person. The old
+client is switched off and its files stay. If the new client does not keep
+running, the old one is started again. A user-mode Full install is not converted.
 
 ## What the installer does
 

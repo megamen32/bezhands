@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
 	"io"
 	"net"
 	"net/http"
@@ -18,23 +17,26 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
+	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
+
 	"github.com/megamen32/gptadmin/go-shellmcp/connectionrights"
-	"github.com/megamen32/gptadmin/go-shellmcp/hubroute"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/security"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/system"
 	"github.com/megamen32/gptadmin/go-shellmcp/receiptredaction"
 )
 
 type Client struct {
+	physicalID           atomic.Pointer[string]
 	OperationSequenceV1  bool
 	OriginalCommandReady func() bool
 	ConnectionRights     bool
+	Home                 *Home
 	CallJournal          bool
 	LocalFilter          bool
 	BaseURL              string
@@ -43,10 +45,6 @@ type Client struct {
 	Token                string
 	LocalReceipt         http.Handler
 	LocalQueue           http.Handler
-	routes               hubroute.Origins
-	unpinned             *http.Client
-	routeMu              sync.Mutex
-	cache                string
 }
 
 // Queue arguments may use the Hub's existing 64 MiB request envelope.
@@ -54,43 +52,7 @@ type Client struct {
 const queueResponseMaxBytes = 64 << 20
 
 func New(base string, id *security.Identity, token, dnsServer, resolveTo string) *Client {
-	return &Client{BaseURL: strings.TrimRight(base, "/"), Identity: id, Token: token, HTTP: newHTTPClient(dnsServer, resolveTo), unpinned: newHTTPClient(dnsServer, "")}
-}
-
-// Cache only HTTPS origins learned on an authenticated queue connection. A
-// different configured seed starts a new trust relationship. The embedded
-// executor always polls loopback and gets its route from its own Node.
-func (c *Client) RestoreQuorumRoutes(dir string) {
-	if dir == "" || len(hubroute.Parse(c.BaseURL)) != 1 {
-		return
-	}
-	c.cache = filepath.Join(dir, "shellmcp-quorum-hubs.json")
-	data, err := os.ReadFile(c.cache)
-	var cached struct{ Seed, Hubs string }
-	if err == nil && json.Unmarshal(data, &cached) == nil && cached.Seed == c.BaseURL {
-		c.routes.Set(hubroute.Parse(c.BaseURL + "," + cached.Hubs))
-	}
-}
-
-func (c *Client) learnQuorumRoutes(raw string) {
-	if raw == "" || len(hubroute.Parse(c.BaseURL)) != 1 {
-		return
-	}
-	c.routeMu.Lock()
-	defer c.routeMu.Unlock()
-	if !c.routes.Set(hubroute.Parse(c.BaseURL+","+raw)) || c.cache == "" {
-		return
-	}
-	data, _ := json.Marshal(struct{ Seed, Hubs string }{c.BaseURL, raw})
-	f, err := os.CreateTemp(filepath.Dir(c.cache), ".quorum-hubs-*")
-	if err != nil {
-		return
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	if closeErr := f.Close(); err == nil && closeErr == nil {
-		_ = os.Rename(f.Name(), c.cache)
-	}
+	return &Client{BaseURL: strings.TrimRight(base, "/"), Identity: id, Token: token, HTTP: newHTTPClient(dnsServer, resolveTo)}
 }
 
 func newHTTPClient(dnsServer, resolveTo string) *http.Client {
@@ -191,6 +153,7 @@ type Beat struct {
 	ServerID             string           `json:"server_id"`
 	PublicKey            string           `json:"public_key"`
 	Fingerprint          string           `json:"fingerprint"`
+	PhysicalMachineID    string           `json:"physical_machine_id,omitempty"`
 	BaseURL              string           `json:"base_url"`
 	Arch                 string           `json:"arch,omitempty"`
 	Cores                int              `json:"cores"`
@@ -205,9 +168,14 @@ type Beat struct {
 	FilesystemACLVersion int              `json:"filesystem_acl_version,omitempty"`
 	GitCommit            string           `json:"git_commit"`
 	DefaultUser          string           `json:"default_user,omitempty"`
+	RootDoor             int              `json:"root_door,omitempty"` // 1: files stay away from root when the Hub asks
+	RunsAs               string           `json:"runs_as,omitempty"`
+	RootChildren         string           `json:"root_children,omitempty"` // child servers with root of their own
 	DefaultHome          string           `json:"default_home,omitempty"`
 	DefaultCwd           string           `json:"default_cwd,omitempty"`
-	MCPAgents            []map[string]any `json:"mcp_agents,omitempty"`
+	// Sent even when empty: an absent list means the machine did not say, and
+	// the hub would never know that it has no MCP servers.
+	MCPAgents            []map[string]any `json:"mcp_agents"`
 	SpoolBytes           int64            `json:"spool_bytes,omitempty"`
 	StorageBytes         int64            `json:"storage_bytes,omitempty"`
 	OutboxDepth          int              `json:"outbox_depth,omitempty"`
@@ -219,10 +187,15 @@ type Beat struct {
 	OutboxDelivered      int64            `json:"outbox_delivered,omitempty"`
 	SelfRepairDesired    int              `json:"self_repair_desired,omitempty"`
 	SelfRepairState      string           `json:"self_repair_state,omitempty"`
+	SelfRepairProblem    string           `json:"self_repair_problem,omitempty"`
+	SelfRepairCheckedAt  int64            `json:"self_repair_checked_at,omitempty"`
+	HomeKeyUnreadable    bool             `json:"home_key_unreadable,omitempty"`
 }
 
 type QueueJob struct {
 	ConnectionRights  json.RawMessage          `json:"connection_rights,omitempty"`
+	ConnectionOffer   string                   `json:"connection_offer,omitempty"`
+	ConnectionProof   string                   `json:"connection_proof,omitempty"`
 	OriginalCommand   []byte                   `json:"original_command,omitempty"`
 	LocalDrain        bool                     `json:"local_drain,omitempty"`
 	History           *HistoryQuery            `json:"history_query,omitempty"`
@@ -246,6 +219,7 @@ type QueueJob struct {
 	Timeout           int                      `json:"timeout,omitempty"`
 	Env               map[string]string        `json:"env,omitempty"`
 	RuntimeSettings   map[string]any           `json:"runtime_settings,omitempty"`
+	RootAllowed       bool                     `json:"root_allowed,omitempty"` // the owner stands behind root in this command
 	FilesystemACL     *FilesystemACL           `json:"filesystem_acl,omitempty"`
 }
 
@@ -292,23 +266,40 @@ type LaunchProcess struct {
 	StartedAt int64 `json:"started_at_ms"`
 }
 
+func (c *Client) physicalMachineID() string {
+	if id := c.physicalID.Load(); id != nil {
+		return *id
+	}
+	return ""
+}
+
+func (c *Client) learnNetwork(resp *http.Response) {
+	if resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		id := machineid.ID(resp.Header.Get(machineid.NetworkHeader))
+		c.physicalID.Store(&id)
+	}
+}
+
 func (c *Client) Heartbeat(ctx context.Context, beat Beat) (*http.Response, []byte, error) {
-	return c.doJSON(ctx, http.MethodPost, "/heartbeat", beat)
+	beat.PhysicalMachineID = c.physicalMachineID()
+	if c.Home != nil {
+		_, err := c.Home.pollKey()
+		beat.HomeKeyUnreadable = err != nil
+	}
+	resp, body, err := c.doJSON(ctx, http.MethodPost, "/heartbeat", beat)
+	c.learnNetwork(resp)
+	return resp, body, err
 }
 func (c *Client) PollQueue(ctx context.Context, beat Beat, timeout int) (QueueJob, bool, error) {
-	return c.pollQueue(ctx, beat, timeout, "", false, "")
+	return c.pollQueue(ctx, beat, timeout, "", false)
 }
 
 func (c *Client) PollQueueDurable(ctx context.Context, beat Beat, timeout int) (QueueJob, bool, error) {
-	origin := c.routes.Current()
-	if origin == "" {
-		origin = c.BaseURL
-	}
-	durable, err := c.probeDurableQueue(ctx, beat, origin)
+	durable, err := c.probeDurableQueue(ctx, beat)
 	if err != nil {
 		return QueueJob{}, false, err
 	}
-	return c.pollQueue(ctx, beat, timeout, "", durable, origin)
+	return c.pollQueue(ctx, beat, timeout, "", durable)
 }
 
 var (
@@ -317,10 +308,10 @@ var (
 )
 
 // The dedicated path cannot lease a job on an older Hub.
-func (c *Client) probeDurableQueue(ctx context.Context, beat Beat, origin string) (bool, error) {
+func (c *Client) probeDurableQueue(ctx context.Context, beat Beat) (bool, error) {
 	q := url.Values{"server_id": {beat.ServerID}, "fingerprint": {beat.Fingerprint}, "public_key": {beat.PublicKey}}
 	p := "/queue/" + url.PathEscape(beat.Name) + "/durable-capability?" + q.Encode()
-	resp, body, err := c.doRequest(ctx, http.MethodGet, p, nil, 1<<20, 0, origin)
+	resp, body, err := c.doRequest(ctx, http.MethodGet, p, nil, 1<<20, 0)
 	if err != nil {
 		return false, err
 	}
@@ -343,11 +334,11 @@ func (c *Client) probeDurableQueue(ctx context.Context, beat Beat, origin string
 }
 
 func (c *Client) ReplyQueueIdentity(ctx context.Context, beat Beat, challenge string) error {
-	_, _, err := c.pollQueue(ctx, beat, 0, challenge, false, "")
+	_, _, err := c.pollQueue(ctx, beat, 0, challenge, false)
 	return err
 }
 
-func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challenge string, durable bool, origin string) (QueueJob, bool, error) {
+func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challenge string, durable bool) (QueueJob, bool, error) {
 	name := beat.Name
 	p := "/queue/" + url.PathEscape(name)
 	q := url.Values{}
@@ -376,7 +367,23 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 			}
 		}
 	}
-	if c.ConnectionRights {
+	if c.Home != nil {
+		key, err := c.Home.pollKey()
+		if err != nil {
+			// Queue-only executors have no periodic heartbeat to report this.
+			beat.HomeKeyUnreadable = true
+			if resp, _, _ := c.doJSON(ctx, http.MethodPost, "/heartbeat", beat); resp != nil {
+				resp.Body.Close()
+			}
+			return QueueJob{}, false, err
+		}
+		if key != "" {
+			q.Set("home_key", key)
+			q.Set(connectionrights.Capability, "1")
+		} else {
+			q.Set("home_key", "learn")
+		}
+	} else if c.ConnectionRights {
 		q.Set(connectionrights.Capability, "1")
 	}
 	if timeout > 0 {
@@ -387,6 +394,9 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	}
 	if beat.Hostname != "" {
 		q.Set("hostname", beat.Hostname)
+	}
+	if id := c.physicalMachineID(); id != "" {
+		q.Set("physical_machine_id", id)
 	}
 	if beat.PublicKey != "" {
 		q.Set("public_key", beat.PublicKey)
@@ -432,6 +442,15 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	if beat.DefaultUser != "" {
 		q.Set("default_user", beat.DefaultUser)
 	}
+	if beat.RootDoor > 0 {
+		q.Set("root_door", fmt.Sprintf("%d", beat.RootDoor))
+	}
+	if beat.RunsAs != "" {
+		q.Set("runs_as", beat.RunsAs)
+	}
+	if beat.RootChildren != "" {
+		q.Set("root_children", beat.RootChildren)
+	}
 	if beat.DefaultHome != "" {
 		q.Set("default_home", beat.DefaultHome)
 	}
@@ -474,6 +493,12 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	if beat.SelfRepairState != "" {
 		q.Set("self_repair_state", beat.SelfRepairState)
 	}
+	if beat.SelfRepairProblem != "" {
+		q.Set("self_repair_problem", beat.SelfRepairProblem)
+	}
+	if beat.SelfRepairCheckedAt > 0 {
+		q.Set("self_repair_checked_at", fmt.Sprintf("%d", beat.SelfRepairCheckedAt))
+	}
 	if challenge != "" && c.Identity != nil {
 		sig := ed25519.Sign(c.Identity.PrivateKey, []byte("gptadmin-shell-identity-v1\n"+q.Encode()))
 		q.Set("identity_signature", base64.RawURLEncoding.EncodeToString(sig))
@@ -481,7 +506,7 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	if enc := q.Encode(); enc != "" {
 		p += "?" + enc
 	}
-	resp, body, err := c.doRequest(ctx, http.MethodGet, p, nil, queueResponseMaxBytes, time.Duration(timeout)*time.Second, origin)
+	resp, body, err := c.doRequest(ctx, http.MethodGet, p, nil, queueResponseMaxBytes, time.Duration(timeout)*time.Second)
 	if err != nil {
 		return QueueJob{}, false, err
 	}
@@ -497,8 +522,16 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return QueueJob{}, false, fmt.Errorf("queue poll HTTP %d: %s", resp.StatusCode, string(body))
 	}
-	if resp.TLS != nil && len(resp.TLS.VerifiedChains) > 0 {
-		c.learnQuorumRoutes(resp.Header.Get(hubroute.Header))
+	c.learnNetwork(resp)
+	if c.Home != nil && resp.Header.Get(connectionrights.HomeHeader) != "" {
+		origin, err := url.Parse(c.BaseURL)
+		if err != nil || origin.Scheme != "https" || resp.TLS == nil || len(resp.TLS.VerifiedChains) == 0 || resp.Request == nil || resp.Request.URL.Host != origin.Host {
+			return QueueJob{}, false, fmt.Errorf("unverified home connection")
+		}
+		if err := c.Home.accept(resp.Header.Get(connectionrights.HomeHeader), resp.Header.Get(connectionrights.RotationHeader)); err != nil {
+			return QueueJob{}, false, err
+		}
+		return QueueJob{}, false, nil
 	}
 	return decodeQueueReply(body)
 }
@@ -534,14 +567,17 @@ func (c *Client) PostResult(ctx context.Context, name string, res TaskResult) er
 	if err != nil {
 		return err
 	}
-	return c.PostResultJSON(ctx, name, res.ID, body)
+	_, err = c.PostResultJSON(ctx, name, res.ID, body)
+	return err
 }
 
 // PostResultJSON preserves exact JSON numbers and opaque result bytes from a
 // previous process. The full job ID lets ingress select the owner before reading
 // the body; the owner independently checks the body against that route.
-func (c *Client) PostResultJSON(ctx context.Context, name, id string, body []byte) error {
-	return c.postQueueEvent(ctx, name, id, "/result", body)
+// cancelled is the Hub's word that the job was cancelled before this result.
+func (c *Client) PostResultJSON(ctx context.Context, name, id string, body []byte) (cancelled bool, err error) {
+	ack, err := c.postQueueEventAck(ctx, name, id, "/result", body)
+	return ack.Cancelled, err
 }
 
 func (c *Client) PostStarted(ctx context.Context, name, id string, process LaunchProcess) error {
@@ -567,7 +603,8 @@ func (c *Client) AcceptQueueJob(ctx context.Context, name, id string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	return c.postQueueEventAck(ctx, name, id, "/accept", body)
+	ack, err := c.postQueueEventAck(ctx, name, id, "/accept", body)
+	return ack.Terminal, err
 }
 
 // VerifyChildTaskResume is read-only. An executor may attach only to its
@@ -577,7 +614,8 @@ func (c *Client) VerifyChildTaskResume(ctx context.Context, name, id, childRef, 
 	if err != nil {
 		return false, err
 	}
-	return c.postQueueEventAck(ctx, name, id, "/child-task-resume", body)
+	ack, err := c.postQueueEventAck(ctx, name, id, "/child-task-resume", body)
+	return ack.Terminal, err
 }
 
 func (c *Client) RefuseOversizedQueueJob(ctx context.Context, name, id string) error {
@@ -603,7 +641,15 @@ func (c *Client) postQueueEvent(ctx context.Context, name, id, suffix string, bo
 	return err
 }
 
-func (c *Client) postQueueEventAck(ctx context.Context, name, id, suffix string, body []byte) (bool, error) {
+type queueEventAck struct {
+	OK        bool   `json:"ok"`
+	ID        string `json:"id"`
+	OwnerID   string `json:"owner_id"`
+	Terminal  bool   `json:"terminal"`
+	Cancelled bool   `json:"cancelled"`
+}
+
+func (c *Client) postQueueEventAck(ctx context.Context, name, id, suffix string, body []byte) (queueEventAck, error) {
 	p := "/queue/" + url.PathEscape(name) + suffix
 	scoped := strings.HasPrefix(id, "ot1.")
 	if scoped {
@@ -618,7 +664,7 @@ func (c *Client) postQueueEventAck(ctx context.Context, name, id, suffix string,
 	if c.LocalReceipt != nil {
 		req, requestErr := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+p, bytes.NewReader(body))
 		if requestErr != nil {
-			return false, requestErr
+			return queueEventAck{}, requestErr
 		}
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 		req.Header.Set("Content-Type", "application/json")
@@ -635,28 +681,23 @@ func (c *Client) postQueueEventAck(ctx context.Context, name, id, suffix string,
 		resp, ackBody, err = c.do(ctx, http.MethodPost, p, body)
 	}
 	if err != nil {
-		return false, err
+		return queueEventAck{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return false, &HTTPError{StatusCode: resp.StatusCode, Body: string(ackBody)}
+		return queueEventAck{}, &HTTPError{StatusCode: resp.StatusCode, Body: string(ackBody)}
 	}
-	var ack struct {
-		OK       bool   `json:"ok"`
-		ID       string `json:"id"`
-		OwnerID  string `json:"owner_id"`
-		Terminal bool   `json:"terminal"`
-	}
+	var ack queueEventAck
 	if json.Unmarshal(ackBody, &ack) != nil || !ack.OK {
-		return false, fmt.Errorf("Hub did not acknowledge result %s", id)
+		return queueEventAck{}, fmt.Errorf("Hub did not acknowledge result %s", id)
 	}
 	if scoped {
 		owner, _, _ := strings.Cut(strings.TrimPrefix(id, "ot1."), ".")
 		if ack.ID != id || ack.OwnerID == "" || base64.RawURLEncoding.EncodeToString([]byte(ack.OwnerID)) != owner {
-			return false, fmt.Errorf("owner did not acknowledge result %s", id)
+			return queueEventAck{}, fmt.Errorf("owner did not acknowledge result %s", id)
 		}
 	}
-	return ack.Terminal, nil
+	return ack, nil
 }
 
 func NewBeat(id *security.Identity, baseURL, mode string, build int) Beat {
@@ -689,25 +730,17 @@ func (c *Client) do(ctx context.Context, method, p string, body []byte) (*http.R
 }
 
 func (c *Client) doWithResponseLimit(ctx context.Context, method, p string, body []byte, maxBytes int64) (*http.Response, []byte, error) {
-	return c.doRequest(ctx, method, p, body, maxBytes, 0, "")
+	return c.doRequest(ctx, method, p, body, maxBytes, 0)
 }
 
-func (c *Client) doRequest(ctx context.Context, method, p string, body []byte, maxBytes int64, pollTimeout time.Duration, origin string) (*http.Response, []byte, error) {
-	if origin == "" {
-		origin = c.routes.Current()
-	}
+func (c *Client) doRequest(ctx context.Context, method, p string, body []byte, maxBytes int64, pollTimeout time.Duration) (*http.Response, []byte, error) {
 	client := c.HTTP
-	if origin == "" {
-		origin = c.BaseURL
-	} else if origin != c.BaseURL {
-		client = c.unpinned
-	}
 	if pollTimeout > 0 && client.Timeout > 0 {
 		copy := *client
 		copy.Timeout += pollTimeout
 		client = &copy
 	}
-	u, err := url.Parse(origin)
+	u, err := url.Parse(c.BaseURL)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -734,7 +767,7 @@ func (c *Client) doRequest(ctx context.Context, method, p string, body []byte, m
 	}
 	req.GetBody = nil
 	var resp *http.Response
-	if c.LocalQueue != nil && origin == c.BaseURL && strings.HasPrefix(u.Path, "/queue/") {
+	if c.LocalQueue != nil && strings.HasPrefix(u.Path, "/queue/") {
 		// Use the same signed request and Hub middleware even when the public
 		// socket is paused for replacement.
 		if client.Timeout > 0 {
@@ -747,28 +780,20 @@ func (c *Client) doRequest(ctx context.Context, method, p string, body []byte, m
 		resp, err = client.Do(req)
 	}
 	if err != nil {
-		if ctx.Err() == nil {
-			c.routes.Failed(origin)
-		}
 		return nil, nil, err
-	}
-	if resp.StatusCode >= 500 || resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		c.routes.Failed(origin)
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		c.routes.Failed(origin)
 		return nil, nil, fmt.Errorf("Hub response read failed: %w", err)
 	}
 	if int64(len(b)) > maxBytes {
 		return nil, nil, fmt.Errorf("Hub response exceeds %d bytes", maxBytes)
 	}
 	// Drain the idle reader reply before retiring its pooled connection.
-	// Only the next independent probe/poll selects a new route.
+	// The next independent probe or poll dials again and can reach a new owner.
 	if pollTimeout > 0 && c.LocalQueue == nil && resp.StatusCode == http.StatusOK && resp.Header.Get("X-GPTAdmin-Queue-Route") == "reader" {
 		client.CloseIdleConnections()
-		c.routes.Failed(origin)
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(b))
 	return resp, b, nil

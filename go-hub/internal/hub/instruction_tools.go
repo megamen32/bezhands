@@ -9,7 +9,7 @@ import (
 )
 
 // Route the MCP operations through the existing authenticated admin handlers.
-// In particular, updates retain the file lock, ETag and quorum commit.
+// In particular, updates retain the file lock, ETag and the members' agreement.
 func (s *Server) callInstructionSetTool(r *http.Request, args map[string]any) (map[string]any, int) {
 	if r == nil {
 		return map[string]any{"detail": "authenticated admin request required"}, http.StatusUnauthorized
@@ -89,7 +89,7 @@ func instructionSetTool() map[string]any {
 	str := map[string]any{"type": "string"}
 	return map[string]any{
 		"name":        "instruction_sets",
-		"description": "Admin API: list, get or update shared (default) and named instruction sets. Read first and pass the exact returned etag with the full updated content. Existing admin/owner authority required. Updates use the existing quorum-backed admin API.",
+		"description": "Admin API: list, get or update shared (default) and named instruction sets. Read first and pass the exact returned etag with the full updated content. Existing admin/owner authority required. Updates use the existing admin API.",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 			"action": map[string]any{"type": "string", "enum": []string{"list", "get", "update"}},
 			"id":     str, "etag": str, "content": str,

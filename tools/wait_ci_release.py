@@ -16,8 +16,9 @@ import time
 from typing import Callable
 
 try:
-    from . import verify_desktop_installers as desktop
+    from . import client_names_before_1279 as former, verify_desktop_installers as desktop
 except ImportError:
+    import client_names_before_1279 as former
     import verify_desktop_installers as desktop
 
 # A write to a renamed repository is not redirected: use the name of this run.
@@ -38,7 +39,7 @@ class Identity:
     attempt: int
 
     def __post_init__(self):
-        if self.repository not in (PUBLIC_REPOSITORY, "megamen32/gptadmin_opensource"):
+        if self.repository not in (PUBLIC_REPOSITORY, "megamen32/bezhands"):
             raise ValueError("only the public product repository is authorized")
         if not re.fullmatch(r"[0-9a-f]{40}", self.source):
             raise ValueError("source must be an exact commit SHA")
@@ -158,6 +159,7 @@ def verify_completed_release(identity: Identity, version: int, *, fetch: Callabl
                                                ("ubuntu", "tar.gz"), ("android", "tar.gz"))
                    for arch in ("x64", "arm64") for edition in ("full", "client")} \
         | {"bezhands-checksums.txt", "bezhands-release-matrix.json"} | node_assets
+    full_assets |= former.names(version)  # REMOVE_AFTER(1279)
     names = {full_tag: (full_assets, version)}
     if node is True:
         names[node_tag] = (node_assets, None)

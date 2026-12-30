@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -97,8 +98,8 @@ func validNodeAdmissionToken(token string) bool {
 	return token != "" && len(token) <= 16<<10 && !strings.ContainsAny(token, "\r\n\x00")
 }
 
-func newNodeBearerAdmissionClient(pin string) *http.Client {
-	transport := newNodeDialTransport(pin)
+func newNodeBearerAdmissionClient(pin string, found *atomic.Pointer[string]) *http.Client {
+	transport := newNodeDialTransport(pin, found)
 	if transport == nil {
 		transport = http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = nil
@@ -356,13 +357,10 @@ func (s *Server) verifyNodeWriterBearerAttempt(r *http.Request, token string, ma
 		return nil, &nodeBearerAdmissionError{}
 	}
 	s.mu.Lock()
-	var identity nodeIdentity
-	if s.nodeIdentity != nil {
-		identity = *s.nodeIdentity
-	}
+	identity := s.routedIdentityLocked()
 	state := s.authState
 	s.mu.Unlock()
-	if identity.WriterID == "" || identity.WriterID != s.cfg.AuthSourceID || state.WriterID != identity.WriterID || state.Pending || state.Generation == 0 {
+	if identity.WriterID == "" || identity.WriterID != s.authSource() || state.WriterID != identity.WriterID || state.Pending || state.Generation == 0 {
 		return nil, unavailable(nodeBearerReasonState)
 	}
 	u, err := url.Parse(identity.WriterURL)
@@ -485,7 +483,7 @@ func (s *Server) readerOfflineAuthReady() bool {
 	state := s.authState
 	if !s.authInitialized || !state.ReadOnly || state.Pending || state.Generation == 0 ||
 		s.nodeIdentity == nil || s.nodeIdentity.WriterID == "" ||
-		s.nodeIdentity.WriterID != s.cfg.AuthSourceID || state.WriterID != s.nodeIdentity.WriterID {
+		s.nodeIdentity.WriterID != s.authSource() || state.WriterID != s.nodeIdentity.WriterID {
 		return false
 	}
 	slot, err := s.loadAuthSlot(state)
@@ -557,7 +555,7 @@ func (s *Server) refreshNodeBearerSnapshot(r *http.Request, before authSnapshotS
 			current := s.authState
 			s.mu.Unlock()
 			if current.WriterID == before.WriterID && current.Generation == before.Generation && current.Digest == before.Digest {
-				client := newNodeBearerAdmissionClient(s.cfg.NodeWriterConnectTo)
+				client := newNodeBearerAdmissionClient(s.cfg.NodeWriterConnectTo, &s.foundWriter)
 				defer client.CloseIdleConnections()
 				s.membershipApplyControlSnapshotContext(ctx, client, writer)
 			}

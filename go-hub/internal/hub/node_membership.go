@@ -21,9 +21,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
-
-	"github.com/megamen32/gptadmin/go-shellmcp/hubroute"
 )
 
 // Node mesh membership. One writer owns the authoritative membership state;
@@ -58,13 +57,13 @@ var nodeCapabilities = []string{"ingress", "executor", "replica"}
 // nodeIdentity is created once by the lifecycle manager and never regenerated.
 // node_key authenticates this node against the writer's membership endpoints.
 type nodeIdentity struct {
-	Schema     string    `json:"schema"`
-	NodeID     string    `json:"node_id"`
-	NodeKey    string    `json:"node_key"`
-	Created    time.Time `json:"created"`
-	WriterURL  string    `json:"writer_url,omitempty"`
-	WriterID   string    `json:"writer_id,omitempty"`
-	QuorumHubs []string  `json:"quorum_hubs,omitempty"`
+	Schema           string    `json:"schema"`
+	NodeID           string    `json:"node_id"`
+	NodeKey          string    `json:"node_key"`
+	Created          time.Time `json:"created"`
+	WriterURL        string    `json:"writer_url,omitempty"`
+	WriterID         string    `json:"writer_id,omitempty"`
+	WriterCandidates []string  `json:"writer_candidates,omitempty"`
 }
 
 const (
@@ -86,6 +85,8 @@ type nodeJoinGrant struct {
 }
 
 type nodeMember struct {
+	OrderedNodeID      string                   `json:"ordered_node_id,omitempty"`
+	OrderedRole        string                   `json:"ordered_role,omitempty"`
 	NodeID             string                   `json:"node_id"`
 	KeyHash            string                   `json:"key_hash"`
 	Name               string                   `json:"name"`
@@ -106,7 +107,6 @@ type nodeMember struct {
 	ExecutorCatalogSet bool                     `json:"executor_catalog_set,omitempty"`
 	CatalogFresh       bool                     `json:"-"`
 	OutboundWS         bool                     `json:"outbound_ws,omitempty"`
-	QuorumQueue        bool                     `json:"quorum_queue,omitempty"`
 	FRPRelayIPv4       string                   `json:"frp_relay_ipv4,omitempty"`
 }
 
@@ -273,9 +273,6 @@ func (s *Server) persistMembershipStateLocked(state *nodeMembershipState) error 
 			return err
 		}
 	}
-	if err := s.commitQuorumAuthorityState("membership", "writer", membershipQuorumAuthorityState(state)); err != nil {
-		return fmt.Errorf("commit quorum membership state: %w", err)
-	}
 	return s.writeMembershipStateLocked(state)
 }
 
@@ -292,7 +289,7 @@ func (s *Server) writeMembershipStateLocked(state *nodeMembershipState) error {
 	return nil
 }
 
-func membershipQuorumAuthorityState(state *nodeMembershipState) *nodeMembershipState {
+func membershipAuthorityState(state *nodeMembershipState) *nodeMembershipState {
 	if state == nil {
 		return nil
 	}
@@ -353,9 +350,6 @@ func membershipSnapshotJSON(state *nodeMembershipState) ([]byte, string) {
 
 func (s *Server) initNodeMembership() {
 	s.nodeIdentity = loadNodeIdentityFile(s.nodeIdentityPath())
-	if s.nodeIdentity != nil && s.cfg.AuthMode == "reader" && s.cfg.QuorumConfigFile == "" {
-		s.memberQuorumHubs.Set(hubroute.Parse(strings.Join(s.nodeIdentity.QuorumHubs, ",")))
-	}
 	if s.cfg.AuthMode == "writer" {
 		state, err := loadNodeMembershipState(s.membershipStatePath())
 		if err != nil {
@@ -385,7 +379,7 @@ func (s *Server) ensureWriterSelfEntry() {
 	if len(localNames) != 1 {
 		return
 	}
-	now := s.now()
+	now, identity := s.now(), s.selfNodeID()
 	s.membershipMu.Lock()
 	if s.membership == nil {
 		s.membershipMu.Unlock()
@@ -401,6 +395,22 @@ func (s *Server) ensureWriterSelfEntry() {
 		}
 	}
 	self, ok := s.membership.Nodes[s.membership.WriterID]
+	enrolled := s.enrolledSelfRowLocked(identity)
+	if !ok && enrolled != nil {
+		changed := leadUnderEnrolledRow(enrolled, now)
+		var err error
+		if changed {
+			err = s.persistMembershipStateLocked(s.membership)
+		}
+		s.membershipMu.Unlock()
+		if err != nil {
+			log.Printf("membership self entry persist failed: %v", err)
+		}
+		if changed {
+			s.rebuildMembershipRoutes()
+		}
+		return
+	}
 	if !ok {
 		self = &nodeMember{NodeID: s.membership.WriterID, Name: "shell:" + localNames[0],
 			Capabilities: append([]string(nil), nodeCapabilities...), State: nodeStateReady}
@@ -452,7 +462,7 @@ func (s *Server) rebuildMembershipRoutes() {
 	defer s.mu.Unlock()
 	routes := map[string]nodePeerRoute{}
 	routeMeta := map[string]map[string]any{}
-	for _, member := range nodes {
+	for _, member := range withoutLeftovers(nodes) {
 		if member == nil || member.NodeID == s.authLocalID || member.NodeID == s.selfNodeIDLocked() {
 			continue
 		}
@@ -562,8 +572,13 @@ func (s *Server) nodeMemberAuth(r *http.Request) *nodeMember {
 		return nil
 	}
 	for _, member := range s.membership.Nodes {
-		if member != nil && member.KeyHash != "" && member.KeyHash == digest {
+		if member != nil && member.OrderedRole != "leaf" && member.KeyHash != "" && member.KeyHash == digest {
 			clone := *member
+			if (s.standbyListed() || clone.OrderedRole == standbyRole) && r.URL.Path != connectionRightsPath && r.URL.Path != "/admin/api/nodes/control-snapshot" {
+				if _, standby, allowed := s.rightsPeer(&clone); standby || !allowed {
+					return nil
+				}
+			}
 			return &clone
 		}
 	}
@@ -692,12 +707,12 @@ type nodeMemberListEntry struct {
 }
 
 // The writer can distinguish an enrolled WS member's lease from an active
-// transport. In quorum its executor polls the leader independently of WS.
+// transport. Its executor polls the coordinator independently of WS.
 func (s *Server) memberRoutingReady(member *nodeMember, now time.Time) bool {
 	if member.State != nodeStateReady || !member.LeaseExpires.After(now) {
 		return false
 	}
-	if s.membership != nil && s.quorumNode == nil && member.OutboundWS && member.NodeID != s.membership.WriterID {
+	if s.membership != nil && member.OutboundWS && member.NodeID != s.membership.WriterID {
 		return s.nodeConns.get(member.Name) != nil
 	}
 	return len(member.Endpoints) > 0
@@ -859,6 +874,7 @@ type nodeJoinRequest struct {
 	LocalID          string        `json:"local_id"`
 	LocalFingerprint string        `json:"local_fingerprint,omitempty"`
 	OrderedNodeID    string        `json:"ordered_node_id,omitempty"`
+	OrderedRole      string        `json:"ordered_role,omitempty"`
 	OrderedRoot      string        `json:"ordered_domain_pubkey,omitempty"`
 }
 
@@ -973,7 +989,12 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "join grant was issued for a different node name"})
 		return
 	}
-	if request.OrderedNodeID != "" || request.OrderedRoot != "" {
+	if request.OrderedNodeID != "" || request.OrderedRoot != "" || request.OrderedRole != "" {
+		if request.OrderedRole != "candidate" && request.OrderedRole != "leaf" && request.OrderedRole != standbyRole {
+			s.membershipMu.Unlock()
+			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "ordered_role must be explicitly set to candidate, leaf or standby"})
+			return
+		}
 		pin, err := s.orderedJoinRoot()
 		if err != nil || pin == "" || pin != request.OrderedRoot || !orderedJoinKey(request.OrderedNodeID) || staged || grant.FRPRelayIPv4 != "" {
 			s.membershipMu.Unlock()
@@ -988,7 +1009,7 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 		if member.State == nodeStateDisabled {
 			continue
 		}
-		if member.Name == request.Name {
+		if member.Name == request.Name || request.OrderedNodeID != "" && member.OrderedNodeID == request.OrderedNodeID {
 			s.membershipMu.Unlock()
 			writeJSON(w, http.StatusConflict, map[string]any{"detail": "node name already belongs to another member"})
 			return
@@ -1015,10 +1036,10 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.membershipMu.Unlock()
-		s.finishOrderedJoin(w, r, request, &saved, writerID, writerURL, revision, bearer)
+		s.finishOrderedJoin(w, r, request, &saved, writerID, s.sharedWriterURL(writerURL), revision, bearer)
 		return
 	}
-	member := &nodeMember{NodeID: request.NodeID, KeyHash: keyHash, Name: request.Name,
+	member := &nodeMember{NodeID: request.NodeID, KeyHash: keyHash, Name: request.Name, OrderedRole: request.OrderedRole, OrderedNodeID: request.OrderedNodeID,
 		Capabilities: normalizeNodeCapabilities(request.Capabilities), Endpoints: endpoints,
 		ConnectTo: connectTo, State: nodeStateJoining, LastSeen: now, LeaseExpires: now.Add(nodeLeaseTTL),
 		Build: strings.TrimSpace(request.Build.GitCommit), LocalID: strings.TrimSpace(request.LocalID)}
@@ -1056,6 +1077,7 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 	s.membership = &next
 	saved := *member
 	s.membershipMu.Unlock()
+	writerURL = s.sharedWriterURL(writerURL)
 	s.rebuildMembershipRoutes()
 	if staged {
 		writeJSON(w, http.StatusOK, map[string]any{"node_id": request.NodeID, "name": request.Name,
@@ -1081,7 +1103,7 @@ func (s *Server) writeNodeJoinResponse(w http.ResponseWriter, member *nodeMember
 	if invitation != "" {
 		response["ordered_invitation"] = invitation
 	}
-	if pool != nil {
+	if pool != nil && member.OrderedRole != "leaf" && member.OrderedRole != standbyRole {
 		response["frp_spaceweb_pool"] = pool
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -1119,22 +1141,23 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var request struct {
-		Revision              uint64          `json:"revision"`
-		State                 string          `json:"state"`
-		Build                 string          `json:"build"`
-		HubBuildVersion       int             `json:"hub_build_version"`
-		StorageOK             bool            `json:"storage_ok"`
-		SnapshotRev           uint64          `json:"snapshot_revision"`
-		ExecutorCatalog       json.RawMessage `json:"executor_catalog"`
-		ExecutorCatalogStatus string          `json:"executor_catalog_status"`
-		ExecutorToolCounts    map[string]int  `json:"executor_tool_counts"`
-		OutboundWS            bool            `json:"outbound_ws"`
-		QuorumQueue           bool            `json:"quorum_queue"`
-		Endpoint              string          `json:"endpoint,omitempty"`
-		LocalID               string          `json:"local_id,omitempty"`
-		LocalName             string          `json:"local_name,omitempty"`
-		LocalFingerprint      string          `json:"local_fingerprint,omitempty"`
-		ExecutorMeta          map[string]any  `json:"executor_meta,omitempty"`
+		Revision              uint64            `json:"revision"`
+		State                 string            `json:"state"`
+		Build                 string            `json:"build"`
+		HubBuildVersion       int               `json:"hub_build_version"`
+		StorageOK             bool              `json:"storage_ok"`
+		SnapshotRev           uint64            `json:"snapshot_revision"`
+		ExecutorCatalog       json.RawMessage   `json:"executor_catalog"`
+		ExecutorCatalogStatus string            `json:"executor_catalog_status"`
+		ExecutorToolCounts    map[string]int    `json:"executor_tool_counts"`
+		ExecutorSlotProbes    map[string]string `json:"executor_slot_probes"`
+		OutboundWS            bool              `json:"outbound_ws"`
+		Endpoint              string            `json:"endpoint,omitempty"`
+		LocalID               string            `json:"local_id,omitempty"`
+		LocalName             string            `json:"local_name,omitempty"`
+		LocalFingerprint      string            `json:"local_fingerprint,omitempty"`
+		ExecutorMeta          map[string]any    `json:"executor_meta,omitempty"`
+		ExecutorMeta1279      map[string]any    `json:"executor_meta_1279,omitempty"`
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &request) != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "heartbeat body must be JSON"})
@@ -1148,10 +1171,13 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "incomplete executor catalog cannot replace descriptors"})
 		return
 	}
-	catalog, catalogErr := decodeNodeExecutorCatalog(request.ExecutorCatalog, request.ExecutorToolCounts)
+	catalog, catalogErr := decodeNodeExecutorCatalog(request.ExecutorCatalog, request.ExecutorToolCounts, request.ExecutorSlotProbes)
 	if catalogErr != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": catalogErr.Error()})
 		return
+	}
+	if request.ExecutorMeta != nil {
+		maps.Copy(request.ExecutorMeta, request.ExecutorMeta1279)
 	}
 	executorMeta, metaErr := validateNodeExecutorMeta(request.ExecutorMeta)
 	if metaErr != nil {
@@ -1179,10 +1205,12 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 	}
 	writerGeneration := s.writerAuthGeneration()
 	now := s.now()
+	refuse := func(reason string) { s.memberTroubles.note(member.Name, troubleLogin, reason, 0, now) }
 	s.membershipMu.Lock()
 	current := s.membership.Nodes[member.NodeID]
 	if current == nil || current.State == nodeStateDisabled || current.KeyHash != member.KeyHash || current.Name != member.Name {
 		s.membershipMu.Unlock()
+		refuse(refusedAccess)
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "node is disabled"})
 		return
 	}
@@ -1190,6 +1218,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		if len(request.LocalID) > 128 || request.LocalName != current.Name ||
 			(current.LocalID != "" && current.LocalID != request.LocalID) {
 			s.membershipMu.Unlock()
+			refuse(refusedIdentity)
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "node local executor identity not approved"})
 			return
 		}
@@ -1203,6 +1232,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 	// for older members and never clear an established pin.
 	if request.LocalFingerprint != "" && current.LocalFingerprint != "" && current.LocalFingerprint != request.LocalFingerprint {
 		s.membershipMu.Unlock()
+		refuse(refusedIdentity)
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "node local executor fingerprint not approved"})
 		return
 	}
@@ -1211,6 +1241,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		if len(fp) > 128 || strings.TrimSpace(fp) != fp || strings.ContainsAny(fp, "\x00\r\n") ||
 			(legacyFingerprint != "" && legacyFingerprint != fp) {
 			s.membershipMu.Unlock()
+			refuse(refusedIdentity)
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "node local executor fingerprint not approved"})
 			return
 		}
@@ -1221,6 +1252,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		// only accept the transition when the writer can verify it.
 		if writerGeneration == 0 || request.SnapshotRev < writerGeneration {
 			s.membershipMu.Unlock()
+			refuse(refusedRights)
 			writeJSON(w, http.StatusConflict, map[string]any{"detail": "control snapshot not applied locally yet"})
 			return
 		}
@@ -1229,10 +1261,6 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		next = nodeStateReady
 	}
 	changed := false
-	if current.QuorumQueue != request.QuorumQueue {
-		current.QuorumQueue = request.QuorumQueue
-		changed = true
-	}
 	if current.OutboundWS != request.OutboundWS {
 		current.OutboundWS = request.OutboundWS
 		changed = true
@@ -1252,6 +1280,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		}
 		if len(current.Endpoints) != 1 {
 			s.membershipMu.Unlock()
+			refuse(refusedAccess)
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member endpoint change requires a pinned origin"})
 			return
 		}
@@ -1260,6 +1289,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		if oldErr != nil || newErr != nil || oldURL.Scheme != newURL.Scheme ||
 			!strings.EqualFold(oldURL.Hostname(), newURL.Hostname()) {
 			s.membershipMu.Unlock()
+			refuse(refusedAccess)
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member origin change requires owner enrollment"})
 			return
 		}
@@ -1319,6 +1349,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 	revision := s.membership.Revision
 	writerID, writerURL := s.membership.WriterID, s.membership.WriterURL
 	s.membershipMu.Unlock()
+	writerURL = s.sharedWriterURL(writerURL)
 	// Liveness is independent of optional catalog acceptance. Publish committed
 	// routing transitions even if the descriptor update below is rejected.
 	if changed {
@@ -1329,16 +1360,20 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		var err error
 		catalogChanged, err = s.applyNodeExecutorCatalog(member, catalog)
 		if err != nil {
+			refuse(refusedIdentity)
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": err.Error()})
 			return
 		}
 	}
 	if executorMeta != nil {
 		if _, err := s.applyNodeExecutorMeta(member, executorMeta, fingerprintAuthorized); err != nil {
+			refuse(refusedIdentity)
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": err.Error()})
 			return
 		}
 	}
+	s.memberTroubles.clear(member.Name, troubleLogin)
+	s.noteMemberRights(member.Name, request.SnapshotRev, writerGeneration)
 	// Freshness is private, in-process evidence of the current heartbeat.
 	// Missing catalog metadata never revives an old child descriptor.
 	catalogFresh := request.ExecutorCatalogStatus == "complete" && request.ExecutorCatalog != nil
@@ -1358,42 +1393,20 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		s.refreshSearchCatalogHeartbeat(member.Name)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"revision": revision, "changed": revision != request.Revision,
-		"writer_id": s.memberControlSourceID(writerID), "writer_url": writerURL, "audit_recipient": s.authLocalID, "auth_generation": s.writerAuthGeneration(), "executor_catalog_status": request.ExecutorCatalogStatus,
-		"quorum_hubs": s.quorumExecutorOrigins()})
+		"follower":  s.orderedVoter() && !s.ordered.coordinator(),
+		"writer_id": s.memberControlSourceID(writerID), "writer_url": writerURL, "writer_candidates": s.memberWriterCandidates(), "audit_recipient": s.authLocalID, "auth_generation": s.writerAuthGeneration(), "executor_catalog_status": request.ExecutorCatalogStatus})
 }
 
 // Members pin the writer_id from enrollment in their reader auth store.
 // The physical coordinator remains visible in health and ingress observations.
 func (s *Server) orderedControlSourceID(writerID string) string {
-	// Only an explicit installation pin can name the original source. A
-	// reader's upstream alone may be a different, former coordinator.
-	pin := s.cfg.LegacyMemberControlSource
-	if s.ordered != nil && s.quorumNode == nil && pin != "" && (pin == s.authLocalID || pin == s.cfg.AuthSourceID) {
-		return pin
+	if id := s.networkSource(); s.ordered != nil && id != "" {
+		return id
 	}
 	return writerID
 }
 
 func (s *Server) memberControlSourceID(writerID string) string {
-	if s.quorumControlOnly() && s.quorumNode != nil {
-		s.membershipMu.Lock()
-		defer s.membershipMu.Unlock()
-		if s.membership != nil && s.membership.ControlSourceID != "" {
-			return s.membership.ControlSourceID
-		}
-		// A pre-upgrade owner_local cluster without a migration pin keeps its
-		// previous wire contract during the rolling binary installation.
-		return writerID
-	}
-	if s.quorumNode != nil {
-		record, ok := s.quorumNode.LocalRecord("cluster_meta", "task_baseline")
-		var baseline struct {
-			Source string `json:"control_source_id"`
-		}
-		if ok && !record.Deleted && json.Unmarshal(record.Value, &baseline) == nil && baseline.Source != "" {
-			return baseline.Source
-		}
-	}
 	return s.orderedControlSourceID(writerID)
 }
 
@@ -1430,6 +1443,9 @@ func (s *Server) nodeMembershipControlSnapshot(w http.ResponseWriter, r *http.Re
 	if member := s.nodeMemberAuth(r); member == nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "node credential required", "next_step": secretCredentialHint})
 		return
+	} else if _, standby, allowed := s.rightsPeer(member); standby || !allowed && (s.standbyListed() || member.OrderedRole == standbyRole) {
+		writeJSON(w, 403, map[string]any{"detail": "full snapshot unavailable"})
+		return
 	}
 	if !s.authContinuityEnabled() {
 		writeJSON(w, http.StatusConflict, map[string]any{"detail": "control snapshots require auth continuity"})
@@ -1445,11 +1461,7 @@ func (s *Server) nodeMembershipControlSnapshot(w http.ResponseWriter, r *http.Re
 	}
 	bundle.WriterID = s.memberControlSourceID(bundle.WriterID)
 	snapshot := controlSnapshot{Revision: bundle.Generation, Generation: bundle.Generation, Bundle: bundle}
-	s.instructionSetsMu.RLock()
-	if len(s.instructionSets) > 0 {
-		snapshot.InstructionSets = &instructionSetsState{Sets: cloneInstructionSets(s.instructionSets)}
-	}
-	s.instructionSetsMu.RUnlock()
+	snapshot.InstructionSets = s.sharedInstructionSets()
 	snapshot.SHA256 = controlSnapshotChecksum(snapshot)
 	writeJSON(w, http.StatusOK, snapshot)
 }
@@ -1503,16 +1515,20 @@ func (s *Server) nodeMembershipSetState(w http.ResponseWriter, r *http.Request, 
 func (s *Server) startMembershipLoops() {
 	s.membershipStop = make(chan struct{})
 	s.startNodeConnLoop()
+	if s.orderedVoter() {
+		s.membershipDone.Add(1)
+		go s.releaseMemberConns()
+	}
 	s.membershipDone.Add(1)
 	go s.connectionRightsLoop()
-	if s.quorumNode != nil || s.membership != nil {
+	if s.membership != nil {
 		s.membershipDone.Add(1)
 		go s.membershipWriterLoop()
 	}
 	s.startBitwardenSync()
 	// Ordered readers also hold a replicated membership store. Its presence
 	// must not suppress their own authenticated lease and snapshot maintenance.
-	if s.nodeIdentity != nil && (s.quorumNode != nil || s.ordered != nil || s.membership == nil) {
+	if s.nodeIdentity != nil && (s.ordered != nil || s.membership == nil) {
 		s.membershipDone.Add(1)
 		go s.membershipMemberLoop()
 	}
@@ -1528,18 +1544,27 @@ func (s *Server) stopMembershipLoops() {
 	s.membershipDone.Wait()
 }
 
+// claimWriterMembership registers the network's first coordinator as its own
+// member. A successor finds that entry and leaves it to its owner.
+func (s *Server) claimWriterMembership() {
+	s.membershipMu.Lock()
+	if s.membership != nil && s.membership.WriterID == "" {
+		s.membership.WriterID = s.authLocalID
+		if s.cfg.NodePublicURL != "" && s.membership.WriterURL == "" {
+			s.membership.WriterURL = s.cfg.NodePublicURL
+		}
+	}
+	own := s.membership != nil && s.membership.WriterID == s.authLocalID
+	s.membershipMu.Unlock()
+	if own {
+		s.ensureWriterSelfEntry()
+	}
+}
+
 func (s *Server) membershipWriterLoop() {
 	defer s.membershipDone.Done()
-	if s.quorumNode == nil && (s.ordered == nil || s.effectiveAuthMode() == "writer") {
-		s.membershipMu.Lock()
-		if s.membership != nil && s.membership.WriterID == "" {
-			s.membership.WriterID = s.authLocalID
-			if s.cfg.NodePublicURL != "" && s.membership.WriterURL == "" {
-				s.membership.WriterURL = s.cfg.NodePublicURL
-			}
-		}
-		s.membershipMu.Unlock()
-		s.ensureWriterSelfEntry()
+	if s.ordered == nil || s.effectiveAuthMode() == "writer" {
+		s.claimWriterMembership()
 	}
 	ticker := time.NewTicker(nodeHeartbeatInterval)
 	defer ticker.Stop()
@@ -1548,16 +1573,7 @@ func (s *Server) membershipWriterLoop() {
 		case <-s.membershipStop:
 			return
 		case <-ticker.C:
-			if s.quorumNode != nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				if err := s.ensureQuorumAuthorityMaterialized(ctx); err != nil {
-					cancel()
-					continue
-				}
-				cancel()
-			}
 			s.membershipWriterTick()
-			s.maybeTransferLegacyControlSource()
 		}
 	}
 }
@@ -1583,7 +1599,7 @@ func (s *Server) membershipWriterTick() {
 		}
 	}
 	s.mu.Unlock()
-	now := s.now()
+	now, identity := s.now(), s.selfNodeID()
 	dirty := false
 	var restored *nodeMember
 	s.membershipMu.Lock()
@@ -1619,8 +1635,13 @@ func (s *Server) membershipWriterTick() {
 			dirty = true
 		}
 	}
+	enrolled := s.enrolledSelfRowLocked(identity)
+	if leadUnderEnrolledRow(enrolled, now) {
+		s.membership.Revision++
+		dirty = true
+	}
 	for _, member := range s.membership.Nodes {
-		if member.NodeID == s.membership.WriterID {
+		if member.NodeID == s.membership.WriterID || member == enrolled {
 			continue
 		}
 		if (member.State == nodeStateReady || member.State == nodeStateDraining) && now.After(member.LeaseExpires) {
@@ -1645,13 +1666,14 @@ func (s *Server) membershipWriterTick() {
 }
 
 type nodeHeartbeatResponse struct {
-	AuditRecipient string   `json:"audit_recipient"`
-	QuorumHubs     []string `json:"quorum_hubs"`
-	Revision       uint64   `json:"revision"`
-	Changed        bool     `json:"changed"`
-	WriterID       string   `json:"writer_id"`
-	WriterURL      string   `json:"writer_url"`
-	AuthGeneration uint64   `json:"auth_generation"`
+	Follower         bool     `json:"follower"`
+	AuditRecipient   string   `json:"audit_recipient"`
+	Revision         uint64   `json:"revision"`
+	Changed          bool     `json:"changed"`
+	WriterID         string   `json:"writer_id"`
+	WriterURL        string   `json:"writer_url"`
+	AuthGeneration   uint64   `json:"auth_generation"`
+	WriterCandidates []string `json:"writer_candidates"`
 }
 
 // effectiveMemberWriterOriginLocked selects an explicitly configured physical
@@ -1660,41 +1682,27 @@ type nodeHeartbeatResponse struct {
 // writer pin (including identity-derived HAOS handoffs) stays subordinate to
 // the enrolled origin. Callers hold s.mu.
 func (s *Server) effectiveMemberWriterOriginLocked() string {
+	if s.memberRoute != "" {
+		return s.memberRoute
+	}
+	return s.configuredWriterOriginLocked()
+}
+
+// configuredWriterOriginLocked is where this node goes until it has to look for
+// the coordinator itself. Callers hold s.mu.
+func (s *Server) configuredWriterOriginLocked() string {
 	if s.nodeIdentity == nil {
 		return ""
 	}
 	mode := s.cfg.AuthMode
-	if s.quorumNode != nil || s.cfg.QuorumConfigFile != "" {
-		mode = "" // Quorum voter route selection is not an installer seed override.
-	}
-	return effectiveMemberWriterOrigin(mode, s.cfg.AuthSourceID,
+	return effectiveMemberWriterOrigin(mode, s.authSource(),
 		s.cfg.NodeSeedURL, s.cfg.NodeWriterConnectTo, s.nodeIdentity.WriterID, s.nodeIdentity.WriterURL)
 }
 
-func (s *Server) memberPinnedWriterOrigin() string {
-	if s.quorumNode != nil || s.cfg.QuorumConfigFile != "" {
-		return ""
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.nodeIdentity == nil {
-		return ""
-	}
-	return pinnedMemberWriterOrigin(s.cfg.AuthMode, s.cfg.AuthSourceID,
-		s.cfg.NodeSeedURL, s.cfg.NodeWriterConnectTo, s.nodeIdentity.WriterID)
-}
-
 func (s *Server) memberWriterURL() string {
-	advertised := s.memberQuorumHubs.Current()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	origin := s.effectiveMemberWriterOriginLocked()
-	if s.nodeIdentity != nil && advertised != "" && !memberPinnedRouteApplies(origin, advertised) {
-		// Preserve the existing canonical fallback when a distinct authenticated
-		// quorum route is active. Its transport remains the roster's authority.
-		return firstNonEmpty(s.nodeIdentity.WriterURL, s.cfg.NodeSeedURL)
-	}
-	return origin
+	return s.effectiveMemberWriterOriginLocked()
 }
 
 // nodeMemberHeartbeatIntervalFromEnv bounds seconds before converting to a
@@ -1723,7 +1731,7 @@ func (s *Server) memberHeartbeatInterval() time.Duration {
 func (s *Server) memberPollOriginFallback() string {
 	// Static reader configuration survives promotion. The current coordinator
 	// owns the queue locally even while its enrolled writer URL remains saved.
-	if s.cfg.AuthMode != "reader" || (s.ordered != nil && s.ordered.coordinator()) {
+	if s.cfg.AuthMode != "reader" && !s.orderedVoter() || (s.ordered != nil && s.ordered.coordinator()) {
 		return ""
 	}
 	return s.memberWriterURL()
@@ -1731,20 +1739,28 @@ func (s *Server) memberPollOriginFallback() string {
 
 func (s *Server) membershipMemberLoop() {
 	defer s.membershipDone.Done()
-	client := newNodeMembershipClient(s.cfg.NodeWriterConnectTo)
+	client := newNodeMembershipClient(s.cfg.NodeWriterConnectTo, &s.foundWriter)
 	heartbeat := time.NewTicker(s.memberHeartbeatInterval())
 	sync := time.NewTicker(nodeMembershipSyncEvery)
 	defer heartbeat.Stop()
 	defer sync.Stop()
-	s.membershipMemberTick(client, true)
+	tick := func(forceSync bool) {
+		s.membershipMemberTick(client, forceSync)
+		if s.memberCandidate != "" {
+			// The queue follows only after a heartbeat there. Do not spend
+			// another interval without commands.
+			s.membershipMemberTick(client, forceSync)
+		}
+	}
+	tick(true)
 	for {
 		select {
 		case <-s.membershipStop:
 			return
 		case <-heartbeat.C:
-			s.membershipMemberTick(client, false)
+			tick(false)
 		case <-sync.C:
-			s.membershipMemberTick(client, true)
+			tick(true)
 		}
 	}
 }
@@ -1764,11 +1780,25 @@ func (s *Server) memberNodeKey() string {
 // executor capability fields a member may mirror to the writer. The set
 // mirrors the legacy queue-poll announcement so paired file targets and
 // capability gates observe the same fields for remote executors.
-var nodeExecutorMetaIntKeys = []string{"build_version", "file_transfer_version", "file_stream_version", "filesystem_acl_version", "cores", "mem_mb"}
+var nodeExecutorMetaIntKeys = []string{"build_version", "file_transfer_version", "file_stream_version", "filesystem_acl_version", "cores", "mem_mb", rootDoorMeta}
 
-var nodeExecutorMetaStringKeys = []string{"git_commit", "os", "hostname", "backend", "mode", "default_user", "default_home", "default_cwd"}
+var nodeExecutorMetaStringKeys = []string{"git_commit", "os", "hostname", "backend", "mode", "default_user", "default_home", "default_cwd", "physical_machine_id", rootRunsAsMeta, rootChildrenMeta}
 
 var nodeExecutorMetaKeys = append(append([]string{}, nodeExecutorMetaIntKeys...), nodeExecutorMetaStringKeys...)
+
+// splitNodeExecutorMeta keeps the keys that 1278 does not know apart.
+// REMOVE_AFTER(1279): a writer of 1278 refuses the whole heartbeat over an
+// unknown key and ignores an unknown field. Then all keys go in executor_meta.
+func splitNodeExecutorMeta(meta map[string]any) (known, added map[string]any) {
+	known, added = maps.Clone(meta), map[string]any{}
+	for _, key := range []string{rootDoorMeta, rootRunsAsMeta, rootChildrenMeta} {
+		if value, ok := known[key]; ok {
+			added[key] = value
+			delete(known, key)
+		}
+	}
+	return known, added
+}
 
 // validateNodeExecutorMeta bounds the heartbeat capability announcement to
 // whitelisted scalar fields before it is stored or projected.
@@ -1807,6 +1837,16 @@ func validateNodeExecutorMeta(meta map[string]any) (map[string]any, error) {
 		out[key] = text
 	}
 	return out, nil
+}
+
+// executorMetaForWriter leaves out what the writer would refuse the whole
+// heartbeat for.
+// REMOVE_AFTER(1279): a 1280 node meets no writer older than 1279.
+func executorMetaForWriter(meta map[string]any, writerBuild int) map[string]any {
+	if writerBuild < 1279 {
+		delete(meta, "physical_machine_id")
+	}
+	return meta
 }
 
 // memberLocalExecutorMeta reads the pinned local executor's advertised
@@ -1908,51 +1948,66 @@ func (s *Server) memberLocalExecutorIdentity() (string, string, string) {
 }
 
 func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
+	if s.localStandby() {
+		s.pullStandby()
+		return
+	}
 	writer, client := s.memberWriterRoute(client)
+	if client == nil {
+		// This node leads now. It looked for the coordinator a moment ago.
+		s.memberCandidate = ""
+		return
+	}
+	candidate := s.memberCandidate != ""
+	if candidate {
+		writer = s.memberCandidate
+		s.memberCandidate = ""
+		direct := *client
+		direct.CheckRedirect = refuseNodeRedirect
+		client = &direct
+	}
 	if writer == "" {
 		return
 	}
-	if s.quorumPrivateTLS != nil {
+	if s.peerTLS != nil {
 		defer client.CloseIdleConnections()
 	}
 	s.membershipMu.Lock()
-	viewRevision := uint64(0)
+	viewRevision, writerBuild := uint64(0), 0
 	if s.membershipView != nil {
 		viewRevision = s.membershipView.Revision
+		for _, node := range s.membershipView.Nodes {
+			if node != nil && node.NodeID == s.membershipView.WriterID {
+				writerBuild = node.HubBuildVersion
+			}
+		}
 	}
 	s.membershipMu.Unlock()
-	catalog, counts, err := s.localNodeExecutorCatalog()
+	probes := make(map[string]string)
+	catalog, counts, err := s.localNodeExecutorCatalog(probes)
 	if err != nil {
 		log.Printf("membership executor catalog incomplete: %v", err)
 	}
 	localName, localID, localFingerprint := s.memberLocalExecutorIdentity()
-	executorMeta := s.memberLocalExecutorMeta()
+	executorMeta := executorMetaForWriter(s.memberLocalExecutorMeta(), writerBuild)
 	generation := s.writerAuthGeneration()
-	if s.quorumNode != nil {
-		// A voter receives the authoritative policy in its Raft FSM. Its
-		// reader-side files can still belong to an earlier leadership term.
-		var applied struct {
-			Generation uint64 `json:"generation"`
-		}
-		if s.taskQuorumReplicaReady() != nil || s.readQuorumAuthorityState("auth", "bundle", &applied) != nil {
-			return
-		}
-		generation = applied.Generation
-	}
 	payload := map[string]any{
 		"revision": viewRevision, "state": s.membershipReportedState(), "build": GitCommit,
 		"hub_build_version": machineBuild(BuildVersion),
-		"outbound_ws":       true, "quorum_queue": true, "storage_ok": true, "snapshot_revision": generation,
+		"outbound_ws":       true, "storage_ok": true, "snapshot_revision": generation,
 		"endpoint": s.cfg.NodePublicURL, "local_name": localName, "local_id": localID, "local_fingerprint": localFingerprint,
 	}
 	if executorMeta != nil {
-		payload["executor_meta"] = executorMeta
+		payload["executor_meta"], payload["executor_meta_1279"] = splitNodeExecutorMeta(executorMeta)
 	}
 	if err != nil {
 		payload["executor_catalog_status"] = "incomplete"
 	} else if catalog != nil {
 		// Older writers strictly decode each descriptor but ignore additional
-		// heartbeat fields. Keep counts outside the legacy descriptor array.
+		// heartbeat fields. Keep counts and probes outside the descriptor array.
+		if len(probes) > 0 {
+			payload["executor_slot_probes"] = probes
+		}
 		if len(counts) > 0 {
 			payload["executor_tool_counts"] = counts
 		}
@@ -1960,6 +2015,10 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		payload["executor_catalog_status"] = "complete"
 	}
 	body, _ := json.Marshal(payload)
+	if len(body) > nodeHeartbeatBodyLimit && len(probes) > 0 {
+		delete(payload, "executor_slot_probes")
+		body, _ = json.Marshal(payload)
+	}
 	if len(body) > nodeHeartbeatBodyLimit && len(counts) > 0 {
 		delete(payload, "executor_tool_counts")
 		body, _ = json.Marshal(payload)
@@ -1968,8 +2027,8 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		"Bearer "+s.memberNodeKey(), body, nodeMembershipStateLimit)
 	if err != nil {
 		var remote *nodeHTTPError
-		if !errors.As(err, &remote) || remote.status >= 500 {
-			s.memberQuorumHubs.Failed(writer)
+		if errors.As(err, &remote) && (remote.status == http.StatusUnauthorized || remote.status == http.StatusForbidden) {
+			s.memberTroubles.note(localName, troubleLogin, refusedAccess, 0, s.now())
 		}
 		if errors.As(err, &remote) && remote.status == http.StatusConflict {
 			// A TCP ingress can keep this HTTP connection on a demoted writer.
@@ -1980,54 +2039,82 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 				Detail string `json:"detail"`
 			}
 			if json.Unmarshal([]byte(remote.detail), &detail) == nil && detail.Detail == "control snapshot not applied locally yet" {
+				s.memberTroubles.note(localName, troubleLogin, refusedRights, 0, s.now())
 				// The writer requires a newer snapshot before accepting this
 				// heartbeat. Fetch it over the authenticated member channel;
 				// the next heartbeat can then complete the transition.
-				if s.quorumNode == nil {
-					s.membershipApplyControlSnapshot(client, writer)
+				s.membershipApplyControlSnapshot(client, writer)
+				if candidate {
+					s.memberCandidate = writer
 				}
+				log.Printf("membership heartbeat failed writer=%s err=%v", writer, err)
+				return
+			} else {
+				s.memberTroubles.note(localName, troubleLogin, refusedWriter, 0, s.now())
 			}
 		}
-		log.Printf("membership heartbeat failed writer=%s err=%v", writer, err)
+		reason := "membership heartbeat failed: unreachable writer"
+		if remote != nil {
+			reason = "membership heartbeat failed: " + http.StatusText(remote.status)
+		}
+		s.findMemberWriter(writer, reason)
+		log.Printf("membership heartbeat failed writer=%s err=%v reason=%s", writer, err, *s.memberProblem.Load())
 		return
 	}
 	var heartbeatResponse nodeHeartbeatResponse
 	if json.Unmarshal(response, &heartbeatResponse) != nil {
 		log.Printf("membership heartbeat response malformed writer=%s", writer)
+		s.findMemberWriter(writer, "malformed heartbeat response")
 		return
 	}
-	if s.quorumNode == nil && s.cfg.AuthSourceID != "" && heartbeatResponse.WriterID != s.cfg.AuthSourceID {
+	if source := s.authSource(); source != "" && heartbeatResponse.WriterID != source {
+		s.memberTroubles.note(localName, troubleLogin, refusedWriter, 0, s.now())
+		if s.orderedVoter() {
+			// The snapshot itself proves whose it is, see takesControlSource.
+			s.membershipApplyControlSnapshot(client, writer)
+			return
+		}
 		log.Print("membership heartbeat rejected: control source differs from enrolled writer")
+		s.findMemberWriter(writer, "control source differs from enrolled writer")
 		return
+	}
+	s.memberTroubles.clear(localName, troubleLogin)
+	if heartbeatResponse.Follower {
+		s.findMemberWriter(writer, "the contacted hub is no longer the coordinator")
+		log.Printf("membership heartbeat: %s", *s.memberProblem.Load())
+		if candidate || s.memberCandidate != "" {
+			return
+		}
+	} else if s.memberProblem.Swap(nil) != nil {
+		// The connection may still wait for its next attempt.
+		defer func() {
+			select {
+			case s.writerAnswered <- struct{}{}:
+			default:
+			}
+		}()
+	}
+	if candidate {
+		s.mu.Lock()
+		if s.memberRoute = writer; writer == s.configuredWriterOriginLocked() {
+			s.memberRoute = ""
+		}
+		s.mu.Unlock()
 	}
 	s.flushVaultOutbox(client, writer, firstNonEmpty(heartbeatResponse.AuditRecipient, heartbeatResponse.WriterID))
-	// An explicit null/empty quorum_hubs withdraws old central-queue routing.
-	// An older writer which omits the field retains the previous contract.
-	var advertised map[string]json.RawMessage
-	_ = json.Unmarshal(response, &advertised)
-	_, quorumHubsAdvertised := advertised["quorum_hubs"]
-	if heartbeatResponse.WriterURL != "" || quorumHubsAdvertised {
+	if heartbeatResponse.WriterURL != "" {
 		s.mu.Lock()
-		changed := heartbeatResponse.WriterURL != "" && (heartbeatResponse.WriterURL != s.nodeIdentity.WriterURL || heartbeatResponse.WriterID != s.nodeIdentity.WriterID)
-		if s.quorumNode == nil && quorumHubsAdvertised {
-			urls := hubroute.Parse(strings.Join(heartbeatResponse.QuorumHubs, ","))
-			if len(urls) > 0 && len(hubroute.Parse(heartbeatResponse.WriterURL)) == 1 {
-				urls = hubroute.Parse(heartbeatResponse.WriterURL + "," + strings.Join(urls, ","))
-			}
-			// Invalid nonempty advertisements must not erase a valid route.
-			if (len(heartbeatResponse.QuorumHubs) == 0 || len(urls) > 0) && !slices.Equal(s.nodeIdentity.QuorumHubs, urls) {
-				s.nodeIdentity.QuorumHubs = urls
-				if len(urls) == 0 {
-					s.memberQuorumHubs.Clear()
-				} else {
-					s.memberQuorumHubs.Set(urls)
-				}
-				changed = true
-			}
+		configured := s.configuredWriterOriginLocked()
+		changed := heartbeatResponse.WriterURL != s.nodeIdentity.WriterURL || heartbeatResponse.WriterID != s.nodeIdentity.WriterID ||
+			(heartbeatResponse.WriterCandidates != nil && !slices.Equal(heartbeatResponse.WriterCandidates, s.nodeIdentity.WriterCandidates))
+		s.nodeIdentity.WriterURL = heartbeatResponse.WriterURL
+		s.nodeIdentity.WriterID = heartbeatResponse.WriterID
+		if s.configuredWriterOriginLocked() != configured {
+			s.memberRoute = ""
+			s.foundWriter.Store(nil)
 		}
-		if heartbeatResponse.WriterURL != "" {
-			s.nodeIdentity.WriterURL = heartbeatResponse.WriterURL
-			s.nodeIdentity.WriterID = heartbeatResponse.WriterID
+		if heartbeatResponse.WriterCandidates != nil {
+			s.nodeIdentity.WriterCandidates = append([]string(nil), heartbeatResponse.WriterCandidates...)
 		}
 		identity := *s.nodeIdentity
 		s.mu.Unlock()
@@ -2042,7 +2129,7 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 	}
 	// Named instructions may change independently of the auth generation.
 	// Reconcile the authenticated control snapshot even when the generation is equal.
-	if heartbeatResponse.AuthGeneration > 0 && s.quorumNode == nil {
+	if heartbeatResponse.AuthGeneration > 0 {
 		s.membershipApplyControlSnapshot(client, writer)
 	}
 	s.pullConnectionRights(client, writer, true)
@@ -2123,6 +2210,9 @@ func (s *Server) membershipApplyControlSnapshot(client *http.Client, writer stri
 }
 
 func (s *Server) membershipApplyControlSnapshotContext(ctx context.Context, client *http.Client, writer string) {
+	if s.localStandby() {
+		return
+	}
 	if s.ordered != nil && s.effectiveAuthMode() == "writer" {
 		return
 	}
@@ -2142,14 +2232,13 @@ func (s *Server) membershipApplyControlSnapshotContext(ctx context.Context, clie
 		log.Printf("control snapshot malformed writer=%s", writer)
 		return
 	}
-	// A snapshot is authoritative only from the pinned writer identity.
-	s.mu.Lock()
-	knownWriter := s.nodeIdentity.WriterID
-	s.mu.Unlock()
-	if snapshot.Bundle.WriterID == "" ||
-		(knownWriter != "" && snapshot.Bundle.WriterID != knownWriter) ||
-		(s.cfg.AuthSourceID != "" && snapshot.Bundle.WriterID != s.cfg.AuthSourceID) {
-		log.Printf("control snapshot writer mismatch got=%s want=%s", snapshot.Bundle.WriterID, knownWriter)
+	s.applyControlSnapshot(ctx, snapshot, writer, orderedObservation{})
+}
+
+// applyControlSnapshot installs rights received from the writer, or from the
+// voter that stated held about them over the signed mesh.
+func (s *Server) applyControlSnapshot(ctx context.Context, snapshot controlSnapshot, writer string, held orderedObservation) {
+	if s.localStandby() {
 		return
 	}
 	if snapshot.SHA256 == "" || snapshot.SHA256 != controlSnapshotChecksum(snapshot) {
@@ -2158,6 +2247,10 @@ func (s *Server) membershipApplyControlSnapshotContext(ctx context.Context, clie
 	}
 	if snapshot.Revision != snapshot.Bundle.Generation || snapshot.Generation != snapshot.Revision {
 		log.Printf("control snapshot generation mismatch writer=%s", writer)
+		return
+	}
+	if !s.takesControlSource(ctx, snapshot.Bundle, held) {
+		log.Printf("control snapshot writer mismatch got=%s want=%s", snapshot.Bundle.WriterID, s.authSource())
 		return
 	}
 	if snapshot.Revision < s.writerAuthGeneration() {
@@ -2191,7 +2284,7 @@ func (s *Server) membershipApplyControlSnapshotContext(ctx context.Context, clie
 		s.authMu.Unlock()
 		return
 	}
-	if snapshot.Revision < s.authState.Generation || (snapshot.Revision == s.authState.Generation && s.authState.Generation != 0 && authSnapshotDigest(snapshot.Bundle) != s.authState.Digest) {
+	if snapshot.Revision < s.authState.Generation || (snapshot.Revision == s.authState.Generation && s.authState.Generation != 0 && authSnapshotDigest(snapshot.Bundle) != s.authState.Digest && !s.replacesOwnRightsLocked()) {
 		s.mu.Unlock()
 		s.authMu.Unlock()
 		log.Printf("control snapshot stale or inconsistent writer=%s", writer)
@@ -2213,7 +2306,7 @@ func (s *Server) membershipApplyControlSnapshotContext(ctx context.Context, clie
 	// Persist the fail-closed marker before changing either store. A crash or
 	// write failure leaves admission closed until the writer snapshot retries.
 	committed := s.beginAuthCommitLocked()
-	err = writeAccessStateJSON(s.authStatePath(), s.authState, 4096)
+	err := writeAccessStateJSON(s.authStatePath(), s.authState, 4096)
 	if err == nil {
 		err = writeInstructionSetsStateAtomic(s.instructionSetsStatePath(), sets)
 	}
@@ -2236,7 +2329,9 @@ func (s *Server) membershipApplyControlSnapshotContext(ctx context.Context, clie
 // split-horizon DNS would loop the hostname back to this node's own proxy.
 // TLS keeps verifying the URL hostname. It returns nil when no literal IP
 // is pinned, so callers fall back to the default dialing path.
-func newNodeDialTransport(connectTo string) *http.Transport {
+// The pin belongs to the configured coordinator: an address this node found
+// itself is dialed as it is, whichever client asks.
+func newNodeDialTransport(connectTo string, found *atomic.Pointer[string]) *http.Transport {
 	if net.ParseIP(connectTo) == nil {
 		return nil
 	}
@@ -2247,14 +2342,21 @@ func newNodeDialTransport(connectTo string) *http.Transport {
 		if err != nil {
 			return nil, err
 		}
+		var direct *string
+		if found != nil {
+			direct = found.Load()
+		}
+		if direct == nil || *direct != address {
+			address = net.JoinHostPort(connectTo, port)
+		}
 		dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
-		return dialer.DialContext(ctx, network, net.JoinHostPort(connectTo, port))
+		return dialer.DialContext(ctx, network, address)
 	}
 	return transport
 }
 
-func newNodeMembershipClient(connectTo string) *http.Client {
-	if transport := newNodeDialTransport(connectTo); transport != nil {
+func newNodeMembershipClient(connectTo string, found *atomic.Pointer[string]) *http.Client {
+	if transport := newNodeDialTransport(connectTo, found); transport != nil {
 		return &http.Client{Transport: transport, Timeout: 15 * time.Second}
 	}
 	return &http.Client{Timeout: 15 * time.Second}
@@ -2300,42 +2402,4 @@ func doNodeJSONContext(ctx context.Context, client *http.Client, method, url, be
 		return nil, &nodeHTTPError{status: response.StatusCode, detail: strings.TrimSpace(string(detail))}
 	}
 	return io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
-}
-
-// maybeTransferLegacyControlSource repairs an explicitly authorized legacy
-// migration without restarting voters or creating another election mechanism.
-// A settled source, missing quorum, active drain or unverified target does
-// not authorize a transfer. The historical leader retains the existing pin
-// checks and commits the source through ordinary Raft authority materialization.
-func (s *Server) maybeTransferLegacyControlSource() {
-	pin := s.cfg.LegacyMemberControlSource
-	node := s.quorumNode
-	if pin == "" || node == nil || !s.quorumControlOnly() || !node.Status().Leader || s.authLocalID == pin || s.NodeDrainStatus().Draining {
-		return
-	}
-	s.membershipMu.Lock()
-	if s.membership == nil || s.membership.ControlSourceID != "" {
-		s.membershipMu.Unlock()
-		return
-	}
-	peer, err := s.legacyControlSourcePeer(s.membership, pin)
-	ready := false
-	if err == nil {
-		member := s.membership.Nodes[peer.ID]
-		ready = member != nil && quorumMemberPromotionReady(*member, peer, s.now())
-	}
-	s.membershipMu.Unlock()
-	if err != nil {
-		log.Printf("control_source_migration code=historical_voter_unverified")
-		return
-	}
-	if !ready || !node.IsVoter(peer.ID) || s.taskQuorumReady() != nil || !s.quorumPeerReadiness(peer, true) {
-		log.Printf("control_source_migration code=historical_voter_not_ready")
-		return
-	}
-	if err := node.TransferLeadershipTo(peer.ID); err != nil {
-		log.Printf("control_source_migration code=leadership_transfer_failed")
-		return
-	}
-	log.Printf("control_source_migration code=leadership_transfer_accepted")
 }

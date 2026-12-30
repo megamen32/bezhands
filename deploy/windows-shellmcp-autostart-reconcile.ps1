@@ -1,7 +1,7 @@
 #requires -version 5.1
 [CmdletBinding()]
 param(
-    [string]$PackageUrl = 'https://github.com/megamen32/gptadmin_opensource/releases/download/v141/gptadmin-win.zip',
+    [string]$PackageUrl = 'https://github.com/megamen32/bezhands/releases/download/v141/gptadmin-win.zip',
     [string]$InstallDir = "$env:ProgramData\gptadmin",
     [string]$HubUrl,
     [string]$TaskName = 'gptadmin-shellmcp',

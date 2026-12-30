@@ -4,7 +4,7 @@
 
 ## Public documentation
 
-- [README and quickstart](https://github.com/megamen32/gptadmin_opensource/blob/main/README.md): installation and connecting a client.
-- [Ecosystem and component boundaries](https://github.com/megamen32/gptadmin_opensource/blob/main/docs/ECOSYSTEM.md): components and their responsibilities.
-- [Documentation index](https://github.com/megamen32/gptadmin_opensource/tree/main/docs): guides and reference material.
-- [License](https://github.com/megamen32/gptadmin_opensource/blob/main/LICENSE): AGPL-3.0.
+- [README and quickstart](https://github.com/megamen32/bezhands/blob/main/README.md): installation and connecting a client.
+- [Ecosystem and component boundaries](https://github.com/megamen32/bezhands/blob/main/docs/ECOSYSTEM.md): components and their responsibilities.
+- [Documentation index](https://github.com/megamen32/bezhands/tree/main/docs): guides and reference material.
+- [License](https://github.com/megamen32/bezhands/blob/main/LICENSE): AGPL-3.0.

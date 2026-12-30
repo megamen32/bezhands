@@ -26,10 +26,33 @@ Marks left as text (in comments, here-documents, on Windows executors, or
 exactly one mark, or one mark after `Bearer `, `Basic ` or `token `, is replaced;
 a mark inside longer text never is. A mark whose secret is scoped to a site is
 refused for a URL on another site unless `secret_env` is used explicitly.
+This also holds on a node without the vault: it asks the writer for the value under the caller's rights, for `shell_exec` and for the tools of its child MCPs. In `bezbrowser` only the password of `browser_login` and the text of `browser_type` are filled in, and only for a secret with a site.
 A secret made by `generate` is used with marks like any other, and `promote` makes `NAME.new` the current `NAME` while keeping the previous value as `NAME.old`, so later marks for `NAME` use the new value.
 Pass `idempotency_key` with `generate` and repeat the call with the same key after a lost answer: it returns the same secret instead of making another one.
 Internal receipts use a digest of a random reference, not a password hash.
 An ID is resolved again at read time; forgetting a record hides its ID.
+
+## Keys that nobody saved
+
+An answer to a caller also hides text that has the shape of a key although no
+secret with that value is saved: `sk-…`, `ghp_…`, a private key, `Bearer …`. The
+list is `go-hub/internal/hub/found_key_shapes.json`, after git-private2public.
+In its place the caller sees `<secret:found-KIND-ID>`. The ID is random and says
+nothing about the value.
+
+- The mark works like any other in `cmd`, `argv` and `secret_env`, and also
+  inside longer text in `stdin`, `env` and the arguments that a child tool gets
+  together with a file path. So a file that an agent reads, edits and writes
+  back keeps its key. In a letter or a comment the mark stays a mark, and
+  `secret_notes` in the answer says so.
+- In a here-document the key would have to stand in the command text. Such a
+  call is refused, with the ways that work.
+- The mark belongs to the connection that saw the key, on the hub that showed
+  it. It is kept, encrypted, until 30 days pass without use. After that, or
+  after another node takes over, the call says to read the place again.
+- In doubt the text stays visible: sample keys, hashes, commit ids, UUIDs and
+  public keys are shown. A caller without an identity sees the text unchanged.
+- The stored output of a command is not changed. Only answers are.
 
 ## Checked paths
 

@@ -6,11 +6,15 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -168,6 +172,21 @@ func (r *nodeConnRegistry) remove(conn *nodeConn) {
 	conn.close()
 }
 
+// closeIdle closes the connections that carry no call.
+func (r *nodeConnRegistry) closeIdle() {
+	r.mu.Lock()
+	conns := slices.Collect(maps.Values(r.conns))
+	r.mu.Unlock()
+	for _, conn := range conns {
+		conn.pendingMu.Lock()
+		idle := len(conn.pending) == 0
+		conn.pendingMu.Unlock()
+		if idle {
+			conn.close()
+		}
+	}
+}
+
 // closeAll tears down every live member connection; used on server shutdown
 // so the read loops do not outlive the process's HTTP server.
 func (r *nodeConnRegistry) closeAll() {
@@ -242,8 +261,7 @@ func (s *Server) nodeConnReadLoop(conn *nodeConn, name string) {
 			case <-conn.done:
 				return
 			case <-ticker.C:
-				if (s.quorumNode != nil && !s.quorumNode.Status().Leader) ||
-					(s.ordered != nil && !s.ordered.coordinator()) {
+				if s.ordered != nil && !s.ordered.coordinator() {
 					conn.close()
 					return
 				}
@@ -307,9 +325,6 @@ func (s *Server) forwardViaNodeConn(conn *nodeConn, w http.ResponseWriter, r *ht
 		frame.Headers[instructionContextHeader] = token
 	}
 	callerHeaders(r, func(name, value string) { frame.Headers[name] = value })
-	if s.addressedMemberIngress(r, target) {
-		frame.Headers[memberIngressHeader] = "1"
-	}
 	if endpoint == "/mcp" {
 		for _, name := range []string{"Accept", "MCP-Protocol-Version", "Mcp-Method", "Mcp-Name", instructionContextHeader} {
 			if value := r.Header.Get(name); value != "" {
@@ -410,7 +425,7 @@ func (s *Server) writeNodePeerFailure(w http.ResponseWriter, target, origin, end
 // startNodeConnLoop launches the member's outbound dial loop. Writers and
 // standalone nodes have nothing to dial.
 func (s *Server) startNodeConnLoop() {
-	if s.nodeIdentity == nil || (s.quorumNode == nil && s.ordered == nil && s.membership != nil) {
+	if s.nodeIdentity == nil || (s.ordered == nil && s.membership != nil) {
 		return
 	}
 	s.membershipDone.Add(1)
@@ -425,7 +440,7 @@ func (s *Server) startNodeConnLoop() {
 // an exact, pinned HTTPS writer. The handshake still uses ordinary TLS and
 // authenticates the reader to the writer; it claims no execution authority.
 func (s *Server) initialNodeConnOrigin() string {
-	if s.ordered == nil || s.ordered.mesh == nil || s.quorumNode != nil ||
+	if s.ordered == nil || s.ordered.mesh == nil ||
 		s.effectiveAuthMode() != "reader" || !s.readerOfflineAuthReady() {
 		return ""
 	}
@@ -436,7 +451,7 @@ func (s *Server) initialNodeConnOrigin() string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return pinnedNodeConnOrigin(s.nodeIdentity, s.cfg.AuthSourceID, s.cfg.NodeWriterConnectTo)
+	return pinnedNodeConnOrigin(s.nodeIdentity, s.authSource(), s.cfg.NodeWriterConnectTo)
 }
 
 func pinnedNodeConnOrigin(identity *nodeIdentity, source, pin string) string {
@@ -457,7 +472,7 @@ func (s *Server) nodeConnDialLoop() {
 	var lastImmediate time.Time
 	reconnect := false
 	startupOrigin := s.initialNodeConnOrigin()
-	ordinary := newNodeConnDialClient(s.cfg.NodeWriterConnectTo)
+	ordinary := newNodeConnDialClient(s.cfg.NodeWriterConnectTo, &s.foundWriter)
 	defer ordinary.CloseIdleConnections()
 	for {
 		eagerStartup := startupOrigin != ""
@@ -480,6 +495,8 @@ func (s *Server) nodeConnDialLoop() {
 			select {
 			case <-s.membershipStop:
 				return
+			case <-s.writerAnswered:
+				backoff = nodeConnDialBackoffMin
 			case <-time.After(backoff):
 			}
 		}
@@ -518,12 +535,8 @@ func (s *Server) nodeConnDialLoop() {
 		ws, err := dialNodeConn(ctx, writer, key, client)
 		if err != nil {
 			cancel()
-			s.memberQuorumHubs.Failed(writer)
 			log.Printf("node connection dial failed writer=%s err=%v", writer, err)
-			backoff *= 2
-			if backoff > nodeConnDialBackoffMax {
-				backoff = nodeConnDialBackoffMax
-			}
+			backoff = nodeConnRetryAfter(backoff, err)
 			continue
 		}
 		ws.SetReadLimit(nodeConnBodyLimit + (1 << 20))
@@ -532,7 +545,7 @@ func (s *Server) nodeConnDialLoop() {
 		s.nodeConnServeLoop(ctx, ws, s.nodeConnAttach(writer, key, client))
 		cancel()
 		ws.CloseNow()
-		if s.quorumPrivateTLS != nil {
+		if s.peerTLS != nil {
 			client.CloseIdleConnections()
 		}
 		log.Printf("node connection closed writer=%s", writer)
@@ -550,9 +563,20 @@ func (s *Server) nodeConnAttach(writer, key string, client *http.Client) func(co
 	}
 }
 
+var errNodeConnNoCoordinator = errors.New("the entry has no coordinator yet")
+
+// nodeConnRetryAfter backs off from an entry that does not answer. One that
+// answers 503 is up and waits for a coordinator, usually for a few seconds.
+func nodeConnRetryAfter(previous time.Duration, err error) time.Duration {
+	if errors.Is(err, errNodeConnNoCoordinator) {
+		return nodeConnDialBackoffMin
+	}
+	return min(2*previous, nodeConnDialBackoffMax)
+}
+
 // dialNodeConn performs one authenticated upgrade attempt; the caller owns backoff.
 func dialNodeConn(ctx context.Context, writer, key string, client *http.Client) (*websocket.Conn, error) {
-	ws, _, err := websocket.Dial(ctx, nodeConnDialURL(writer), &websocket.DialOptions{
+	ws, response, err := websocket.Dial(ctx, nodeConnDialURL(writer), &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + key}, managedNodeProtocolHeader: {managedNodeProtocol}},
 		HTTPClient: client,
 	})
@@ -562,6 +586,9 @@ func dialNodeConn(ctx context.Context, writer, key string, client *http.Client) 
 		// next scheduled attempt resolves the route again; never replay a
 		// command or interrupt a request still using this transport.
 		client.CloseIdleConnections()
+		if response != nil && response.StatusCode == http.StatusServiceUnavailable {
+			err = fmt.Errorf("%w: %w", errNodeConnNoCoordinator, err)
+		}
 	}
 	return ws, err
 }
@@ -579,8 +606,8 @@ func nodeConnDialURL(writer string) string {
 
 // newNodeConnDialClient is the WebSocket handshake counterpart of the
 // membership client: same pinned physical dialing, handshake-sized timeout.
-func newNodeConnDialClient(connectTo string) *http.Client {
-	if transport := newNodeDialTransport(connectTo); transport != nil {
+func newNodeConnDialClient(connectTo string, found *atomic.Pointer[string]) *http.Client {
+	if transport := newNodeDialTransport(connectTo, found); transport != nil {
 		return &http.Client{Transport: transport, Timeout: 30 * time.Second}
 	}
 	return &http.Client{Timeout: 30 * time.Second}

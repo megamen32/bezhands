@@ -17,7 +17,7 @@ type localDrainExecutor interface {
 
 func (s *Server) stageLocalDrain(hook NodeRuntimeCounters) {
 	ex, ok := hook.(localDrainExecutor)
-	if !ok || s.quorumNode != nil {
+	if !ok {
 		return
 	}
 	s.mu.Lock()
@@ -33,8 +33,11 @@ func (s *Server) stageLocalDrain(hook NodeRuntimeCounters) {
 		if pin == nil {
 			continue
 		}
+		if stopped, err := s.stopClosedRootLocked(j); err != nil || stopped {
+			continue
+		}
 		op := sha256Hex([]byte(j.RequestKey))
-		payload := shellQueuePayload(j, s.shellRuntimeSettingsLocked())
+		payload := shellQueuePayload(j, s.executorSettingsLocked(j.Server))
 		payload["operation_id"], payload["durable_offer"], payload["history_record"] = op, true, historyRecord(j)
 		s.addConnectionRights(payload, j)
 		if s.protectShellOutput(j) {
@@ -53,7 +56,7 @@ func (s *Server) stageLocalDrain(hook NodeRuntimeCounters) {
 
 func (s *Server) restoreLocalDrainLocked(hook NodeRuntimeCounters) {
 	ex, ok := hook.(localDrainExecutor)
-	if !ok || s.quorumNode != nil {
+	if !ok {
 		return
 	}
 	ex.LocalDrainRoutes(func(name, fingerprint, operation string, metadata []byte) {

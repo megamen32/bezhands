@@ -7,10 +7,10 @@ case "${GPTADMIN_INSTALL_ACTION:-}" in
 esac
 
 # GitHub is the canonical bootstrap and binary source.
-_default_releases_url=https://github.com/megamen32/gptadmin_opensource/releases/latest/download
+_default_releases_url=https://github.com/megamen32/bezhands/releases/latest/download
 RELEASES_URL=${RELEASES_URL:-$_default_releases_url}
 _custom_cli=${CLI_URL:-}
-CLI_URL=${CLI_URL:-https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/cli.py}
+CLI_URL=${CLI_URL:-https://raw.githubusercontent.com/megamen32/bezhands/main/cli.py}
 
 case "${GPTADMIN_INSTALL_ROLE:-}" in
   full) export GPTADMIN_INSTALL_ROLE=node ;;
@@ -40,10 +40,10 @@ tty_usable(){ [ -t 0 ] || { : </dev/tty; } 2>/dev/null; }
 download_file(){
   local url="$1" dest="$2"
   if [ "${GPTADMIN_DOWNLOAD_QUIET:-}" = "1" ]; then
-    curl -fsSL "$url" -o "$dest"
+    curl -fsSL --retry 5 "$url" -o "$dest"
   else
     echo "  URL: $url"
-    curl -fL "$url" -o "$dest" || return $?
+    curl -fL --retry 5 "$url" -o "$dest" || return $?
     if [ -f "$dest" ]; then
       python3 - "$dest" <<'PY_SIZE'
 import pathlib, sys
@@ -97,7 +97,7 @@ have python3 || err "python3 required"
 # release, not to the newest one: a release accepts only its predecessor.
 resolve_default_full_release() {
   local _repo _version _newest
-  _repo=https://github.com/megamen32/gptadmin_opensource
+  _repo=https://github.com/megamen32/bezhands
   _version=$(python3 - "$_repo" "$TMP_DIR" "${1:-0}" <<'PY'
 import itertools, json, pathlib, re, subprocess, sys, xml.etree.ElementTree as ET
 repo, tmp, installed = sys.argv[1], sys.argv[2], int(sys.argv[3])
@@ -112,12 +112,9 @@ required = bundles | nodes | {n + '.sha256' for n in nodes} | {
 
 def read(url, limit=8*1024*1024):
     path = pathlib.Path(tmp, 'metadata')
-    subprocess.run(['curl', '-fsSL', '--max-time', '45', url, '-o', str(path)], check=True)
+    subprocess.run(['curl', '-fsSL', '--retry', '5', '--max-time', '45', url, '-o', str(path)], check=True)
     if path.stat().st_size > limit: sys.exit('Release metadata exceeds installer limit')
     return path.read_bytes()
-
-def stable(tag, title):
-    return re.fullmatch(r'v[1-9][0-9]*', tag) and title == 'Bez Hands ' + tag
 
 def next_version(versions):
     """The release after the installed one; the newest one when there is no such."""
@@ -126,11 +123,11 @@ def next_version(versions):
 
 def api_versions():
     for page in itertools.count(1):
-        releases = json.loads(read(f'https://api.github.com/repos/megamen32/gptadmin_opensource/releases?per_page=100&page={page}'))
+        releases = json.loads(read(f'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page={page}'))
         if not isinstance(releases, list) or len(releases) > 100: sys.exit('Invalid release list')
         for release in releases:
             tag = release.get('tag_name', '')
-            if release.get('draft') is not False or release.get('prerelease') is not False or not stable(tag, release.get('name')):
+            if release.get('draft') is not False or release.get('prerelease') is not False or not re.fullmatch(r'v[1-9][0-9]*', tag):
                 continue
             names = {a['name'] for a in release['assets'] if a.get('state') == 'uploaded' and a.get('size', 0) > 0}
             if required <= names: yield int(tag[1:])
@@ -145,7 +142,7 @@ def feed_versions():
     tags = set()
     for entry in root.findall(ns + 'entry'):
         match = re.fullmatch(r'tag:github[.]com,[0-9]+:Repository/[0-9]+/(v[1-9][0-9]*)', entry.findtext(ns + 'id', ''))
-        if match and stable(match[1], entry.findtext(ns + 'title')): tags.add(match[1])
+        if match: tags.add(match[1])
     order = sorted((int(tag[1:]) for tag in tags), reverse=True)
     if installed: order = sorted(v for v in order if v > installed) + [v for v in order if v <= installed]
     for tag in (f'v{v}' for v in order):
@@ -190,7 +187,7 @@ PY
 # supported guarded upgrade instead.
 if [ ! -f "$ENV_FILE" ] && [ -x "${GPTADMIN_NODE_BIN:-/opt/gptadmin-node/current/bin/gptadmin-node}" ]; then
   if [ -e "$CONFIG_DIR" ] || [ -e "$INSTALL_DIR" ] || [ -e "$CLI_PATH" ]; then
-    err "mixed layout: split Bez Hands and a managed Full on one host; coordinated upgrade required"
+    err "mixed layout: split BezHands and a managed Full on one host; coordinated upgrade required"
   fi
   [ "$(id -u)" -eq 0 ] || err "managed Full upgrade requires root"
   TMP_DIR="$(mktemp -d)"
@@ -407,7 +404,7 @@ if [ -z "$ACTION" ] && [ "$EXISTING_INSTALL" = "1" ]; then
   ACTION="update"
   if tty_usable && [ -z "${GPTADMIN_INSTALL_SILENT:-}" ] && { [ "${GPTADMIN_INSTALL_ROLE:-}" != executor ] || [ -z "${GPTADMIN_SETUP_HUB_URL:-}" ]; }; then
     echo
-    echo "Найдена существующая установка Bez Hands: $ENV_FILE"
+    echo "Найдена существующая установка BezHands: $ENV_FILE"
     echo "  1) Обновить существующую установку in-place (по умолчанию)"
     echo "  2) Запустить полный setup заново"
     printf "Ваш выбор [1]: " > /dev/tty
@@ -453,7 +450,7 @@ else
 fi
 
 cat <<EOF
-\n✅ Bez Hands CLI установлен: $CLI_PATH
+\n✅ BezHands CLI установлен: $CLI_PATH
 Режим установки: $INSTALL_MODE
 Настройка ролей: bezhands setup --help
 Пакет: ${_verified_package_url:-$PKG_ALL_URL}

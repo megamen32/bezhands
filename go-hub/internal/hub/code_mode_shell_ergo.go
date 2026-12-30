@@ -11,10 +11,6 @@ const shellScriptArgsJS = `["bash","-c","IFS= read -r -d \"\" __gptadmin_source 
 
 const shellHelperDescription = "Use mcp.sh(host,script,opts) or mcp.sh(host)`script ${value}` for Bash scripts with source transported separately and command stdin initially at EOF, placing substitutions in unquoted shell word positions; opts: cwd, timeout (seconds; or timeout_s / timeout_ms), run_as_user. Use mcp.raw(x) to insert trusted Bash syntax verbatim."
 
-func shellWaitReceipt(response map[string]any) map[string]any {
-	return codeModeRunningReceipt(response, "shell:host", "shell_exec")
-}
-
 func codeModeRunningReceipt(response map[string]any, target, tool string) map[string]any {
 	receipt := codeModeRunningHandle(response, target)
 	if note, ok := response["repeated_call"]; ok {
@@ -30,6 +26,10 @@ func codeModeRunningHandle(response map[string]any, target string) map[string]an
 	id := firstString(response, "job_id", "task_id")
 	if id == "" {
 		return map[string]any{"status": "running", "next_action": "Read the returned job or task handle."}
+	}
+	if firstString(response, "status") == taskAwaitingRoot {
+		// Waiting in a loop would only hold the agent: a person has to answer.
+		return map[string]any{"status": taskAwaitingRoot, "job_id": id, "task_id": id, "next_action": rootWaitMessage}
 	}
 	if strings.HasPrefix(target, "shell:") || strings.HasPrefix(target, "mcp:") {
 		args := map[string]any{"taskId": id}

@@ -73,7 +73,7 @@ func TestNativeQueueOpaqueCommandWireAndLegacyShape(t *testing.T) {
 	}
 	reopened := New(Config{ConfigDir: s.cfg.ConfigDir})
 	defer reopened.Close()
-	if err := reopened.recoverQuorumPendingShellLocked(context.Background(), job.Server); err != nil {
+	if err := reopened.recoverPendingShellLocked(context.Background(), job.Server); err != nil {
 		t.Fatal(err)
 	}
 	got := reopened.shellJobs[job.ID]

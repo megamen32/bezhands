@@ -176,29 +176,6 @@ func TestCodeModeDraftRejectsDuplicateWireKeys(t *testing.T) {
 	}
 }
 
-func TestCodeModeDraftNeverReplicatesAfterStandbyEnabled(t *testing.T) {
-	s, r := codeModeFixture(t)
-	defer s.Close()
-	r = r.WithContext(context.WithValue(r.Context(), connectionContextKey{}, connectionScope{Key: "scope"}))
-	out, _ := codeModeRun(t, s, r, map[string]any{"code": "throw Error('failure')", "draft": map[string]any{"literals": map[string]any{"T": "private"}}})
-	revision := firstString(out, "revision")
-	if revision == "" {
-		t.Fatal("draft not retained")
-	}
-	store, err := s.contentStoreForExec()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = store.db.Exec("ALTER TABLE content_sources ADD COLUMN standby_generation TEXT NOT NULL DEFAULT ''"); err != nil {
-		t.Fatal(err)
-	}
-	var copied atomic.Int32
-	store.standby = &contentCopyHooks{generation: "new", put: func(context.Context, contentCopy) error { copied.Add(1); return nil }}
-	if err := store.publishContent(context.Background(), s.codeDraftPrincipal(r), revision); err != nil || copied.Load() != 0 {
-		t.Fatalf("draft replicated after standby enabled: copies=%d err=%v", copied.Load(), err)
-	}
-}
-
 func TestCodeModeDraftRealMCP(t *testing.T) {
 	var effects atomic.Int32
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

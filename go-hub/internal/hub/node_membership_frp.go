@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-var errFRPJoinLeader = errors.New("FRP relay enrollment requires the quorum-confirmed membership leader")
+var errFRPJoinLeader = errors.New("FRP relay enrollment requires the coordinator")
 
 // finishFRPRelayJoin takes ownership of membershipMu and releases it before DNS I/O.
 func (s *Server) finishFRPRelayJoin(w http.ResponseWriter, r *http.Request, grant *nodeJoinGrant, member, previous *nodeMember, now time.Time) {
@@ -20,6 +20,7 @@ func (s *Server) finishFRPRelayJoin(w http.ResponseWriter, r *http.Request, gran
 	firstJoin := !grant.Used
 	writerID, writerURL, revision := s.membership.WriterID, s.membership.WriterURL, s.membership.Revision
 	s.membershipMu.Unlock()
+	writerURL = s.sharedWriterURL(writerURL)
 	if member != nil {
 		if firstJoin {
 			s.rebuildMembershipRoutes()
@@ -59,7 +60,7 @@ func (s *Server) enrollFRPRelayLocked(r *http.Request, grant *nodeJoinGrant, mem
 	if !validFRPRelayIPv4(grant.FRPRelayIPv4) {
 		return nil, nil, http.StatusBadRequest, errors.New("invalid approved FRP relay IPv4 address")
 	}
-	if !s.frpJoinAdmitted(r) {
+	if s.ordered == nil || !s.ordered.coordinator() {
 		return nil, nil, http.StatusServiceUnavailable, errFRPJoinLeader
 	}
 	publisher, err := frpDNSPublisherFromEnv(s.membership.FRPSpaceWebPool)
@@ -88,20 +89,4 @@ func (s *Server) enrollFRPRelayLocked(r *http.Request, grant *nodeJoinGrant, mem
 		s.membership = &next
 	}
 	return member, publisher, http.StatusOK, nil
-}
-
-// The quorum HTTP middleware verifies majority leadership and materializes the
-// writer before dispatch. Owner-local mode also attaches its admission term.
-func (s *Server) frpJoinAdmitted(r *http.Request) bool {
-	node := s.quorumNode
-	term := s.quorumAuthorityTerm.Load()
-	if node == nil || s.cfg.QuorumConfigFile == "" || term == 0 || !s.quorumAuthorityActiveWriter.Load() ||
-		term != node.CurrentTerm() || !node.Status().Leader {
-		return false
-	}
-	if s.quorumControlOnly() {
-		admitted, ok := r.Context().Value(ownerAdmissionTermKey{}).(uint64)
-		return ok && admitted == term
-	}
-	return true
 }

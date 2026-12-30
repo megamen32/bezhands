@@ -12,7 +12,7 @@ bezhook 3000 --sub myapp
 инструментом `expose_service`, см. [ниже](#mcp-сервер).
 
 Ссылка CLI публичная. Если посетители должны входить в систему, используйте
-[инструмент `expose_service`](../docs/EXPOSE_SERVICE.md) в Bez Hands.
+[инструмент `expose_service`](../docs/EXPOSE_SERVICE.md) в BezHands.
 Он встроен в Server и Full (Server + Client) и по умолчанию требует входа.
 
 ## Установка одной командой
@@ -59,7 +59,7 @@ bezhook mcp                        MCP-сервер для агентов
 {"mcpServers": {"bezhook": {"command": "bezhook", "args": ["mcp"]}}}
 ```
 
-Инструмент один, `expose_service`, с теми же действиями, что в Bez Hands:
+Инструмент один, `expose_service`, с теми же действиями, что в BezHands:
 
 ```
 expose_service({action:"create", port:3000, private:false})
@@ -69,7 +69,7 @@ expose_service({action:"revoke", id:"…"})
 
 - Публикуется только этот компьютер и только адрес loopback. Аккаунт и хаб не нужны.
 - Входа для посетителей здесь нет, поэтому без явного `private:false` ссылка не
-  создаётся. Ссылки со входом делает `expose_service` в Bez Hands.
+  создаётся. Ссылки со входом делает `expose_service` в BezHands.
 - `name` просит имя, как `--sub`. Срок по умолчанию час, не больше суток.
 - Адрес возвращается, когда ссылка уже подключена. Она закрывается по сроку, по
   `revoke` и вместе с MCP-сервером, то есть обычно вместе с агентом.
@@ -150,8 +150,8 @@ make dist      # кросс-компиляция в dist/dl + SHA256SUMS
 make deploy    # rsync на relay02:/var/www/bezhook (nginx отдаёт /bezhook/)
 ```
 
-Исходники: `publisher/` (правила ссылок, общие с Bez Hands), `internal/standalone`
+Исходники: `publisher/` (правила ссылок, общие с BezHands), `internal/standalone`
 (те же правила на одном компьютере), `internal/links` (общий список открытых
 ссылок в `~/.bezhook/links`), `internal/mcpstdio` (протокол MCP),
 `internal/bezhook/plan.go` (слои настроек), `internal/bezhook/run.go` и
-`fanout.go` (транспорты), `edge/` (cloudflared и ngrok для Bez Hands).
+`fanout.go` (транспорты), `edge/` (cloudflared и ngrok для BezHands).

@@ -81,7 +81,6 @@ deploy/systemd/*
 !deploy/systemd/gptadmin-frp-watchdog.service
 !deploy/systemd/gptadmin-frp-watchdog.timer
 !deploy/systemd/gptadmin-handover@.service
-!deploy/systemd/gptadmin-ingress-failover@.service
 !deploy/systemd/gptadmin-hub-standby.service
 !deploy/systemd/gptadmin-hub-primary-ha.conf
 !deploy/systemd/gptadmin-hub-standby-self-repair.conf
@@ -92,8 +91,6 @@ deploy/systemd/*
 !deploy/systemd/gptadmin-auto-update-disabled.conf
 !deploy/systemd/gptadmin-hub.service
 !deploy/systemd/gptadmin-hub-server100-budget.conf
-!deploy/systemd/gptadmin-ci-autofix.service
-!deploy/systemd/gptadmin-ci-autofix.timer
 !deploy/systemd/gptadmin-tgc-mcp-http.service
 .playwright-mcp/
 

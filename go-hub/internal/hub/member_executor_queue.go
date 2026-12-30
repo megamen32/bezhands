@@ -7,19 +7,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptrace"
 	"net/http/httputil"
 	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
-
-	"github.com/megamen32/gptadmin/go-shellmcp/hubroute"
 )
 
 const memberQueuePrefix = "/admin/api/nodes/executor/queue/"
@@ -38,19 +33,6 @@ func (s *Server) markIdleQueueRouteLocked(w http.ResponseWriter, r *http.Request
 	}
 }
 
-// Only publish the operator-configured public voter origins. Membership
-// endpoints advertised by ordinary executors are not trusted Hub addresses.
-func (s *Server) quorumExecutorOrigins() []string {
-	if s.quorumNode == nil {
-		return nil
-	}
-	var origins []string
-	for _, peer := range s.quorumPeers {
-		origins = append(origins, peer.HubURL)
-	}
-	return hubroute.Parse(strings.Join(origins, ","))
-}
-
 // Polling, heartbeat and WS use the same authority after an election.
 // The ordinary writer's physical IP pin applies only to its original route.
 func (s *Server) memberWriterRoute(ordinary *http.Client) (string, *http.Client) {
@@ -58,31 +40,6 @@ func (s *Server) memberWriterRoute(ordinary *http.Client) (string, *http.Client)
 	// loops alive across role changes, but never sync it from its former writer.
 	if s.ordered != nil && s.effectiveAuthMode() == "writer" {
 		return "", nil
-	}
-	if s.quorumNode != nil {
-		if s.quorumNode.Status().Leader {
-			return "", nil
-		}
-		origin, id := s.quorumNode.LeaderForwardURL()
-		if origin == "" || id == "" {
-			return "", nil
-		}
-		client := newNodeMembershipClient("")
-		if s.quorumPrivateTLS != nil {
-			transport, err := s.quorumPrivateTLS.transport(id)
-			if err != nil {
-				return "", nil
-			}
-			client.Transport = transport
-		}
-		client.CheckRedirect = refuseNodeRedirect
-		return origin, client
-	}
-	if advertised := s.memberQuorumHubs.Current(); advertised != "" {
-		if pinned := s.memberPinnedWriterOrigin(); memberPinnedRouteApplies(pinned, advertised) {
-			return advertised, ordinary
-		}
-		return advertised, s.nodePeerClient
 	}
 	return s.memberWriterURL(), ordinary
 }
@@ -101,16 +58,6 @@ func executorPollIdentity(r *http.Request) (string, string) {
 
 type memberExecutorKey struct{}
 
-// The caller holds s.mu. A public fleet credential cannot take the place
-// of an enrolled Node's credential, even before its first authenticated poll.
-func (s *Server) remoteMemberExecutorLocked(target string) bool {
-	if s.quorumNode == nil {
-		return false
-	}
-	owner, err := s.executorEnrollmentLocked(target)
-	return err != nil || owner != nil && (s.localExecutors[target] == nil || s.localExecutorTokens[target] == "")
-}
-
 // Queue authentication runs before result/ACL handling. These POSTs have
 // no poll announcement and must not reset the executor's capabilities.
 func (s *Server) executorOwnsReceiptLocked(r *http.Request, name string) bool {
@@ -123,7 +70,7 @@ func (s *Server) executorOwnsReceiptLocked(r *http.Request, name string) bool {
 
 func (s *Server) executorOwnsQueueCredentialLocked(r *http.Request, name string) bool {
 	target := "shell:" + name
-	if r.Context().Value(memberExecutorKey{}) == target || r.Context().Value(attestedVoterKey{}) == target {
+	if r.Context().Value(memberExecutorKey{}) == target {
 		return true
 	}
 	if token := s.localExecutorTokens[target]; token != "" {
@@ -138,11 +85,10 @@ func (s *Server) executorOwnsQueueCredentialLocked(r *http.Request, name string)
 // An enrolled nonvoter presents its own node credential, never a voter's
 // certificate or a fleet-wide shell token. The endpoint exposes only its
 // own existing queue and verifies the physical executor pin on each poll.
-// The Raft leader and the ordered coordinator both own that queue; a reader
-// has none to give.
+// Only the coordinator owns that queue; a reader has none to give.
 func (s *Server) memberExecutorQueue(w http.ResponseWriter, r *http.Request) {
 	if !s.servesExecutorQueues() {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "quorum executor queue unavailable"})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "executor queue unavailable"})
 		return
 	}
 	member := s.nodeMemberAuth(r)
@@ -150,9 +96,15 @@ func (s *Server) memberExecutorQueue(w http.ResponseWriter, r *http.Request) {
 	req.Header.Del(selfEnrollTokenHeader)
 	req.Header.Del(globalShellAuthHeader)
 	req.URL.Path = "/queue/" + strings.TrimPrefix(r.URL.Path, memberQueuePrefix)
-	target, err := quorumExecutorTarget(req)
+	target, err := executorTarget(req)
+	refused := func(member *nodeMember) {
+		s.memberTroubles.note(target, troubleQueue, memberQueueRefusal(member), 0, s.now())
+	}
 	if err != nil || member == nil || target == "" || member.Name != target || !containsString(member.Capabilities, "executor") ||
 		(member.State != nodeStateReady && member.State != nodeStateOffline && member.State != nodeStateDraining) {
+		if err == nil && member != nil && member.Name == target {
+			refused(member)
+		}
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member does not own this executor queue"})
 		return
 	}
@@ -160,6 +112,7 @@ func (s *Server) memberExecutorQueue(w http.ResponseWriter, r *http.Request) {
 	owner, ownerErr := s.executorEnrollmentLocked(target)
 	if ownerErr != nil || owner == nil || owner.voter || owner.NodeID != member.NodeID || owner.KeyHash != member.KeyHash {
 		s.mu.Unlock()
+		refused(member)
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member does not own this executor queue"})
 		return
 	}
@@ -174,12 +127,18 @@ func (s *Server) memberExecutorQueue(w http.ResponseWriter, r *http.Request) {
 	disabled := agent != nil && agent.Status == "disabled"
 	s.mu.Unlock()
 	if local || conflict || disabled {
+		if !disabled {
+			refused(member)
+		}
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member executor identity conflict"})
 		return
 	}
 	if req.Method == http.MethodGet {
 		id, fp := executorPollIdentity(req)
 		if member.State == nodeStateDraining || !owner.matches(id, fp) {
+			if member.State != nodeStateDraining {
+				refused(member)
+			}
 			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member poll does not match enrolled identity"})
 			return
 		}
@@ -199,6 +158,7 @@ func (s *Server) memberExecutorQueue(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member executor identity is not approved"})
 		return
 	}
+	s.memberTroubles.clear(target, troubleQueue)
 	s.queue(w, req.WithContext(context.WithValue(req.Context(), memberExecutorKey{}, target)))
 }
 
@@ -234,6 +194,11 @@ func (s *Server) proxyMemberResult(w http.ResponseWriter, r *http.Request, name,
 	if strings.HasSuffix(r.URL.Path, "/result") && s.finishPendingVaultAudit(w, r, name, receipt.ID, raw) {
 		return true
 	}
+	// The writer answers "retry later" for every task it did not issue. Only
+	// this Hub can tell its executor that it no longer holds one of its own.
+	if owner, scoped, err := decodeOwnerHandle(receipt.ID); err == nil && scoped && owner.OwnerID == s.localReadbackOwnerID() {
+		return false
+	}
 	s.proxyMemberRequest(w, r, origin, true)
 	return true
 }
@@ -254,14 +219,14 @@ func memberFairRemoteTurn(queued, remoteNext, hasWriter, coordinator, embedded b
 
 // A queue poll and its receipt must follow the same physical writer route
 // as member heartbeats. A public origin can resolve to the reader itself.
-// Never apply the writer's TCP pin to another quorum voter or arbitrary peer.
+// Never apply the writer's TCP pin to another peer.
 func (s *Server) memberQueuePeerClient(origin string, executor bool) *http.Client {
-	if !executor || s.quorumNode != nil || net.ParseIP(s.cfg.NodeWriterConnectTo) == nil {
+	if !executor || net.ParseIP(s.cfg.NodeWriterConnectTo) == nil {
 		return s.nodePeerClient
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.nodeIdentity == nil || origin != s.effectiveMemberWriterOriginLocked() {
+	if s.nodeIdentity == nil || origin != s.effectiveMemberWriterOriginLocked() || origin != s.configuredWriterOriginLocked() {
 		return s.nodePeerClient
 	}
 	route := nodePeerRoute{URL: origin, ConnectTo: s.cfg.NodeWriterConnectTo}
@@ -274,19 +239,13 @@ func (s *Server) memberQueuePeerClient(origin string, executor bool) *http.Clien
 }
 
 func (s *Server) proxyMemberRequest(w http.ResponseWriter, r *http.Request, origin string, executor bool) {
-	s.proxyMemberRequestWithFallback(w, r, origin, executor, nil)
-}
-
-// The proxy owns the outbound request. Retain the original body's ownership
-// only when a local destination has been offered and sending can be excluded.
-func (s *Server) proxyMemberRequestWithFallback(w http.ResponseWriter, r *http.Request, origin string, executor bool, fallback http.HandlerFunc) {
 	target, err := url.Parse(origin)
 	if err != nil || target.Scheme != "https" || target.Host == "" {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "quorum address unavailable"})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "writer address unavailable"})
 		return
 	}
 	var delivery proxyDelivery
-	watchDelivery := fallback != nil || !executor && r.Method == http.MethodPost && r.URL.Path == "/mcp"
+	watchDelivery := !executor && r.Method == http.MethodPost && r.URL.Path == "/mcp"
 	client := s.memberQueuePeerClient(origin, executor)
 	var refusedPoll bool
 	proxy := &httputil.ReverseProxy{Transport: client.Transport, Rewrite: func(p *httputil.ProxyRequest) {
@@ -298,7 +257,6 @@ func (s *Server) proxyMemberRequestWithFallback(w http.ResponseWriter, r *http.R
 		p.Out.GetBody = nil
 		p.Out.Header.Del("Idempotency-Key")
 		p.Out.Header.Del("X-Idempotency-Key")
-		p.Out.Header.Del(quorumExecutorHeader)
 		if executor {
 			p.Out.URL.Path = memberQueuePrefix + strings.TrimPrefix(r.URL.Path, "/queue/")
 			p.Out.URL.RawPath = ""
@@ -314,16 +272,10 @@ func (s *Server) proxyMemberRequestWithFallback(w http.ResponseWriter, r *http.R
 		}
 		if resp.StatusCode >= 500 {
 			refusedPoll = executor && r.Method == http.MethodGet && resp.StatusCode == http.StatusServiceUnavailable
-			s.memberQuorumHubs.Failed(origin)
 		}
 		return nil
-	}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-		s.memberQuorumHubs.Failed(origin)
-		if fallback != nil && delivery.failedBeforeSend(r.Context(), err) {
-			fallback(w, r)
-			return
-		}
-		payload := map[string]any{"detail": "quorum delivery was not confirmed", "outcome": "unknown"}
+	}, ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+		payload := map[string]any{"detail": "delivery to the writer was not confirmed", "outcome": "unknown"}
 		if !watchDelivery || !writeUnconfirmedToolCall(w, delivery.sent(), payload) {
 			writeJSON(w, http.StatusBadGateway, payload)
 		}
@@ -336,11 +288,7 @@ func (s *Server) proxyMemberRequestWithFallback(w http.ResponseWriter, r *http.R
 	}
 }
 
-// A failed dial is safe to handle locally only while the original body is untouched.
 type proxyDelivery struct {
-	gotConn  atomic.Bool
-	readBody atomic.Bool
-
 	mu   sync.Mutex
 	body []byte // the start of the body handed to the transport
 	over bool
@@ -357,16 +305,9 @@ func (d *proxyDelivery) sent() []byte {
 }
 
 func (d *proxyDelivery) track(out *http.Request) {
-	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { d.gotConn.Store(true) }}
-	*out = *out.WithContext(httptrace.WithClientTrace(out.Context(), trace))
 	if out.Body != nil {
 		out.Body = io.NopCloser(trackedProxyBody{Reader: out.Body, delivery: d})
 	}
-}
-
-func (d *proxyDelivery) failedBeforeSend(ctx context.Context, err error) bool {
-	var dial *net.OpError
-	return !d.gotConn.Load() && !d.readBody.Load() && ctx.Err() == nil && errors.As(err, &dial) && dial.Op == "dial"
 }
 
 type trackedProxyBody struct {
@@ -376,7 +317,6 @@ type trackedProxyBody struct {
 
 func (b trackedProxyBody) Read(p []byte) (int, error) {
 	d := b.delivery
-	d.readBody.Store(true)
 	n, err := b.Reader.Read(p)
 	d.mu.Lock()
 	if d.over = d.over || len(d.body)+n > maxTrackedMCPBody; !d.over {
@@ -386,11 +326,4 @@ func (b trackedProxyBody) Read(p []byte) (int, error) {
 	}
 	d.mu.Unlock()
 	return n, err
-}
-
-func memberQuorumClientPath(path string) bool {
-	return path == "/mcp" || path == "/bulk/exec" || strings.HasPrefix(path, "/tasks/") ||
-		strings.HasPrefix(path, "/server/") || strings.HasPrefix(path, "/agent/") ||
-		path == "/mcp-relay/call" || path == "/mcp-relay/call_mcp_tool" || path == "/mcp-relay/shell_exec" ||
-		strings.HasPrefix(path, "/mcp-relay/job/") || strings.HasPrefix(path, "/mcp-relay/get_mcp_job/")
 }

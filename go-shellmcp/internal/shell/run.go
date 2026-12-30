@@ -19,7 +19,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/nodebudget"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/osuser"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/output"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/sudodoor"
 	"github.com/megamen32/gptadmin/go-shellmcp/receiptredaction"
 )
 
@@ -49,11 +51,22 @@ type Request struct {
 	DefaultCwd           string                           `json:"-"`
 	OnStarted            func(int) error                  `json:"-"`
 	InheritedEnvironment []string                         `json:"-"` // protected worker bootstrap only
+	// Sudo says what the word sudo does in this command.
+	Sudo SudoRule `json:"-"`
 	// SealedSpill opens the encrypted file for a stream that outgrows the inline
 	// limit. The result then carries raw streams for FinishSealed, never for a
 	// client, and nothing reaches the disk in the clear.
 	SealedSpill func(stream string) (io.WriteCloser, error) `json:"-"`
 }
+
+// SudoRule is empty where the owner is not asked for root: then sudo is the
+// program of the machine.
+type SudoRule string
+
+const (
+	SudoClosed  SudoRule = "closed"
+	SudoAllowed SudoRule = "allowed"
+)
 
 type Result struct {
 	ProtectedStreams map[string][]byte `json:"-"`
@@ -149,7 +162,14 @@ func runInternal(ctx context.Context, req Request, limitBytes int64, emit func(E
 			return Result{ReturnCode: -1, Error: err.Error(), DurationMS: time.Since(started).Milliseconds()}, err
 		}
 	}
-	cmd, runAsUser := buildCommand(ctx, req)
+	door, err := openSudoDoor(req)
+	if err != nil {
+		return Result{ReturnCode: -1, Error: err.Error(), DurationMS: time.Since(started).Milliseconds()}, err
+	}
+	if door != nil {
+		defer door.Close()
+	}
+	cmd, runAsUser := buildCommand(ctx, req, door)
 	if req.Cwd != "" {
 		cmd.Dir = req.Cwd
 	} else if req.DefaultCwd != "" {
@@ -229,16 +249,23 @@ func runInternal(ctx context.Context, req Request, limitBytes int64, emit func(E
 	// exec.CommandContext terminates only the immediate process. Watch the
 	// context separately and kill the whole process group immediately so a
 	// child holding stdout/stderr cannot keep Wait blocked or survive cancel.
-	processDone := make(chan struct{})
+	processDone, watcherDone := make(chan struct{}), make(chan struct{})
 	go func() {
+		defer close(watcherDone)
 		select {
 		case <-ctx.Done():
+			if door != nil {
+				door.Stop()
+			}
 			killProcessGroup(cmd)
 		case <-processDone:
 		}
 	}()
 	waitErr := cmd.Wait()
 	close(processDone)
+	// Returning cancels ctx. A watcher that has not run yet would then find both
+	// channels ready and might kill a program the command left in the background.
+	<-watcherDone
 	if err := errors.Join(stdout.flush(), stderr.flush()); err != nil {
 		waitErr = err
 	}
@@ -524,6 +551,8 @@ func (c *capture) Close() error {
 	return file.Close()
 }
 
+// The word sudo asks for privileges only on Android, where there is no sudo and
+// Shizuku stands in for it.
 var sudoTokenRE = regexp.MustCompile(`(^|[^A-Za-z0-9_./-])sudo([^A-Za-z0-9_-]|$)`)
 
 func commandMentionsSudo(cmd string) bool {
@@ -572,13 +601,9 @@ func ValidateCommandSpec(req Request) error {
 	return nil
 }
 
-func requestMentionsSudo(req Request) bool {
-	if req.Argv != nil {
-		return len(req.Argv) > 0 && filepath.Base(req.Argv[0]) == "sudo"
-	}
-	return commandMentionsSudo(req.Cmd)
-}
-
+// targetRunUser names the user a request runs as. Only run_as_user (or user)
+// asks for root: the word sudo in a command is part of the command, so the
+// default user runs it and sudo itself decides what that user may do.
 func targetRunUser(req Request) (string, bool) {
 	if req.RunAsUser != "" {
 		return req.RunAsUser, true
@@ -586,7 +611,7 @@ func targetRunUser(req Request) (string, bool) {
 	if req.User != "" {
 		return req.User, true
 	}
-	if req.DefaultUser != "" && !requestMentionsSudo(req) {
+	if req.DefaultUser != "" {
 		return req.DefaultUser, false
 	}
 	return "", false
@@ -596,8 +621,8 @@ func ImplicitRootExecutionError(req Request) error {
 	// A system service is often launched as root so it can serve privileged
 	// maintenance requests. Ordinary commands must not silently inherit that
 	// identity and leave root-owned files in a user's workspace.
-	if runtime.GOOS != "windows" && os.Geteuid() == 0 && req.DefaultUser == "" && req.RunAsUser == "" && req.User == "" && !requestMentionsSudo(req) {
-		return errors.New("root shellmcp requires SHELLMCP_DEFAULT_USER for ordinary commands; use run_as_user=root or sudo explicitly for privileged commands")
+	if runtime.GOOS != "windows" && os.Geteuid() == 0 && req.DefaultUser == "" && req.RunAsUser == "" && req.User == "" {
+		return errors.New("root shellmcp requires SHELLMCP_DEFAULT_USER for ordinary commands; use run_as_user=root for privileged commands")
 	}
 	return nil
 }
@@ -609,7 +634,25 @@ func runsThroughSudo(user string, explicit bool) bool {
 	return runtime.GOOS != "windows" && user != "" && user != "root" && (explicit || os.Geteuid() == 0)
 }
 
-func buildCommand(ctx context.Context, req Request) (*exec.Cmd, string) {
+// openSudoDoor makes the word sudo work, or explain itself, in a command of the
+// ordinary user. The client has to be root to have something to give.
+func openSudoDoor(req Request) (*sudodoor.Door, error) {
+	target, explicit := targetRunUser(req)
+	if req.Sudo == "" || !runsThroughSudo(target, explicit) || os.Geteuid() != 0 {
+		return nil, nil
+	}
+	program, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	account, err := osuser.Lookup(target)
+	if err != nil {
+		return nil, err
+	}
+	return sudodoor.Open(program, sudodoor.Caller{Name: target, UID: int(account.UID), GID: int(account.GID)}, req.Sudo == SudoAllowed)
+}
+
+func buildCommand(ctx context.Context, req Request, door *sudodoor.Door) (*exec.Cmd, string) {
 	user, explicit := targetRunUser(req)
 	if useAndroidShizuku(req, user, explicit) {
 		return exec.CommandContext(ctx, shizukuRishPath(req), "-c", stripLeadingSudo(req.Cmd)), "shizuku"
@@ -621,9 +664,16 @@ func buildCommand(ctx context.Context, req Request) (*exec.Cmd, string) {
 			program = []string{shellName(), shellArg(), req.Cmd}
 		}
 		input := req.Stdin
-		if len(req.Env) > 0 {
+		if len(req.Env) > 0 || door != nil {
+			first := ""
+			if door != nil {
+				first = door.Dir()
+				if program[0] == "sudo" {
+					program = append([]string{door.Program()}, program[1:]...)
+				}
+			}
 			program = withUserEnvironment(program)
-			input = userEnvironmentLine(req.Env) + input
+			input = userEnvironmentLine(req.Env, first) + input
 		}
 		cmd := exec.CommandContext(ctx, "sudo", append(append(arguments, "-u", user, "--"), program...)...)
 		if input != "" {

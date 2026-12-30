@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func instructionFixture(t *testing.T) (*Server, *http.Request, string) {
@@ -51,7 +52,7 @@ func TestUpgradePreservesDefaultInstructionContext(t *testing.T) {
 		t.Fatal("previous default context refused after upgrade")
 	}
 	next.cfg.BrandedInstructions = true
-	if !strings.HasPrefix(next.instructionSetSnapshot().Content, "You are Bez Hands,") || next.validInstructionToken(requestWithInstructionContext(request, code)) {
+	if !strings.HasPrefix(next.instructionSetSnapshot().Content, "You are BezHands,") || next.validInstructionToken(requestWithInstructionContext(request, code)) {
 		t.Fatal("new installation must require its own branded instructions")
 	}
 }
@@ -102,21 +103,62 @@ func TestInstructionContextSearchThenCodeExec(t *testing.T) {
 		t.Fatalf("exec failed after search bootstrap: %v", issued)
 	}
 }
-func TestInstructionContextRefreshAndInspection(t *testing.T) {
+func TestChangedInstructionsRefreshSignedContextAfterExecution(t *testing.T) {
 	s, r, path := instructionFixture(t)
+	s.cfg.InstructionSessionReceipts = false
 	search := mapValue(s.appsSDKCallForRequest(r, "search", map[string]any{"query": "status", "target": "hub"}))
 	if err := os.WriteFile(path, []byte("Fixture instructions version two."), 0600); err != nil {
 		t.Fatal(err)
 	}
 	args := map[string]any{"code": "return {answer:42};", "context": search["context"]}
-	blocked := mapValue(s.appsSDKCallForRequest(r, "exec", args))
-	if blocked["executed"] != false || !strings.Contains(firstString(blocked, "instructions"), "version two") {
-		t.Fatalf("stale reference did not refresh rules: %v", blocked)
+	updated := mapValue(s.appsSDKCallForRequest(r, "exec", args))
+	if mapValue(updated["result"])["answer"] != json.Number("42") || !strings.Contains(firstString(updated, "instructions"), "version two") || firstString(updated, "context") == "" {
+		t.Fatalf("valid old reference did not execute once and deliver updated rules: %v", updated)
 	}
-	args["context"] = blocked["context"]
-	out := mapValue(s.appsSDKCallForRequest(r, "exec", args))
-	if mapValue(out["result"])["answer"] != json.Number("42") {
-		t.Fatalf("refreshed rules not usable: %v", out)
+	args["context"] = updated["context"]
+	repeated := mapValue(s.appsSDKCallForRequest(r, "exec", args))
+	if repeated["executed"] == false || repeated["instructions"] != nil {
+		t.Fatalf("updated context was refused or repeated instructions: %v", repeated)
+	}
+}
+
+func TestChangedInstructionsAreDeliveredWithExecutionError(t *testing.T) {
+	s, r, path := instructionFixture(t)
+	s.cfg.InstructionSessionReceipts = false
+	search := instructionDiscovery(t, s, r)
+	if err := os.WriteFile(path, []byte("Updated rules for failing execution."), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := mapValue(s.appsSDKCallForRequest(r, "exec", map[string]any{"code": "throw new Error('expected failure');", "context": search["context"]}))
+	if result["error"] == nil || !strings.Contains(firstString(result, "instructions"), "Updated rules") || firstString(result, "context") == "" {
+		t.Fatalf("execution error did not carry the new instructions: %v", result)
+	}
+}
+
+func TestMissingForgedAndExpiredReceiptsStillRefuseExecution(t *testing.T) {
+	for _, kind := range []string{"missing", "forged", "expired"} {
+		t.Run(kind, func(t *testing.T) {
+			s, r, _ := instructionFixture(t)
+			s.cfg.InstructionSessionReceipts = true
+			args := map[string]any{"code": "return 42;"}
+			switch kind {
+			case "forged":
+				args["context"] = "ic1_forged"
+			case "expired":
+				s.protocolResourceRead(r, startupInstructionsResourceURI)
+				key := instructionReceiptKey(r)
+				s.instructionReceiptMu.Lock()
+				item := s.instructionReceipts[key]
+				item.Expires = time.Now().Add(-time.Second)
+				s.instructionReceipts[key] = item
+				s.persistInstructionReceiptsLocked()
+				s.instructionReceiptMu.Unlock()
+			}
+			result := mapValue(s.appsSDKCallForRequest(r, "exec", args))
+			if result["executed"] != false || firstString(mapValue(result["error"]), "code") != "instructions_required" {
+				t.Fatalf("%s authorization was accepted: %v", kind, result)
+			}
+		})
 	}
 }
 func TestInstructionContextMetadataReadIsNotDelivery(t *testing.T) {
@@ -256,8 +298,12 @@ func TestInstructionContextBoundProfileRules(t *testing.T) {
 		withContext := requestWithInstructionContext(requests[i], map[string]any{"context": receipts[i]})
 		failure := s.requireInstructionContext(withContext, "hub", "code_mode")
 		if tc.set == "rules-a" {
-			if failure["executed"] != false || failure["instructions"] != "Updated rules for profile A.\n\n<!-- gptadmin-shared-workflow -->\n"+sharedWorkflowInstructions {
-				t.Fatalf("profile %s kept outdated shared rules: %v", tc.profile, failure)
+			if failure != nil {
+				t.Fatalf("valid prior delivery was refused for profile %s: %v", tc.profile, failure)
+			}
+			updated := mapValue(s.appsSDKCallForRequest(withContext, "exec", map[string]any{"code": "return 42;"}))
+			if updated["result"] != json.Number("42") || !strings.HasPrefix(firstString(updated, "instructions"), "Updated rules for profile A.\n\n") {
+				t.Fatalf("profile %s did not execute and receive changed rules: %v", tc.profile, updated)
 			}
 		} else if failure != nil {
 			t.Fatalf("unrelated profile %s was invalidated: %v", tc.profile, failure)

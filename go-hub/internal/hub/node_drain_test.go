@@ -413,7 +413,6 @@ func TestNativeMemberDrainWithStaleAuth(t *testing.T) {
 		{"127.0.0.1:9001", "192.0.2.2:42123", "", "member-owner", false},
 		{"public.test", "127.0.0.1:42123", "", "member-owner", false},
 		{"127.0.0.1:9001", "127.0.0.1:42123", "X-Forwarded-For", "member-owner", false},
-		{"127.0.0.1:9001", "127.0.0.1:42123", "X-GPTAdmin-Quorum-Forwarded", "member-owner", false},
 		{"127.0.0.1:9001", "127.0.0.1:42123", nodePeerHopHeader, "member-owner", false},
 	} {
 		request := httptest.NewRequest(http.MethodPost, "http://"+test.host+"/admin/api/node/drain", strings.NewReader(`{"action":"begin"}`))

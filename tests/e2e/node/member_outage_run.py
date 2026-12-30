@@ -81,7 +81,7 @@ class Node(Executor):
                         GPTADMIN_ENV_FILE=str(self.directory / "no.env"),
                         GPTADMIN_HUB_HOST="127.0.0.1", GPTADMIN_HUB_PORT=str(port),
                         GPTADMIN_AUTH_MODE="reader" if reader else "writer",
-                        GPTADMIN_MESH_MODE="raft",
+                        GPTADMIN_MESH_MODE="off",
                         GPTADMIN_NODE_HEARTBEAT_INTERVAL_S="1",
                         GPTADMIN_NODE_PUBLIC_URL=self.origin if reader else public_url,
                         PUBLIC_ORIGIN=public_url, MCP_RESOURCE=public_url + "/mcp",
@@ -281,12 +281,7 @@ class TaskCallError(RuntimeError):
         self.code = error.get("code")
         receipt = error.get("receipt") or {}
         status = receipt.get("http_status")
-        self.awaiting_executor = (
-            status == 503 and receipt.get("executed") is False and receipt.get("retryable") is True
-            and receipt.get("detail") == "enrolled executor has not advertised a bound quorum queue"
-        )
-        reason = ", awaiting executor enrollment" if self.awaiting_executor else ""
-        super().__init__(f"MCP task call {detail.get('status')} ({self.code}, HTTP {status}{reason})")
+        super().__init__(f"MCP task call {detail.get('status')} ({self.code}, HTTP {status})")
 
 
 async def task_call(session, context, code, *, target=None):

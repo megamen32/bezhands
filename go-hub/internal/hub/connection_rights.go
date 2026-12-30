@@ -33,6 +33,7 @@ const (
 type connectionGrant struct {
 	machines []string
 	until    time.Time // zero: no end of its own
+	digests  []string  // of its credentials, once a node that cannot sign serves too
 }
 
 type connectionRecords map[connectionrights.Subject]connectionrights.Record
@@ -138,14 +139,14 @@ func signConnectionGrants(key ed25519.PrivateKey, prior connectionRecords, grant
 		next = connectionRecords{}
 	}
 	var failed error
-	issue := func(subject connectionrights.Subject, machines []string, until time.Time) {
+	issue := func(subject connectionrights.Subject, machines []string, until time.Time, digests ...string) {
 		before, known := prior[subject]
 		// A decision never ends before the one it replaces. An executor may then
 		// forget an expired record without reviving an older grant.
 		if known && before.Record.NotAfter.After(until) {
 			until = *before.Record.NotAfter
 		}
-		record, err := connectionrights.Issue(key, subject, connectionrights.Version(at.generation, at.now, before.Record.Version), machines, until)
+		record, err := connectionrights.Issue(key, subject, connectionrights.Version(at.generation, at.now, before.Record.Version), machines, until, digests...)
 		if err != nil {
 			failed = errors.Join(failed, err)
 			return
@@ -172,18 +173,18 @@ func signConnectionGrants(key ed25519.PrivateKey, prior connectionRecords, grant
 			due = until.Truncate(time.Second)
 		}
 		before, known := prior[subject]
-		if known && connectionrights.Grants(before, grant.machines) && !before.Record.NotAfter.Before(due) {
+		if known && connectionrights.Grants(before, grant.machines, grant.digests...) && !before.Record.NotAfter.Before(due) {
 			continue
 		}
 		machines := grant.machines
-		if _, err := connectionrights.Issue(key, subject, 1, machines, until); errors.Is(err, connectionrights.ErrTooManyMachines) {
+		if _, err := connectionrights.Issue(key, subject, 1, machines, until, grant.digests...); errors.Is(err, connectionrights.ErrTooManyMachines) {
 			failed = errors.Join(failed, err)
 			machines = []string{connectionrights.NoMachine}
-			if known && connectionrights.Grants(before, machines) && !before.Record.NotAfter.Before(due) {
+			if known && connectionrights.Grants(before, machines, grant.digests...) && !before.Record.NotAfter.Before(due) {
 				continue
 			}
 		}
-		issue(subject, machines, until)
+		issue(subject, machines, until, grant.digests...)
 	}
 	return next, failed
 }
@@ -254,16 +255,18 @@ func claimsSubject(claims map[string]any) connectionrights.Subject {
 }
 
 type connectionRightsBundle struct {
-	Schema   int    `json:"schema"`
-	Revision string `json:"revision"`
+	Profiles map[string]AccessProfile `json:"profiles,omitempty"`
+	Schema   int                      `json:"schema"`
+	Revision string                   `json:"revision"`
 	// Generation is the access state these decisions were made from.
-	Generation uint64                    `json:"generation,omitempty"`
-	Unchanged  bool                      `json:"unchanged,omitempty"`
-	Key        string                    `json:"key,omitempty"`
-	TokenKID   string                    `json:"token_kid,omitempty"`
-	Issuers    []string                  `json:"issuers,omitempty"`
-	Resources  []string                  `json:"resources,omitempty"`
-	Records    []connectionrights.Record `json:"records,omitempty"`
+	Generation  uint64                        `json:"generation,omitempty"`
+	Unchanged   bool                          `json:"unchanged,omitempty"`
+	Key         string                        `json:"key,omitempty"`
+	Transitions []connectionrights.Transition `json:"home_transitions,omitempty"`
+	TokenKID    string                        `json:"token_kid,omitempty"`
+	Issuers     []string                      `json:"issuers,omitempty"`
+	Resources   []string                      `json:"resources,omitempty"`
+	Records     []connectionrights.Record     `json:"records,omitempty"`
 }
 
 func (b connectionRightsBundle) withRecords(records connectionRecords) connectionRightsBundle {

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	meshcore "github.com/megamen32/mesh-core/bindings/go"
 )
 
@@ -23,9 +23,6 @@ const (
 	orderedSyncCheck = 30 * time.Second
 	// MeshD refuses a reply over 128 KiB; a larger set travels in several.
 	orderedReplyBudget = 96 << 10
-	// A peer that answered before may have been rolled back to a release that
-	// knows only record lists.
-	orderedSyncForgive = 3
 )
 
 // orderedSyncNote says which records a member holds and up to which version of
@@ -33,33 +30,30 @@ const (
 type orderedSyncNote struct {
 	Fingerprint string `json:"fingerprint"`
 	Pulled      string `json:"pulled,omitempty"`
+	URL         string `json:"url,omitempty"` // the sender's own public address
 }
 
 // orderedPeerSync is what this Hub knows about one peer's replica.
 type orderedPeerSync struct {
-	speaks, legacy, behind, busy bool
-	failures                     int
-	roster                       uint64
-	pulled                       string // the peer's fingerprint this Hub has read up to
-	confirmed                    string // this Hub's fingerprint the peer has read up to
-	checked                      time.Time
+	behind, busy bool
+	roster       uint64
+	pulled       string // the peer's fingerprint this Hub has read up to
+	confirmed    string // this Hub's fingerprint the peer has read up to
+	checked      time.Time
+	met          bool   // the peer has sent or answered a note
+	url          string // the public address it named, if any
 }
 
 // due decides whether the pair needs an exchange now. A settled pair stays
 // silent: both sides have read each other's current records.
 func (p orderedPeerSync) due(local string, roster uint64, now time.Time) bool {
-	return !p.busy && (p.legacy || p.behind || p.confirmed != local || p.roster != roster || now.Sub(p.checked) >= orderedSyncCheck)
-}
-
-// asksList reports whether the peer should be asked with the record list only
-// older releases understand.
-func (p orderedPeerSync) asksList(now time.Time) bool {
-	return p.legacy && now.Sub(p.checked) < orderedSyncCheck
+	return !p.busy && (p.behind || p.confirmed != local || p.roster != roster || now.Sub(p.checked) >= orderedSyncCheck)
 }
 
 // heard applies the note a peer sent or answered with. It reports whether this
 // Hub still has to read that peer's records.
 func (p *orderedPeerSync) heard(local string, note orderedSyncNote) bool {
+	p.met, p.url = true, note.URL
 	if note.Fingerprint == local {
 		p.pulled, p.confirmed = local, local
 	} else if note.Pulled == local {
@@ -144,31 +138,22 @@ func (s *Server) exchangeOrdered(ctx context.Context, peer string, send orderedS
 		}
 		known = *p
 	})
-	if known.asksList(now) {
-		return s.pullOrderedRecords(ctx, peer, send)
-	}
 	local := o.Fingerprint()
-	raw, err := send(ctx, peer, map[string]orderedSyncNote{orderedSyncKey: {Fingerprint: local, Pulled: known.pulled}})
-	var reply map[string]orderedSyncNote
-	note, speaks := orderedSyncNote{}, false
-	if err == nil && json.Unmarshal(raw, &reply) == nil {
-		note, speaks = reply[orderedSyncKey]
+	raw, err := send(ctx, peer, map[string]orderedSyncNote{orderedSyncKey: {Fingerprint: local, Pulled: known.pulled, URL: s.cfg.NodePublicURL}})
+	if err != nil {
+		return err
 	}
-	if !speaks {
-		failures := known.failures + 1
-		o.sync.with(peer, func(p *orderedPeerSync) { p.failures = failures })
-		if known.speaks && failures < orderedSyncForgive {
-			return errors.Join(errors.New("ordered peer did not answer"), err)
-		}
-		if err := s.pullOrderedRecords(ctx, peer, send); err != nil {
-			return err
-		}
-		o.sync.with(peer, func(p *orderedPeerSync) { p.speaks, p.legacy, p.failures, p.checked = false, true, 0, now })
-		return nil
+	var reply map[string]orderedSyncNote
+	note, ok := orderedSyncNote{}, false
+	if json.Unmarshal(raw, &reply) == nil {
+		note, ok = reply[orderedSyncKey]
+	}
+	if !ok {
+		return errors.New("ordered peer did not answer")
 	}
 	behind := false
 	o.sync.with(peer, func(p *orderedPeerSync) {
-		p.speaks, p.legacy, p.failures, p.checked = true, false, 0, now
+		p.checked = now
 		behind = p.heard(local, note)
 	})
 	if !behind {
@@ -186,7 +171,7 @@ func (s *Server) exchangeOrdered(ctx context.Context, peer string, send orderedS
 // newer ones, reply after reply. A record this Hub refuses is named as well, so
 // it neither returns nor keeps the records behind it out of the next reply.
 func (s *Server) pullOrderedRecords(ctx context.Context, peer string, send orderedSend) error {
-	var received []quorum.Digest
+	var received []controlstore.Digest
 	for {
 		raw, err := send(ctx, peer, append(s.ordered.KnownDigests(), received...))
 		if err != nil {
@@ -206,7 +191,7 @@ func (s *Server) pullOrderedRecords(ctx context.Context, peer string, send order
 			return nil
 		}
 		for _, r := range exchange.Records {
-			received = append(received, quorum.Digest{NodeID: r.NodeID, Namespace: r.Namespace, Key: r.Key, HLC: r.HLC})
+			received = append(received, controlstore.Digest{NodeID: r.NodeID, Namespace: r.Namespace, Key: r.Key, HLC: r.HLC})
 		}
 	}
 }
@@ -224,10 +209,9 @@ func decodeOrderedNote(raw []byte) (orderedSyncNote, bool) {
 // that the sender holds something new schedules this Hub's own read.
 func (s *Server) answerOrderedNote(peer string, note orderedSyncNote) map[string]orderedSyncNote {
 	local := s.ordered.Fingerprint()
-	reply := orderedSyncNote{Fingerprint: local}
+	reply := orderedSyncNote{Fingerprint: local, URL: s.cfg.NodePublicURL}
 	behind := false
 	s.ordered.sync.with(peer, func(p *orderedPeerSync) {
-		p.speaks, p.legacy = true, false
 		behind = p.heard(local, note)
 		reply.Pulled = p.pulled
 	})
@@ -238,16 +222,16 @@ func (s *Server) answerOrderedNote(peer string, note orderedSyncNote) map[string
 }
 
 // newerOrderedRecords answers a record list within one reply's budget.
-func (s *Server) newerOrderedRecords(ctx context.Context, have []quorum.Digest) (orderedExchange, error) {
+func (s *Server) newerOrderedRecords(ctx context.Context, have []controlstore.Digest) (orderedExchange, error) {
 	advertised, _ := s.ordered.Digests(ctx)
-	records, err := s.ordered.Pull(ctx, quorum.MissingDigests(have, advertised))
+	records, err := s.ordered.Pull(ctx, controlstore.MissingDigests(have, advertised))
 	if err != nil {
 		return orderedExchange{}, err
 	}
 	return boundedExchange(records, orderedReplyBudget), nil
 }
 
-func boundedExchange(records []quorum.ControlRecord, budget int) orderedExchange {
+func boundedExchange(records []controlstore.ControlRecord, budget int) orderedExchange {
 	size := 0
 	for i, r := range records {
 		size += len(orderedJSON(r)) + 1

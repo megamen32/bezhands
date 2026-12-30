@@ -53,7 +53,7 @@ def test_newer_installed_version_skip_preserves_existing_config_bytes(tmp_path):
     ((False, True), 'bezhands-ubuntu-x64-client.tar.gz'),
 ])
 def test_legacy_update_resolves_numeric_full_release_before_manifest(monkeypatch, tmp_path, flags, artifact):
-    base = 'https://github.com/megamen32/gptadmin_opensource/releases/'
+    base = 'https://github.com/megamen32/bezhands/releases/'
     monkeypatch.setattr(cli, 'need_root', lambda: None)
     monkeypatch.setattr(cli, '_reject_legacy_update_for_unified_node', lambda: None)
     monkeypatch.setattr(cli, '_update_runtime_paths', lambda: [])
@@ -83,12 +83,12 @@ def test_legacy_update_resolves_numeric_full_release_before_manifest(monkeypatch
 
 @pytest.mark.parametrize(('entries', 'expected_version'), [
     (((1248, 'Bez Hands v1248'), (1247, 'GPTAdmin v1247')), 1248),
-    (((1249, 'GPTAdmin v1249'), (1248, 'Bez Hands v1248')), 1248),
-    (((1276, 'Bez Hands v1276'),), 1276),
-    (((1248, 'Bez Hands 1248'), (1247, 'Bez Hands v1247')), 1247),
+    (((1280, 'Bez Hands v1280'), (1279, 'Bez Hands v1279')), 1280),
+    (((1280, 'BezHands v1280'), (1279, 'Bez Hands v1279')), 1280),
+    ((('1280-dev.1', 'Bez Hands v1280'), ('01281', 'Bez Hands v1281'), (1279, 'Bez Hands v1279')), 1279),
 ])
-def test_published_full_release_accepts_bez_hands_title(monkeypatch, entries, expected_version):
-    """Select the highest exact Bez Hands title."""
+def test_published_full_release_is_the_highest_version_tag(monkeypatch, entries, expected_version):
+    """The tag names the version; the title is for people."""
     cli._published_full_release.cache_clear()
     feed = '<feed xmlns="http://www.w3.org/2005/Atom">' + ''.join(
         f'<entry><id>tag:github.com,2008:Repository/1/v{version}</id><title>{title}</title></entry>'
@@ -780,6 +780,50 @@ def test_macos_install_schedules_without_starting_update(monkeypatch, tmp_path):
     schedule({'GPTADMIN_AUTO_UPDATE': 'true'}, run_now=True)
     assert calls[-1][0] == 'start'
 
+
+
+@pytest.mark.parametrize(("installed", "override", "expected"), [
+    (("gptadmin",), None, "gptadmin"),
+    (("bezhands",), None, "bezhands"),
+    (("bezhands", "gptadmin"), None, "bezhands"),
+    (("bezhands", "gptadmin", "custom"), "custom", "custom"),
+    (("gptadmin",), "bezhands", None),
+    ((), None, None),
+])
+def test_macos_autoupdate_wrapper_uses_installed_cli(monkeypatch, tmp_path, installed, override, expected):
+    import runpy
+    # A real generated wrapper executes a harmless stand-in, never launchd or update.
+    home = tmp_path / "home with spaces"
+    bin_dir = home / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    for name in installed:
+        entry = bin_dir / name
+        entry.write_text(
+            "import json, os, sys\n"
+            "print(json.dumps([sys.argv[0], sys.argv[1:], os.environ['GPTADMIN_CLI_PATH']]))\n"
+        )
+        entry.chmod(0o755)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setenv("GPTADMIN_INSTALL_MODE", "user")
+    monkeypatch.setenv("GPTADMIN_USER_HOME", str(home))
+    monkeypatch.setenv("GPTADMIN_HOME", str(tmp_path / "install"))
+    monkeypatch.setenv("GPTADMIN_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.delenv("GPTADMIN_CLI_PATH", raising=False)
+    if override is not None:
+        monkeypatch.setenv("GPTADMIN_CLI_PATH", str(bin_dir / override))
+    wrapper = tmp_path / "run_auto_update.sh"
+    wrapper.write_text(runpy.run_path(str(CLI))["_autoupdate_wrapper_source"]())
+    result = subprocess.run(
+        ["/bin/sh", str(wrapper)], env={"HOME": str(home), "PATH": os.defpath},
+        capture_output=True, text=True, timeout=10,
+    )
+    if expected is None:
+        assert result.returncode != 0 and not result.stdout
+        assert str(bin_dir / (override or "bezhands")) in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    entry = str(bin_dir / expected)
+    assert json.loads(result.stdout) == [entry, ["--user", "update", "--auto"], entry]
 
 def test_macos_launchd_bootout_is_not_duplicated_before_bootstrap():
     # After the fix that splits svc_enable_start into svc_enable (load-only)

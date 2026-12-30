@@ -120,7 +120,7 @@ func applyAdoptions(requests map[string]persistedSecretRequest, adopt []adoption
 		if !ok || linked[a.External] || r.OwnerFingerprint != sharedVault || !readyRemembered(r) || r.External != "" || !strings.EqualFold(r.Name, a.Name) {
 			continue
 		}
-		r.External, r.ExternalHash = a.External, a.ValueHash
+		r.External, r.ExternalHash, r.OwnerLogin = a.External, a.ValueHash, false
 		out[a.Ref] = r
 		linked[a.External] = true
 		n++

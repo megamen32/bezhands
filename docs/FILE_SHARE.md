@@ -9,11 +9,13 @@ Use the Hub's `file_share` tool to issue resumable HTTPS bearer links for an enr
 
 Set an HTTPS `HUB_PUBLIC_URL` or `PUBLIC_ORIGIN` on each Node issuing links. Configure its ingress to pass PUT, GET and HEAD for `/_file-share/`, stream requests and responses, and omit capability paths from access logs. A grant's URL carries its bearer secret. Upload resumption requires the owning process and its staging file.
 
-For local HTTPS verification with isolated Node processes:
+If your container cannot reach the URL, follow the response's `hint`: use `fleet_transfer` between enrolled nodes or run `next_step` on a machine with access to the URL and the local file location. The hub does not probe the caller's network.
+
+Linux CI interrupts both upload and download halfway through a 1 GiB file, checks that curl transfers only the remaining bytes, compares SHA-256 and checks peak RSS growth against 64 MiB per node. To reproduce with isolated processes:
 
 ```bash
 (cd go-hub && go build -o ../.tmp/e2e-bin/gptadmin-node ./cmd/gptadmin-node)
-python3 tests/e2e/node/peer_run.py .tmp/e2e-bin/gptadmin-node --protocol mcp --file-share --share-bytes 1610612736
+python3 tests/e2e/node/peer_run.py .tmp/e2e-bin/gptadmin-node --protocol mcp --file-share --share-bytes 1073741824
 ```
 
 Rollback by restoring the previous Node binary and ingress routing. The previous binary does not serve these bearer URLs. Existing MCP `file_transfer` remains available for bounded private transfers.

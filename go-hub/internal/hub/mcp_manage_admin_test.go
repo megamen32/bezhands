@@ -318,3 +318,15 @@ func TestAdminMCPAttachAuthorizationAndValidationDoNotQueue(t *testing.T) {
 		t.Fatal("a rejected attachment queued work")
 	}
 }
+
+func TestMCPToolSummariesKeepNameAndPurpose(t *testing.T) {
+	raw := map[string]any{"response": map[string]any{"structuredContent": map[string]any{"result": map[string]any{"structuredContent": map[string]any{
+		"tools": []any{map[string]any{"name": "forecast", "description": "Weather for a city", "inputSchema": map[string]any{}}, map[string]any{"name": "ping", "title": "Ping"}}}}}}}
+	tools, err := mcpToolSummaries(raw)
+	if err != nil || len(tools) != 2 || tools[0]["description"] != "Weather for a city" || tools[1]["description"] != "Ping" || len(tools[0]) != 2 {
+		t.Fatalf("tools = %#v, %v", tools, err)
+	}
+	if _, err := mcpToolSummaries(map[string]any{"status": "completed"}); err == nil {
+		t.Fatal("a missing list must not read as no tools")
+	}
+}

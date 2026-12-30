@@ -317,7 +317,7 @@ build_cli() {
   cp -f cli.py "$ART_DIR/cli/gptadmin.py"
   mkdir -p "$ART_DIR/cli/scripts"
   cp -f tools/managed_mcp_stdio.py "$ART_DIR/cli/scripts/"
-  cp -f scripts/gptadmin_node_manage.py scripts/gptadmin_node_probe.py scripts/gptadmin_node_autoupdate.py "$ART_DIR/cli/scripts/"
+  cp -f scripts/gptadmin_node_manage.py scripts/gptadmin_node_probe.py scripts/gptadmin_node_autoupdate.py scripts/gptadmin_origin_dns.py "$ART_DIR/cli/scripts/"
   chmod 755 "$ART_DIR/cli/gptadmin.py"
   (cd "$ART_DIR" && tar -czf gptadmin-cli.tar.gz.tmp.$$ cli && mv -f gptadmin-cli.tar.gz.tmp.$$ gptadmin-cli.tar.gz)
   echo "built: $ART_DIR/gptadmin-cli.tar.gz"
@@ -692,13 +692,13 @@ It is intended to run in Termux in long-poll mode; the GPTAdmin hub stays on you
 
 Install:
 
-    curl -fsSL https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install_android.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install_android.sh | bash
 
 Optional Shizuku/rish privilege mode:
 
     # Default is auto. Export rish/rish_shizuku.dex from Shizuku into Termux
     # and restart ShellMCP; explicit root/sudo shell_exec requests will use rish.
-    curl -fsSL https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install_android.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install_android.sh | bash
 
 Modes:
 
@@ -792,7 +792,7 @@ PY
     cp -f cli.py "$tmp/cli/gptadmin.py"
     mkdir -p "$tmp/cli/scripts"
     cp -f tools/managed_mcp_stdio.py "$tmp/cli/scripts/"
-    cp -f scripts/gptadmin_node_manage.py scripts/gptadmin_node_probe.py scripts/gptadmin_node_autoupdate.py "$tmp/cli/scripts/"
+    cp -f scripts/gptadmin_node_manage.py scripts/gptadmin_node_probe.py scripts/gptadmin_node_autoupdate.py scripts/gptadmin_origin_dns.py "$tmp/cli/scripts/"
     if [[ "$goos" == darwin ]]; then
       cp -f scripts/gptadmin_node_macos_manage.py scripts/gptadmin_node_macos_autoupdate.py "$tmp/cli/scripts/"
     fi

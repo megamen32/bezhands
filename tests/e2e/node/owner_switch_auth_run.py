@@ -54,7 +54,7 @@ def main():
                    SHELL_TOKEN=secrets.token_urlsafe(32), OAUTH_CLIENT_SECRET=signer,
                    PUBLIC_ORIGIN='https://owner-switch.test', MCP_RESOURCE='https://owner-switch.test/mcp',
                    GPTADMIN_AUTH_MODE=mode, GPTADMIN_AUTH_SNAPSHOT_MAX_BYTES=str(256 << 10),
-                   GPTADMIN_NODE_PEERS='{}', GPTADMIN_MESH_MODE='raft',
+                   GPTADMIN_NODE_PEERS='{}', GPTADMIN_MESH_MODE='off',
                    SHELL_NAME=name, SHELL_IDENTITY_DIR=str(directory),
                    SHELL_SPOOL_DIR=str(directory / 'spool'), SHELL_OUTBOX_DIR=str(directory / 'spool/outbox'),
                    SHELL_DEFAULT_CWD=str(directory), SHELL_DEFAULT_HOME=str(directory),
@@ -138,7 +138,7 @@ def main():
                                  {'client_id': client_id, 'role': 'client', 'access_mode': 'full',
                                   'ttl_days': 7}, nodes[name]['ctl'])
             return body if code == 200 else None
-        body = wait_for(lambda: try_issue(), timeout=45)  # raft leader election admits the writer
+        body = wait_for(lambda: try_issue(), timeout=45)
         return body['access_token']
 
     def execute_on(name, token, label):

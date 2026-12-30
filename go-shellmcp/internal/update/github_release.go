@@ -23,7 +23,7 @@ import (
 	"unicode/utf16"
 )
 
-const DefaultGitHubReleaseRepo = "megamen32/gptadmin_opensource"
+const DefaultGitHubReleaseRepo = "megamen32/bezhands"
 
 type GitHubReleaseConfig struct {
 	Repo           string
@@ -57,13 +57,13 @@ func GitHubAssetName(goos, goarch string) (string, error) {
 	}
 	switch goos {
 	case "linux":
-		return "gptadmin-ubuntu-" + arch + "-client.tar.gz", nil
+		return "bezhands-ubuntu-" + arch + "-client.tar.gz", nil
 	case "android":
-		return "gptadmin-android-" + arch + "-client.tar.gz", nil
+		return "bezhands-android-" + arch + "-client.tar.gz", nil
 	case "darwin":
-		return "gptadmin-macos-" + arch + "-client.tar.gz", nil
+		return "bezhands-macos-" + arch + "-client.tar.gz", nil
 	case "windows":
-		return "gptadmin-windows-" + arch + "-client.zip", nil
+		return "bezhands-windows-" + arch + "-client.zip", nil
 	default:
 		return "", fmt.Errorf("self-repair: unsupported os %q", goos)
 	}
@@ -86,16 +86,14 @@ func ApplyGitHubRelease(ctx context.Context, cfg GitHubReleaseConfig) (GitHubRel
 		return out, err
 	}
 	out.Build, out.Asset = cfg.DesiredBuild, asset
-	base := strings.TrimSpace(cfg.ReleaseBaseURL)
-	if base == "" {
-		base = fmt.Sprintf("https://github.com/%s/releases/download", repo)
+	file := func(name string) string {
+		return releaseFileURL(strings.TrimSpace(cfg.ReleaseBaseURL), repo, cfg.DesiredBuild, name)
 	}
-	base = strings.TrimRight(base, "/") + "/v" + strconv.Itoa(cfg.DesiredBuild) + "/"
 	client := cfg.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: 90 * time.Second}
 	}
-	checksums, err := fetchBytes(ctx, client, base+"gptadmin-checksums.txt")
+	checksums, err := fetchBytes(ctx, client, file(ReleaseChecksums))
 	if err != nil {
 		return out, err
 	}
@@ -108,7 +106,7 @@ func ApplyGitHubRelease(ctx context.Context, cfg GitHubReleaseConfig) (GitHubRel
 		return out, fmt.Errorf("self-repair: create workspace: %w", err)
 	}
 	defer os.RemoveAll(workspace)
-	archivePath, got, err := downloadTemp(ctx, client, base+asset, workspace, "release-*")
+	archivePath, got, err := downloadTemp(ctx, client, file(asset), workspace, "release-*")
 	if err != nil {
 		return out, err
 	}
@@ -499,29 +497,4 @@ func LatestBuildFromEnv() int {
 		return 0
 	}
 	return n
-}
-
-// ParseTagBuild parses a GitHub release tag into a build number. The
-// expected contract is exactly "v<digits>" (e.g. "v190"). Tags with
-// prerelease suffixes ("v999.20260906063550", "v190-rc1"), missing
-// "v" prefix, or non-positive builds are rejected so a misconfigured
-// release cannot silently downgrade or brick the self-repair path.
-func ParseTagBuild(tag string) (int, error) {
-	if !strings.HasPrefix(tag, "v") {
-		return 0, fmt.Errorf("self-repair: latest release tag %q does not start with v", tag)
-	}
-	suffix := strings.TrimPrefix(tag, "v")
-	if suffix == "" {
-		return 0, fmt.Errorf("self-repair: latest release tag %q is empty after v", tag)
-	}
-	for _, r := range suffix {
-		if r < '0' || r > '9' {
-			return 0, fmt.Errorf("self-repair: invalid latest release tag %q (non-numeric suffix %q)", tag, suffix)
-		}
-	}
-	build, err := strconv.Atoi(suffix)
-	if err != nil || build <= 0 {
-		return 0, fmt.Errorf("self-repair: invalid latest release tag %q (build %d)", tag, build)
-	}
-	return build, nil
 }

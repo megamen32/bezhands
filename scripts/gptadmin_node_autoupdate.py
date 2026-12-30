@@ -27,7 +27,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
-REPOSITORY = 'megamen32/gptadmin_opensource'
+REPOSITORY = 'megamen32/bezhands'
 RELEASE_PAGE_SIZE = 20
 MAX_RELEASE_PAGES = 5
 MAX_RELEASE_PAGE_BYTES = 2 * 1024**2
@@ -313,20 +313,14 @@ def get(url, maximum, deadline, destination=None):
     return (b''.join(parts) if destination is None else h.hexdigest())
 
 
-# The repository was renamed on 2026-12-24. GitHub redirects the old name, but its
-# release index names every asset with the new one.
-REPOSITORY_NAMES = (REPOSITORY, 'megamen32/bezhands')
-
-
 def published_asset(asset, tag, name):
     """This repository's own release asset under one stable URL."""
     path = '/releases/download/' + tag + '/' + name
-    if (asset.get('browser_download_url') not in ['https://github.com/' + repository + path
-                                                  for repository in REPOSITORY_NAMES]
+    if (asset.get('browser_download_url') != 'https://github.com/' + REPOSITORY + path
             or type(asset.get('size')) is not int or not 0 < asset['size'] <= 128 * 1024**2
             or not re.fullmatch(r'sha256:[0-9a-f]{64}', asset.get('digest', ''))):
         raise ValueError('Node asset URL/digest/size is not authoritative')
-    return {**asset, 'browser_download_url': 'https://github.com/' + REPOSITORY + path}
+    return asset
 
 
 def select_release(releases, arch):
@@ -362,10 +356,10 @@ def full_package_asset(release, arch):
 
 
 def select_full_release(releases, arch):
-    """'fleet' rule: the newest published stable full release — tag v<N> titled
-    'Bez Hands v<N>', neither draft nor prerelease, exactly
-    the rule the website download resolver applies — carrying this
-    architecture's Node package under the same asset checks as 'stable'."""
+    """'fleet' rule: the newest published stable full release (tag v<N>, neither
+    draft nor prerelease) carrying this architecture's Node package under the
+    same asset checks as 'stable'. The title of a release is for people: the
+    tag names the version, and the package is checked by itself."""
     if (arch not in ('amd64', 'arm64') or not isinstance(releases, list)
             or len(releases) > MAX_PUBLIC_NODE_RELEASES):
         raise ValueError('invalid public Node release index')
@@ -374,7 +368,7 @@ def select_full_release(releases, arch):
         if entry.get('draft') or entry.get('prerelease'):
             continue
         match = re.fullmatch(r'v([1-9][0-9]*)', entry.get('tag_name', ''))
-        if match and entry.get('name') == 'Bez Hands v' + match[1]:
+        if match:
             candidates.append((int(match[1]), entry.get('published_at', ''), entry, match[1]))
     if not candidates:
         raise RuntimeError('no accepted public full release exists')
@@ -397,7 +391,7 @@ def dev_channel_order(row):
     A dev build has the build number of its final release, so the order is the
     pair (version, dev number) and the final release follows its dev builds."""
     tag = row.get('tag_name')
-    if not isinstance(tag, str) or row.get('draft') is not False or row.get('name') != 'Bez Hands ' + tag:
+    if not isinstance(tag, str) or row.get('draft') is not False:
         return None
     build = dev_build(tag)
     if build:
@@ -772,9 +766,6 @@ def latest_public_full_release_from_atom(deadline):
         match = re.fullmatch(r'tag:github\.com,[0-9]+:Repository/[0-9]+/v([1-9][0-9]*)', identity)
         if not match:
             continue
-        title = entry.findtext('{http://www.w3.org/2005/Atom}title', '')
-        if title != 'Bez Hands v' + match[1]:
-            continue
         try:
             published = datetime.fromisoformat(updated.replace('Z', '+00:00')).timestamp()
         except (ValueError, OverflowError):
@@ -889,8 +880,6 @@ def one_published_release(releases, installed_version, fleet):
             continue
         match = re.fullmatch(pattern, row['tag_name'])
         if not match:
-            continue
-        if fleet and row.get('name') != 'Bez Hands v' + match[1]:
             continue
         if row.get('draft') is not False or row.get('prerelease') is not False or not row.get('published_at'):
             raise ValueError('installed Node channel has an unverifiable release publication')
@@ -1314,7 +1303,7 @@ def releases_from_atom(deadline):
     for entry in root.findall(space + 'entry'):
         match = re.fullmatch(r'tag:github\.com,[0-9]+:Repository/[0-9]+/(\S+)', entry.findtext(space + 'id', ''))
         if match:
-            rows.append({'tag_name': match[1], 'name': entry.findtext(space + 'title', ''), 'draft': False,
+            rows.append({'tag_name': match[1], 'draft': False,
                          'prerelease': dev_build(match[1]) is not None})
     if not rows:
         raise ValueError('public release feed names no release')
@@ -1806,7 +1795,7 @@ def main(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
             # guarded site-upgrade order: readers behind the writer drain fence
             # first, the writer last. The read-only dry-run plan decides.
             if admitted_voter is not None:
-                # A distributed pair is serialized by the live quorum authority, not a local site.
+                # A distributed pair is serialized by the live mesh authority, not a local site.
                 kind,readers='unmanaged',None
             else:
                 try:

@@ -27,7 +27,7 @@ func TestNativeArgvExecutesWithoutShellParsing(t *testing.T) {
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("shell command substitution executed: %v", err)
 	}
-	cmd, _ := buildCommand(context.Background(), req)
+	cmd, _ := buildCommand(context.Background(), req, nil)
 	if filepath.Base(cmd.Path) == "sh" || filepath.Base(cmd.Path) == "bash" ||
 		strings.Contains(strings.Join(cmd.Args, " "), "-c") {
 		t.Fatalf("argv unexpectedly used a shell: %+v", cmd.Args)
@@ -98,11 +98,11 @@ func TestNativeArgvUserSelectionPreservesPrivilegeBoundaries(t *testing.T) {
 		t.Fatalf("wrong default user: %s %v", user, explicit)
 	}
 	elevated := Request{Argv: []string{"sudo", "-n", "id"}, DefaultUser: "admin"}
-	if user, _ := TargetRunUser(elevated); user != "" {
-		t.Fatalf("explicit sudo should not be downshifted: %s", user)
+	if user, explicit := TargetRunUser(elevated); user != "admin" || explicit {
+		t.Fatalf("argv sudo changed the user: %s %v", user, explicit)
 	}
 	explicit := Request{Argv: []string{"printf", "%s", "arg ' $HOME"}, RunAsUser: "unprivileged"}
-	cmd, _ := buildCommand(context.Background(), explicit)
+	cmd, _ := buildCommand(context.Background(), explicit, nil)
 	if runtime.GOOS != "windows" {
 		if filepath.Base(cmd.Path) != "sudo" || strings.Join(cmd.Args, " ") == "" ||
 			cmd.Args[len(cmd.Args)-1] != "arg ' $HOME" {
@@ -110,9 +110,12 @@ func TestNativeArgvUserSelectionPreservesPrivilegeBoundaries(t *testing.T) {
 		}
 	}
 	if os.Geteuid() == 0 {
-		res := Run(context.Background(), Request{Argv: []string{"id", "-u"}, SpillDir: t.TempDir()}, 1024)
-		if res.ReturnCode == 0 || !strings.Contains(res.Error, "default user") {
-			t.Fatalf("implicit root execution was not rejected: %+v", res)
+		for _, request := range []Request{{Argv: []string{"id", "-u"}}, {Argv: []string{"sudo", "id", "-u"}}, {Cmd: "id -u # sudo"}} {
+			request.SpillDir = t.TempDir()
+			res := Run(context.Background(), request, 1024)
+			if res.ReturnCode == 0 || !strings.Contains(res.Error, "SHELLMCP_DEFAULT_USER") {
+				t.Fatalf("implicit root execution was not rejected: %+v", res)
+			}
 		}
 	}
 }

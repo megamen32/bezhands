@@ -1,6 +1,6 @@
 # Public Node release and automatic update
 
-Only megamen32/gptadmin_opensource is the binary origin. Standard public GitHub
+Only megamen32/bezhands is the binary origin. Standard public GitHub
 runners build Linux amd64 and arm64; publication runs after the full product gate.
 The job uses only the ephemeral built-in github.token with contents:write. No
 private checkout, PAT, SSH key, fleet credential or custom GitHub secret is read.
@@ -208,8 +208,7 @@ private log. The recovery writes a durable receipt before clearing the hold;
 unknown outcomes and failed rollbacks remain held. No command is replayed.
 
 The existing socket-primary controller is selected only for the verified
-inherited listener. An ordinary voting member uses native quorum-aware rolling
-updates; do not install a second competing listener or scheduler. A legacy
+inherited listener. Do not install a second competing listener or scheduler. A legacy
 primary without an inherited socket still requires its supported socket
 migration, not an implicit stop/start by the reconciler.
 
@@ -292,7 +291,7 @@ exact verified Public Product CI attempt. The manual
 `publish-full-release.yml` uses that same repository, artifact evidence,
 and `gptadmin-public-full-release` concurrency group. Both use repository
 scoped `contents: write` and `actions: read`, and publish release assets
-to `megamen32/gptadmin_opensource`. The self-hosted HAOS workflow is a
+to `megamen32/bezhands`. The self-hosted HAOS workflow is a
 separate publisher. This arrangement does not provide a persistent
 publisher checkout, pointer storage, or a read-only pointer origin.
 

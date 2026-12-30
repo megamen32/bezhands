@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# REMOVE_AFTER(1279): the standby Hub scheme (HAOS add-on, watchdog, promotion
+# controller, admin screen). The ordered mesh moves the role and the entry itself.
 set -euo pipefail
 
 OUTPUT=""
@@ -49,7 +51,6 @@ cp "$ROOT/scripts/gptadmin_failover_proxy.py" "$OUTPUT/gptadmin_hub_standby/"
 cp "$SRC/gptadmin_failover_runtime.py" "$OUTPUT/gptadmin_hub_standby/"
 cp "$ROOT/scripts/gptadmin_frpc_processes.py" "$OUTPUT/gptadmin_hub_standby/"
 cp "$SRC/gptadmin_failover_config.py" "$OUTPUT/gptadmin_hub_standby/"
-cp "$SRC/gptadmin_quorum_config.py" "$OUTPUT/gptadmin_hub_standby/"
 cp "$SRC/gptadmin_single_writer.py" "$OUTPUT/gptadmin_hub_standby/"
 
 APP_VERSION=$(python3 - "$ROOT/VERSION" "$OUTPUT/gptadmin_hub_standby/config.yaml" <<'PY'

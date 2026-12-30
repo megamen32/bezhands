@@ -133,15 +133,6 @@ func (s *Server) NodeDrainStatus() NodeDrainStatus {
 		gate.SetQueueDrainPending(draining && (submissions > 0 || counters.UnfinishedExecutions > 0))
 	}
 	counters.ActiveCallbacks, counters.OutboxPending = s.nodeRuntimeCounterValues()
-	if draining && hook == nil && s.quorumNode != nil && s.quorumPrivateTLS != nil && !s.quorumNode.Status().Leader {
-		// A standalone Hub cannot account for work already delivered to an
-		// external executor. A unified node has fenced local polls and tracks
-		// their callbacks and durable result outbox regardless of Raft role.
-		counters.UnfinishedExecutions++
-		if reason == "" {
-			reason = "quorum follower in-flight task verification unavailable"
-		}
-	}
 	_, localGate := hook.(interface{ SetQueueDraining(bool) })
 	return NodeDrainStatus{LocalExecutorGate: localGate, Draining: draining, Reason: reason, Since: drainTimestamp(since), ReadyToStop: draining && counters.allZero(), Counters: counters}
 }
@@ -205,7 +196,7 @@ func (s *Server) unfinishedExecutionCount() int {
 		ownerID = s.taskOwner.id
 	}
 	for _, job := range s.shellJobs {
-		if job != nil && !taskTerminal(job.Status) && s.drainOwnedLocallyLocked(job.OwnerID, ownerID) && !detached[job.ID] && !s.durablePendingShellLocked(job) {
+		if job != nil && !taskTerminal(job.Status) && s.drainOwnedLocallyLocked(job.OwnerID, ownerID) && !detached[job.ID] && !job.rootStored && !s.durablePendingShellLocked(job) {
 			count++
 		}
 	}

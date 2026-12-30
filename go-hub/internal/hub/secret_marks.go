@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/url"
 	"regexp"
-	"sort"
 	"strings"
 )
 
@@ -90,7 +89,8 @@ func (unknownMark) Is(target error) bool { return target == ErrSecretNotFound }
 // explicitReferenceError explains a missing secret behind secret_env or $secret.
 // It never repeats the reference: it may be a password typed there by mistake.
 func explicitReferenceError(err error) error {
-	if !errors.Is(err, ErrSecretNotFound) {
+	var named unknownMark
+	if !errors.Is(err, ErrSecretNotFound) || errors.As(err, &named) {
 		return err
 	}
 	return fmt.Errorf("%w: pass the name or secret_ref of a saved secret, not its value. List them with secret_status", err)
@@ -122,10 +122,9 @@ type shellMarkArgs struct {
 	display     string            // the cmd as the caller wrote it, when a mark was rewritten
 	displayArgs map[string]any    // the caller's shell arguments, nil when nothing was rewritten
 	notes       []string
+	heredoc     []string // keys of marks that stay text in here-documents
 	changed     bool
 }
-
-var mcpShHelperArgv = []string{"bash", "-c", "IFS= read -r -d \"\" __gptadmin_source || :; eval -- \"unset __gptadmin_source\n$__gptadmin_source\" </dev/null"}
 
 // isMCPShHelperArgv is true only for the exact argv of the mcp.sh helper.
 func isMCPShHelperArgv(argv any) bool {
@@ -200,36 +199,6 @@ func markPlaceholder(value string) (map[string]any, bool) {
 		out["prefix"] = prefix
 	}
 	return out, true
-}
-
-// placeholderKeys lists the $secret keys of every placeholder in value, in a
-// stable order.
-func placeholderKeys(value any) []string {
-	var keys []string
-	var walk func(any)
-	walk = func(item any) {
-		switch typed := item.(type) {
-		case map[string]any:
-			if key, ok := typed["$secret"].(string); ok {
-				keys = append(keys, key)
-				return
-			}
-			names := make([]string, 0, len(typed))
-			for name := range typed {
-				names = append(names, name)
-			}
-			sort.Strings(names)
-			for _, name := range names {
-				walk(typed[name])
-			}
-		case []any:
-			for _, next := range typed {
-				walk(next)
-			}
-		}
-	}
-	walk(value)
-	return keys
 }
 
 // outputHasVisibleMark reports whether any string in a masked output holds a

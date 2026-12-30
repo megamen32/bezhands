@@ -3,6 +3,7 @@ package hub
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,10 +13,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	"github.com/megamen32/gptadmin/go-hub/internal/meshlink"
 	meshcore "github.com/megamen32/mesh-core/bindings/go"
 	"golang.org/x/sync/singleflight"
@@ -34,7 +37,8 @@ const (
 )
 
 type orderedControl struct {
-	*quorum.OrderedLwwStore
+	entry *entryWatch
+	*controlstore.OrderedLwwStore
 	sequencePromotion func() error
 	admission         func() *orderedObservation
 	sequenceVoters    map[string]string
@@ -45,6 +49,8 @@ type orderedControl struct {
 	signedRoster      func() (verifiedRoster, error)
 	mesh              *meshcore.Client
 	witnesses         singleflight.Group
+	doubted           atomic.Bool // no majority sees this node as the coordinator with the latest rights
+	questioned        atomic.Bool // one member refused a vote, perhaps because it knows newer rights
 	sync              orderedSyncState
 	mirror            orderedMirror
 	// observer names the supervised process that publishes the view:
@@ -99,12 +105,6 @@ func (o *orderedControl) coordinator() bool {
 
 func (o *orderedControl) writable() error {
 	return o.confirmWrite("")
-}
-
-// health reports the decision inputs behind the write gate so ingress and
-// update admission can tell a fenced reader from a node without an observer.
-func (o *orderedControl) health() map[string]any {
-	return o.healthContext(context.Background())
 }
 
 func (o *orderedControl) healthContext(parent context.Context) map[string]any {
@@ -251,6 +251,10 @@ func (s *Server) orderedNodeID() string {
 }
 
 func (s *Server) startOrdered(ctx context.Context) error {
+	// REMOVE_AFTER(1279): 1278 is the last version that could run on Raft.
+	if s.cfg.MeshMode == "raft" {
+		return errors.New("GPTADMIN_MESH_MODE=raft is gone: go back to 1.2.7.8, start it once with GPTADMIN_MESH_MODE=ordered, then update")
+	}
 	if s.cfg.MeshMode != "ordered" {
 		return nil
 	}
@@ -308,10 +312,10 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	if cfg.NodeID == "" {
 		cfg.NodeID = s.orderedNodeID()
 	}
-	var transport *quorumPrivateTLS
+	var transport *peerTLS
 	// The private HTTPS transport only exists with explicit peers.
 	if configured && len(cfg.Peers) > 0 {
-		transport, err = prepareQuorumPrivateTLS(cfg.Config)
+		transport, err = preparePeerTLS(cfg.peerConfig)
 		if err != nil {
 			return err
 		}
@@ -319,7 +323,7 @@ func (s *Server) startOrdered(ctx context.Context) error {
 			return errors.New("ordered mode configured peers require mesh status_file and private peer HTTPS configuration")
 		}
 	}
-	store, err := quorum.OpenOrderedLwwStore(filepath.Join(s.cfg.ConfigDir, "ordered-control.json"), cfg.NodeID)
+	store, err := controlstore.OpenOrderedLwwStore(filepath.Join(s.cfg.ConfigDir, "ordered-control.json"), cfg.NodeID)
 	if err != nil {
 		return err
 	}
@@ -350,23 +354,36 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	control.mesh, control.observer = meshClient, observer
 	control.configured = control.rosterDomain != ""
 	s.ordered = control
+	if meshClient != nil {
+		s.rightsUnconfirmed.Store(true)
+		s.adoptRecordedSource()
+	}
 	if snapshot := s.sequenceAdmissionBindings; snapshot != nil && snapshot.provisioned != nil {
 		s.ordered.sequenceVoters = snapshot.provisioned.voters
 	}
 	if s.authContinuityEnabled() {
 		s.ordered.admission = s.admissionState.Load
 	}
-	s.quorumPrivateTLS = transport
+	s.peerTLS = transport
+	watch, err := prepareEntryWatch(&cfg)
+	if err != nil {
+		return err
+	}
+	s.ordered.entry = watch
 	if cfg.ObserverConfig != "" {
-		if err := retireObserverLoad(cfg.ObserverConfig); err != nil {
-			log.Printf("ordered observer config keeps publishing load: %v", err)
-		}
 		s.superviseOrdered(ctx, cfg)
+	}
+	if s.localStandby() {
+		if err := s.clearStandbyCopies(); err != nil {
+			return err
+		}
+		s.serveOrderedMesh(ctx, cfg.ServiceSocket)
+		go s.maintainOrderedRoster(ctx)
+		return nil
 	}
 	if err := s.seedOrderedFromLocal(); err != nil {
 		return err
 	}
-	s.importPreviousRefreshFolder()
 	if err := s.loadAccessProfilesState(); err != nil {
 		return err
 	}
@@ -386,24 +403,12 @@ func (s *Server) startOrdered(ctx context.Context) error {
 		go s.maintainOrderedRoster(ctx)
 	}
 	if s.ordered.mesh != nil {
+		go s.yieldStalledRole(ctx)
 		if cfg.StatusFile != "" {
 			s.republishOrderedView(ctx, time.Second)
 			go s.mirrorOrderedStatus(ctx, time.Second, orderedStatusRefresh)
 		}
-		go func() {
-			ticker := time.NewTicker(2 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-s.taskRuntimeStop:
-					return
-				case <-ticker.C:
-					_ = s.reconcileOrderedAuthority()
-				}
-			}
-		}()
+		go s.followOrderedAuthority(ctx)
 	}
 	private := map[string]orderedSend{}
 	for id, peer := range transportPeers(transport) {
@@ -423,6 +428,9 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	// One exchange per Hub: MeshD when it runs, the private HTTPS peers otherwise.
 	if s.ordered.mesh != nil {
 		go s.followOrderedRecords(ctx, s.ordered.meshPeers)
+		if watch != nil {
+			go s.runEntryWatch(ctx, watch)
+		}
 	} else if len(private) != 0 {
 		go s.followOrderedRecords(ctx, func(context.Context) map[string]orderedSend {
 			observed := s.ordered.view().Candidates
@@ -438,7 +446,7 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	return nil
 }
 
-func transportPeers(transport *quorumPrivateTLS) map[string]quorum.Peer {
+func transportPeers(transport *peerTLS) map[string]meshPeer {
 	if transport == nil {
 		return nil
 	}
@@ -460,6 +468,15 @@ func (s *Server) seedOrderedFromLocal() error {
 	}
 	for id, names := range s.connectionToolListsLocked() {
 		if err := seed(connectionToolListsDomain, id, names, 0); err != nil {
+			return err
+		}
+	}
+	root := emptyRootState()
+	if err := readAccessStateJSON(s.rootAccessPath(), rootAccessBytes, &root); err != nil {
+		return err
+	}
+	for key, value := range root.records() {
+		if err := seed(rootAccessDomain, key, value, 0); err != nil {
 			return err
 		}
 	}
@@ -526,9 +543,9 @@ func readRegistrySnapshot(path string) (persistentRegistryState, error) {
 }
 
 type orderedExchange struct {
-	Digests []quorum.Digest        `json:"digests,omitempty"`
-	Records []quorum.ControlRecord `json:"records,omitempty"`
-	More    bool                   `json:"more,omitempty"`
+	Digests []controlstore.Digest        `json:"digests,omitempty"`
+	Records []controlstore.ControlRecord `json:"records,omitempty"`
+	More    bool                         `json:"more,omitempty"`
 }
 
 func (s *Server) orderedSync(w http.ResponseWriter, r *http.Request) {
@@ -550,7 +567,7 @@ func (s *Server) orderedSync(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.answerOrderedNote(peer, note))
 		return
 	}
-	var have []quorum.Digest
+	var have []controlstore.Digest
 	if err != nil || json.Unmarshal(raw, &have) != nil {
 		http.Error(w, "invalid digest", 400)
 		return
@@ -605,16 +622,39 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 	if s.ordered.answerRosterPull(conn, request.Peer, request.Body) {
 		return
 	}
+	if string(request.Body) == `"`+standbyPrompt+`"` {
+		_, _ = conn.Write(orderedJSON(s.requestStandbyPull(request.Peer)))
+		return
+	}
 	if !s.ordered.rosterPeer(request.Peer) {
+		return
+	}
+	if string(request.Body) == `"ordered-entry-v1"` {
+		o := s.ordered
+		if o.entry != nil && o.currentPeer(context.Background(), request.Peer) {
+			_, _ = conn.Write(orderedJSON(o.entry.snapshot(o.id)))
+		}
+		return
+	}
+	if string(request.Body) == `"ordered-roles-v1"` {
+		r := s.ordered.RosterState()
+		if !r.Limited && r.Allows(request.Peer) && r.Allows(s.ordered.id) {
+			_, _ = conn.Write(orderedJSON(map[string]any{"roles": true, "serial": r.Serial, "node": s.ordered.id}))
+		}
 		return
 	}
 	if len(request.Body) > 0 && request.Body[0] == '{' {
 		var vote struct {
-			Refresh *refreshRequest   `json:"oauth-rotation-v1"`
-			Write   *orderedWriteVote `json:"ordered-write-v1"`
-			Renew   *renewalProposal  `json:"ordered-renew-v2"`
+			Entry  *orderedWriteVote     `json:"ordered-entry-write-v1"`
+			Write  *orderedWriteVote     `json:"ordered-write-v1"`
+			Renew  *renewalProposal      `json:"ordered-renew-v2"`
+			Rights *orderedRightsRequest `json:"ordered-rights-v1"`
 		}
 		if json.Unmarshal(request.Body, &vote) != nil {
+			return
+		}
+		if vote.Rights != nil {
+			s.answerOrderedRights(conn, request.Peer, *vote.Rights)
 			return
 		}
 		if vote.Renew != nil {
@@ -623,17 +663,17 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 			}
 			return
 		}
+		if vote.Entry != nil {
+			if !strings.HasPrefix(vote.Entry.Change, "entry:") {
+				return
+			}
+			vote.Write = vote.Entry
+		}
 		if vote.Write != nil {
 			if s.witnessOrderedWrite(request.Peer, *vote.Write) {
 				_, _ = conn.Write(orderedJSON(orderedWriteAck{Node: s.ordered.id, Vote: *vote.Write}))
 			} else {
 				_, _ = conn.Write([]byte("false"))
-			}
-			return
-		}
-		if vote.Refresh != nil {
-			if request.Peer != s.ordered.id {
-				_ = json.NewEncoder(conn).Encode(s.answerPreviousRefresh(request.Peer, *vote.Refresh))
 			}
 			return
 		}
@@ -652,7 +692,7 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 		}
 		return
 	}
-	var have []quorum.Digest
+	var have []controlstore.Digest
 	if json.Unmarshal(request.Body, &have) != nil || !s.ordered.currentPeer(context.Background(), request.Peer) {
 		return
 	}
@@ -664,7 +704,7 @@ func orderedJSON(value any) []byte {
 	raw, _ := json.Marshal(value)
 	return raw
 }
-func (s *Server) projectOrdered(records []quorum.ControlRecord) error {
+func (s *Server) projectOrdered(records []controlstore.ControlRecord) error {
 	var registry, membership, toolLists bool
 	for _, r := range records {
 		switch r.Namespace {
@@ -719,8 +759,8 @@ func writeOrderedChanges[T any](o *orderedControl, domain string, before, after 
 	}
 	return commitOrderedChanges(o, changes)
 }
-func orderedChanges[T any](domain string, before, after map[string]T) ([]quorum.Mutation, error) {
-	var changes []quorum.Mutation
+func orderedChanges[T any](domain string, before, after map[string]T) ([]controlstore.Mutation, error) {
+	var changes []controlstore.Mutation
 	for key, v := range after {
 		raw, err := json.Marshal(v)
 		if err != nil {
@@ -735,20 +775,35 @@ func orderedChanges[T any](domain string, before, after map[string]T) ([]quorum.
 				continue
 			}
 		}
-		changes = append(changes, quorum.Mutation{Namespace: domain, Key: key, Record: quorum.Record{Value: raw}})
+		changes = append(changes, controlstore.Mutation{Namespace: domain, Key: key, Record: controlstore.Record{Value: raw}})
 	}
 	for key := range before {
 		if _, ok := after[key]; !ok {
-			changes = append(changes, quorum.Mutation{Namespace: domain, Key: key, Record: quorum.Record{Deleted: true}})
+			changes = append(changes, controlstore.Mutation{Namespace: domain, Key: key, Record: controlstore.Record{Deleted: true}})
 		}
 	}
 	return changes, nil
 }
-func commitOrderedChanges(o *orderedControl, changes []quorum.Mutation) error {
+func controlBatchDigest(mutations []controlstore.Mutation) ([32]byte, error) {
+	ordered := append([]controlstore.Mutation(nil), mutations...)
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].Namespace != ordered[j].Namespace {
+			return ordered[i].Namespace < ordered[j].Namespace
+		}
+		return ordered[i].Key < ordered[j].Key
+	})
+	encoded, err := json.Marshal(ordered)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(encoded), nil
+}
+
+func commitOrderedChanges(o *orderedControl, changes []controlstore.Mutation) error {
 	if len(changes) == 0 {
 		return nil
 	}
-	digest, err := quorumBatchDigest(changes)
+	digest, err := controlBatchDigest(changes)
 	if err != nil {
 		return err
 	}
@@ -884,7 +939,7 @@ func (s *Server) recordOrderedMembers(state *nodeMembershipState) error {
 	if err != nil {
 		return err
 	}
-	before, after := membershipQuorumAuthorityState(disk), membershipQuorumAuthorityState(state)
+	before, after := membershipAuthorityState(disk), membershipAuthorityState(state)
 	members, err := orderedChanges("member", before.Nodes, after.Nodes)
 	if err != nil {
 		return err

@@ -354,6 +354,7 @@ type codeModeBridge struct {
 	logs                  []any
 	logBytes              int
 	lastReceipt           map[string]any
+	explicitWaitReceipt   bool
 	completedReceipts     []map[string]any
 	completedReceiptBytes int
 	completedOmitted      int
@@ -683,7 +684,7 @@ func (b *codeModeBridge) facade(this *qjs.This) (*qjs.Value, error) {
 	} else {
 		result = mapValue(b.server.appsSDKCallForRequest(request, name, args))
 	}
-	if status := firstString(result, "status"); status == "failed" || status == "approval_required" || status == "running" || status == "queued" {
+	if status := firstString(result, "status"); status == "failed" || status == "approval_required" || status == "running" || status == "queued" || status == taskAwaitingRoot {
 		receipt := map[string]any{"status": status}
 		for _, key := range []string{"job_id", "task_id", "operation_id"} {
 			if v := firstString(result, key); v != "" {
@@ -864,6 +865,7 @@ func (b *codeModeBridge) discover(this *qjs.This) (*qjs.Value, error) {
 	sort.SliceStable(servers, func(i, j int) bool {
 		return discoveryMatchScore(servers[i], strings.ToLower(query)) > discoveryMatchScore(servers[j], strings.ToLower(query))
 	})
+	servers = exactChildDiscovery(servers, strings.ToLower(query))
 	for _, row := range servers {
 		delete(row, "meta")
 	}
@@ -873,6 +875,9 @@ func (b *codeModeBridge) discover(this *qjs.This) (*qjs.Value, error) {
 		resultData["truncated"] = true
 	}
 	result := b.server.compactTargetDescriptors("discover", resultData)
+	if query != "" {
+		shortChildDiscovery(mapValue(result))
+	}
 	b.recordToolCall("hub", "discover", "completed")
 	return b.jsonValue(this, result), nil
 }
@@ -1024,15 +1029,6 @@ func (b *codeModeBridge) readSchema(this *qjs.This, inspect bool) (*qjs.Value, e
 	}
 	// An unknown tool is an explicit miss, not a silent empty result.
 	return nil, b.fail("unknown_tool", fmt.Sprintf("target %q has no tool %q. Use schema({target:%q}) to list accessible names", target, tool, target), nil)
-}
-
-// call runs exactly one tool through the normal authorized execute path.
-//
-// It never retries. A failed, pending or non-terminal receipt stops the run: a
-// later call is refused and the whole script ends as failed with the original
-// receipt, so a script cannot swallow an error and keep producing effects.
-func (b *codeModeBridge) call(this *qjs.This) (*qjs.Value, error) {
-	return b.runCall(this, codeModeObjectArg(this, 0))
 }
 
 // startCall reserves an authorized nested call synchronously, then runs its
@@ -1284,8 +1280,14 @@ func (b *codeModeBridge) runCallData(args map[string]any, admitted bool) (any, e
 
 	shellHelper := truthy(args["__shell"]) && strings.HasPrefix(target, "shell:") && tool == "shell_exec"
 	callWait := remaining
+	seconds := intFromAny(resolvedArgs["timeout"])
+	commandWait := tool == "shell_exec" && seconds > 0
 	if !b.limits.timeoutExplicit {
-		callWait = min(callWait, codeModeDefaultCallWait)
+		if !commandWait {
+			callWait = min(callWait, codeModeDefaultCallWait)
+		} else if seconds <= int(remaining/time.Second) {
+			callWait = time.Duration(seconds) * time.Second
+		}
 	}
 	// Every dispatch can return a durable running handle. Reserve time for
 	// QuickJS to collect it before the actual caller/run deadline closes it.
@@ -1307,6 +1309,7 @@ func (b *codeModeBridge) runCallData(args map[string]any, admitted bool) (any, e
 		// Retain the accepted job even if the caller cancels before JS polls it.
 		b.mu.Lock()
 		b.lastReceipt = receipt
+		b.explicitWaitReceipt = b.limits.timeoutExplicit || commandWait
 		b.mu.Unlock()
 		return receipt, nil
 	}
@@ -1446,10 +1449,6 @@ func codeModeCallHasRunningHandle(response, payload map[string]any, status int) 
 		return true
 	}
 	return firstString(payload, "status") == "nonterminal"
-}
-
-func codeModeUsableValue(response map[string]any) any {
-	return codeModeUsableValueForTool(response, "", "")
 }
 
 func codeModeUsableValueForTool(response map[string]any, target, tool string) any {
@@ -1646,12 +1645,6 @@ func codeModeOperationReceipt(response map[string]any, target, tool string, payl
 		}
 	}
 	return receipt
-}
-
-// dispatch mirrors the ordinary execute path for one nested call, in the same
-// order, so authorization can never be weaker than a direct call.
-func (b *codeModeBridge) dispatch(callRequest *http.Request, target, tool string, callArgs, contract map[string]any, timeout time.Duration, idempotencyKey string) (map[string]any, int) {
-	return b.dispatchMode(callRequest, target, tool, callArgs, contract, timeout, idempotencyKey, false)
 }
 
 func (b *codeModeBridge) dispatchMode(callRequest *http.Request, target, tool string, callArgs, contract map[string]any, timeout time.Duration, idempotencyKey string, background bool) (map[string]any, int) {
@@ -1857,6 +1850,8 @@ func codeModeCallTerminal(response, inner map[string]any, status int) (string, s
 			detail = "nested tool failed"
 		}
 		return "failed", detail
+	case taskAwaitingRoot:
+		return "nonterminal", rootWaitMessage
 	case "running", "queued":
 		return "nonterminal", "the call is still running; read it with the job endpoint instead of retrying"
 	}

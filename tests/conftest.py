@@ -72,7 +72,6 @@ def _bootstrap_legacy_env() -> bool:
         os.environ["GPTADMIN_APPROVED_SERVERS_FILE"] = str(approved_file)
         os.environ["GPTADMIN_PENDING_SERVERS_FILE"] = str(BUILD_DIR / "pending_servers.json")
         os.environ["GPTADMIN_SERVERS_STATE_FILE"] = str(BUILD_DIR / "servers_state.json")
-        os.environ["GPTADMIN_TASKS_STATE_FILE"] = str(BUILD_DIR / "tasks_state.json")
         os.environ["GPTADMIN_MCP_AGENTS_STATE_FILE"] = str(BUILD_DIR / "mcp_agents_state.json")
         os.environ["GPTADMIN_MCP_JOBS_STATE_FILE"] = str(BUILD_DIR / "mcp_jobs_state.json")
         os.environ["GPTADMIN_AUTH_CLIENTS_STATE_FILE"] = str(BUILD_DIR / "auth_clients_state.json")

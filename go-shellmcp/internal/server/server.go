@@ -55,6 +55,12 @@ type Config struct {
 	// ConnectionRightsSource replaces the pinned key inside a node: it returns
 	// the key that the node's own Hub holds now, or nothing before the first one.
 	ConnectionRightsSource func() string
+	// KnownIdentity returns the name and server_id under which the node's own Hub
+	// knows the key with this fingerprint, or nothing.
+	KnownIdentity func(fingerprint string) (name, serverID string)
+	// identityReadOnly is for a command worker: it uses the node's identity file
+	// and never writes it.
+	identityReadOnly bool
 	// OutputFilter masks what the containing Hub knows as secret, and what it knew
 	// when the command started: OutputSecrets recorded that, in the Hub's own form.
 	OutputFilter       func(jobID string, start ...[]byte) (func(string, bool) (string, int), func(any) (any, error), error) `json:"-"`
@@ -276,23 +282,6 @@ func parseIntEnv(name string, fallback int) int {
 	return n
 }
 
-// firstToken returns the first whitespace-delimited token of s, or s
-// itself when there is no whitespace. Used to redact arbitrary shell
-// command strings to a searchable prefix in audit logs without leaking
-// arguments that may contain secrets.
-func firstToken(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	for i, r := range s {
-		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
-			return s[:i]
-		}
-	}
-	return s
-}
-
 func normalizeTraceID(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" || len(value) > 64 {
@@ -314,6 +303,7 @@ type Server struct {
 	transfers        binaryTransfers
 	streamUploadsMu  sync.Mutex
 	streamUploads    map[string]*streamUpload
+	root             rootDoor
 	// The five Hub-updated queue/spool/backoff fields are guarded by
 	// callbackMu; all other configuration stays immutable after New.
 	cfg                   Config
@@ -382,6 +372,8 @@ type Server struct {
 	selfRepairLastAttempt atomic.Int64
 	selfRepairLastCeiling atomic.Int64
 	selfRepairState       atomic.Value // string
+	selfRepairProblem     atomic.Value // string: why the last check or update failed
+	selfRepairCheckedAt   atomic.Int64 // unix seconds of the last check that got an answer or an error
 }
 
 func New(cfg Config) *Server {
@@ -421,9 +413,14 @@ func New(cfg Config) *Server {
 		// a new identity or load private key bytes merely to admit local commands.
 		ident, _ = loadExistingStandaloneIdentity(cfg.IdentityDir)
 	} else if cfg.IdentityDir != "" {
-		if id, err := security.LoadIdentity(cfg.IdentityDir, cfg.Name); err == nil {
-			ident = id
+		var err error
+		if cfg.identityReadOnly {
+			ident, err = security.ReadIdentity(cfg.IdentityDir)
 		} else {
+			ident, err = security.LoadIdentity(cfg.IdentityDir, cfg.Name, cfg.KnownIdentity)
+		}
+		if err != nil {
+			ident = nil
 			log.Printf("identity disabled: %v", err)
 		}
 	}
@@ -444,7 +441,6 @@ func New(cfg Config) *Server {
 		hc = hub.New(cfg.HubURL, ident, cfg.Token, cfg.HubDNSServer, cfg.HubResolveTo)
 		hc.OperationSequenceV1 = cfg.OperationSequenceV1
 		hc.LocalFilter = cfg.OutputFilter != nil && !cfg.sshConfigured()
-		hc.RestoreQuorumRoutes(cfg.IdentityDir)
 	}
 
 	var auditLog *audit.Logger
@@ -557,6 +553,7 @@ func New(cfg Config) *Server {
 			server.nativeRights = store
 		}
 	}
+	server.openRootDoor()
 	server.openConnectionAccess()
 	server.openCallJournal()
 	if server.hub != nil {
@@ -839,6 +836,11 @@ func (s *Server) decodeExec(w http.ResponseWriter, r *http.Request) (shell.Reque
 		return req, false
 	}
 	s.applyDefaults(&req)
+	if err := s.directRootError(req); err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": err.Error()})
+		return req, false
+	}
+	req.Sudo = s.sudoRule(false)
 	req.TraceID = normalizeTraceID(req.TraceID)
 	return req, true
 }
@@ -1085,6 +1087,11 @@ func (s *Server) execCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	req := body.Request
 	s.applyDefaults(&req)
+	if err := s.directRootError(req); err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": err.Error()})
+		return
+	}
+	req.Sudo = s.sudoRule(false)
 	req.TraceID = normalizeTraceID(req.TraceID)
 	jobID := body.JobID
 	if jobID == "" {
@@ -1462,6 +1469,7 @@ func (s *Server) newBeat() hub.Beat {
 	beat.Hostname = s.displayHostname
 	beat.GitCommit = GitCommit
 	beat.DefaultUser = s.cfg.DefaultUser
+	beat.RootDoor, beat.RunsAs, beat.RootChildren = s.rootFacts()
 	beat.DefaultHome = s.cfg.DefaultHome
 	beat.DefaultCwd = s.cfg.DefaultCwd
 	beat.SlotChoices = strings.Join([]string{os.Getenv("GPTADMIN_SLOT_BROWSER_USE"), os.Getenv("GPTADMIN_SLOT_COMPUTER_USE"), os.Getenv("GPTADMIN_SLOT_SECRETS")}, ",")
@@ -1476,10 +1484,7 @@ func (s *Server) newBeat() hub.Beat {
 	beat.QueuePollLatencyMS = s.queuePollLatencyMS.Load()
 	beat.OutboxRetryFailures = s.outboxRetryFailures.Load()
 	beat.OutboxDelivered = s.outboxDelivered.Load()
-	beat.SelfRepairDesired = int(s.selfRepairDesired.Load())
-	if v := s.selfRepairState.Load(); v != nil {
-		beat.SelfRepairState, _ = v.(string)
-	}
+	s.reportUpdates(&beat)
 	return beat
 }
 
@@ -1649,11 +1654,13 @@ func (s *Server) startPolledJob(ctx context.Context, q hub.QueueJob) error {
 	if q.ToolName != "" && q.ToolName != "shell_exec" {
 		run = func(ctx context.Context) {
 			ctx = withExecutionTask(ctx, q.ID, q.TraceID, q.ExecutionOrigin)
+			ctx = context.WithValue(ctx, rootAllowedKey{}, q.RootAllowed)
 			s.runCallbackTool(ctx, q.ID, q.TraceID, q.TraceParent, q.ToolName, q.Arguments, q.FilesystemACL, q.OperationID)
 		}
 	} else {
 		req := shellRequestFromQueueJob(q, s.cfg.SpillDir)
 		s.applyDefaults(&req)
+		req.Sudo = s.sudoRule(q.RootAllowed)
 		run = s.operationShellCallback(q.OperationID, q.ID, req, q.ExecutionOrigin)
 	}
 	if q.Record != nil {
@@ -1678,7 +1685,7 @@ func (s *Server) startPolledJob(ctx context.Context, q hub.QueueJob) error {
 	admitted := run
 	run = func(ctx context.Context) {
 		s.journalJob(q, nil)
-		admitted(withConnectionOffer(ctx, q.ConnectionRights))
+		admitted(withConnectionOffer(ctx, q))
 	}
 	for {
 		_, err := s.startOperationDispatch(ctx, q.OperationID, q.ID, true, run)
@@ -1750,7 +1757,7 @@ func (s *Server) runCallbackTool(runCtx context.Context, jobID, traceID, tracePa
 				return operationFailure(payload, "cancelled")
 			}
 			toolCtx := context.WithValue(runCtx, childTaskJobKey{}, jobID)
-			payload.Result, err = s.callMCPTool(toolCtx, name, args)
+			payload.Result, err = s.callHubTool(toolCtx, name, args)
 			if err != nil {
 				payload.Result = map[string]any{"error": err.Error()}
 			}
@@ -1929,6 +1936,7 @@ func (s *Server) applyHubRuntimeSettings(v map[string]any) {
 	if len(v) == 0 {
 		return
 	}
+	s.applyRootDoor(v)
 	s.applyConnectionRevocations(v[connectionrights.UpdatesField])
 	s.applyCallJournalSettings(v)
 	s.transfers.Lock()

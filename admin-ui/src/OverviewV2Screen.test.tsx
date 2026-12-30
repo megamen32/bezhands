@@ -7,7 +7,7 @@ const now = Date.parse("2026-12-10T18:00:00Z");
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const overview = {
   servers: [
-    { server_id: "hub", name: "Bez Hands", status: "online", kind: "hub" },
+    { server_id: "hub", name: "BezHands", status: "online", kind: "hub" },
     { server_id: "shell:alpha", name: "Alpha", status: "online" },
     { server_id: "file:alpha", name: "Файлы Alpha", status: "online" },
     { server_id: "control:alpha", name: "Управление Alpha", status: "online" },
@@ -48,7 +48,8 @@ function responseFor(input: RequestInfo | URL): Response {
   if (url.startsWith("/admin/api/overview?")) return json(overview);
   if (url.startsWith("/admin/api/jobs?")) return json(jobs);
   if (url.startsWith("/admin/api/audit?")) return json(audit);
-  if (url === "/admin/api/clients") return json(clients);
+  if (url.startsWith("/admin/api/calls?")) return json({ calls: [{ id: "a", state: "completed" }, { id: "b", state: "failed" }], next_cursor: "" });
+  if (url === "/admin/api/clients?names=1") return json(clients);
   if (url === "/admin/api/access-profiles") return json(profiles);
   throw new Error(`Unexpected overview request: ${url}`);
 }
@@ -66,7 +67,7 @@ function managedConnectionApi(options: { roleStatus?: number; revokeBeforeClick?
   const state = () => ({ client_id: "chat", kind: "oauth", role, profile_id: bound, profile_version: 1, binding_revision: revision, access_mode: profiles.profiles.find((p) => p.id === bound)!.access_mode, state: "active" });
   const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
-    if (url === "/admin/api/clients") {
+    if (url === "/admin/api/clients?names=1") {
       clientReads += 1;
       return json({ clients: clients.clients.map((client) => client.id === "chat" ? {
         ...client, profile_id: bound, role, binding_revision: revision, capabilities: accessCapabilities,
@@ -121,8 +122,9 @@ describe("Overview v2", () => {
     expect(levels).toHaveTextContent(/Владелец\s*1/);
     expect(levels).toHaveTextContent(/Работник\s*1/);
     expect(levels).toHaveTextContent(/Свой\s*1/);
-    expect(screen.getByLabelText("Вызовы")).toHaveTextContent("нет данных");
-    expect(screen.getByLabelText("Машины")).toHaveTextContent("CPU: нет данных");
+    expect(await screen.findByRole("link", { name: "С ошибкой: 1" })).toHaveAttribute("href", "#calls?failed=1");
+    expect(screen.getByRole("article", { name: "Команды" })).toHaveTextContent(/Команды за сутки\s*2/);
+    expect(screen.getByLabelText("Машины")).not.toHaveTextContent("нет данных");
     expect(screen.getByLabelText("Сейчас выполняется")).toHaveTextContent("git_status");
     expect(screen.getByLabelText("Сейчас выполняется")).toHaveTextContent("ChatGPT");
     expect(screen.getByLabelText("Сейчас выполняется")).not.toHaveTextContent("queued_command");
@@ -139,14 +141,13 @@ describe("Overview v2", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => responseFor(input));
     render(<OverviewV2Screen />);
     await waitFor(() => expect(screen.getByLabelText("Машины в сети")).toHaveTextContent(/2\s*\/\s*3/));
-    for (const [label, href] of [["Отказы доступа", "#clients"], ["MCP ждут одобрения", "#agents"], ["Старые профили", "#profiles"]]) {
+    for (const [label, href] of [["Отказы доступа", "#clients"], ["MCP ждут одобрения", "#agents"]]) {
       const row = screen.getByLabelText(label);
       const actions = within(row).getAllByRole("link");
       expect(actions).toHaveLength(1);
       expect(actions[0]).toHaveAttribute("href", href);
       expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     }
-    expect(screen.getByLabelText("Старые профили")).toHaveTextContent("нет данных");
   });
 
   it("keeps independent panels usable when fleet loading fails", async () => {
@@ -162,7 +163,7 @@ describe("Overview v2", () => {
   it("does not show an unavailable inventory or audit as zero", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
-      return url.startsWith("/admin/api/audit?") || url === "/admin/api/clients" ? json({ detail: "unavailable" }, 503) : responseFor(input);
+      return url.startsWith("/admin/api/audit?") || url === "/admin/api/clients?names=1" ? json({ detail: "unavailable" }, 503) : responseFor(input);
     });
     render(<OverviewV2Screen />);
     await waitFor(() => expect(screen.getByLabelText("Машины в сети")).toHaveTextContent(/2\s*\/\s*3/));
@@ -174,7 +175,7 @@ describe("Overview v2", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => String(input).startsWith("/admin/api/audit?") ? json({ ...audit, total: 701 }) : responseFor(input));
     render(<OverviewV2Screen />);
     await waitFor(() => expect(screen.getByLabelText("Отказы в доступе")).toHaveTextContent(/≥\s*2/));
-    expect(screen.getByLabelText("Отказы в доступе")).toHaveTextContent(/выборк|част|загруж/);
+    expect(screen.getByLabelText("Отказы в доступе")).toHaveTextContent("по последним записям журнала");
     expect(within(screen.getByLabelText("Отказы в доступе")).queryByRole("img")).not.toBeInTheDocument();
   });
 

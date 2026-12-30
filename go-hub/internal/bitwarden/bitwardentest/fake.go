@@ -2,6 +2,7 @@ package bitwardentest
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,8 @@ type Fake struct {
 	Truncate    bool   // GET /sync returns half a JSON document
 	RedirectTo  string // non-empty: GET /sync redirects to this URL
 	Revision    int64  // the account revision date, in milliseconds
+	Created     int    // logins made through the API
+	LoseCreate  bool   // the next create is stored, but its answer is an error
 	Calls       int    // every request the fake answered
 	AfterPut    func() // called once after the next stored PUT, before its answer
 	Server      *httptest.Server
@@ -63,6 +66,8 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.revisionDate(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/sync":
 		f.sync(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/ciphers/create":
+		f.create(w, r)
 	case strings.HasPrefix(r.URL.Path, "/ciphers/"):
 		f.cipher(w, r, strings.TrimPrefix(r.URL.Path, "/ciphers/"))
 	default:
@@ -113,7 +118,7 @@ func (f *Fake) sync(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, f.RedirectTo, http.StatusTemporaryRedirect)
 		return
 	}
-	body, err := json.Marshal(map[string]any{"object": "sync", "profile": acc.profile, "ciphers": acc.ciphers, "userDecryption": acc.userDecryption})
+	body, err := json.Marshal(map[string]any{"object": "sync", "profile": acc.profile, "ciphers": acc.ciphers, "userDecryption": acc.userDecryption, "collections": acc.collections})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "marshal")
 		return
@@ -123,6 +128,52 @@ func (f *Fake) sync(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(body)
+}
+
+// create adds a login to a shared folder and bumps the revision.
+func (f *Fake) create(w http.ResponseWriter, r *http.Request) {
+	acc := f.authorized(r)
+	if acc == nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	var body struct {
+		Cipher        map[string]any `json:"cipher"`
+		CollectionIDs []string       `json:"collectionIds"`
+	}
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body) != nil || body.Cipher["organizationId"] != FakeOrgID ||
+		len(body.CollectionIDs) != 1 || body.CollectionIDs[0] != FakeFolderID {
+		writeError(w, http.StatusBadRequest, "invalid_cipher")
+		return
+	}
+	dropUncheckedURIs(body.Cipher)
+	f.Created++
+	id := fmt.Sprintf("c-made-%d", f.Created)
+	body.Cipher["id"], body.Cipher["revisionDate"], body.Cipher["deletedDate"] = id, FakeModified, nil
+	acc.Put(id, body.Cipher)
+	f.Revision++
+	if f.LoseCreate {
+		f.LoseCreate = false
+		writeError(w, http.StatusBadGateway, "lost")
+		return
+	}
+	writeJSON(w, map[string]string{"id": id})
+}
+
+// dropUncheckedURIs does what the official apps do when they open an item: an
+// address without its checksum is not shown and not used to fill in the login.
+func dropUncheckedURIs(cipher map[string]any) {
+	login, _ := cipher["login"].(map[string]any)
+	uris, _ := login["uris"].([]any)
+	kept := []any{}
+	for _, u := range uris {
+		if entry, _ := u.(map[string]any); entry["uriChecksum"] != nil && entry["uriChecksum"] != "" {
+			kept = append(kept, u)
+		}
+	}
+	if login != nil {
+		login["uris"] = kept
+	}
 }
 
 func (f *Fake) cipher(w http.ResponseWriter, r *http.Request, id string) {

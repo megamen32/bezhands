@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 // A follower sees executors too, but an enrollment belongs to the coordinator.
@@ -33,7 +33,7 @@ func TestFollowerHeartbeatSavesObservationsWithoutOrderingEnrollment(t *testing.
 	for id, a := range recorded.Agents {
 		s.agents[id] = &a
 	}
-	store, err := quorum.OpenOrderedLwwStore(filepath.Join(dir, "ordered-control.json"), "writer-node")
+	store, err := controlstore.OpenOrderedLwwStore(filepath.Join(dir, "ordered-control.json"), "writer-node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,13 +98,13 @@ func TestSuccessorAdmitsExecutorFromSharedEnrollment(t *testing.T) {
 		dir := t.TempDir()
 		s := New(Config{ConfigDir: dir, ShellToken: strings.Repeat("s", 32), DefaultTimeout: time.Second, PollMaxTimeout: time.Second})
 		defer s.Close()
-		store, err := quorum.OpenOrderedLwwStore(filepath.Join(dir, "ordered-control.json"), "successor")
+		store, err := controlstore.OpenOrderedLwwStore(filepath.Join(dir, "ordered-control.json"), "successor")
 		if err != nil {
 			t.Fatal(err)
 		}
 		s.ordered = &orderedControl{OrderedLwwStore: store, id: "successor"}
 		if shared {
-			record := []quorum.Mutation{{Namespace: "enrollment", Key: enrolled.AgentID, Record: quorum.Record{Value: row}}}
+			record := []controlstore.Mutation{{Namespace: "enrollment", Key: enrolled.AgentID, Record: controlstore.Record{Value: row}}}
 			if err := commitOrderedChanges(s.ordered, record); err != nil {
 				t.Fatal(err)
 			}

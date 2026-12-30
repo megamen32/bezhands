@@ -14,7 +14,7 @@ foreach ($name in $functions) {
 }
 $arch = Get-WindowsPackageArch
 if ($arch -notin @('x64','arm64')) { throw "Unexpected native architecture $arch." }
-$fixtureReleaseOrigin = 'https://github.com/megamen32/gptadmin_opensource/releases'
+$fixtureReleaseOrigin = 'https://github.com/megamen32/bezhands/releases'
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N') + '.zip')
 try {
     [IO.File]::WriteAllBytes($fixture, [byte[]](11,23,35))
@@ -83,8 +83,8 @@ try {
     & {
         function Get-WindowsReleaseText([string]$Uri) {
             if ($Uri -like 'https://api.github.com/*') { throw 'Anonymous GitHub API rate limited.' }
-            if ($Uri -eq 'https://github.com/megamen32/gptadmin_opensource/releases.atom') {
-                return "<feed xmlns='http://www.w3.org/2005/Atom'><entry><id>tag:github.com,2008:Repository/1/v102</id><title>Bez Hands v102</title></entry><entry><id>tag:github.com,2008:Repository/1/v104</id><title>Bez Hands v104</title></entry><entry><link rel='alternate' href='https://example.invalid/tag/v1000'/></entry></feed>"
+            if ($Uri -eq 'https://github.com/megamen32/bezhands/releases.atom') {
+                return "<feed xmlns='http://www.w3.org/2005/Atom'><entry><id>tag:github.com,2008:Repository/1/v102</id><title>BezHands v102</title></entry><entry><id>tag:github.com,2008:Repository/1/v104</id><title>Bez Hands v104</title></entry><entry><link rel='alternate' href='https://example.invalid/tag/v1000'/></entry></feed>"
             }
             if ($Uri -eq "$fixtureReleaseOrigin/tag/v104") { return '<a>Pre-release</a><include-fragment src="/releases/expanded_assets/v104">' }
             if ($Uri -eq "$fixtureReleaseOrigin/tag/v102") { return '<include-fragment src="/releases/expanded_assets/v102">' }

@@ -9,11 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -31,9 +32,21 @@ type verifiedRoster struct {
 	Successor    string            `json:"successor_root_pk"`
 	Bridge       string            `json:"successor_sig"`
 	Nodes        []json.RawMessage `json:"nodes"`
-	members      map[string]bool
+	members      map[string]bool   // voting candidates only
+	nodes        map[string]rosterNode
 	payload      []byte
 	envelope     []byte
+}
+
+type rosterNode struct {
+	ID    string   `json:"node_id"`
+	Roles []string `json:"roles"`
+}
+
+func (n rosterNode) leaf() bool { return slices.Contains(n.Roles, "leaf") }
+
+func (n rosterNode) candidate() bool {
+	return slices.Contains(n.Roles, "candidate") && !n.leaf() && !n.standby()
 }
 
 func decodeVerifiedRoster(raw []byte) (verifiedRoster, error) {
@@ -50,17 +63,19 @@ func decodeVerifiedRoster(raw []byte) (verifiedRoster, error) {
 		return r, errors.New("invalid roster; upgrade mesh-roster to mesh-roster/2")
 	}
 	r.members = make(map[string]bool, len(r.Nodes))
+	r.nodes = make(map[string]rosterNode, len(r.Nodes))
 	for _, row := range r.Nodes {
-		var node struct {
-			ID string `json:"node_id"`
-		}
-		if json.Unmarshal(row, &node) != nil || node.ID == "" || r.members[node.ID] {
+		var node rosterNode
+		if json.Unmarshal(row, &node) != nil || node.ID == "" || r.nodes[node.ID].ID != "" || len(node.Roles) == 0 {
 			return r, errors.New("invalid signed roster member")
 		}
-		r.members[node.ID] = true
+		r.nodes[node.ID] = node
+		if node.candidate() {
+			r.members[node.ID] = true
+		}
 	}
 	for _, id := range r.Revoked {
-		if r.members[id] {
+		if r.nodes[id].ID != "" {
 			return r, errors.New("revoked roster member")
 		}
 	}
@@ -92,14 +107,23 @@ func (r verifiedRoster) advances(old verifiedRoster) error {
 	return nil
 }
 
-func (r verifiedRoster) state(self string, now int64) quorum.RosterState {
+func (r verifiedRoster) state(self string, now int64) controlstore.RosterState {
 	if r.Serial == 0 {
-		return quorum.RosterState{Limited: true} // Legacy peers are recovery addresses only.
+		return controlstore.RosterState{Limited: true} // Legacy peers are recovery addresses only.
 	}
 	// The signed issuance is the last freshness proof. Neither a restart,
 	// a local re-read nor a peer replay may extend it.
-	limited := !r.members[self] || now < r.Issued || now >= r.Expires || uint64(now-r.Issued) >= r.MaxStaleness
-	return quorum.RosterState{Serial: r.Serial, ConfirmedAt: r.Issued, ExpiresAt: r.Expires, Members: r.members, Limited: limited}
+	limited := !r.members[self] || !r.fresh(now)
+	return controlstore.RosterState{Serial: r.Serial, ConfirmedAt: r.Issued, ExpiresAt: r.Expires, Members: r.members, Limited: limited}
+}
+
+// listed also covers a leaf: it holds no vote, but it follows the signed list.
+func (r verifiedRoster) listed(id string) bool {
+	return r.members[id] || r.nodes[id].ID != ""
+}
+
+func (r verifiedRoster) fresh(now int64) bool {
+	return r.Serial != 0 && now >= r.Issued && now < r.Expires && uint64(now-r.Issued) < r.MaxStaleness
 }
 
 type rosterFiles struct {
@@ -235,7 +259,7 @@ func (f rosterFiles) acceptLocked(ctx context.Context, data []byte, install bool
 	}
 	var legacy []byte
 	if install {
-		if self != "" && r.state(self, time.Now().Unix()).Limited {
+		if self != "" && (r.nodes[self].ID == "" || !r.fresh(time.Now().Unix())) {
 			return r, errors.New("first join needs a fresh roster containing this node")
 		}
 		current, err := os.ReadFile(f.Path)
@@ -428,7 +452,13 @@ func bindOrderedRoster(ctx context.Context, control *orderedControl, cfg ordered
 	}
 	control.rosterDomain = current.Domain
 	control.rosterFiles, control.signedRoster = f, refresh
-	control.BindRoster(func() quorum.RosterState {
+	if current.nodes[cfg.NodeID].leaf() {
+		if control.OrderedLwwStore != nil {
+			return errors.New("leaf must run the client executor without a Hub")
+		}
+		return nil
+	}
+	control.BindRoster(func() controlstore.RosterState {
 		r, _ := refresh()
 		return r.state(cfg.NodeID, time.Now().Unix())
 	})
@@ -478,12 +508,12 @@ func (o *orderedControl) rosterPeer(peer string) bool {
 	return r.Allows(o.id) && r.Allows(peer)
 }
 
-func (s *Server) mergeRosterRecords(ctx context.Context, peer string, records []quorum.ControlRecord) error {
+func (s *Server) mergeRosterRecords(ctx context.Context, peer string, records []controlstore.ControlRecord) error {
 	r := s.ordered.RosterState()
 	if !r.Allows(s.ordered.id) || !r.Allows(peer) {
 		return errors.New("ordered exchange requires current roster members")
 	}
-	accepted := make([]quorum.ControlRecord, 0, len(records))
+	accepted := make([]controlstore.ControlRecord, 0, len(records))
 	for _, record := range records {
 		if r.Accepts(record) {
 			accepted = append(accepted, record)

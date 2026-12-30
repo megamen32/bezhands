@@ -373,7 +373,7 @@ func oauthInspectionWarnings(p AccessProfile, agents map[string]Agent) string {
 	if len(missing) == 0 {
 		return ""
 	}
-	return `<tr><td>Просмотр недоступен</td><td>Обновите Bez Hands на машинах: ` + html.EscapeString(strings.Join(missing, ", ")) + `</td></tr>`
+	return `<tr><td>Просмотр недоступен</td><td>Обновите BezHands на машинах: ` + html.EscapeString(strings.Join(missing, ", ")) + `</td></tr>`
 }
 
 func oauthProfileRows(profile AccessProfile, agents map[string]Agent) string {
@@ -401,12 +401,6 @@ func oauthProfileRows(profile AccessProfile, agents map[string]Agent) string {
 		rows += row("Запись файлов", paths)
 	}
 	return rows + oauthInspectionWarnings(profile, agents)
-}
-
-// oauthProfileDescription is pure: the table that describes a ready-made
-// profile on the rights screen.
-func oauthProfileDescription(profile AccessProfile, agents map[string]Agent) string {
-	return `<table class="rights">` + oauthProfileRows(profile, agents) + `</table>`
 }
 
 // oauthCurrentRights is pure: the "now" table of a connection — a connection

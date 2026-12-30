@@ -47,7 +47,7 @@ func (u adminWebAuthnUser) WebAuthnID() []byte {
 }
 
 func (u adminWebAuthnUser) WebAuthnName() string        { return "admin" }
-func (u adminWebAuthnUser) WebAuthnDisplayName() string { return "Bez Hands administrator" }
+func (u adminWebAuthnUser) WebAuthnDisplayName() string { return "BezHands administrator" }
 func (u adminWebAuthnUser) WebAuthnCredentials() []webauthnlib.Credential {
 	return append([]webauthnlib.Credential(nil), u.credentials...)
 }
@@ -129,8 +129,8 @@ func saveWebAuthnState(path string, state webAuthnState) error {
 }
 
 func (s *Server) saveWebAuthnState(state webAuthnState) error {
-	if err := s.commitQuorumAuthorityState("webauthn", "credentials", state); err != nil {
-		return fmt.Errorf("commit quorum WebAuthn credentials: %w", err)
+	if err := s.confirmAuthorityImage("webauthn", state); err != nil {
+		return fmt.Errorf("confirm WebAuthn credentials: %w", err)
 	}
 	return saveWebAuthnState(s.webauthnPath, state)
 }
@@ -152,7 +152,7 @@ func (s *Server) webAuthnConfigured(r *http.Request) (*webauthnlib.WebAuthn, err
 		return nil, errors.New("WebAuthn requires HTTPS outside loopback")
 	}
 	return webauthnlib.New(&webauthnlib.Config{
-		RPDisplayName:        "Bez Hands",
+		RPDisplayName:        "BezHands",
 		RPID:                 host,
 		RPOrigins:            []string{origin},
 		EncodeUserIDAsString: false,
@@ -165,11 +165,11 @@ func (s *Server) setWebAuthnSession(w http.ResponseWriter, r *http.Request, sess
 		return err
 	}
 	s.mu.Lock()
-	if strings.HasPrefix(session.Kind, "inbox:") || strings.HasPrefix(session.Kind, "vault:") {
+	if strings.HasPrefix(session.Kind, "root:") || strings.HasPrefix(session.Kind, "vault:") {
 		now := s.now()
 		count := 0
 		for id, old := range s.webauthnSessions {
-			if strings.HasPrefix(old.Kind, "inbox:") || strings.HasPrefix(old.Kind, "vault:") {
+			if strings.HasPrefix(old.Kind, "root:") || strings.HasPrefix(old.Kind, "vault:") {
 				if !now.Before(old.Session.Expires) {
 					delete(s.webauthnSessions, id)
 				} else {
@@ -179,7 +179,7 @@ func (s *Server) setWebAuthnSession(w http.ResponseWriter, r *http.Request, sess
 		}
 		if count >= 512 {
 			s.mu.Unlock()
-			return errors.New("too many pending inbox ceremonies")
+			return errors.New("too many pending passkey checks")
 		}
 	}
 	s.webauthnSessions[token] = session
@@ -214,6 +214,9 @@ func (s *Server) adminWebAuthnRegisterBegin(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusPreconditionFailed, map[string]any{"detail": err.Error()})
 		return
 	}
+	if s.newPasskeyRefused(w, r) {
+		return
+	}
 	user := s.webAuthnUser()
 	creation, session, err := webauthn.BeginRegistration(user, webauthnlib.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired), webauthnlib.WithExclusions(webauthnlib.Credentials(user.WebAuthnCredentials()).CredentialDescriptors()))
 	if err != nil {
@@ -231,6 +234,9 @@ func (s *Server) adminWebAuthnRegisterFinish(w http.ResponseWriter, r *http.Requ
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"detail": "method not allowed"})
+		return
+	}
+	if s.newPasskeyRefused(w, r) {
 		return
 	}
 	session, ok := s.takeWebAuthnSession(r, "register")
@@ -363,28 +369,38 @@ func (s *Server) signAdminProof(prefix string, expires time.Time) string {
 
 func (s *Server) webAuthnMFACookieValid(r *http.Request) bool {
 	cookie, err := r.Cookie(webAuthnMFACookie)
-	if err != nil || cookie.Value == "" {
+	return err == nil && s.adminProofValid(cookie.Value, "webauthn-mfa")
+}
+
+// adminProofValid checks a value of signAdminProof made for the same purpose.
+func (s *Server) adminProofValid(value, purpose string) bool {
+	head, tail, ok := strings.Cut(value, ".")
+	if !ok {
 		return false
 	}
-	parts := strings.Split(cookie.Value, ".")
-	if len(parts) != 2 {
-		return false
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[0])
+	payload, err := base64.RawURLEncoding.DecodeString(head)
 	if err != nil {
 		return false
 	}
-	values := strings.Split(string(payload), ":")
-	if len(values) != 2 || values[0] != "webauthn-mfa" {
+	found, until, ok := strings.Cut(string(payload), ":")
+	if !ok || found != purpose {
 		return false
 	}
-	seconds, err := strconv.ParseInt(values[1], 10, 64)
+	seconds, err := strconv.ParseInt(until, 10, 64)
 	if err != nil || time.Now().Unix() > seconds {
 		return false
 	}
-	mac, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
+	mac, err := base64.RawURLEncoding.DecodeString(tail)
+	return err == nil && hmac.Equal(mac, s.adminSessionMAC(string(payload)))
+}
+
+// newPasskeyRefused keeps the owner's passkeys the owner's: agents know the
+// admin password and the control token, so a further passkey needs a fresh
+// answer of one that is already there. The first one has nothing to ask.
+func (s *Server) newPasskeyRefused(w http.ResponseWriter, r *http.Request) bool {
+	if !s.webAuthnEnrolled() || s.webAuthnMFACookieValid(r) {
 		return false
 	}
-	return hmac.Equal(mac, s.adminSessionMAC(string(payload)))
+	writeJSON(w, http.StatusForbidden, map[string]any{"detail": "confirm with a passkey that is already added", "code": "passkey_required"})
+	return true
 }

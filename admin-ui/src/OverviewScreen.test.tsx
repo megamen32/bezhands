@@ -43,7 +43,7 @@ it("keeps the overview summary consistent with the node list, failed included", 
 
 it("lists every problem node and localises the failed status", async () => {
   await renderOverview();
-  const panel = (await screen.findByText("ТРЕБУЕТ ВНИМАНИЯ")).closest("article") as HTMLElement;
+  const panel = (await screen.findByRole("heading", { name: "Серверы" })).closest("article") as HTMLElement;
   // No slice(0, 6): the rows match the count reported in the summary.
   const rows = within(panel).getAllByRole("link");
   expect(rows).toHaveLength(15);

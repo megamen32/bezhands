@@ -7,15 +7,17 @@ name: Public Product CI
   pull_request:
     branches:
     - main
+    - release/**
   workflow_dispatch: {}
 permissions:
   contents: read
-# Two tiers. Full (main, tags, pull requests, manual runs) runs every job and
-# is the only tier that can feed a release. Fast (pushes to the release/<VERSION>
-# integration branch) runs only the cheap source gates below, sharded for
-# about three minutes of wall time; every release-only job is skipped.
+# Two tiers. Full (main, tags, pull requests to main, manual runs) runs every
+# job and is the only tier that can feed a release. Fast (pushes to a
+# release/<VERSION> integration branch and pull requests to it) runs only the
+# cheap source gates below, sharded for about three minutes of wall time; every
+# release-only job is skipped.
 concurrency:
-  group: public-product-${{ github.ref }}-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && 'fast' || 'full' }}
+  group: public-product-${{ github.ref }}-${{ startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && 'fast' || 'full' }}
   cancel-in-progress: true
 env:
   GOMAXPROCS: '2'
@@ -24,6 +26,9 @@ env:
   CARGO_BUILD_JOBS: '1'
   NODE_OPTIONS: --max-old-space-size=1536
   GOTOOLCHAIN: local
+  # A fetch from GitHub that stands still ends after a minute; actions/checkout then tries again.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
 jobs:
   new-source-size:
     name: New program source size
@@ -46,8 +51,10 @@ jobs:
         if [ "$base" = 0000000000000000000000000000000000000000 ]; then base="origin/main"; fi
         if [ -z "$base" ]; then base="HEAD^"; fi
         python3 tools/ci_test_shards.py file-size --base "$base"
+    - name: No replaced code past its removal term
+      run: python3 scripts/check_remove_after.py
   go-unit-tests:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Go source regressions (${{ matrix.os }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -99,6 +106,16 @@ jobs:
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-1-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-0-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
       id: go-cache
+    - name: Fetch the Go modules, again after a network failure
+      shell: bash
+      run: |
+        for module in go-hub go-shellmcp; do
+          for try in 1 2 3 4; do
+            go -C "$module" mod download && break
+            test "$try" -lt 4
+            sleep $((try * 15))
+          done
+        done
     - name: Install and verify bubblewrap
       if: runner.os == 'Linux'
       run: |
@@ -106,6 +123,11 @@ jobs:
         sudo apt-get -o Acquire::Retries=3 update
         sudo apt-get -o Acquire::Retries=3 install -y bubblewrap
         bwrap --unshare-user --unshare-net --uid 0 --gid 0 --cap-drop ALL --ro-bind / / --dev /dev python3 -c 'import socket; socket.socket().bind(("127.0.0.1", 18443))'
+    - name: Resume 1 GiB file_share between two nodes
+      if: runner.os == 'Linux' && matrix.shard == 0
+      run: |
+        go -C go-hub build -o "$RUNNER_TEMP/gptadmin-node" ./cmd/gptadmin-node
+        python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --file-share --share-bytes 1073741824
     - name: Run every test in its deterministic shard
       env:
         SHARD: ${{ matrix.shard }}
@@ -121,9 +143,26 @@ jobs:
           modules+=(--module go-proxyrelay --module bezhook)
         fi
         python3 tools/ci_test_shards.py go --index "$SHARD" --count "$SHARD_COUNT" --deadline-seconds "$deadline" "${modules[@]}"
+    - name: Run the tests that need root
+      # A file step as another user, with something of root to keep away from it.
+      if: matrix.shard == 0
+      run: |
+        cd go-shellmcp
+        go test -c -o "$RUNNER_TEMP/osuser.test" ./internal/osuser
+        go test -c -o "$RUNNER_TEMP/client.test" ./internal/server
+        sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/osuser.test" -test.v
+        sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/client.test" -test.v -test.run '^TestRootDoor'
+        # The ordinary user of the test starts this program too.
+        go test -c -o /tmp/bezhands-shell.test ./internal/shell
+        sudo env BEZHANDS_TEST_AS_ROOT=1 /tmp/bezhands-shell.test -test.v -test.run '^TestSudoDoor'
     - name: Parse Python CLI on Mac
       if: runner.os == 'macOS' && matrix.shard == 0
       run: python3 -c "import ast; ast.parse(open('cli.py').read())"
+    - name: Move a user client to the root service
+      if: matrix.shard == 0
+      run: |
+        (cd go-shellmcp && go build -o "$RUNNER_TEMP/shellmcp" ./cmd/shellmcp-go)
+        python3 tests/e2e/client_move.py --binary "$RUNNER_TEMP/shellmcp" --cli cli.py
     - name: Save shared native Go compilation cache once per OS
       if: matrix.shard == 0 && steps.go-cache.outputs.cache-matched-key == '' && !(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
       continue-on-error: true
@@ -142,7 +181,7 @@ jobs:
     strategy:
       fail-fast: false
       # Fast tier: eight shards at once. Full tier: the previous four runners.
-      max-parallel: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) && 8 || 4 }}
+      max-parallel: ${{ startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && 8 || 4 }}
       matrix:
         os:
         - ubuntu-latest
@@ -193,6 +232,16 @@ jobs:
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-1-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
           ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-tests-0-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
       id: go-cache
+    - name: Fetch the Go modules, again after a network failure
+      shell: bash
+      run: |
+        for module in go-hub go-shellmcp; do
+          for try in 1 2 3 4; do
+            go -C "$module" mod download && break
+            test "$try" -lt 4
+            sleep $((try * 15))
+          done
+        done
     - name: Install and verify bubblewrap
       if: runner.os == 'Linux'
       run: |
@@ -200,6 +249,11 @@ jobs:
         sudo apt-get -o Acquire::Retries=3 update
         sudo apt-get -o Acquire::Retries=3 install -y bubblewrap
         bwrap --unshare-user --unshare-net --uid 0 --gid 0 --cap-drop ALL --ro-bind / / --dev /dev python3 -c 'import socket; socket.socket().bind(("127.0.0.1", 18443))'
+    - name: Resume 1 GiB file_share between two nodes
+      if: runner.os == 'Linux' && matrix.shard == 0
+      run: |
+        go -C go-hub build -o "$RUNNER_TEMP/gptadmin-node" ./cmd/gptadmin-node
+        python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --file-share --share-bytes 1073741824
     - name: Run every test in its deterministic shard
       env:
         SHARD: ${{ matrix.shard }}
@@ -215,9 +269,26 @@ jobs:
           modules+=(--module go-proxyrelay --module bezhook)
         fi
         python3 tools/ci_test_shards.py go --index "$SHARD" --count "$SHARD_COUNT" --deadline-seconds "$deadline" "${modules[@]}"
+    - name: Run the tests that need root
+      # A file step as another user, with something of root to keep away from it.
+      if: matrix.shard == 0
+      run: |
+        cd go-shellmcp
+        go test -c -o "$RUNNER_TEMP/osuser.test" ./internal/osuser
+        go test -c -o "$RUNNER_TEMP/client.test" ./internal/server
+        sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/osuser.test" -test.v
+        sudo env BEZHANDS_TEST_AS_ROOT=1 "$RUNNER_TEMP/client.test" -test.v -test.run '^TestRootDoor'
+        # The ordinary user of the test starts this program too.
+        go test -c -o /tmp/bezhands-shell.test ./internal/shell
+        sudo env BEZHANDS_TEST_AS_ROOT=1 /tmp/bezhands-shell.test -test.v -test.run '^TestSudoDoor'
     - name: Parse Python CLI on Mac
       if: runner.os == 'macOS' && matrix.shard == 0
       run: python3 -c "import ast; ast.parse(open('cli.py').read())"
+    - name: Move a user client to the root service
+      if: matrix.shard == 0
+      run: |
+        (cd go-shellmcp && go build -o "$RUNNER_TEMP/shellmcp" ./cmd/shellmcp-go)
+        python3 tests/e2e/client_move.py --binary "$RUNNER_TEMP/shellmcp" --cli cli.py
     - name: Save shared native Go compilation cache once per OS
       if: matrix.shard == 0 && steps.go-cache.outputs.cache-matched-key == '' && !(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
       continue-on-error: true
@@ -228,7 +299,7 @@ jobs:
           ${{ runner.temp }}/gptadmin-go-mod
         key: ${{ steps.go-cache.outputs.cache-primary-key }}
   node-artifact:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Exact Node package (${{ matrix.platform }}/${{ matrix.arch }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -302,7 +373,7 @@ jobs:
           ${{ runner.temp }}/gptadmin-go-mod
         key: ${{ steps.node-go-cache.outputs.cache-primary-key }}
   node-runtime-acceptance:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Linux Node runtime acceptance (${{ matrix.suite }})
     needs: [node-artifact]
     runs-on: ubuntu-latest
@@ -457,10 +528,18 @@ jobs:
         # The writer restarts with its meshd, which comes back on another port.
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario node --bound 4
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario crash --bound 15
+        "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario node --bound 4 --direct
+        "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario crash --bound 15 --direct
+        sudo unshare -n python3 -B tests/e2e/node/ordered_entry.py "$fixture/bin/gptadmin-node" "$fixture/bin"
         # A stopped member must not disturb the writer until it counts as lost.
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario member
         # Members renew the signed list of members twice a day without closing the entrance.
         "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario renewal
+        # A command must survive the restart of the member that issued it. systemd is
+        # hidden: it would start the command outside the test network, and a node
+        # refuses a command that does not share its own limits.
+        "${mesh[@]}" unshare -m sh -ec 'mount -t tmpfs none /run/systemd; exec "$@"' sh \
+          python3 -B tests/e2e/node/ordered_member_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin"
     - name: Verify ordered task transport isolation
       if: matrix.suite == 'ordered'
       timeout-minutes: 4
@@ -488,6 +567,14 @@ jobs:
           sudo unshare -n python3 tests/e2e/node/ordered_writer_restart.py \
             "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario $scenario
         done
+        # The role leaves the first coordinator and comes back; a plain client keeps its commands and gets the new rights,
+        # also when the shared address no longer answers, or every voter has an address of its own and one is tied to the first.
+        for client in "--observe 15" "--observe 15 --asleep" "--observe 25 --lost-entry" "--observe 20 --own-addresses"; do
+          sudo unshare -n python3 -B tests/e2e/node/ordered_source_change.py \
+            "$fixture/bin/gptadmin-node" "$fixture/bin" $client
+        done
+        # The coordinator, still running, loses the network and must catch up when it returns.
+        sudo unshare -n python3 -B tests/e2e/node/ordered_cut_off.py "$fixture/bin/gptadmin-node" "$fixture/bin"
     - name: Gate installed updater history selection through isolated HTTPS and package verification
       if: matrix.suite == 'restart-upgrade'
       timeout-minutes: 2
@@ -502,12 +589,12 @@ jobs:
         fixture="$(mktemp -d)"
         old="$(mktemp -d)"
         trap 'rm -rf -- "$fixture" "$old"' EXIT
-        previous="$(gh api --paginate --slurp 'repos/megamen32/gptadmin_opensource/releases?per_page=100' |
+        previous="$(gh api --paginate --slurp 'repos/megamen32/bezhands/releases?per_page=100' |
           python3 tools/select_node_upgrade_base.py "$(cat VERSION)")"
         read -r tag sha archive <<< "$previous"
         echo "Rolling upgrade baseline: $tag (SHA-256 $sha)"
         curl --fail --location --retry 2 --max-time 120 \
-          "https://github.com/megamen32/gptadmin_opensource/releases/download/$tag/$archive" \
+          "https://github.com/megamen32/bezhands/releases/download/$tag/$archive" \
           --output "$old/previous.tar.gz"
         printf '%s  %s\n' "$sha" "$old/previous.tar.gz" | sha256sum --check
         sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 -B tests/e2e/node/autoupdate_verified_retry.py \
@@ -664,23 +751,17 @@ jobs:
         test -s dist/index.html
         grep -q '/admin/assets/' dist/index.html
   failover-e2e:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Real failover (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      # Reserve one initial runner slot for the release publisher.
-      max-parallel: 6
       matrix:
         suite:
         - legacy
         - member-outage
         - public-app-binding
-        - quorum-outages
-        - quorum-fencing
-        - quorum-storage
-        - quorum-dispatch-capacity
     steps:
     - name: Checkout exact source
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -699,23 +780,19 @@ jobs:
       uses: docker/bake-action@5be5f02ff8819ecd3092ea6b2e6261c31774f2b4
       with:
         source: .
-        files: |
-          tests/e2e/failover/docker-compose.yml
-          tests/e2e/node/compose.quorum.yml
-        targets: ${{ startsWith(matrix.suite, 'quorum-') && 'quorum-e2e' || 'failover-e2e' }}
+        files: tests/e2e/failover/docker-compose.yml
+        targets: failover-e2e
         load: true
         set: |
           *.context=.
           failover-e2e.cache-from=type=gha,scope=public-failover-base-v1
-          quorum-e2e.cache-from=type=gha,scope=public-failover-quorum-v1
           failover-e2e.tags=gptadmin-ci-failover:${{ github.sha }}
-          quorum-e2e.tags=gptadmin-ci-quorum:${{ github.sha }}
       env:
         DOCKER_BUILD_RECORD_UPLOAD: 'false'
     - name: Expose scoped Docker cache runtime
-      if: matrix.suite == 'member-outage' || matrix.suite == 'quorum-storage'
+      if: matrix.suite == 'member-outage'
       continue-on-error: true
-      uses: megamen32/gptadmin_opensource/.github/actions/cache-runtime@36322c5f522630d619e4e4d485690e674e989e1c
+      uses: megamen32/bezhands/.github/actions/cache-runtime@36322c5f522630d619e4e4d485690e674e989e1c
     - name: Run real scenario alongside optional cache upload
       env:
         SUITE: ${{ matrix.suite }}
@@ -731,7 +808,7 @@ jobs:
     - name: Run real Linux install e2e (served installer, systemd container)
       run: tests/e2e/install/run-install-e2e.sh
   candidate-client-contract:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Candidate client contract
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -783,7 +860,7 @@ jobs:
           --package build/gptadmin-hub.tar.gz \
           --local-origin
   macos-release-packages:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Verify both macOS ShellMCP release packages
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1070,7 +1147,7 @@ jobs:
           echo "invalid browser setup decision" >&2
           exit 1
         fi
-        uv run python tools/ci_test_shards.py pytest --browser-ci --index "$SHARD" --count "$SHARD_COUNT" -- tests/ -q --durations=10 --ignore=tests/test_public_mirror.py --ignore=tests/test_site_docs.py --ignore=tests/test_docs_product_contract.py --ignore=tests/test_release_workflow_contract.py --ignore=tests/test_admin_ui_build_contract.py --deselect=tests/test_completion_matrix.py::test_completion_matrix_commands_execute --deselect=tests/test_golden_paths.py::test_golden_path_commands_execute_once_per_platform_contract --deselect=tests/test_classify_ci_paths.py::ClassifierTests::test_auto_tag_waits_for_successful_build_before_tagging --deselect=tests/test_classify_ci_paths.py::ClassifierTests::test_auto_tag_uses_the_same_exact_operator_allowlist --deselect=tests/test_classify_ci_paths.py::ClassifierTests::test_release_waits_for_installer_and_operator_checks --deselect=tests/test_classify_ci_paths.py::ClassifierTests::test_actual_ci_gate_rejects_failure_and_unjustified_skips --deselect=tests/test_gptadmin_codex_plugin.py::test_gptadmin_marketplace_entry_is_installable_and_points_at_plugin --deselect=tests/test_installer_served_contract.py::test_served_installer_matches_repository_copy
+        uv run python tools/ci_test_shards.py pytest --browser-ci --index "$SHARD" --count "$SHARD_COUNT" -- tests/ -q --durations=10 --ignore=tests/test_public_mirror.py --ignore=tests/test_site_docs.py --ignore=tests/test_docs_product_contract.py --ignore=tests/test_release_workflow_contract.py --ignore=tests/test_admin_ui_build_contract.py --deselect=tests/test_completion_matrix.py::test_completion_matrix_commands_execute --deselect=tests/test_golden_paths.py::test_golden_path_commands_execute_once_per_platform_contract --deselect=tests/test_gptadmin_codex_plugin.py::test_gptadmin_marketplace_entry_is_installable_and_points_at_plugin --deselect=tests/test_installer_served_contract.py::test_served_installer_matches_repository_copy
       env:
         GPTADMIN_BROWSER_TESTS: ${{ vars.GPTADMIN_BROWSER_TESTS || '0' }}
         SHARD: ${{ matrix.shard }}
@@ -1088,7 +1165,7 @@ jobs:
       fail-fast: false
       # Fast tier runs all six shards at once; the full tier keeps its
       # established two-runner footprint in the initial CI wave.
-      max-parallel: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) && 6 || 2 }}
+      max-parallel: ${{ startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && 6 || 2 }}
       matrix:
         shard:
         - 0
@@ -1120,18 +1197,36 @@ jobs:
     - name: Prepare Chromium and the hub
       timeout-minutes: 8
       run: |
-        # The runner image carries a Microsoft package source that at times answers 403; it is not needed here.
-        sudo find /etc/apt/sources.list.d -maxdepth 1 -iname '*microsoft*' -delete 2>/dev/null || true
+        # The runner image already has every library Chromium needs. Asking for them
+        # again adds only fonts, and a slow package mirror takes the whole limit.
         uv sync
-        uv run python -m playwright install --with-deps chromium
+        uv run python -m playwright install chromium
         # Two of the tests build the hub themselves with a two-minute limit.
         # Building it here once leaves them a warm compiler cache.
         (cd go-hub && go build -buildvcs=false -o /dev/null ./cmd/gptadmin-hub)
+    - name: Walk the owner's everyday tasks through the real panel
+      timeout-minutes: 6
+      env:
+        VAULT_BROWSER_TEST: '1'
+        CAPABILITIES_BROWSER_TEST: '1'
+      run: |
+        (cd admin-ui && npm ci --no-audit --no-fund && npm run build -- --base=/admin/) & panel=$!
+        (cd go-hub && go build -buildvcs=false -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node) & node=$!
+        (cd go-shellmcp && go build -buildvcs=false -o "$RUNNER_TEMP/client" ./cmd/shellmcp-go) & client=$!
+        wait $panel && wait $node && wait $client
+        uv run python tests/e2e/admin_scenarios/run.py "$RUNNER_TEMP/node" "$RUNNER_TEMP/client" admin-ui/dist
+        # The Python package carries the same Playwright for Node.js: one version, one browser.
+        mkdir -p "$RUNNER_TEMP/modules"
+        ln -sfn "$(uv run python -c 'import pathlib, playwright; print(pathlib.Path(playwright.__file__).parent / "driver/package")')" "$RUNNER_TEMP/modules/playwright"
+        CHROMIUM="$(uv run python -c 'from playwright.sync_api import sync_playwright as p; print(p().start().chromium.executable_path)')"
+        export CHROMIUM NODE_PATH="$RUNNER_TEMP/modules"
+        (cd go-hub && go test -count=1 -v ./internal/hub -run '^(TestAdminSecretsBrowser|TestCapabilitiesBrowser)$')
     - name: Run every browser test, none skipped
       timeout-minutes: 6
       env:
         GPTADMIN_BROWSER_TESTS: '1'
       run: |
+        export BEZHANDS_PAGE_PICTURES="$RUNNER_TEMP/page-pictures"
         GPTADMIN_CI_BROWSER_EXECUTABLE="$(uv run python -c 'from playwright.sync_api import sync_playwright as p; print(p().start().chromium.executable_path)')"
         export GPTADMIN_CI_BROWSER_EXECUTABLE
         test -x "$GPTADMIN_CI_BROWSER_EXECUTABLE"
@@ -1150,8 +1245,16 @@ jobs:
             assert ran, f'no test ran from {path}'
             print(path, ran, 'tests ran')
         PY
+    - name: Keep the pictures of the tested pages
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: page-pictures-${{ github.sha }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/page-pictures
+        if-no-files-found: ignore
+        retention-days: 7
   desktop-installers:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Desktop installers
     needs: [node-artifact, release-platform]
     uses: ./.github/workflows/native-installers.yml
@@ -1193,7 +1296,7 @@ jobs:
     - name: Require every public product gate of the selected tier
       env:
         RESULTS: ${{ toJSON(needs) }}
-        FULL_TIER: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+        FULL_TIER: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
       run: |
         python3 - <<'PY'
         import json,os
@@ -1208,24 +1311,24 @@ jobs:
         assert not bad, bad
         PY
     - name: Checkout source for exact Linux Node acceptance attestation
-      if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+      if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
     - name: Download the exact accepted Linux Node package
-      if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+      if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         pattern: gptadmin-node-linux-amd64-${{ github.sha }}-*
         path: .tmp/node-attempts
         merge-multiple: false
     - name: Download every Linux Node acceptance receipt of this run
-      if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+      if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         pattern: node-acceptance-*-${{ github.sha }}-*
         path: .tmp/node-acceptance-receipts
         merge-multiple: false
     - name: Verify all Linux Node gates exercised the exact immutable archive
-      if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+      if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
       run: |
         test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
         python3 tools/ci_newest_artifacts.py gptadmin-node-linux-amd64 --directory .tmp/node-attempts \
@@ -1268,7 +1371,7 @@ jobs:
         python3 tools/publish_dev_release.py --directory .tmp/node-packages --source "$GITHUB_SHA" \
           --version "$version" --keep "$DEV_RELEASES_KEEP"
   release-platform-critical:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Release bundles (${{ matrix.pair }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -1367,6 +1470,10 @@ jobs:
     - name: Check the exact release Ubuntu package through its lifecycle
       if: matrix.pair == 'linux_amd64'
       run: tests/e2e/systemd/run-lifecycle.sh build/bezhands-ubuntu-x64-full.tar.gz
+    - name: Let the previous client take this release by itself, and this client the next one
+      if: matrix.pair == 'linux_amd64'
+      timeout-minutes: 4
+      run: python3 tests/e2e/update/client_updates_itself.py --release build
     - name: Retain the two source-bound release bundles and provenance
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
@@ -1382,7 +1489,7 @@ jobs:
         compression-level: 0
         retention-days: 1
   release-platform-android:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Release bundles (${{ matrix.pair }})
     needs: node-artifact
     runs-on: ubuntu-latest
@@ -1478,6 +1585,10 @@ jobs:
     - name: Check the exact release Ubuntu package through its lifecycle
       if: matrix.pair == 'linux_amd64'
       run: tests/e2e/systemd/run-lifecycle.sh build/bezhands-ubuntu-x64-full.tar.gz
+    - name: Let the previous client take this release by itself, and this client the next one
+      if: matrix.pair == 'linux_amd64'
+      timeout-minutes: 4
+      run: python3 tests/e2e/update/client_updates_itself.py --release build
     - name: Retain the two source-bound release bundles and provenance
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
@@ -1493,7 +1604,7 @@ jobs:
         compression-level: 0
         retention-days: 1
   release-platform:
-    if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) }}
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Release bundles (${{ matrix.pair }})
     needs: release-platform-critical
     runs-on: ubuntu-latest
@@ -1595,6 +1706,10 @@ jobs:
     - name: Check the exact release Ubuntu package through its lifecycle
       if: matrix.pair == 'linux_amd64'
       run: tests/e2e/systemd/run-lifecycle.sh build/bezhands-ubuntu-x64-full.tar.gz
+    - name: Let the previous client take this release by itself, and this client the next one
+      if: matrix.pair == 'linux_amd64'
+      timeout-minutes: 4
+      run: python3 tests/e2e/update/client_updates_itself.py --release build
     - name: Retain the two source-bound release bundles and provenance
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:

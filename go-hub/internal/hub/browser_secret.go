@@ -15,8 +15,8 @@ import (
 
 // A node without the vault may ask the writer for a password for its own
 // browser, under one rule: the secret has a site, and bezbrowser types it only
-// while the tab shows that site (its expectedHosts argument). Every other child
-// MCP, tool and field keeps the refusal.
+// while the tab shows that site (its expectedHosts argument). Every other tool
+// and field of the browser keeps the refusal.
 
 const browserSecretChildRef = "bezbrowser"
 
@@ -48,12 +48,6 @@ func browserSecretAllowed(input nodeSecretResolveRequest) bool {
 	return input.Child == browserSecretTarget(input.Target) && key != "" && key == input.Ref
 }
 
-// browserSecretRefusal tells a refusal of the browser rule, which the caller
-// should read, from a secret that is simply not there.
-func browserSecretRefusal(err error) bool {
-	return errors.Is(err, errBrowserSecretNoSite) || errors.Is(err, errTypedSecretNotKept)
-}
-
 // explainBrowserSecret names the secret in the refusal only when the caller
 // wrote a mark: an explicit reference may be a password typed there by mistake.
 func explainBrowserSecret(markKey string, err error) error {
@@ -66,13 +60,9 @@ func explainBrowserSecret(markKey string, err error) error {
 // substituteBrowserSecret fills in the password of a browser call on this node
 // with the writer's value and the sites it may be typed on. A caller's own list
 // of sites is replaced. Any other placeholder must resolve on this node.
-func (s *Server) substituteBrowserSecret(r *http.Request, target, tool string, args map[string]any) (map[string]any, []string, error) {
+func (s *Server) substituteBrowserSecret(r *http.Request, parent, target, tool string, args map[string]any) (map[string]any, []string, error) {
 	field, key := browserSecretKey(tool, args)
-	s.mu.Lock()
-	child, exposed := s.exposedAgentByIDLocked(target)
-	s.mu.Unlock()
-	parent := firstString(child.Meta, "parent_server_id")
-	if key == "" || !exposed || !isChildMCPAgent(child) || firstString(child.Meta, "child_ref") != browserSecretChildRef || target != browserSecretTarget(parent) {
+	if key == "" {
 		return nil, nil, ErrSecretNotFound
 	}
 	rest := cloneMap(args)
@@ -166,7 +156,7 @@ func (s *Server) saveTypedSecrets() error {
 	if err != nil {
 		return err
 	}
-	sealed, err := s.sealLocalPendingValue(typedSecretNamespace, "v1", plain)
+	sealed, err := s.sealPendingValue(typedSecretNamespace, "v1", plain)
 	if err != nil {
 		return err
 	}
@@ -182,7 +172,7 @@ func (s *Server) loadTypedSecrets() error {
 	if err != nil {
 		return err
 	}
-	plain, err := s.openLocalPendingValue(typedSecretNamespace, "v1", sealed)
+	plain, err := s.openPendingValue(typedSecretNamespace, "v1", sealed)
 	if err != nil {
 		return err
 	}

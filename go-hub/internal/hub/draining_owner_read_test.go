@@ -31,7 +31,6 @@ func TestDrainingReceiptRouteIsExactAndIdentityPinned(t *testing.T) {
 		{"no auth pin", func(r *ownerRead, m *nodeMember) { m.LocalFingerprint = "" }},
 		{"no websocket", func(r *ownerRead, m *nodeMember) { m.OutboundWS = false }},
 		{"mutating", func(r *ownerRead, m *nodeMember) { r.Action = "cancel" }},
-		{"replica", func(r *ownerRead, m *nodeMember) { r.Replica = true }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			r, m := read, member

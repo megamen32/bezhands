@@ -22,6 +22,7 @@ import (
 
 const fileShareToolName = "file_share"
 const fileSharePath = "/_file-share/"
+const fileShareHint = "If the URL is unreachable, use fleet_transfer between nodes or run next_step on a machine with access."
 
 type fileShareExecutor interface {
 	PrepareFileStream(shell.FileStreamSpec) (int64, int64, error)
@@ -37,7 +38,7 @@ func (s *Server) SetLocalFileShareExecutor(executor fileShareExecutor) {
 
 func fileShareToolDefinition() map[string]any {
 	return map[string]any{"name": fileShareToolName,
-		"description": "Share file access with a resumable HTTPS download link. Create, list or revoke links on enrolled targets. Supersedes FileShare. Use upload_url then run next_step (curl --upload-file ./report.bin URL) to push to file:node-44. Use download_url then run next_step (curl -fL -C - -o ./report.bin URL) to pull from file:node-100.",
+		"description": "Create, list or revoke resumable HTTPS links on enrolled targets. Supersedes FileShare. Use upload_url to push or download_url to pull, then run next_step (curl). " + fileShareHint,
 		"inputSchema": map[string]any{"type": "object", "required": []string{"action"}, "properties": map[string]any{
 			"action": map[string]any{"type": "string", "enum": []string{"create", "download_url", "upload_url", "list", "revoke"}},
 			"target": map[string]any{"type": "string"}, "path": map[string]any{"type": "string"},
@@ -238,7 +239,7 @@ func (s *Server) fileShareForTool(r *http.Request, args map[string]any, tool str
 		return fileShareFailure("file share storage unavailable", http.StatusServiceUnavailable)
 	}
 	link := origin + fileSharePath + token
-	return map[string]any{"id": grant.ID, "url": link, "expires_at": time.Unix(grant.Expires, 0).UTC(), "size": grant.Size, "sha256": digest, "next_step": fileShareNextStep(grant, link)}, http.StatusOK
+	return map[string]any{"id": grant.ID, "url": link, "expires_at": time.Unix(grant.Expires, 0).UTC(), "size": grant.Size, "sha256": digest, "next_step": fileShareNextStep(grant, link), "hint": fileShareHint}, http.StatusOK
 }
 
 // fileStreamUnavailable tells the caller what still works for this target.

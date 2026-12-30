@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -131,20 +130,6 @@ func (s *Server) mcpHTTPPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
-}
-
-func parseSmallTimeout(raw string, def, max int) int {
-	if strings.TrimSpace(raw) == "" {
-		return def
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || n < 0 {
-		return def
-	}
-	if n > max {
-		return max
-	}
-	return n
 }
 
 func (s *Server) handleMCPJSON(ctx context.Context, raw json.RawMessage) (any, bool) {
@@ -292,7 +277,7 @@ func (s *Server) mcpTools() []map[string]any {
 					"ref":               map[string]any{"type": []string{"string", "null"}, "description": "Child ref. For upsert it is also used when config.ref is empty."},
 					"config":            mcpManageConfigSchema(),
 					"expected_revision": map[string]any{"type": "string", "pattern": "^(absent|[0-9a-f]{64})$", "description": "upsert/remove only: absent requires a missing ref; otherwise use config_revision from list/config/status. Omit for an unconditional legacy write."},
-					"redirect_uri":      map[string]any{"type": "string", "description": "oauth_start only: public HTTPS callback (Bez Hands Server fills it in)."},
+					"redirect_uri":      map[string]any{"type": "string", "description": "oauth_start only: public HTTPS callback (BezHands Server fills it in)."},
 					"state":             map[string]any{"type": "string", "description": "oauth_complete only."},
 					"code":              map[string]any{"type": "string", "description": "oauth_complete only."},
 					"error":             map[string]any{"type": "string", "description": "oauth_complete only: provider error, cancels the flow."},
@@ -456,7 +441,24 @@ func (s *Server) mcpTools() []map[string]any {
 	}
 }
 
+// callMCPTool answers a caller that reached this client directly. A job of the
+// Hub goes through callHubTool, because the Hub has already asked the owner.
 func (s *Server) callMCPTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
+	if s.directToolNeedsOwner(name, args) {
+		return nil, errRootNeedsOwner
+	}
+	return s.callHubTool(ctx, name, args)
+}
+
+func (s *Server) callHubTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
+	if fileTool(name) {
+		out, err := fileStep(s, func() (map[string]any, error) { return s.runMCPTool(ctx, name, args) })
+		return out, s.explainFileRights(err)
+	}
+	return s.runMCPTool(ctx, name, args)
+}
+
+func (s *Server) runMCPTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
 	switch name {
 	case "mcp_manage":
 		if err := requireNoFilesystemACL(ctx, name); err != nil {
@@ -539,10 +541,6 @@ func (s *Server) callMCPTool(ctx context.Context, name string, args map[string]a
 	}
 }
 
-func (s *Server) mcpSystemInspect(args map[string]any) (map[string]any, error) {
-	return s.mcpSystemInspectWithACL(args, nil)
-}
-
 func (s *Server) mcpSystemInspectWithACL(args map[string]any, acl *fsacl.Policy) (map[string]any, error) {
 	var req inspecthost.Request
 	b, err := json.Marshal(args)
@@ -596,6 +594,9 @@ func (s *Server) mcpManageContext(ctx context.Context, args map[string]any) (map
 			return nil, fmt.Errorf("decode MCP config: %w", err)
 		}
 		agent = normalizeUpsertAgent(agent, ref, config)
+		if err := s.childNeedsOwner(ctx, agent); err != nil {
+			return nil, err
+		}
 		s.mcpManageMu.Lock()
 		defer s.mcpManageMu.Unlock()
 		previous, previousErr := s.supervisor.Agent(agent.Ref)
@@ -662,7 +663,7 @@ func (s *Server) mcpManageContext(ctx context.Context, args map[string]any) (map
 		return mcpText("MCP definition saved", saved), nil
 	}
 	if action == "oauth_complete" {
-		// The browser landed on a public callback (Bez Hands Server), which relays
+		// The browser landed on a public callback (BezHands Server), which relays
 		// the one-time state and code here. The state alone selects the flow.
 		if s.oauthManager == nil {
 			return nil, errors.New("outbound OAuth is unavailable")
@@ -711,6 +712,13 @@ func (s *Server) mcpManageContext(ctx context.Context, args map[string]any) (map
 		return mcpText("MCP OAuth authorization started", map[string]any{"ref": ref, "oauth": started}), nil
 	}
 	var err error
+	if agent, agentErr := s.supervisor.Agent(ref); agentErr == nil && !agent.Enabled && (action == "enable" || action == "restart") {
+		// The Hub asks about switching on. A restart would start the same
+		// server past that question.
+		if err := s.childNeedsOwner(ctx, agent); err != nil {
+			return nil, err
+		}
+	}
 	switch action {
 	case "enable":
 		err = s.setMCPEnabled(ref, true)
@@ -886,9 +894,10 @@ func (s *Server) mcpShellExec(ctx context.Context, args map[string]any) (map[str
 		return nil, err
 	}
 	s.applyDefaults(&req)
-	if err := s.sshBackendError(req); err != nil {
+	if err := errors.Join(s.directRootError(req), s.sshBackendError(req)); err != nil {
 		return nil, err
 	}
+	req.Sudo = s.sudoRule(false)
 	if req.Background {
 		var err error
 		req, err = s.prepareExecutionAudit(ctx, req)
@@ -968,7 +977,7 @@ func (s *Server) readMCPResource(uri string) ([]map[string]any, error) {
 }
 
 // ServeMCPStdio runs the real MCP protocol over newline-delimited JSON stdio.
-// The generic Bez Hands relay can select stdio_format=ndjson for this transport;
+// The generic BezHands relay can select stdio_format=ndjson for this transport;
 // HTTP users get the same protocol through POST /mcp plus GET /mcp polling.
 func (s *Server) ServeMCPStdio(ctx context.Context, in io.Reader, out io.Writer) error {
 	if s.cfg.LocalAuthorityConfig != "" {
@@ -1219,7 +1228,7 @@ func (s *Server) mcpChildCall(ctx context.Context, args map[string]any) (map[str
 				return s.saveChildTaskCheckpoint(ctx, jobID, agent.Ref, name, scope, agent.OwnerProfileID, continuation)
 			})
 	} else if s.childInteractionsReady() {
-		call := childCall{s: s, agent: agent, tool: name, scope: scope, caller: interactionCaller(ctx), arguments: arguments, meta: meta}
+		call := childCall{s: s, agent: agent, tool: name, scope: scope, caller: interactionCaller(ctx), job: jobID, arguments: arguments, meta: meta}
 		result, err = s.callChildInteractively(callCtx, call, next)
 	} else if next != nil {
 		err = errors.New("this node keeps no unfinished calls")

@@ -750,17 +750,31 @@ class NodeAutoupdateTests(unittest.TestCase):
                 with self.assertRaises(manager.UsageError):manager.read_join_grant_stdin()
 
     def test_generated_node_unit_has_the_measured_finite_service_budget(self):
-        unit=manager.render_unit_template(manager.Layout())
+        with patch.object(manager, 'machine_mib', return_value=8192):
+            unit=manager.render_unit_template(manager.Layout())
         for line in ('MemoryHigh=3072M','MemoryMax=6144M','MemorySwapMax=0',
                      'Delegate=cpu memory','TasksMax=1024','IOWeight=10','Environment=GOMAXPROCS=1'):
             with self.subTest(line=line):self.assertIn(line,unit)
         self.assertNotIn('CPUQuota=100%',unit)
 
     def test_autoupdate_service_can_refresh_helpers_under_protect_system(self):
-        unit=manager.AUTOUPDATE_SERVICE_TEXT
+        unit=manager.render_autoupdate_service(1024)
         self.assertIn('ProtectSystem=full',unit)
         self.assertIn('ReadWritePaths=/usr/local/lib/gptadmin',unit)
         self.assertIn('TimeoutStartSec=2400',unit)
+
+    def test_memory_by_machine_size(self):
+        for ram, high, maximum, update_high, update_max in (
+                (512, 384, 448, 128, 192), (1024, 768, 896, 256, 384),
+                (2048, 1536, 1792, 512, 768), (8192, 3072, 6144, 512, 768),
+                (65536, 3072, 6144, 512, 768)):
+            with self.subTest(ram=ram), patch.object(manager, 'machine_mib', return_value=ram):
+                unit = manager.render_unit_template(manager.Layout()).splitlines()
+                updater = manager.render_autoupdate_service(ram).splitlines()
+                self.assertIn(f'MemoryHigh={high}M', unit)
+                self.assertIn(f'MemoryMax={maximum}M', unit)
+                self.assertIn(f'MemoryHigh={update_high}M', updater)
+                self.assertIn(f'MemoryMax={update_max}M', updater)
 
     def test_manual_autoupdate_run_waits_for_the_bounded_service_deadline(self):
         args=manager.build_parser().parse_args(['autoupdate','run'])

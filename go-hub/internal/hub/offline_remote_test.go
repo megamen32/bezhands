@@ -3,7 +3,6 @@ package hub
 import (
 	"context"
 	"encoding/json"
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -90,7 +89,7 @@ func TestOfflineMarkedHopRefusesWrongOwnerBeforeHandler(t *testing.T) {
 	r.Header.Set("X-GPTAdmin-Offline-Owner", "wrong")
 	r.Header.Set("X-GPTAdmin-Offline-Target", "shell:b")
 	w := httptest.NewRecorder()
-	s.withQuorumAdmission(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) })).ServeHTTP(w, r)
+	s.withMemberAdmission(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) })).ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden || calls.Load() != 0 {
 		t.Fatalf("wrong owner reached handler: %d", w.Code)
 	}
@@ -158,42 +157,5 @@ func TestOfflineRemoteReturnsOwnerAuthorizationDenial(t *testing.T) {
 	out, status := s.offlineRemoteDispatch(r, "shell:b", "shell_exec", map[string]any{"cmd": "true"}, "", true)
 	if status != http.StatusForbidden || out["executed"] != false {
 		t.Fatalf("owner denial misclassified: %d %v", status, out)
-	}
-}
-
-func TestOfflineRemoteQuorumUsesAppliedIdentityAndConfiguredPrivateEndpoint(t *testing.T) {
-	s := New(Config{})
-	defer s.Close()
-	s.quorumPrivateTLS = &quorumPrivateTLS{peers: map[string]quorum.Peer{"peerB": {ID: "peerB", InternalHubURL: "https://127.0.0.1:1234", NodeKeyHash: "keyhash"}}}
-	p := AccessProfile{ID: "p", AccessMode: accessModeFull, ApprovalMode: approvalModeUnrestricted, AllowedTargets: []string{"shell:b"}, AllowedTools: []string{"shell_exec"}}
-	r := httptest.NewRequest("POST", "/mcp", nil)
-	r = requestWithAccessProfile(r, p)
-	r = r.WithContext(context.WithValue(r.Context(), offlineDurableBearerKey{}, true))
-	a := offlineShellAuthority{members: map[string]*nodeMember{"peerB": {NodeID: "peerB", Name: "shell:b", State: nodeStateReady, Capabilities: []string{"executor"}, LocalID: "localB", LocalFingerprint: "fpB", KeyHash: "keyhash", Endpoints: []string{"https://untrusted.invalid"}}}, registry: map[string]Agent{"shell:b": {Meta: map[string]any{"approved": true, "server_id": "localB", "fingerprint": "fpB"}}}}
-	r = r.WithContext(context.WithValue(r.Context(), offlineShellAuthorityKey{}, a))
-	a.members["retired"] = &nodeMember{NodeID: "retired", Name: "shell:b", State: nodeStateDisabled}
-	route, ok := s.offlineRemoteRoute(r, "shell:b")
-	if !ok || !route.private || route.URL != "https://127.0.0.1:1234" {
-		t.Fatalf("incorrect private owner route: %v %v", route, ok)
-	}
-	s.nodePeers["shell:b"] = nodePeerRoute{URL: "https://static.invalid", NodeID: "peerB"}
-	a.members["peerB"].State = nodeStateDisabled
-	if _, ok = s.offlineRemoteRoute(r, "shell:b"); ok {
-		t.Fatal("disabled owner fell back to static")
-	}
-	a.members["peerB"].State = nodeStateReady
-	a.members["peerB"].State = nodeStateJoining
-	if _, ok = s.offlineRemoteRoute(r, "shell:b"); ok {
-		t.Fatal("joining owner admitted")
-	}
-	a.members["peerB"].State = nodeStateReady
-	a.members["other"] = &nodeMember{NodeID: "other", Name: "shell:b", State: nodeStateReady}
-	if _, ok = s.offlineRemoteRoute(r, "shell:b"); ok {
-		t.Fatal("ambiguous active owners accepted")
-	}
-	delete(a.members, "other")
-	a.registry["shell:b"] = Agent{Meta: map[string]any{"approved": true, "server_id": "localB", "fingerprint": "bad"}}
-	if _, ok = s.offlineRemoteRoute(r, "shell:b"); ok {
-		t.Fatal("conflicting executor pin accepted")
 	}
 }

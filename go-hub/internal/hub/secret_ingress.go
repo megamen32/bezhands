@@ -49,6 +49,7 @@ func (s *Server) secretIngress(w http.ResponseWriter, r *http.Request) {
 			writeSecretIngressMessage(w, status, "Secret input was not accepted.")
 			return
 		}
+		s.kickForOwnerLogins()
 		writeSecretIngressMessage(w, http.StatusOK, "Secret accepted. You may close this page.")
 	default:
 		w.Header().Set("Allow", "GET, POST")

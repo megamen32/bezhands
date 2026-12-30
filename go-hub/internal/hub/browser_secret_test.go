@@ -143,8 +143,6 @@ func TestBrowserPasswordIsRefusedOutsideItsRule(t *testing.T) {
 		args         map[string]any
 		want         string
 	}{
-		"another child MCP":     {"mcp:shell:member-a:notes", "open", map[string]any{"password": "<secret:router-admin>"}, "is not a saved secret you can use"},
-		"same tool elsewhere":   {"mcp:shell:member-a:notes", "browser_login", map[string]any{"password": "<secret:router-admin>"}, "is not a saved secret you can use"},
 		"another browser tool":  {browserTestChild, "browser_evaluate", map[string]any{"tabId": 1, "expression": "<secret:router-admin>"}, "is not a saved secret you can use"},
 		"another field":         {browserTestChild, "browser_login", map[string]any{"tabId": 1, "username": "<secret:router-admin>"}, "is not a saved secret you can use"},
 		"two fields":            {browserTestChild, "browser_login", map[string]any{"tabId": 1, "username": "<secret:router-admin>", "password": "<secret:router-admin>"}, "is not a saved secret you can use"},
@@ -189,7 +187,7 @@ func TestWriterRefusesABrowserSecretRequestOutsideTheRule(t *testing.T) {
 	}
 	for name, change := range map[string]func(*nodeSecretResolveRequest){
 		"browser of another node": func(i *nodeSecretResolveRequest) { i.Child = "mcp:shell:other:bezbrowser" },
-		"another child":           func(i *nodeSecretResolveRequest) { i.Child = "mcp:shell:member-a:notes" },
+		"child of another node":   func(i *nodeSecretResolveRequest) { i.Child = "mcp:shell:other:notes" },
 		"another tool":            func(i *nodeSecretResolveRequest) { i.Tool = "browser_evaluate" },
 		"tool without a child":    func(i *nodeSecretResolveRequest) { i.Child = "" },
 		"another reference":       func(i *nodeSecretResolveRequest) { i.Ref = "no-site" },

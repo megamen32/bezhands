@@ -51,6 +51,7 @@ type SecretRequestMeta struct {
 	Remember bool
 	// External and ExternalHash are kept when a synced secret is replaced.
 	External     string
+	OwnerLogin   bool
 	ExternalHash string
 }
 
@@ -170,6 +171,14 @@ func replaces(next, old persistedSecretRequest) bool {
 		return strings.EqualFold(old.Name, next.Name)
 	}
 	return old.Name == "" && strings.EqualFold(old.Account, next.Account) && strings.Join(old.Scope, "\n") == strings.Join(next.Scope, "\n") && len(next.Scope) > 0
+}
+
+// replacesUnnamed is true when next may take the place of a record that has
+// neither a name nor a site. Many may share a label, so the caller must also
+// have chosen this very record by its reference.
+func replacesUnnamed(next, old persistedSecretRequest) bool {
+	return next.Name == "" && old.Name == "" && len(next.Scope) == 0 && len(old.Scope) == 0 &&
+		old.OwnerFingerprint == next.OwnerFingerprint && old.Remember && old.Status == "ready"
 }
 
 func secretMetaFromPersisted(request persistedSecretRequest) SecretMeta {

@@ -25,7 +25,7 @@ it correctly reported stale publication, unverified release and unverified
 consumer. This is not a release or deployment acceptance.
 
 
-Product checks run in `megamen32/gptadmin_opensource`, using standard public
+Product checks run in `megamen32/bezhands`, using standard public
 GitHub-hosted runners. Private `megamen32/gptadmin` Actions are disabled.
 There is no private-source checkout, credential input or self-hosted fleet runner
 in public workflows. One source push runs product checks once; no auto-tag loop
@@ -141,7 +141,7 @@ operator uses this route:
    `PRIVATE_SOURCE`:
 
    ```sh
-   gh workflow run publish-full-release.yml --repo megamen32/gptadmin_opensource --ref main \
+   gh workflow run publish-full-release.yml --repo megamen32/bezhands --ref main \
      -f ci_run_id="$CI_RUN_ID" -f private_source="$PRIVATE_SOURCE"
    ```
 

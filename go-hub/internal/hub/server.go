@@ -23,7 +23,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -36,11 +35,10 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/megamen32/gptadmin/bezhook/publisher"
 	"github.com/megamen32/gptadmin/go-hub/internal/cloudos"
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/quorum"
 	"github.com/megamen32/gptadmin/go-hub/internal/meshlink"
 	"github.com/megamen32/gptadmin/go-hub/internal/meshroute"
 	"github.com/megamen32/gptadmin/go-shellmcp/effectschema"
-	"github.com/megamen32/gptadmin/go-shellmcp/hubroute"
+	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
 	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
 	"github.com/megamen32/gptadmin/go-shellmcp/partialwire"
 	"github.com/megamen32/gptadmin/go-shellmcp/receiptredaction"
@@ -58,29 +56,21 @@ const defaultManagedMCPTokenTTLDays = 5 * 365
 
 const configuredMCPBearerTokenKind = "configured_opaque_migration"
 
-// legacyCtlTokenDeadline is the fixed end of the one-week migration window.
-// After this instant only AdminPassword sessions and scoped OAuth JWTs may
-// authenticate human/MCP requests.
-var legacyCtlTokenDeadline = time.Date(2026, 7, 27, 0, 0, 0, 0, time.UTC)
-
 type Config struct {
 	OriginalRoutesFile            string
 	OperationSequenceExecutorPins map[string]string
 
-	OperationSequenceV1    bool
-	BezHookEnabled         string
-	ApprovalInbox          bool
-	Addr                   string
-	ConfigDir              string
-	MeshMode               string
-	OrderedConfigFile      string
-	QuorumConfigFile       string
-	LegacyQuorumConfigFile string
-	PublicDir              string
-	ArtifactDir            string
-	CtlToken               string
-	RelayAgentToken        string
-	ShellToken             string
+	OperationSequenceV1 bool
+	BezHookEnabled      string
+	Addr                string
+	ConfigDir           string
+	MeshMode            string
+	OrderedConfigFile   string
+	PublicDir           string
+	ArtifactDir         string
+	CtlToken            string
+	RelayAgentToken     string
+	ShellToken          string
 	// StandaloneAutoTrust marks a single-computer install (installer-set
 	// GPTADMIN_STANDALONE=1): the agent installed alongside this Hub shares
 	// the Hub's own shell credential, so it is trusted without a pending
@@ -142,6 +132,7 @@ type Config struct {
 	LegacyPublicOrigins []string
 	AdminPassword       string
 	OAuthClientSecret   string
+	PreviousSecret      string
 	OAuthKeyID          string
 	EnvFile             string
 	// OAuthAllowedRedirects contains exact, operator-provisioned HTTPS callbacks.
@@ -159,7 +150,6 @@ type Config struct {
 	AuthLogSecrets             bool
 	AuthRateLimit              int
 	BridgeKey                  string
-	LegacyCtlTokenDeadline     time.Time
 	Now                        func() time.Time
 	RegistryStateFile          string
 	FailoverConfigFile         string
@@ -224,12 +214,10 @@ func FromEnv() Config {
 	}
 	cfg := Config{
 		BezHookEnabled:             os.Getenv("GPTADMIN_BEZHOOK_ENABLED"),
-		ApprovalInbox:              env("GPTADMIN_APPROVAL_INBOX", "") == "1",
 		Addr:                       host + ":" + port,
 		ConfigDir:                  cfgDir,
 		MeshMode:                   env("GPTADMIN_MESH_MODE", "ordered"),
 		OrderedConfigFile:          env("GPTADMIN_ORDERED_CONFIG_FILE", filepath.Join(cfgDir, "ordered.json")),
-		QuorumConfigFile:           env("GPTADMIN_QUORUM_CONFIG_FILE", ""),
 		PublicDir:                  env("GPTADMIN_PUBLIC_DIR", filepath.Join(root, "public")),
 		ArtifactDir:                env("GPTADMIN_ARTIFACT_DIR", filepath.Join(root, "build")),
 		CtlToken:                   env("CTL_TOKEN", env("GPTADMIN_CTL_TOKEN", "")),
@@ -267,6 +255,7 @@ func FromEnv() Config {
 		LegacyPublicOrigins:        parsePublicURLList(env("GPTADMIN_LEGACY_PUBLIC_ORIGINS", "")),
 		AdminPassword:              env("ADMIN_PASSWORD", ""),
 		OAuthClientSecret:          env("OAUTH_CLIENT_SECRET", ""),
+		PreviousSecret:             env("OAUTH_CLIENT_SECRET_PREVIOUS", ""),
 		OAuthKeyID:                 env("GPTADMIN_JWT_KEY_ID", defaultJWTKeyID),
 		EnvFile:                    env("GPTADMIN_ENV_FILE", "/etc/gptadmin/gptadmin.env"),
 		OAuthAllowedRedirects:      parseExplicitOAuthRedirects(env("GPTADMIN_OAUTH_ALLOWED_REDIRECTS", "")),
@@ -276,7 +265,6 @@ func FromEnv() Config {
 		AuthLogSecrets:             truthyString(env("AUTH_LOG_SECRETS", "0")),
 		AuthRateLimit:              positiveIntEnv("GPTADMIN_AUTH_RATE_LIMIT", 60),
 		BridgeKey:                  env("MCP_BRIDGE_KEY", env("CTL_TOKEN", "")),
-		LegacyCtlTokenDeadline:     time.Time{},
 		Now:                        time.Now,
 		RegistryStateFile:          env("GPTADMIN_REGISTRY_STATE_FILE", filepath.Join(cfgDir, "registry_state.json")),
 		FailoverConfigFile:         env("GPTADMIN_FAILOVER_CONFIG_FILE", filepath.Join(cfgDir, "failover_config.json")),
@@ -376,15 +364,6 @@ func (s *Server) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (s *Server) legacyCtlTokenAllowed() bool { return true }
-
-func (s *Server) markLegacyCtlToken(w http.ResponseWriter) {
-	w.Header().Set("Deprecation", "true")
-	if !s.cfg.LegacyCtlTokenDeadline.IsZero() {
-		w.Header().Set("Sunset", s.cfg.LegacyCtlTokenDeadline.UTC().Format(http.TimeFormat))
-	}
-}
-
 type Agent struct {
 	AgentID      string         `json:"agent_id"`
 	Name         string         `json:"name"`
@@ -455,7 +434,7 @@ type agentTombstone struct {
 func intPtr(v int) *int { return &v }
 
 var hubSettingRegistry = []hubSettingDefinition{
-	{Key: "preferred_slots", Type: "object", Category: "mcp_registry", Title: "Preferred providers", Description: "Global defaults and per-shell overrides. Preferences grant no permissions.", Default: map[string]any{}, Order: 3},
+	{Key: "preferred_slots", Type: "object", Category: "mcp_registry", Title: "Кто выполняет возможности", Description: "Какой инструмент брать для браузера, экрана, секретов и памяти: общий выбор и отдельный для машины. Прав это не даёт.", Default: map[string]any{}, Order: 3},
 	{Key: meshCommandRoutesKey, Type: "object", Category: "transport", Title: "Команды через meshd", Description: "Соответствие shell:<имя> и mesh-идентификатора узла. Команды такому исполнителю идут через meshd (напрямую или через релей); если поток не открылся, используется прежний маршрут WebSocket или HTTPS. Пустой объект выключает маршрут.", Default: map[string]any{}, Advanced: true, Order: 45},
 	{Key: "public_app_bindings", Type: "object", Category: "mcp_registry", Title: "Public app bindings", Description: "Map public slugs to exact child MCP IDs; edit using the native settings_set API with expected_revision.", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 4},
 	{Key: connectionToolListsSetting, Type: "object", Category: "mcp_registry", Title: "Tool list per connection", Description: "Shorten tools/list for one connection: {\"<connection id from access_clients list>\": [\"discover\", \"schema\", \"exec\", \"job\"]}. Presentation only; permissions do not change. Edit with settings_set and expected_revision; {} restores the full list everywhere.", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 5},
@@ -473,19 +452,20 @@ var hubSettingRegistry = []hubSettingDefinition{
 	{Key: "receipt_string_max_bytes", Type: "integer", Category: "transport", Title: "Durable receipt string maximum", Description: "Maximum legacy durable receipt string tail.", Default: persistedStringLimit, Minimum: intPtr(1), Maximum: intPtr(contentMaxSourceBytes), Unit: "bytes", Advanced: true, Order: 60},
 	{Key: "receipt_spill_preview_bytes", Type: "integer", Category: "transport", Title: "Durable spilled preview", Description: "Maximum per-stream spilled output preview in legacy receipts.", Default: persistedSpillPreviewLimit, Minimum: intPtr(1), Maximum: intPtr(contentMaxSourceBytes), Unit: "bytes", Advanced: true, Order: 61},
 	{Key: "context_hints_disabled", Type: "string", Category: "transport", Title: "Отключённые контекстные подсказки", Description: "Список имён plugin через запятую, для которых Hub не доставляет контекстные подсказки.", Default: "", RestartRequired: false, Advanced: true, Order: 52},
-	{Key: "mcp_auto_cleanup_enabled", Type: "boolean", Category: "mcp_registry", Title: "Автоочистка stale MCP", Description: "Автоматически удалять stale non-shell MCP по retention policy.", Default: true, RestartRequired: false, Order: 5},
-	{Key: "stale_mcp_retention_days", Type: "integer", Category: "mcp_registry", Title: "Удаление stale MCP", Description: "Удалять stale non-shell MCP из registry после указанного срока.", Default: defaultStaleMCPRetentionDays, Minimum: intPtr(1), Maximum: intPtr(3650), Unit: "days", RestartRequired: false, Order: 10},
-	{Key: "mcp_offline_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Порог offline", Description: "Считать агент offline, если Hub не видел poll/heartbeat дольше этого времени.", Default: 90, Minimum: intPtr(15), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 10},
-	{Key: "mcp_stale_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Порог stale", Description: "Переводить offline агент в stale после этого возраста last_seen. Должен быть не меньше offline threshold.", Default: 3600, Minimum: intPtr(60), Maximum: intPtr(2592000), Unit: "seconds", RestartRequired: false, Order: 20},
-	{Key: "completed_job_retention_hours", Type: "integer", Category: "jobs", Title: "Хранение завершённых jobs", Description: "Сколько часов сохранять завершённые shell/MCP jobs в persisted task state.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 10},
-	{Key: "orphan_shell_job_min_age_seconds", Type: "integer", Category: "jobs", Title: "Минимальный возраст orphan shell job", Description: "Running shell job переводится в failed только после max(этого порога, requested timeout + 300 секунд).", Default: 900, Minimum: intPtr(300), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 20},
+	{Key: "mcp_auto_cleanup_enabled", Type: "boolean", Category: "mcp_registry", Title: "Убирать неработающие MCP", Description: "Автоматически убирать MCP, которые давно не на связи. Машин это не касается.", Default: true, RestartRequired: false, Order: 5},
+	{Key: "stale_mcp_retention_days", Type: "integer", Category: "mcp_registry", Title: "Через сколько дней убирать MCP", Description: "Сколько дней MCP может не выходить на связь, прежде чем его уберут из списка.", Default: defaultStaleMCPRetentionDays, Minimum: intPtr(1), Maximum: intPtr(3650), Unit: "days", RestartRequired: false, Order: 10},
+	{Key: "mcp_offline_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Когда машина считается не на связи", Description: "Сколько секунд хаб ждёт сигнала от машины, прежде чем показать «Не в сети».", Default: 90, Minimum: intPtr(15), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 10},
+	{Key: "mcp_stale_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Когда связь считается давно потерянной", Description: "Через сколько секунд без сигнала машина считается давно пропавшей. Не меньше предыдущего срока.", Default: 3600, Minimum: intPtr(60), Maximum: intPtr(2592000), Unit: "seconds", RestartRequired: false, Order: 20},
+	{Key: "completed_job_retention_hours", Type: "integer", Category: "jobs", Title: "Хранение завершённых задач", Description: "Сколько часов хранить завершённые задачи.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 10},
+	{Key: "orphan_shell_job_min_age_seconds", Type: "integer", Category: "jobs", Title: "Когда потерянная команда считается сорвавшейся", Description: "Если машина перестала сообщать о команде, хаб отметит её ошибкой не раньше этого срока и не раньше её собственного срока плюс 5 минут.", Default: 900, Minimum: intPtr(300), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 20},
 	{Key: "audit_max_events", Type: "integer", Category: "audit", Title: "Audit events в памяти", Description: "Максимальное число последних audit events, удерживаемых Hub в памяти.", Default: 500, Minimum: intPtr(100), Maximum: intPtr(50000), Unit: "events", RestartRequired: false, Advanced: true, Order: 10},
+	{Key: "audit_security_events", Type: "integer", Category: "audit", Title: "События безопасности в журнале", Description: "Сколько последних входов, открытий секретов и изменений защиты просматривает журнал. Сам файл не обрезается.", Default: 5000, Minimum: intPtr(100), Maximum: intPtr(20000), Unit: "events", RestartRequired: false, Advanced: true, Order: 12},
 	{Key: "vault_outbox_max_events", Type: "integer", Category: "audit", Title: "Secret audit backlog", Description: "Максимум ожидающих операций аудита секретов; при заполнении новые операции не выдаются исполнителю до освобождения места.", Default: 10000, Minimum: intPtr(1), Maximum: intPtr(100000), Unit: "events", RestartRequired: false, Advanced: true, Order: 11},
-	{Key: "shell_queue_long_poll_seconds", Type: "integer", Category: "transport", Title: "Shell queue long-poll", Description: "Long-poll timeout для ShellMCP; явный MCP_RELAY_POLL_MAX_TIMEOUT сохраняется как дополнительный потолок и передаётся исполнителю при конфликте.", Default: 55, Minimum: intPtr(5), Maximum: intPtr(120), Unit: "seconds", RestartRequired: false, Order: 10},
-	{Key: "file_transfer_chunk_bytes", Type: "integer", Category: "transport", Title: "File transfer chunk", Description: "Maximum bytes per transfer chunk for compatible executors.", Default: transferlimits.DefaultChunkBytes, Minimum: intPtr(transferlimits.MinChunkBytes), Maximum: intPtr(transferlimits.MaxChunkBytes), Unit: "bytes", RestartRequired: false, Order: 50},
-	{Key: "file_transfer_concurrency", Type: "integer", Category: "transport", Title: "Concurrent file transfers", Description: "Maximum open file transfers per compatible executor.", Default: transferlimits.DefaultConcurrency, Minimum: intPtr(1), Maximum: intPtr(transferlimits.MaxConcurrency), RestartRequired: false, Order: 60},
-	{Key: "file_transfer_expiry_seconds", Type: "integer", Category: "transport", Title: "File transfer expiry", Description: "Lifetime of newly opened transfers on compatible executors.", Default: transferlimits.DefaultExpirySeconds, Minimum: intPtr(transferlimits.MinExpirySeconds), Maximum: intPtr(transferlimits.MaxExpirySeconds), Unit: "seconds", RestartRequired: false, Order: 70},
-	{Key: "shell_queue_retry_seconds", Type: "integer", Category: "transport", Title: "Retry после ошибки poll", Description: "Пауза ShellMCP после ошибки long-poll до следующей попытки.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(300), Unit: "seconds", RestartRequired: false, Order: 20},
+	{Key: "shell_queue_long_poll_seconds", Type: "integer", Category: "transport", Title: "Ожидание команды на машине", Description: "Сколько секунд клиент держит один запрос за следующей командой. Переменная MCP_RELAY_POLL_MAX_TIMEOUT остаётся верхней границей.", Default: 55, Minimum: intPtr(5), Maximum: intPtr(120), Unit: "seconds", RestartRequired: false, Order: 10},
+	{Key: "file_transfer_chunk_bytes", Type: "integer", Category: "transport", Title: "Размер части файла", Description: "Сколько байт передаётся за один раз.", Default: transferlimits.DefaultChunkBytes, Minimum: intPtr(transferlimits.MinChunkBytes), Maximum: intPtr(transferlimits.MaxChunkBytes), Unit: "bytes", RestartRequired: false, Order: 50},
+	{Key: "file_transfer_concurrency", Type: "integer", Category: "transport", Title: "Одновременных передач файлов", Description: "Сколько передач одна машина ведёт сразу.", Default: transferlimits.DefaultConcurrency, Minimum: intPtr(1), Maximum: intPtr(transferlimits.MaxConcurrency), RestartRequired: false, Order: 60},
+	{Key: "file_transfer_expiry_seconds", Type: "integer", Category: "transport", Title: "Срок передачи файла", Description: "Сколько действует начатая передача.", Default: transferlimits.DefaultExpirySeconds, Minimum: intPtr(transferlimits.MinExpirySeconds), Maximum: intPtr(transferlimits.MaxExpirySeconds), Unit: "seconds", RestartRequired: false, Order: 70},
+	{Key: "shell_queue_retry_seconds", Type: "integer", Category: "transport", Title: "Повтор после потери связи", Description: "Через сколько секунд клиент снова обращается к хабу после ошибки.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(300), Unit: "seconds", RestartRequired: false, Order: 20},
 	{Key: connectionRightsTTLSetting, Type: "integer", Category: "agent_lifecycle", Title: "Отозванный доступ без связи с ведущим", Description: "Сколько часов узел, отрезанный от ведущего, ещё может принимать отозванное за это время подключение. При связи отзыв доходит примерно за минуту. Для OAuth не дольше срока токена (12 часов); для постоянных токенов срок проверяет исполнитель узла. Задаётся на каждом узле, который может стать ведущим.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 30},
 	{Key: "shell_spool_retention_hours", Type: "integer", Category: "storage", Title: "Хранение spool/output", Description: "Срок ответов до 64 KB. Более длинный ответ хранится меньше: 1 MB 18 часов при сроке 72 часа, 50 MB 2,5 часа, но не меньше часа. Отметка о выполненной команде остаётся на весь срок.", Default: 72, Minimum: intPtr(1), Maximum: intPtr(2160), Unit: "hours", RestartRequired: false, Order: 10},
 	{Key: "shell_storage_max_mb", Type: "integer", Category: "storage", Title: "Максимум ShellMCP storage", Description: "Общий лимит spool/outbox/audit/backups. 0 = автоматически min(5% filesystem, 500 MB). Пятая часть всегда остаётся резервным копиям файлов, две пятых истории команд. Журнал вызовов считается отдельно.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(10240), Unit: "MB", RestartRequired: false, Advanced: true, Order: 20},
@@ -493,7 +473,7 @@ var hubSettingRegistry = []hubSettingDefinition{
 	{Key: "call_journal_max_mb", Type: "integer", Category: "storage", Title: "Размер журнала вызовов на машине", Description: "Сжатые файлы сверх этого размера удаляются, начиная со старых. 0 = автоматически 250 MB, на маленьком диске 2,5% его объёма. Своя папка и размер для одной машины: SHELLMCP_CALL_JOURNAL_DIR и SHELLMCP_CALL_JOURNAL_MAX_MB.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(1 << 20), Unit: "MB", RestartRequired: false, Order: 22},
 	{Key: "shell_outbox_backoff_base_seconds", Type: "integer", Category: "transport", Title: "Outbox backoff base", Description: "Базовая задержка экспоненциального retry отправки результатов ShellMCP.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(600), Unit: "seconds", RestartRequired: false, Advanced: true, Order: 30},
 	{Key: "shell_outbox_backoff_cap_seconds", Type: "integer", Category: "transport", Title: "Outbox backoff cap", Description: "Максимальная задержка retry outbox ShellMCP.", Default: 600, Minimum: intPtr(1), Maximum: intPtr(3600), Unit: "seconds", RestartRequired: false, Advanced: true, Order: 40},
-	{Key: "fleet_auto_update_enabled", Type: "boolean", Category: "self_repair", Title: "Fleet self-repair", Description: "Разрешить ShellMCP автоматически выравниваться до desired GitHub release через Hub policy.", Default: true, RestartRequired: false, Order: 10},
+	{Key: "fleet_auto_update_enabled", Type: "boolean", Category: "self_repair", Title: "Обновлять машины вместе с хабом", Description: "Клиенты на машинах сами ставят ту же версию, что и у хаба.", Default: true, RestartRequired: false, Order: 10},
 	{Key: "fleet_desired_build_version", Type: "integer", Category: "self_repair", Title: "Desired fleet build", Description: "Желаемый build_version ShellMCP. 0 = текущая release-версия Hub.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(1000000000), Unit: "build", RestartRequired: false, Advanced: true, Order: 20},
 }
 
@@ -556,60 +536,65 @@ type shellControl struct {
 }
 
 type shellJob struct {
-	originalPush                bool
-	originalCommand             []byte
-	originalCommandStored       [32]byte
-	sequenceAdmissionSelector   string
-	nativeReceiptSealed         json.RawMessage
-	drainOperation              string
-	ClientKey                   string         `json:"-"`
-	ClientOperation             bool           `json:"-"`
-	ClientHistory               bool           `json:"-"`
-	ClientMeta                  map[string]any `json:"-"`
-	CancelPending               bool           `json:"-"`
-	historyStreams              map[string][]byte
-	echoLabels                  map[string]string // see vaultUses.echoLabels
-	VaultUse                    *vaultUseRecord   `json:"-"`
-	receiptRedactionSealed      json.RawMessage
-	CopyRedactionVersion        int `json:"receipt_redaction_version,omitempty"`
-	offlineShell                bool
-	LocalExecutor               *localShellExecutorIdentity `json:"-"`
-	ChildTaskPollOnly           bool                        `json:"-"`
-	ReceiptTarget               string                      `json:"receipt_target,omitempty"`
-	quorumPendingSealed         json.RawMessage
-	quorumPendingDigest         [32]byte
-	quorumPendingUnmaterialized bool
-	callRequest                 callRequest
-	CachedAt                    float64              `json:"-"`
-	RequestKey                  string               `json:"request_key,omitempty"`
-	Revision                    int64                `json:"-"`
-	OwnerID                     string               `json:"owner_id,omitempty"`
-	Caller                      *taskCaller          `json:"caller,omitempty"`
-	MachineID                   string               `json:"machine_id,omitempty"`
-	ID                          string               `json:"id"`
-	Server                      string               `json:"server,omitempty"`
-	TraceID                     string               `json:"trace_id,omitempty"`
-	TraceParent                 string               `json:"traceparent,omitempty"`
-	ToolName                    string               `json:"tool_name,omitempty"`
-	Arguments                   map[string]any       `json:"arguments,omitempty"`
-	Cmd                         string               `json:"cmd,omitempty"`
-	DisplayCmd                  string               `json:"display_cmd,omitempty"`
-	DisplayArguments            map[string]any       `json:"display_arguments,omitempty"`
-	Cwd                         string               `json:"cwd,omitempty"`
-	Timeout                     int                  `json:"timeout,omitempty"`
-	Env                         map[string]any       `json:"env,omitempty"`
-	SecretValues                []string             `json:"-"`
-	CreatedAt                   float64              `json:"created_at"`
-	StartedAt                   float64              `json:"started_at,omitempty"`
-	DoneAt                      float64              `json:"completed_at,omitempty"`
-	Status                      string               `json:"status"`
-	Result                      any                  `json:"result,omitempty"`
-	Error                       any                  `json:"error,omitempty"`
-	ApprovalID                  string               `json:"approval_id,omitempty"`
-	ApprovalActor               string               `json:"-"`
-	ApprovalProfileID           string               `json:"-"`
-	FilesystemACL               *filesystemACLPolicy `json:"filesystem_acl,omitempty"`
-	ParentTaskID                string               `json:"parent_task_id,omitempty"`
+	originalPush              bool
+	originalCommand           []byte
+	originalCommandStored     [32]byte
+	sequenceAdmissionSelector string
+	nativeReceiptSealed       json.RawMessage
+	drainOperation            string
+	ClientKey                 string         `json:"-"`
+	ClientOperation           bool           `json:"-"`
+	ClientHistory             bool           `json:"-"`
+	offered                   bool           // the executor may hold it, though it stays queued until accepted
+	ClientMeta                map[string]any `json:"-"`
+	CancelPending             bool           `json:"-"`
+	historyStreams            map[string][]byte
+	echoLabels                map[string]string // see vaultUses.echoLabels
+	VaultUse                  *vaultUseRecord   `json:"-"`
+	receiptRedactionSealed    json.RawMessage
+	CopyRedactionVersion      int                         `json:"receipt_redaction_version,omitempty"`
+	LocalExecutor             *localShellExecutorIdentity `json:"-"`
+	ChildTaskPollOnly         bool                        `json:"-"`
+	ReceiptTarget             string                      `json:"receipt_target,omitempty"`
+	pendingSealed             json.RawMessage
+	pendingDigest             [32]byte
+	pendingUnmaterialized     bool
+	callRequest               callRequest
+	CachedAt                  float64              `json:"-"`
+	RequestKey                string               `json:"request_key,omitempty"`
+	Revision                  int64                `json:"-"`
+	OwnerID                   string               `json:"owner_id,omitempty"`
+	Caller                    *taskCaller          `json:"caller,omitempty"`
+	MachineID                 string               `json:"machine_id,omitempty"`
+	ID                        string               `json:"id"`
+	Server                    string               `json:"server,omitempty"`
+	TraceID                   string               `json:"trace_id,omitempty"`
+	TraceParent               string               `json:"traceparent,omitempty"`
+	ToolName                  string               `json:"tool_name,omitempty"`
+	Arguments                 map[string]any       `json:"arguments,omitempty"`
+	Cmd                       string               `json:"cmd,omitempty"`
+	DisplayCmd                string               `json:"display_cmd,omitempty"`
+	DisplayArguments          map[string]any       `json:"display_arguments,omitempty"`
+	Cwd                       string               `json:"cwd,omitempty"`
+	Timeout                   int                  `json:"timeout,omitempty"`
+	Env                       map[string]any       `json:"env,omitempty"`
+	SecretValues              []string             `json:"-"`
+	CreatedAt                 float64              `json:"created_at"`
+	StartedAt                 float64              `json:"started_at,omitempty"`
+	DoneAt                    float64              `json:"completed_at,omitempty"`
+	Status                    string               `json:"status"`
+	Result                    any                  `json:"result,omitempty"`
+	Error                     any                  `json:"error,omitempty"`
+	ApprovalID                string               `json:"approval_id,omitempty"`
+	ApprovalActor             string               `json:"-"`
+	ApprovalProfileID         string               `json:"-"`
+	FilesystemACL             *filesystemACLPolicy `json:"filesystem_acl,omitempty"`
+	releasedAt                float64              // when the owner allowed it, zero without a question
+	rootStored                bool                 // it waits for the owner in a file of its own
+	RootAllowed               bool                 `json:"root_allowed,omitempty"` // the owner was asked and stands behind root here
+	rootOnce                  bool                 // they answered for this very command, so a closed permission does not matter
+	rootActor, rootChat       string               // who asked, for a second question; see rootQuestionLocked
+	ParentTaskID              string               `json:"parent_task_id,omitempty"`
 }
 
 type auditEvent struct {
@@ -619,7 +604,6 @@ type auditEvent struct {
 }
 
 type approvalRequest struct {
-	inboxAction     string
 	ID              string    `json:"approval_id"`
 	ProfileID       string    `json:"profile_id"`
 	Actor           string    `json:"actor"`
@@ -688,6 +672,7 @@ type managedMCPToken struct {
 	CreatedAt           int64    `json:"created_at,omitempty"`
 	ExpiresAt           int64    `json:"expires_at"`
 	RevokedAt           int64    `json:"revoked_at,omitempty"`
+	BootstrapUsedAt     int64    `json:"bootstrap_used_at,omitempty"`
 }
 
 type managedMCPTokenState struct {
@@ -719,14 +704,18 @@ type idempotencyEntry struct {
 }
 
 type Server struct {
+	commandHerder             func(context.Context, string, map[string]any) map[string]any
+	commandMarks              map[string]*commandMark
+	vaultListSeen             map[string]int64 // sessions whose opening of the secret list is recorded this hour
 	originalSenders           map[string]*originalSender
 	durableProbeDiagnostic    durableProbeDiagnostic
 	sequenceAdmissionBindings *sequenceAdmissionSnapshot
 	sequenceStartupErr        error
 	unanswered                *unansweredOperations
 
-	stoppingPolls        bool            // guarded by mu
-	pollGeneration       int             // guarded by mu; a planned stop ends the polls of earlier ones
+	stoppingPolls        bool // guarded by mu
+	localQueueClosed     bool // guarded by mu; the embedded executor stops
+	pollGeneration       int  // guarded by mu; a planned stop ends the polls of earlier ones
 	linkCalls            linkCalls
 	drainingPolls        bool            // guarded by mu
 	stopSubscriptions    <-chan struct{} // set before serving; ordinary calls keep their shutdown grace
@@ -746,140 +735,127 @@ type Server struct {
 	oauthClientsPersisted map[string]oauthClientMetadata
 	cfg                   Config
 
-	mu                            sync.Mutex
-	toolSearchMu                  sync.Mutex
-	toolSearches                  map[string]*toolSearchCacheEntry
-	toolSearchClock               uint64
-	toolSearchActive              int
-	toolSearchClosed              bool
-	memoryBudget                  *hubMemoryBudget
-	contentMu                     sync.Mutex
-	protectedReadMu               sync.Mutex
-	contentStore                  *ContentStore
-	contentEffectiveLimits        *ContentLimits
-	authRateMu                    sync.Mutex
-	cond                          *sync.Cond
-	partials                      partialTable
-	agents                        map[string]*Agent
-	relayCredentials              map[string]string // SHA-256 digests keyed by agent_id; never retain raw credentials.
-	relayEnrollments              map[string]relayEnrollment
-	relayQueues                   map[string][]string
-	relayJobs                     map[string]*relayJob
-	shellQueues                   map[string][]string
-	localExecutors                map[string]map[string]string
-	memberPollRemoteNext          map[string]bool
-	memberParkedPolls             map[string]*parkedPoll
-	localExecutorTokens           map[string]string
-	shellExecutorRebinds          map[string]shellExecutorRebind
-	nodePeers                     map[string]nodePeerRoute
-	nodePeersErr                  error
-	remoteJobOwners               map[string]remoteJobOwner
-	fleetTransferAllowlist        map[string]struct{}
-	fleetTransferDenylist         map[string]struct{}
-	fileShares                    fileShareStore
-	fileShareExecutor             fileShareExecutor
-	fileShareStreams              sync.Map
-	fileShareActive               sync.Map
-	exposures                     exposeStore
-	exposeRuntime                 publisher.Runtime
-	exposeTunnels                 exposeTunnels
-	fleetTransferAllowlistErr     error
-	meshCore                      *meshroute.Verifier
-	meshCoreErr                   error
-	ordered                       *orderedControl
-	quorumNode                    *quorum.Node
-	quorumPrivateTLS              *quorumPrivateTLS
-	quorumPeers                   []quorum.Peer
-	memberQuorumHubs              hubroute.Origins
-	quorumClusterID               string
-	quorumBootstrapperID          string
-	quorumSnapshotMaxBytes        int64
-	quorumSnapshotFreeReserve     int64
-	quorumSnapshotDataDir         string
-	quorumMode                    string
-	quorumLegacyReopen            bool
-	taskQuorumMu                  sync.Mutex
-	taskQuorumReplayMu            sync.Mutex
-	taskQuorumReplay              taskQuorumReplay
-	taskQuorumDBMu                sync.RWMutex
-	quorumControlDBMu             sync.RWMutex
-	quorumAuthorityLoadMu         sync.Mutex
-	quorumAuthorityTerm           atomic.Uint64
-	quorumAuthorityLoadedRevision uint64
-	quorumAuthorityLoadedLeader   string
-	quorumAuthorityActiveWriter   atomic.Bool
-	taskQuorumPending             map[[32]byte]uint64
-	quorumAuthorityWrites         sync.RWMutex
-	taskQuorumBaselineSeeding     atomic.Bool
-	taskQuorumInitialTaskReplay   atomic.Bool
-	nodePeerClient                *http.Client
-	meshRouter                    *meshlink.Router
-	meshHubSocket                 string
-	nodePeerPinnedClients         map[nodePeerRoute]*http.Client
-	nodeBearerAdmissionClient     *http.Client
-	nodeBearerAdmissionSlots      chan struct{}
-	nodeBearerCache               nodeBearerCache
-	connectionRights              connectionRightsState
-	nodeConns                     *nodeConnRegistry
-	membershipMu                  sync.Mutex
-	membershipStopOnce            sync.Once
-	membershipStop                chan struct{}
-	membershipDone                sync.WaitGroup
-	memberAuthRefreshMu           sync.Mutex
-	memberAuthRefreshDone         chan struct{}
-	membershipLoadErr             error
-	nodeIdentity                  *nodeIdentity
-	membership                    *nodeMembershipState
-	membershipView                *nodeMembershipView
-	membershipRoutes              map[string]nodePeerRoute
-	membershipRouteMeta           map[string]map[string]any
-	authMu                        sync.RWMutex
-	authState                     authSnapshotState
-	authSlotMemory                atomic.Pointer[authSlot]
-	accessFiles                   accessFileCache
-	admissionState                atomic.Pointer[orderedObservation]
-	admissionCommitting           atomic.Pointer[orderedObservation]
-	stateLocks                    lockWatch
-	taskWriter                    atomic.Pointer[taskWriter]
-	authInitialized               bool
-	authLocalID                   string
-	authRuntimeLock               *flock.Flock
-	shellControls                 map[string][]shellControl
-	historyReads                  map[string]*historyRead
-	pendingShellRefreshes         map[string]*pendingShellRefresh
-	shellJobs                     map[string]*shellJob
-	drainRoutes                   map[string]string
-	taskOwner                     *taskOwner
-	taskRuntimeClosed             bool
-	taskRuntimeStop               chan struct{}
-	idempotency                   map[string]*idempotencyEntry
-	oauthCodes                    map[string]oauthCode
-	oauthSubmissions              map[string]*oauthSubmission
-	oauthReconnectUsed            map[string]int64
-	oauthGrantMu                  sync.Mutex
-	managedMCP                    map[string]managedMCPToken
-	oauthClients                  map[string]oauthClientMetadata
-	accessProfiles                map[string]AccessProfile
-	danglingAccessProfiles        atomic.Pointer[[]string]
-	approvals                     map[string]*approvalRequest
-	autonomous                    map[string]*autonomousBudget
-	security                      securitySettings
-	securityPath                  string
-	webauthnState                 webAuthnState
-	credentialWrite               sync.Mutex
-	push                          inboxPush
-	webauthnPath                  string
-	webauthnSessions              map[string]webAuthnSession
-	telemetry                     telemetryState
-	telemetryPath                 string
-	telemetryExporter             *telemetryExporter
-	secretStore                   *SecretStore
-	secretStoreErr                error
-	bitwarden                     *bitwardenSync
-	typedSecrets                  typedSecrets
-	audit                         []auditEvent
-	authRate                      map[string]authRateWindow
-	failover                      FailoverConfig
+	mu                        sync.Mutex
+	toolSearchMu              sync.Mutex
+	toolSearches              map[string]*toolSearchCacheEntry
+	toolSearchClock           uint64
+	toolSearchActive          int
+	toolSearchClosed          bool
+	memoryBudget              *hubMemoryBudget
+	contentMu                 sync.Mutex
+	protectedReadMu           sync.Mutex
+	contentStore              *ContentStore
+	contentEffectiveLimits    *ContentLimits
+	authRateMu                sync.Mutex
+	cond                      *sync.Cond
+	partials                  partialTable
+	agents                    map[string]*Agent
+	relayCredentials          map[string]string // SHA-256 digests keyed by agent_id; never retain raw credentials.
+	relayEnrollments          map[string]relayEnrollment
+	relayQueues               map[string][]string
+	relayJobs                 map[string]*relayJob
+	shellQueues               map[string][]string
+	localExecutors            map[string]map[string]string
+	memberPollRemoteNext      map[string]bool
+	memberParkedPolls         map[string]*parkedPoll
+	localExecutorTokens       map[string]string
+	shellExecutorRebinds      map[string]shellExecutorRebind
+	nodePeers                 map[string]nodePeerRoute
+	nodePeersErr              error
+	remoteJobOwners           map[string]remoteJobOwner
+	fleetTransferAllowlist    map[string]struct{}
+	fleetTransferDenylist     map[string]struct{}
+	fileShares                fileShareStore
+	fileShareExecutor         fileShareExecutor
+	fileShareStreams          sync.Map
+	fileShareActive           sync.Map
+	exposures                 exposeStore
+	exposeRuntime             publisher.Runtime
+	exposeTunnels             exposeTunnels
+	fleetTransferAllowlistErr error
+	meshCore                  *meshroute.Verifier
+	meshCoreErr               error
+	ordered                   *orderedControl
+	peerTLS                   *peerTLS
+	nodePeerClient            *http.Client
+	meshRouter                *meshlink.Router
+	meshHubSocket             string
+	nodePeerPinnedClients     map[nodePeerRoute]*http.Client
+	nodeBearerAdmissionClient *http.Client
+	nodeBearerAdmissionSlots  chan struct{}
+	nodeBearerCache           nodeBearerCache
+	connectionRights          connectionRightsState
+	homeKeyBlocked            map[string]bool
+	nodeConns                 *nodeConnRegistry
+	membershipMu              sync.Mutex
+	membershipStopOnce        sync.Once
+	membershipStop            chan struct{}
+	membershipDone            sync.WaitGroup
+	memberAuthRefreshMu       sync.Mutex
+	memberAuthRefreshDone     chan struct{}
+	membershipLoadErr         error
+	nodeIdentity              *nodeIdentity
+	memberProblem             atomic.Pointer[string]
+	memberCandidate           string // membership loop only
+	memberRoute               string // guarded by mu
+	writerAnswered            chan struct{} // after a failure, for the connection loop
+	foundWriter               atomic.Pointer[string] // host:port that the writer's pin does not cover
+	membership                *nodeMembershipState
+	membershipView            *nodeMembershipView
+	membershipRoutes          map[string]nodePeerRoute
+	membershipRouteMeta       map[string]map[string]any
+	authMu                    sync.RWMutex
+	authState                 authSnapshotState
+	authSlotMemory            atomic.Pointer[authSlot]
+	accessFiles               accessFileCache
+	admissionState            atomic.Pointer[orderedObservation]
+	admissionCommitting       atomic.Pointer[orderedObservation]
+	rightsUnconfirmed         atomic.Bool
+	memberTroubles            memberTroubles
+	controlSource             atomic.Pointer[string]
+	followedSource            atomic.Pointer[string]
+	stateLocks                lockWatch
+	taskWriter                atomic.Pointer[taskWriter]
+	authInitialized           bool
+	authLocalID               string
+	authRuntimeLock           *flock.Flock
+	shellControls             map[string][]shellControl
+	historyReads              map[string]*historyRead
+	pendingShellRefreshes     map[string]*pendingShellRefresh
+	shellJobs                 map[string]*shellJob
+	drainRoutes               map[string]string
+	taskOwner                 *taskOwner
+	taskRuntimeClosed         bool
+	taskRuntimeStop           chan struct{}
+	idempotency               map[string]*idempotencyEntry
+	oauthCodes                map[string]oauthCode
+	oauthSubmissions          map[string]*oauthSubmission
+	oauthReconnectUsed        map[string]int64
+	oauthGrantMu              sync.Mutex
+	managedMCP                map[string]managedMCPToken
+	oauthClients              map[string]oauthClientMetadata
+	accessProfiles            map[string]AccessProfile
+	danglingAccessProfiles    atomic.Pointer[[]string]
+	approvals                 map[string]*approvalRequest
+	autonomous                map[string]*autonomousBudget
+	security                  securitySettings
+	securityPath              string
+	webauthnState             webAuthnState
+	credentialWrite           sync.Mutex
+	root                      rootGate
+	webauthnPath              string
+	webauthnSessions          map[string]webAuthnSession
+	telemetry                 telemetryState
+	telemetryPath             string
+	telemetryExporter         *telemetryExporter
+	secretStore               *SecretStore
+	secretStoreErr            error
+	bitwarden                 *bitwardenSync
+	typedSecrets              typedSecrets
+	foundKeys                 foundKeys
+	audit                     []auditEvent
+	authRate                  map[string]authRateWindow
+	failover                  FailoverConfig
 
 	updateStatePath     string
 	updateLockPath      string
@@ -916,10 +892,6 @@ type Server struct {
 }
 
 func New(cfg Config) *Server {
-	if cfg.MeshMode == "ordered" {
-		cfg.LegacyQuorumConfigFile = cfg.QuorumConfigFile
-		cfg.QuorumConfigFile = ""
-	}
 	if cfg.AuthSnapshotReserveBytes == 0 {
 		cfg.AuthSnapshotReserveBytes = authSnapshotDefaultReserve
 	}
@@ -1050,9 +1022,10 @@ func New(cfg Config) *Server {
 	if s.sequenceStartupErr != nil {
 		return s
 	}
+	s.writerAnswered = make(chan struct{}, 1)
 	s.meshCore, s.meshCoreErr = meshroute.New(cfg.MeshCoreSocket, cfg.MeshCoreHostID)
 	s.nodePeerClient = newNodePeerClient(cfg.DefaultTimeout + 10*time.Second)
-	s.nodeBearerAdmissionClient = newNodeBearerAdmissionClient(cfg.NodeWriterConnectTo)
+	s.nodeBearerAdmissionClient = newNodeBearerAdmissionClient(cfg.NodeWriterConnectTo, &s.foundWriter)
 	s.nodeBearerAdmissionSlots = make(chan struct{}, nodeBearerAdmissionSlotCount)
 	s.nodePeerPinnedClients = map[nodePeerRoute]*http.Client{}
 	s.initNodeMembership()
@@ -1084,17 +1057,17 @@ func New(cfg Config) *Server {
 		s.cfg = cfg
 		secretStore, secretStoreErr := NewSecretStoreWithStateFile(cfg.ConfigDir, cfg.SecretStoreDir, cfg.SecretStoreKeyFile, cfg.SecretIngressStateFile, cfg.Now)
 		s.secretStore = secretStore
-		if secretStore != nil {
-			secretStore.commitAuthority = func(value any) error {
-				return s.commitQuorumAuthorityState("secret_ingress", "current", value)
-			}
-		}
 		s.secretStoreErr = secretStoreErr
 		if secretStoreErr != nil {
 			log.Printf("secret ingress store unavailable: %v", secretStoreErr)
 		} else if err := s.loadTypedSecrets(); err != nil {
 			s.typedSecrets.unreadable = err
 			log.Printf("SECURITY passwords typed in the browser before this start are not masked in output: %v", err)
+		}
+		if secretStoreErr == nil {
+			if err := s.loadFoundKeys(); err != nil {
+				log.Printf("marks of keys found in output before this start no longer work: %v", err)
+			}
 		}
 	}
 	s.cond = sync.NewCond(&s.mu)
@@ -1145,15 +1118,14 @@ func New(cfg Config) *Server {
 			log.Printf("registry baseline revision save failed: %v", err)
 		}
 	}
-	// The quorum startup path selects the durable format before opening a
-	// local task store. A control bootstrap never invokes task restoration.
-	if cfg.QuorumConfigFile == "" && s.sequenceAdmissionBindings == nil {
+	// A provisioned queue restores its tasks later, once its authority is proven.
+	if s.sequenceAdmissionBindings == nil {
 		if err := s.loadTaskState(); err != nil {
 			if errors.Is(err, errSequenceProvision) {
 				s.sequenceStartupErr = err
 				return s
 			}
-			log.Printf("task state load failed path=%s err=%v", s.taskStatePath(), err)
+			log.Printf("task state load failed path=%s err=%v", s.taskDatabasePath(), err)
 		}
 	}
 	if err := s.loadManagedMCPState(); err != nil {
@@ -1503,16 +1475,6 @@ func (s *Server) saveRegistryLocked(observed bool) error {
 				return err
 			}
 			state = ordered
-		}
-		quorumState := state
-		quorumState.LocalExecutorTokens = nil
-		key := "current"
-		if s.quorumControlOnly() {
-			key = "enrollment"
-			quorumState = registryEnrollments(state)
-		}
-		if err := s.commitQuorumAuthorityState("registry", key, quorumState); err != nil {
-			return fmt.Errorf("commit quorum registry state: %w", err)
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			return err
@@ -1960,19 +1922,6 @@ func (s *Server) registryCleanupLoop() {
 			leaseClosed = true
 			log.Print("sequence queue authorization closed; fresh admission required")
 		}
-		if s.quorumNode != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			err := s.ensureQuorumAuthorityMaterialized(ctx)
-			cancel()
-			if err != nil {
-				select {
-				case <-ticker.C:
-					continue
-				case <-s.taskRuntimeStop:
-					return
-				}
-			}
-		}
 		s.mu.Lock()
 		changed := s.refreshAgentLifecycleLocked()
 		expiredJobs, taskErr := s.maintainTaskStateLocked()
@@ -2050,14 +1999,12 @@ func (s *Server) ServeWithReader(ctx context.Context, listener net.Listener, sta
 	if err := s.startOrdered(ctx); err != nil {
 		return err
 	}
-	if err := s.openQuorum(); err != nil {
+	if err := s.requireSequenceQueue(); err != nil {
 		return err
 	}
-	// Local worker state belongs to this node. Opening, seeding and restoring
-	// the control quorum never invoke this local task runtime operation.
-	// Provisioned queues also wait for the authority runtime lock and the
-	// verified local registration before ordinary (non-Raft) recovery.
-	if s.quorumControlOnly() || (s.cfg.QuorumConfigFile == "" && s.sequenceAdmissionBindings != nil) {
+	// Local worker state belongs to this node. Provisioned queues also wait for
+	// the authority runtime lock and the verified local registration.
+	if s.sequenceAdmissionBindings != nil {
 		s.mu.Lock()
 		err := s.loadTaskState()
 		s.mu.Unlock()
@@ -2078,15 +2025,6 @@ func (s *Server) ServeWithReader(ctx context.Context, listener net.Listener, sta
 		log.Printf("output dir unavailable: %v", err)
 	}
 	log.Printf("gptadmin go hub listening addr=%s config_dir=%s public_dir=%s", s.cfg.Addr, s.cfg.ConfigDir, s.cfg.PublicDir)
-	if s.receiptCopyGeneration() != "" {
-		if err := s.initReceiptCopies(); err != nil {
-			return err
-		}
-		copyCtx, cancelCopies := context.WithCancel(ctx)
-		contentStopped := make(chan struct{})
-		go func() { defer close(contentStopped); s.catchUpContentCopies(copyCtx) }()
-		defer func() { cancelCopies(); <-contentStopped }()
-	}
 	go s.registryCleanupLoop()
 	s.loadConnectionRights()
 	s.startMembershipLoops()
@@ -2100,17 +2038,17 @@ func (s *Server) ServeWithReader(ctx context.Context, listener net.Listener, sta
 		}
 		defer stop()
 	}
-	listener, public := s.withOriginTLS(listener, handler)
+	listener, public := s.withOriginTLS(ctx, listener, handler)
 	active := &activeRequests{}
-	srv := &http.Server{Addr: s.cfg.Addr, Handler: public, ReadHeaderTimeout: 10 * time.Second, ConnState: active.observe}
+	srv := &http.Server{Addr: s.cfg.Addr, Handler: public, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ConnState: active.observe}
 	s.setNodeHandoffHTTPServer(srv)
 	defer srv.Close()
 	done := make(chan error, 2)
 	var privateSrv *http.Server
-	if s.quorumPrivateTLS != nil {
-		privateListener, err := s.quorumPrivateTLS.listen()
+	if s.peerTLS != nil {
+		privateListener, err := s.peerTLS.listen()
 		if err != nil {
-			return fmt.Errorf("private quorum HTTPS listener: %w", err)
+			return fmt.Errorf("private peer HTTPS listener: %w", err)
 		}
 		defer privateListener.Close()
 		privateSrv = &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
@@ -2176,7 +2114,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/artifacts/shellmcp.tar.gz", s.requireArtifact(s.shellmcpArtifactDownload))
 	mux.HandleFunc("/artifacts/shellmcp-android-arm64.json", s.requireArtifact(s.androidShellmcpArtifactManifest))
 	mux.HandleFunc("/artifacts/shellmcp-android-arm64.bin", s.requireArtifact(s.androidShellmcpArtifactDownload))
-	// Legacy rootd artifact aliases: old services still point ROOTD_UPDATE_MANIFEST_URL here.
+	// REMOVE_AFTER(1279): old names of the shellmcp artifacts, for services that
+	// still have ROOTD_UPDATE_MANIFEST_URL.
 	mux.HandleFunc("/artifacts/rootd.json", s.requireArtifact(s.shellmcpArtifactManifest))
 	mux.HandleFunc("/artifacts/rootd.tar.gz", s.requireArtifact(s.shellmcpArtifactDownload))
 	mux.HandleFunc("/heartbeat", s.requireShell(s.heartbeat))
@@ -2190,8 +2129,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/mcp-relay/servers", s.requireCtl(s.mcpRelayServers))
 	mux.HandleFunc("/mcp-relay/grepmesh", s.requireCtl(s.mcpRelayGrepMeshTopology))
 	mux.HandleFunc("/mcp-relay/list_mcp_servers", s.requireCtl(s.mcpRelayServers))
-	// Legacy aliases kept for old clients only. Do not expose in OpenAPI.
+	// Read by the installer in cli.py. Not in OpenAPI.
 	mux.HandleFunc("/mcp-relay/agents", s.requireCtl(s.mcpRelayAgents))
+	// REMOVE_AFTER(1279): the old name of /mcp-relay/servers.
 	mux.HandleFunc("/mcp-relay/list_mcp_agents", s.requireCtl(s.mcpRelayAgents))
 	mux.HandleFunc("/mcp-relay/list_mcp_tools", s.requireCtl(s.mcpRelayTools))
 	mux.HandleFunc("/mcp-relay/tools", s.requireCtl(s.mcpRelayTools))
@@ -2230,7 +2170,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/_services/", s.httpServiceEndpoint)
 	mux.HandleFunc(browserGrepMeshPrefix, s.browserGrepMeshEndpoint)
 	mux.HandleFunc("/server/", s.serverMCPEndpoint)
-	// Legacy alias kept for old pinned MCP URLs.
+	// REMOVE_AFTER(1279): the old form of /server/, for MCP URLs pinned in clients.
 	mux.HandleFunc("/agent/", s.agentMCPEndpoint)
 	mux.HandleFunc("/connection/", s.connectionMCPEndpoint)
 	mux.HandleFunc("/mcp-prompt/prompt", s.mcpPrompt)
@@ -2309,16 +2249,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/admin/api/operations", s.requireCtl(s.adminOperations))
 	mux.HandleFunc("/admin/api/connection-debug", s.requireCtl(s.connectionDebug))
 	mux.HandleFunc("/admin/api/approvals", s.requireCtl(s.adminApprovals))
-	if s.cfg.ApprovalInbox {
-		mux.HandleFunc("GET /admin/inbox/{$}", func(w http.ResponseWriter, r *http.Request) {
-			if s.cfg.AdminPassword != "" && !s.adminSessionValid(r) {
-				http.Redirect(w, r, "/admin/login?next=%2Fadmin%2Finbox%2F", http.StatusFound)
-				return
-			}
-			s.requireCtl(s.adminInbox)(w, r)
-		})
-		mux.HandleFunc("/admin/inbox/", s.requireCtl(s.adminInbox))
-	}
+	mux.HandleFunc("/admin/root/", s.rootPage)
 	mux.HandleFunc("/admin/api/approvals/", s.requireCtl(s.adminApproval))
 	mux.HandleFunc("/admin/api/client-roles/", s.requireCtl(s.trackAccessOperation(s.adminClientRole)))
 	mux.HandleFunc("/admin/api/clients", s.requireCtl(s.adminClients))
@@ -2346,7 +2277,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		operationalErrors = &operationalErrorStore{dir: filepath.Join(s.cfg.ConfigDir, "operational-errors"), segmentBytes: segment, now: s.now}
 	}
-	handler := withRequestTrace(withIngressAudit(withCORS(s.withCloudOSAuth(s.withOwnerReceiptRouting(s.withQuorumAdmission(s.authSnapshotGate(mux))))), operationalErrors))
+	handler := withRequestTrace(withIngressAudit(withCORS(s.withCloudOSAuth(s.withMemberAdmission(s.authSnapshotGate(mux)))), operationalErrors))
 	return s.withLocalIngressReadiness(s.withExposeIngress(s.trackAnswers(handler)))
 }
 
@@ -2538,22 +2469,18 @@ func withCORS(next http.Handler) http.HandlerFunc {
 }
 
 func (s *Server) version(w http.ResponseWriter, r *http.Request) {
-	capabilities := []string{quorumControlCapability}
+	capabilities := []string{}
 	if envDirectoryLock {
 		capabilities = append(capabilities, "env-directory-lock-v1")
 	}
 	info := map[string]any{"ok": true, "name": "gptadmin-go-hub", "build_version": BuildVersion, "git_commit": GitCommit, "capabilities": capabilities}
-	if s.quorumNode != nil {
-		info["quorum_mode"] = s.quorumMode
-	}
 	writeJSON(w, http.StatusOK, info)
 }
 
 func (s *Server) livez(w http.ResponseWriter, r *http.Request) {
 	// Liveness answers whether this process can serve HTTP. It intentionally
-	// does not encode quorum leadership or write readiness: followers are live
-	// replicas and must not look dead to process supervisors. Use /healthz
-	// when a caller needs leader/write readiness.
+	// does not encode the writer role or write readiness: readers are live and
+	// must not look dead to process supervisors. Use /healthz for those.
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "live": true, "name": "gptadmin-go-hub",
 		"build_version": BuildVersion, "git_commit": GitCommit,
@@ -2571,11 +2498,11 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		}
 		orderedHealth := s.ordered.healthContext(r.Context())
 		writerID, _ := orderedHealth["coordinator"].(string)
-		if writerID == "" && s.cfg.AuthSourceID != "" {
+		if writerID == "" && s.authSource() != "" {
 			// An enrolled reader may start before mesh-node has published its
 			// local owner view. The authenticated control source is still the
 			// authoritative writer identity for health and ingress routing.
-			writerID = s.cfg.AuthSourceID
+			writerID = s.authSource()
 		}
 		role := "reader"
 		// A legacy-auth node has no auth continuity to promote: it writes
@@ -2584,13 +2511,10 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 			role = "writer"
 			writerID = nodeID
 		}
-		var legacy struct {
-			ClusterID string `json:"cluster_id"`
+		response := map[string]any{"ok": true, "mesh_mode": "ordered", "node_id": nodeID, "role": role, "writer_id": writerID, "ordered": orderedHealth}
+		if source := s.networkSource(); role == "writer" && source != "" {
+			response["control_source"] = source
 		}
-		if raw, err := os.ReadFile(s.cfg.LegacyQuorumConfigFile); err == nil {
-			_ = json.Unmarshal(raw, &legacy)
-		}
-		response := map[string]any{"ok": true, "mesh_mode": "ordered", "node_id": nodeID, "role": role, "writer_id": writerID, "cluster_id": legacy.ClusterID, "ordered": orderedHealth}
 		response["local_executor_gate_supported"] = true
 		// Task persistence can hold mu across disk I/O. This diagnostic is immutable.
 		if dangling := s.danglingAccessProfiles.Load(); dangling != nil && len(*dangling) > 0 {
@@ -2602,46 +2526,10 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, response)
 		return
 	}
-	if s.quorumNode != nil {
-		status := s.quorumNode.Status()
-		if err := s.quorumNode.VerifyLeader(r.Context()); err != nil {
-			replicaReady := s.taskQuorumReplicaReady() == nil
-			baselineReady := s.taskQuorumBaselineReady()
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-				"ok": false, "hub_ready": false, "role": "follower", "leader_id": status.LeaderID,
-				"node_id": status.NodeID, "cluster_id": status.ClusterID, "quorum_mode": s.quorumMode,
-				"voter_count": status.VoterCount, "replica_ready": replicaReady, "baseline_ready": baselineReady,
-				"applied_index": s.quorumNode.ExternalAppliedIndex(), "raft_applied_index": status.AppliedIndex,
-			})
-			return
-		}
-		if err := s.ensureQuorumAuthorityMaterialized(r.Context()); err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-				"ok": false, "hub_ready": false, "role": "leader", "detail": "quorum authority state is not ready",
-				"node_id": status.NodeID, "cluster_id": status.ClusterID, "quorum_mode": s.quorumMode,
-				"voter_count": status.VoterCount, "replica_ready": false, "baseline_ready": s.taskQuorumBaselineReady(),
-				"applied_index": s.quorumNode.ExternalAppliedIndex(), "raft_applied_index": status.AppliedIndex,
-			})
-			return
-		}
-		if err := s.taskQuorumReady(); err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-				"ok": false, "hub_ready": false, "role": "leader", "detail": "quorum Hub state is not ready",
-				"node_id": status.NodeID, "cluster_id": status.ClusterID, "quorum_mode": s.quorumMode,
-				"voter_count": status.VoterCount, "replica_ready": s.taskQuorumReplicaReady() == nil, "baseline_ready": s.taskQuorumBaselineReady(),
-				"applied_index": s.quorumNode.ExternalAppliedIndex(), "raft_applied_index": status.AppliedIndex,
-			})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok": true, "hub_ready": true, "role": "leader", "leader_id": status.NodeID,
-			"node_id": status.NodeID, "cluster_id": status.ClusterID, "quorum_mode": s.quorumMode,
-			"voter_count": status.VoterCount, "replica_ready": true,
-			"applied_index": s.quorumNode.ExternalAppliedIndex(), "raft_applied_index": status.AppliedIndex,
-		})
-		return
-	}
 	response := map[string]any{"ok": true}
+	if problem := s.memberProblem.Load(); problem != nil {
+		response["membership_problem"] = *problem
+	}
 	if rights := s.connectionRightsHealth(); rights != nil {
 		response["connection_rights"] = rights
 	}
@@ -2660,12 +2548,6 @@ func (s *Server) requireCtl(next http.HandlerFunc) http.HandlerFunc {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		if s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken) {
-			s.markLegacyCtlToken(w)
-			if !s.legacyCtlTokenAllowed() {
-				s.authAudit("ctl_auth_denied", r, map[string]any{"reason": "legacy ctl token migration deadline passed"})
-				s.writeCtlUnauthorized(w, r)
-				return
-			}
 			s.authAudit("ctl_auth_ok", r, map[string]any{"auth_kind": "ctl_token"})
 			next(w, r)
 			return
@@ -2755,14 +2637,6 @@ func (s *Server) requireWebAuthnBrowser(next http.HandlerFunc) http.HandlerFunc 
 	}
 }
 
-func (s *Server) requireRelay(w http.ResponseWriter, r *http.Request) bool {
-	if s.cfg.RelayAgentToken != "" && (tokenMatches(r, s.cfg.RelayAgentToken) || hmac.Equal([]byte(r.Header.Get("X-MCP-Relay-Token")), []byte(s.cfg.RelayAgentToken))) {
-		return true
-	}
-	writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "unauthorized"})
-	return false
-}
-
 func relayCredential(r *http.Request) string {
 	if authorization := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(authorization), "bearer ") {
 		return strings.TrimSpace(authorization[len("Bearer "):])
@@ -2831,9 +2705,8 @@ func relayFingerprintMatches(publicKey, fingerprint string) bool {
 
 func (s *Server) requireArtifact(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// ShellMCP updates use the agent-bound credential, so they remain
-		// possible after the human CLI bearer migration deadline.
-		if s.cfg.ShellToken != "" && tokenMatches(r, s.cfg.ShellToken) && (s.cfg.ShellToken != s.cfg.CtlToken || s.legacyCtlTokenAllowed()) {
+		// ShellMCP updates use the agent-bound credential.
+		if s.cfg.ShellToken != "" && tokenMatches(r, s.cfg.ShellToken) {
 			next(w, r)
 			return
 		}
@@ -2848,10 +2721,6 @@ func (s *Server) requireShell(next http.HandlerFunc) http.HandlerFunc {
 		if expected != "" {
 			credentialClass = durableProbeSharedCredential
 		}
-		quorumExecutor := s.authenticatedQuorumExecutor(r)
-		if quorumExecutor {
-			r = r.WithContext(context.WithValue(r.Context(), attestedVoterKey{}, r.Header.Get(quorumExecutorHeader)))
-		}
 		r.Header.Del(selfEnrollTokenHeader)
 		r.Header.Del(globalShellAuthHeader)
 		s.mu.Lock()
@@ -2861,19 +2730,16 @@ func (s *Server) requireShell(next http.HandlerFunc) http.HandlerFunc {
 			name, _ := url.PathUnescape(parts[0])
 			name = canonicalShellQueueName(name)
 			target := "shell:" + name
-			if r.Method == http.MethodGet && len(parts) == 1 && parts[0] == name && s.handleShellExecutorRebindLocked(w, r, target) {
+			probe := len(parts) == 2 && parts[1] == "durable-capability"
+			if r.Method == http.MethodGet && parts[0] == name && (len(parts) == 1 || probe) && s.handleShellExecutorRebindLocked(w, r, target, probe) {
 				s.mu.Unlock()
 				return
 			}
-			if s.remoteMemberExecutorLocked(target) {
-				// A member poll comes through its enrolled queue or an attested voter.
-				credentialClass = durableProbeMemberCredential
-				expected = ""
-			} else if local := s.localExecutorTokens[target]; local != "" {
+			if local := s.localExecutorTokens[target]; local != "" {
 				credentialClass = durableProbeLocalCredential
 				expected = local
 			} else if a := s.agents["shell:"+name]; a != nil && firstString(a.Meta, shellTokenHashMetaKey) != "" {
-				// Raft replicates the credential hash, never the raw local binding.
+				// Members share the credential hash, never the raw local binding.
 				credentialClass = durableProbeBoundCredential
 				expected = ""
 				if s.pendingShellEnrollmentAllowedLocked(name, r) {
@@ -2896,7 +2762,7 @@ func (s *Server) requireShell(next http.HandlerFunc) http.HandlerFunc {
 				r.Header.Set(globalShellAuthHeader, "1")
 			}
 		}
-		allowed := quorumExecutor || expected != "" && tokenMatches(r, expected)
+		allowed := expected != "" && tokenMatches(r, expected)
 		if r.URL.Path == "/heartbeat" {
 			for _, local := range s.localExecutorTokens {
 				allowed = allowed || tokenMatches(r, local)
@@ -2904,7 +2770,7 @@ func (s *Server) requireShell(next http.HandlerFunc) http.HandlerFunc {
 		}
 		s.mu.Unlock()
 		if !allowed && r.URL.Path == "/heartbeat" {
-			if target, err := quorumExecutorTarget(r); err == nil && target != "" {
+			if target, err := executorTarget(r); err == nil && target != "" {
 				s.mu.Lock()
 				allowed = s.pendingShellEnrollmentAllowedLocked(strings.TrimPrefix(target, "shell:"), r)
 				s.mu.Unlock()
@@ -3095,608 +2961,13 @@ func stripPort(hostport string) string {
 	return hostport
 }
 
-// legacyActionsOpenAPIContract is retained only for source compatibility while
-// callers migrate to the Custom-GPT-safe default contract above. It is not
-// registered as an HTTP handler.
-func (s *Server) legacyActionsOpenAPIContract(w http.ResponseWriter, r *http.Request) {
-	origin := s.origin(r)
-	yaml := fmt.Sprintf(`openapi: 3.1.0
-info:
-  title: Bez Hands MCP Relay
-  version: "1.0.0"
-  description: |
-    Compact control API: discover → schema → execute. Poll job when background=true.
-
-    Shell hosts and MCP services are exposed as Bez Hands servers with ids like shell:<server_name>.
-    The hub itself is exposed as target "hub" for registry and approval tools.
-servers:
-  - url: %s
-security:
-  - bearerAuth: []
-paths:
-  /mcp-relay/servers:
-    get:
-      operationId: discover
-      summary: Discover targets
-      description: List compact MCP targets. Add detail=full only when metadata is needed.
-      parameters:
-        - name: detail
-          in: query
-          required: false
-          description: Opt in to transport, capabilities and metadata.
-          schema:
-            type: string
-            enum: [full]
-      responses:
-        "200":
-          description: Available MCP servers
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DiscoverResponse"
-  /mcp-relay/expand:
-    post:
-      operationId: expand
-      summary: Read saved operation details without reexecuting
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [id]
-              properties:
-                id: {type: string}
-                path: {type: string, description: JSON Pointer}
-                offset: {type: integer, minimum: 0}
-                limit: {type: integer, minimum: 1, maximum: 16000}
-              additionalProperties: false
-      responses:
-        "200": {description: Saved data or UTF-8 page; expires after 30 minutes or eviction/restart}
-  /mcp-relay/tools:
-    post:
-      operationId: schema
-      summary: Get target schema
-      description: List tools for one target from discover. Never use target="default".
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/SchemaRequest"
-      responses:
-        "200":
-          description: Tool list response or background job reference
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Result"
-  /mcp-relay/call:
-    post:
-      operationId: execute
-      summary: Execute one tool
-      description: Execute one tool on one selected target. Use schema first.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ExecuteRequest"
-      responses:
-        "200":
-          description: Tool call response or background job reference
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Result"
-        "428":
-          description: A write-capable call is waiting for one administrator approval.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApprovalRequired"
-        "429":
-          description: The bounded-autonomous profile has exhausted its write budget for the current window.
-  /mcp-relay/job/{job_id}:
-    get:
-      operationId: job
-      summary: Get job
-      description: Read a background job by id.
-      parameters:
-        - name: job_id
-          in: path
-          required: true
-          description: Job id returned by execute.
-          schema:
-            type: string
-        - name: detail
-          in: query
-          required: false
-          description: Response detail level; compact is the default and full adds transport diagnostics.
-          schema:
-            type: string
-            enum: [compact, full]
-        - name: ack
-          in: query
-          required: false
-          description: Remove completed or failed job result after reading.
-          schema:
-            type: boolean
-            default: false
-      responses:
-        "200":
-          description: MCP job status and optional result
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Job"
-  /webhooks/v1/{route}:
-    post:
-      operationId: webhookIngress
-      summary: Accept one authenticated webhook event
-      description: The configured route selects the target action; the event cannot select a target or callback URL.
-      security:
-        - webhookToken: []
-      parameters:
-        - name: route
-          in: path
-          required: true
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json: {}
-      responses:
-        "202":
-          description: Accepted webhook job
-  /webhook-jobs/{job_id}:
-    get:
-      operationId: webhookJob
-      summary: Read an authenticated webhook job
-      security:
-        - webhookToken: []
-      parameters:
-        - name: job_id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Durable webhook job state
-  /admin/api/webhook-jobs/{job_id}:
-    get:
-      operationId: getAdminWebhookJob
-      summary: Read one webhook job with operator authentication
-      parameters:
-        - name: job_id
-          in: path
-          required: true
-          schema: {type: string}
-      responses:
-        "200":
-          description: Durable webhook job state
-  /webhook-routes:
-    get:
-      operationId: listWebhookRoutes
-      summary: List secret-free webhook route metadata
-      responses:
-        "200":
-          description: Route metadata without secrets
-    post:
-      operationId: createWebhookRoute
-      summary: Create an operator-owned fixed-target webhook route
-      parameters:
-        - name: X-GPTAdmin-Approval-ID
-          in: header
-          required: false
-          schema: {type: string}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookRoute"
-      responses:
-        "201":
-          description: Created route metadata without secrets
-  /webhook-routes/{route}:
-    put:
-      operationId: replaceWebhookRoute
-      summary: Replace an operator-owned webhook route
-      parameters:
-        - name: route
-          in: path
-          required: true
-          schema: {type: string}
-        - name: X-GPTAdmin-Approval-ID
-          in: header
-          required: false
-          schema: {type: string}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/WebhookRoute"
-      responses:
-        "200":
-          description: Updated route metadata without secrets
-    delete:
-      operationId: deleteWebhookRoute
-      summary: Delete an operator-owned webhook route
-      parameters:
-        - name: route
-          in: path
-          required: true
-          schema: {type: string}
-        - name: X-GPTAdmin-Approval-ID
-          in: header
-          required: false
-          schema: {type: string}
-      responses:
-        "204":
-          description: Route deleted
-  /proxy-control/v1/request:
-    post:
-      operationId: networkProxyRequest
-      summary: Request a bounded Network Tunnel capability
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [profile_id, policy]
-              properties:
-                profile_id: {type: string}
-                policy: {type: object, additionalProperties: true}
-      responses:
-        "201": {description: Pending capability}
-  /proxy-control/v1/approve:
-    post:
-      operationId: networkProxyApprove
-      summary: Approve a pending Network Tunnel capability
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [capability_id]
-              properties:
-                capability_id: {type: string}
-      responses:
-        "200": {description: Active capability}
-  /proxy-control/v1/issue:
-    post:
-      operationId: networkProxyIssue
-      summary: Issue one client and one agent stream grant
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [capability_id, target]
-              properties:
-                capability_id: {type: string}
-                target: {type: string}
-      responses:
-        "200": {description: Short-lived role-bound grants}
-  /proxy-control/v1/open:
-    post:
-      operationId: networkProxyOpen
-      summary: Consume a one-time stream grant
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [token, role]
-              properties:
-                token: {type: string}
-                role: {type: string, enum: [client, agent]}
-      responses:
-        "200": {description: Consumed grant metadata without the bearer token}
-  /proxy-control/v1/status:
-    get:
-      operationId: networkProxyStatus
-      summary: Read Network Tunnel capability state
-      parameters:
-        - name: capability_id
-          in: query
-          required: true
-          schema: {type: string}
-      responses:
-        "200": {description: Capability state}
-  /proxy-control/v1/revoke:
-    post:
-      operationId: networkProxyRevoke
-      summary: Revoke and drain a Network Tunnel capability
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [capability_id]
-              properties:
-                capability_id: {type: string}
-      responses:
-        "200": {description: Draining capability}
-components:
-  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-    webhookToken:
-      type: http
-      scheme: bearer
-  schemas:
-    WebhookRoute:
-      type: object
-      additionalProperties: false
-      required: [id, action]
-      properties:
-        id: {type: string}
-        token: {type: string, writeOnly: true}
-        hmac_secret: {type: string, writeOnly: true}
-        signature_version: {type: string, enum: [v1, v2]}
-        max_skew_seconds: {type: integer, minimum: 1}
-        action:
-          type: object
-          additionalProperties: false
-          required: [kind, target]
-          properties:
-            kind: {type: string, enum: [mcp, prompt, shell]}
-            target: {type: string}
-            approval_mode: {type: string, enum: [ask_before_write, bounded_autonomous]}
-            tool: {type: string}
-            arguments: {type: object, additionalProperties: true}
-            prompt: {type: string}
-            prompt_arg: {type: string}
-            command: {type: string}
-            cwd: {type: string}
-        callback:
-          type: object
-          additionalProperties: false
-          required: [url]
-          properties:
-            url: {type: string}
-            token: {type: string, writeOnly: true}
-            hmac_secret: {type: string, writeOnly: true}
-    ApprovalRequired:
-      type: object
-      additionalProperties: false
-      required: [status, approval_id, expires_at, target, tool]
-      properties:
-        status:
-          type: string
-          enum: [approval_required]
-        approval_id:
-          type: string
-          description: Opaque one-time approval handle; never a copy of the request arguments.
-        expires_at:
-          type: string
-          format: date-time
-        target:
-          type: string
-        tool:
-          type: string
-        message:
-          type: string
-    BoundedAutonomousLimit:
-      type: object
-      additionalProperties: false
-      required: [status, retry_at, limit, window]
-      properties:
-        status:
-          type: string
-          enum: [bounded_autonomous_limit]
-        retry_at:
-          type: string
-          format: date-time
-        limit:
-          type: integer
-          minimum: 1
-        window:
-          type: string
-        message:
-          type: string
-    DiscoverResponse:
-      type: object
-      additionalProperties: false
-      required: [servers]
-      properties:
-        servers:
-          type: array
-          items:
-            $ref: "#/components/schemas/McpServer"
-    McpServer:
-      type: object
-      additionalProperties: true
-      required: [server_id, name, kind, status]
-      properties:
-        server_id:
-          type: string
-          description: Target id to use in schema and execute.
-        name:
-          type: string
-        kind:
-          type: string
-          enum: [real_mcp, virtual_shell, virtual_hub, hub]
-        transport:
-          type: string
-          nullable: true
-        status:
-          type: string
-          enum: [online, offline, stale]
-        last_seen:
-          type: number
-          nullable: true
-        capabilities:
-          type: array
-          items:
-            type: string
-        meta:
-          type: object
-          additionalProperties: true
-    SchemaRequest:
-      type: object
-      additionalProperties: false
-      required: [target]
-      properties:
-        tool: {type: string, description: Exact tool name; omit for summaries}
-        detail: {type: string, enum: [compact, full]}
-        target:
-          type: string
-          description: Target id from discover. Never use "default".
-        timeout:
-          type: integer
-          nullable: true
-          minimum: 1
-          maximum: 35
-          default: 30
-        background:
-          type: boolean
-          default: false
-    ExecuteRequest:
-      type: object
-      additionalProperties: true
-      required: [target, tool]
-      properties:
-        target:
-          type: string
-          description: Target id from discover. Never use "default".
-        tool:
-          type: string
-          description: Tool name from schema.
-        tool_name:
-          type: string
-        arguments:
-          type: object
-          additionalProperties: true
-          default: {}
-        args:
-          type: object
-          additionalProperties: true
-          default: {}
-        args_json:
-          type: string
-          description: JSON object encoded as a string; universal fallback for Actions clients that cannot expose free-form object fields.
-        cmd:
-          type: string
-          nullable: true
-        query:
-          type: string
-          nullable: true
-        cwd:
-          type: string
-          nullable: true
-        timeout:
-          type: integer
-          nullable: true
-          minimum: 1
-          maximum: 86400
-          description: Tool execution timeout in seconds when the selected tool supports it. This does not control the Actions HTTP wait; long calls return a job_id/task_id after the bounded synchronous wait window.
-        background:
-          type: boolean
-          default: false
-        idempotency_key:
-          type: string
-          minLength: 1
-          maxLength: 200
-          description: Reuse only for the same operation.
-        schema_version:
-          type: string
-          deprecated: true
-          description: Optional compatibility/cache hint from a prior schema response. It is not required for execution and stale values do not block a call.
-        schema_digest_sha256:
-          type: string
-          minLength: 64
-          maxLength: 64
-          pattern: '^[a-f0-9]{64}$'
-          deprecated: true
-          description: Optional compatibility/cache hint from a prior schema response. It is not an authorization gate and stale values do not block execution.
-    Result:
-      type: object
-      additionalProperties: true
-      required: [server_id, status]
-      properties:
-        server_id:
-          type: string
-        status:
-          type: string
-          enum: [completed, running, failed, running_or_unknown]
-        response:
-          type: object
-          nullable: true
-          description: Tool/schema responses may include schema_version and schema_digest_sha256 as optional cache/debug metadata.
-          additionalProperties: true
-        background:
-          type: boolean
-        job_id:
-          type: string
-          nullable: true
-        message:
-          type: string
-          nullable: true
-        error:
-          type: object
-          nullable: true
-          additionalProperties: true
-    Job:
-      type: object
-      additionalProperties: true
-      required: [job_id, status]
-      properties:
-        job_id:
-          type: string
-        status:
-          type: string
-          enum: [queued, running, completed, failed, orphaned, running_or_unknown]
-        server_id:
-          type: string
-          nullable: true
-        response:
-          type: object
-          nullable: true
-          additionalProperties: true
-        error:
-          type: object
-          nullable: true
-          additionalProperties: true
-        acked:
-          type: boolean
-          default: false
-    McpError:
-      type: object
-      additionalProperties: true
-      properties:
-        message:
-          type: string
-          nullable: true
-        code:
-          type: string
-          nullable: true
-`, origin)
-	b := []byte(yaml)
-	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(b)
-}
-
 // defaultCustomGPTActionsOpenAPI deliberately stays limited to the relay
 // workflow. Optional network-proxy and webhooks capabilities are exposed only
 // after enablement as normal per-server virtual MCP schemas.
 func defaultCustomGPTActionsOpenAPI(origin string) string {
 	return fmt.Sprintf(`openapi: 3.1.0
 info:
-  title: Bez Hands MCP Relay
+  title: BezHands MCP Relay
   version: "1.0.0"
   description: "Custom GPT relay workflow: discover, schema, execute, then poll a background job when needed. Optional capabilities are separate virtual MCP servers."
 servers:
@@ -4275,12 +3546,10 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	identity := shellIdentityFromMap(meta)
 	s.mu.Lock()
 	localToken := s.localExecutorTokens[agentID]
-	if s.remoteMemberExecutorLocked(agentID) && r.Context().Value(attestedVoterKey{}) != agentID {
-		s.mu.Unlock()
-		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "member heartbeat requires enrolled executor"})
-		return
-	}
 	if !s.localExecutorMatchesLocked(agentID, identity) || (localToken != "" && !tokenMatches(r, localToken)) {
+		if localToken != "" && tokenMatches(r, localToken) {
+			s.memberTroubles.note(agentID, troubleShell, refusedIdentity, 0, s.now())
+		}
 		s.mu.Unlock()
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "local executor identity mismatch"})
 		return
@@ -4302,6 +3571,11 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		approved = approved && truthyAny(known.Meta["approved"])
 	}
 	meta["approved"] = approved
+	if approved {
+		s.memberTroubles.clear(agentID, troubleShell)
+	} else if s.pendingShellEnrollmentAllowedLocked(name, r) {
+		s.memberTroubles.note(agentID, troubleShell, refusedAccess, 0, s.now())
+	}
 	status := "online"
 	if !approved {
 		status = "awaiting_approval"
@@ -4332,7 +3606,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if err := s.saveFailoverStateBundleLocked(); err != nil {
 		log.Printf("failover state save failed: %v", err)
 	}
-	runtimeSettings := s.shellRuntimeSettingsLocked()
+	runtimeSettings := s.executorSettingsLocked(name)
 	s.mu.Unlock()
 	s.announceRevocations(runtimeSettings)
 	s.refreshSearchCatalogHeartbeat(agentID)
@@ -4340,6 +3614,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if !approved {
 		responseStatus = "awaiting_approval"
 	}
+	s.announceNetwork(w)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "agent_id": agentID, "status": responseStatus, "runtime_settings": runtimeSettings})
 }
 
@@ -4351,13 +3626,7 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := url.PathUnescape(parts[0])
-	origin := s.memberQuorumHubs.Current()
-	if origin == "" {
-		origin = s.memberPollOriginFallback()
-	}
-	if s.quorumNode != nil {
-		origin = ""
-	}
+	origin := s.memberPollOriginFallback()
 	if len(parts) == 2 && parts[1] == "durable-capability" && r.Method == http.MethodGet {
 		s.mu.Lock()
 		if r.Header.Get(selfEnrollTokenHeader) != "" {
@@ -4501,7 +3770,7 @@ func (s *Server) shellRuntimeSettingsLocked() map[string]any {
 		"outbox_backoff_cap_seconds":   s.hubSettingIntLocked("shell_outbox_backoff_cap_seconds"),
 		"self_repair_enabled":          s.hubSettingBoolLocked("fleet_auto_update_enabled"),
 		"desired_build_version":        desired,
-		"release_repo":                 "megamen32/gptadmin_opensource",
+		"release_repo":                 "megamen32/bezhands",
 	}
 	return settings
 }
@@ -4521,7 +3790,14 @@ func shellQueueResponseLimit(r *http.Request) int {
 
 type embeddedQueueKey struct{}
 
+func (s *Server) announceNetwork(w http.ResponseWriter) {
+	if id := s.machineNetwork(); id != "" {
+		w.Header().Set(machineid.NetworkHeader, id)
+	}
+}
+
 func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name string) {
+	s.announceNetwork(w)
 	// Executor authentication precedes dispatch; idle polls must not pin auth.
 	releaseAuthAdmission(r)
 	// A reader-mode ordered member whose identity file lost the hub list
@@ -4546,7 +3822,10 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 		tokenMatches(r, s.localExecutorTokens["shell:"+name]) {
 		localWindow, remoteSeconds = memberFallbackPollWindows(timeout)
 	}
-	pollStarted, generation := time.Now(), s.pollGeneration
+	if !embedded {
+		localWindow = s.pollWindowLocked(localWindow)
+	}
+	pollStarted, generation, rootModes := time.Now(), s.pollGeneration, s.root.modeChanges
 	deadline := pollStarted.Add(localWindow)
 	var fairUntil time.Time
 	if !s.executorOwnsQueueCredentialLocked(r, name) {
@@ -4561,12 +3840,9 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 		writeJSON(w, http.StatusOK, s.pendingShellPollLocked(r, "shell:"+name, timeout))
 		return
 	}
-	if origins := s.quorumExecutorOrigins(); len(origins) > 0 {
-		w.Header().Set(hubroute.Header, strings.Join(origins, ","))
-	}
-	if err := s.recoverQuorumPendingShellLocked(r.Context(), name); err != nil {
+	if err := s.recoverPendingShellLocked(r.Context(), name); err != nil {
 		log.Printf("queued shell recovery failed server=%s: %v", name, err)
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "queued quorum task recovery unavailable; retry"})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "queued task recovery unavailable; retry"})
 		return
 	}
 	for {
@@ -4578,12 +3854,15 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "unauthorized"})
 			return
 		}
-		if (s.stoppingPolls || s.pollGeneration != generation) && !embedded {
-			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+		if (s.stoppingPolls || s.pollGeneration != generation) && !embedded || s.root.modeChanges != rootModes {
+			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 			return
 		}
 		if !s.touchShellPollLocked(name, r) {
 			writeJSON(w, http.StatusOK, map[string]any{"server_id": "shell:" + name, "status": "awaiting_approval"})
+			return
+		}
+		if s.offerHomeKey(w, r, name) {
 			return
 		}
 		if r.URL.Query().Get("task_history") == "1" && s.offerHistoryLocked(w, r, name) {
@@ -4595,18 +3874,10 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			return
 		}
 		if controlID != "" {
-			if err := s.verifyOwnerDispatch(r.Context()); err != nil {
-				writeJSON(w, http.StatusServiceUnavailable, unavailableExecutorQueue(err.Error()))
-				return
-			}
 			writeJSON(w, http.StatusOK, map[string]any{"id": "control_" + controlID, "server": name, "tool_name": "__gptadmin_cancel_task", "arguments": map[string]any{"task_id": controlID}})
 			return
 		}
 		if controls := s.shellControls[name]; len(controls) > 0 {
-			if err := s.verifyOwnerDispatch(r.Context()); err != nil {
-				writeJSON(w, http.StatusServiceUnavailable, unavailableExecutorQueue(err.Error()))
-				return
-			}
 			control := controls[0]
 			s.shellControls[name] = controls[1:]
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -4645,7 +3916,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if job == nil || job.Status != "queued" {
 					return nil, false, nil
 				}
-				if job.originalPush || job.quorumPendingUnmaterialized && job.sequenceAdmissionSelector != "" {
+				if job.originalPush || job.pendingUnmaterialized && job.sequenceAdmissionSelector != "" {
 					return nil, false, errOriginalPushReserved
 				}
 				if !s.localShellReceiptMatchesLocked(r, job) {
@@ -4659,22 +3930,22 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if job.RequestKey != "" && r.URL.Query().Get("durable_accept") != "1" {
 					return nil, false, errDurableAcceptanceCapability
 				}
-				if expired, err := s.expireQueuedRequestLocked(id, job.CreatedAt); err != nil {
+				if expired, err := s.expireQueuedRequestLocked(id, job.waitingSince()); err != nil {
 					readError = err
 					return nil, false, err
 				} else if expired {
+					return nil, false, nil
+				}
+				if stopped, err := s.stopClosedRootLocked(job); err != nil {
+					readError = err
+					return nil, false, err
+				} else if stopped {
 					return nil, false, nil
 				}
 				// Keyed offers can already have been delivered while still
 				// queued. Only the authenticated executor's reject endpoint
 				// confirms a malformed durable offer before acceptance.
 				if job.RequestKey == "" && verifiedMalformedShellQueueEnvironment(job) {
-					if !s.localShellDeliveryFencedLocked(job) {
-						if err := s.verifyOwnerDispatch(r.Context()); err != nil {
-							readError = err
-							return nil, false, err
-						}
-					}
 					if err := s.refuseMalformedShellQueueEnvironmentLocked(job); err != nil {
 						readError = err
 						return nil, false, err
@@ -4702,23 +3973,17 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if choice.NeedsDurableAcceptance {
 					writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "executor requires recoverable acceptance support", "retryable": true, "executed": false})
 				} else if choice.NeedsReceiptRedaction {
-					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r), "required_receipt_redaction": 1})
+					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name), "required_receipt_redaction": 1})
 				} else if choice.Oversized {
 					writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"detail": "queue payload exceeds agent response limit; job remains queued; update agent"})
 				} else {
-					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+					writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 				}
 				return
 			}
 			// The first compatible job gets one durable lease. Oversized jobs
 			// retain their IDs, arguments and ordering for a later reader update.
 			job := s.shellJobs[choice.ID]
-			if !s.localShellDeliveryFencedLocked(job) {
-				if err := s.verifyOwnerDispatch(r.Context()); err != nil {
-					writeJSON(w, http.StatusServiceUnavailable, unavailableExecutorQueue(err.Error()))
-					return
-				}
-			}
 			if fallbackOrigin != "" && s.localExecutors["shell:"+name] != nil && tokenMatches(r, s.localExecutorTokens["shell:"+name]) {
 				if s.memberPollRemoteNext == nil {
 					s.memberPollRemoteNext = make(map[string]bool)
@@ -4729,32 +3994,15 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if !s.offerAuditReadyLocked(w, job) {
 					return
 				}
+				job.offered = true
 				writeShellQueueEnvelope(w, choice.Payload)
 				return
 			}
 			if s.commitShellQueueDispatchLocked(w, job) {
 				s.forwardVaultUseLocked(r, job)
 				s.shellQueues[name] = choice.Queue
-				s.protectIssuedShellLocked(r, job)
 				writeShellQueueEnvelope(w, choice.Payload)
 			}
-			return
-		}
-		if origin := s.memberQuorumHubs.Current(); origin != "" && !(s.ordered != nil && s.ordered.coordinator()) && s.localExecutors["shell:"+name] != nil && tokenMatches(r, s.localExecutorTokens["shell:"+name]) {
-			// proxyMemberRequest can panic ErrAbortHandler when the peer
-			// disconnects mid-poll. Release the mutex only around the proxy
-			// call and restore it even on panic, so the deferred unlock at
-			// the top of pollShellQueue never fires twice.
-			s.mu.Unlock()
-			func() {
-				defer func() {
-					if recover() != nil {
-						s.mu.Lock()
-					}
-				}()
-				s.proxyMemberRequest(w, r, origin, true)
-				s.mu.Lock()
-			}()
 			return
 		}
 		remaining := time.Until(deadline)
@@ -4765,7 +4013,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			// A cancelled task or pending work still gets this last second.
 			remaining = min(remaining, time.Until(pollStarted.Add(time.Second)))
 			if remaining <= 0 {
-				writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+				writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 				return
 			}
 		}
@@ -4785,7 +4033,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			if !embedded && s.localExecutors["shell:"+name] == nil {
 				s.markIdleQueueRouteLocked(w, r)
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r)})
+			writeJSON(w, http.StatusOK, map[string]any{"runtime_settings": s.idleExecutorSettingsLocked(r, name)})
 			return
 		}
 		waitCond(s.cond, minDuration(remaining, time.Second))
@@ -4810,9 +4058,10 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 		"transport_role":        firstNonEmpty(r.URL.Query().Get("transport_role"), "shellmcp_transport_layer"),
 		"backend":               firstNonEmpty(r.URL.Query().Get("backend"), "local"),
 		"poll_heartbeat":        true,
+		"connection_rights":     checksConnectionRights(r),
 		"heartbeat_best_effort": true,
 	}
-	for _, key := range []string{"server_id", "public_key", "fingerprint", "hostname", "base_url", "os", "arch", "git_commit", "default_user", "default_home", "default_cwd", "self_repair_state"} {
+	for _, key := range []string{"server_id", "public_key", "fingerprint", "hostname", "base_url", "os", "arch", "git_commit", "default_user", "default_home", "default_cwd", "self_repair_state", "physical_machine_id"} {
 		if v := strings.TrimSpace(r.URL.Query().Get(key)); v != "" {
 			meta[key] = v
 		}
@@ -4821,10 +4070,16 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 	// announcement, including an executor rollback to an older binary.
 	meta["file_transfer_version"] = intFromString(r.URL.Query().Get("file_transfer_version"))
 	meta["slot_choices"] = r.URL.Query().Get("slot_choices")
+	// A client whose update has worked since says so by leaving the reason out.
+	meta["self_repair_problem"] = strings.TrimSpace(r.URL.Query().Get("self_repair_problem"))
+	// The same holds for root: a client that no longer keeps its tools away from
+	// root must not go on looking protected.
+	meta[rootDoorMeta] = intFromString(r.URL.Query().Get(rootDoorMeta))
+	meta[rootRunsAsMeta], meta[rootChildrenMeta] = r.URL.Query().Get(rootRunsAsMeta), r.URL.Query().Get(rootChildrenMeta)
 	if s.localExecutors[agentID] != nil && s.fileShareExecutor != nil {
 		meta["file_stream_version"] = 1
 	}
-	for _, key := range []string{"cores", "mem_mb", "build_version", "filesystem_acl_version", "spool_bytes", "storage_bytes", "outbox_depth", "outbox_retry_attempts", "queue_poll_count", "queue_poll_errors", "queue_poll_latency_ms", "outbox_retry_failures", "outbox_delivered", "self_repair_desired"} {
+	for _, key := range []string{"cores", "mem_mb", "build_version", "filesystem_acl_version", "spool_bytes", "storage_bytes", "outbox_depth", "outbox_retry_attempts", "queue_poll_count", "queue_poll_errors", "queue_poll_latency_ms", "outbox_retry_failures", "outbox_delivered", "self_repair_desired", "self_repair_checked_at"} {
 		if v := intFromString(r.URL.Query().Get(key)); v > 0 {
 			meta[key] = v
 		}
@@ -5015,7 +4270,7 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "executor credential does not own job"})
 		return
 	}
-	if (job.originalPush || job.quorumPendingUnmaterialized && job.sequenceAdmissionSelector != "") && job.Status == "queued" {
+	if (job.originalPush || job.pendingUnmaterialized && job.sequenceAdmissionSelector != "") && job.Status == "queued" {
 		s.mu.Unlock()
 		writeJSON(w, http.StatusConflict, map[string]any{"detail": "original has no dispatch lease"})
 		return
@@ -5053,12 +4308,6 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 			writeJSON(w, http.StatusConflict, map[string]any{"detail": "malformed environment refusal not verified"})
 			return
 		}
-		if !s.localShellDeliveryFencedLocked(job) {
-			if err := s.verifyOwnerDispatch(r.Context()); err != nil {
-				writeJSON(w, http.StatusServiceUnavailable, unavailableExecutorQueue(err.Error()))
-				return
-			}
-		}
 		if err := s.refuseMalformedShellQueueEnvironmentLocked(job); err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "refusal persistence failed"})
 			return
@@ -5074,12 +4323,6 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 			return
 		}
 		if job.Status == "queued" {
-			if !s.localShellDeliveryFencedLocked(job) {
-				if err := s.verifyOwnerDispatch(r.Context()); err != nil {
-					writeJSON(w, http.StatusServiceUnavailable, unavailableExecutorQueue(err.Error()))
-					return
-				}
-			}
 			change := s.beginTaskMutationLocked(job.ID)
 			job.Status = "failed"
 			job.DoneAt = nowFloat()
@@ -5106,17 +4349,19 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 			return
 		}
 		if job.Status == "queued" {
-			if !s.localShellDeliveryFencedLocked(job) {
-				if err := s.verifyOwnerDispatch(r.Context()); err != nil {
-					writeJSON(w, http.StatusServiceUnavailable, unavailableExecutorQueue(err.Error()))
-					return
-				}
+			if stopped, err := s.stopClosedRootLocked(job); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task state unavailable; retry"})
+				return
+			} else if stopped && job.Status == taskAwaitingRoot {
+				writeJSON(w, http.StatusConflict, map[string]any{"detail": "root waits for the owner"})
+				return
 			}
+		}
+		if job.Status == "queued" {
 			if !s.commitShellQueueDispatchLocked(w, job) {
 				return
 			}
 			s.shellQueues[name] = slices.DeleteFunc(s.shellQueues[name], func(id string) bool { return id == job.ID })
-			s.protectIssuedShellLocked(r, job)
 		} else if job.Status != "running" && job.Status != "completed" && job.Status != "failed" && job.Status != "cancelled" {
 			writeJSON(w, http.StatusConflict, map[string]any{"detail": "task unavailable"})
 			return
@@ -5174,11 +4419,9 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 	// to a successor. Preserve the first committed executor receipt. A late
 	// real result may still resolve the Hub's synthetic orphan timeout.
 	if job.Status == "completed" || (job.Status == "failed" && firstString(mapValue(job.Error), "code") != "orphaned_running_task") {
-		copy := s.terminalCopyLocked(job)
-		offline := job.offlineShell
 		s.mu.Unlock()
 		ack["already_recorded"] = true
-		s.finishReceiptCopy(w, r, ack, copy, offline)
+		writeJSON(w, http.StatusOK, ack)
 		return
 	}
 	// The previous worker version returns raw output to its original issuer.
@@ -5225,7 +4468,7 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 	s.partials.forget(job.ID)
 	job.DoneAt = nowFloat()
 	job.Status = "completed"
-	job.Result = res.Result
+	job.Result = withCommandWarnings(res.Result, s.commandMarks[job.ID])
 	job.Error = res.Error
 	if res.Error != nil {
 		job.Status = "failed"
@@ -5249,11 +4492,9 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 		return
 	}
 	s.forwardVaultUseLocked(r, job)
-	copy := s.terminalCopyLocked(job)
-	offline := job.offlineShell
 	s.cond.Broadcast()
 	s.mu.Unlock()
-	s.finishReceiptCopy(w, r, ack, copy, offline)
+	writeJSON(w, http.StatusOK, ack)
 }
 
 func (s *Server) mcpRelayRegister(w http.ResponseWriter, r *http.Request) {
@@ -5426,7 +4667,7 @@ func (s *Server) mcpRelayPoll(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	timeout := boundedQueryDuration(r, "timeout", s.shellQueuePollMaxLocked())
-	deadline, generation := time.Now().Add(timeout), s.pollGeneration
+	deadline, generation := time.Now().Add(s.pollWindowLocked(timeout)), s.pollGeneration
 	for {
 		if s.stoppingPolls || s.pollGeneration != generation {
 			writeJSON(w, http.StatusOK, map[string]any{})
@@ -5440,10 +4681,6 @@ func (s *Server) mcpRelayPoll(w http.ResponseWriter, r *http.Request) {
 			s.markAgentOnlineLocked(a, nowFloat())
 		}
 		if q := s.relayQueues[agentID]; len(q) > 0 {
-			if err := s.verifyOwnerDispatch(r.Context()); err != nil {
-				writeJSON(w, http.StatusServiceUnavailable, unavailableExecutorQueue(err.Error()))
-				return
-			}
 			id := q[0]
 			if err := s.refreshTaskRecordsLocked(id); err != nil {
 				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task state unavailable; retry"})
@@ -5603,7 +4840,7 @@ func (s *Server) mcpRelayServers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.presentTokenOutput(r, "discover", args, map[string]any{"servers": filtered}))
 }
 
-// mcpRelayAgents is a deprecated compatibility alias for old clients.
+// mcpRelayAgents lists agents by their own ids; the installer approves by them.
 func (s *Server) mcpRelayAgents(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	agents := s.publicAgentsLocked(r)
@@ -5629,6 +4866,7 @@ func (s *Server) publicServersLockedWithDetail(r *http.Request, detail bool) []m
 		if !detail {
 			server = compactServer(server)
 		}
+		s.memberTroubles.showRefusal(server, a.AgentID, s.now())
 		servers = append(servers, server)
 	}
 	return servers
@@ -5831,6 +5069,13 @@ func (s *Server) publicAgentsLocked(r *http.Request) []Agent {
 				recovered = true
 				freshCatalog = route.CatalogFresh
 			}
+		}
+		if problem := s.homeProblemLocked(cp.AgentID); problem != "" {
+			cp.Meta = cloneMap(cp.Meta)
+			cp.Meta["connection_problem"] = problem
+		} else if problem := s.memberTroubles.text(cp.AgentID, s.now()); problem != "" {
+			cp.Meta = cloneMap(cp.Meta)
+			cp.Meta["connection_problem"] = problem
 		}
 		// An old child catalog is never made fresh by shell liveness alone.
 		// A complete independently authenticated membership catalog may
@@ -6036,13 +5281,7 @@ func (s *Server) withExposeMetaLocked(a Agent, r *http.Request) Agent {
 }
 
 func (s *Server) hubAgentLocked() Agent {
-	agent := Agent{AgentID: "hub", Name: "Bez Hands Server", Kind: "hub", Transport: "internal", Status: "online", LastSeen: nowFloat(), Capabilities: []string{"registry", "pending_servers", "mcp_relay"}, Meta: map[string]any{"server_count": len(s.agents)}}
-	if s.quorumNode != nil {
-		agent.Meta["quorum_mode"] = s.quorumMode
-		if s.quorumControlOnly() {
-			agent.Capabilities = append(agent.Capabilities, quorumControlCapability)
-		}
-	}
+	agent := Agent{AgentID: "hub", Name: "BezHands Server", Kind: "hub", Transport: "internal", Status: "online", LastSeen: nowFloat(), Capabilities: []string{"registry", "pending_servers", "mcp_relay"}, Meta: map[string]any{"server_count": len(s.agents)}}
 	return agent
 }
 
@@ -6139,6 +5378,10 @@ func (s *Server) mcpRelayTools(w http.ResponseWriter, r *http.Request) {
 	}
 	target = selectedTarget
 	if target == "hub" {
+		if req["children"] == true {
+			writeJSON(w, http.StatusOK, s.childSchemaList(r))
+			return
+		}
 		s.writeTokenSchema(w, r, req, withActionToolHints(s.withSchemaContractMetadata(map[string]any{"server_id": target, "status": "completed", "response": map[string]any{"tools": toolsForRequest(r, target, s.hubToolsForRequest(r))}}), target))
 		return
 	}
@@ -6164,12 +5407,16 @@ func (s *Server) mcpRelayTools(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if isChild && isChildMCPAgent(child) {
 		r = s.personalChildRequest(r, child)
-		result, err := s.agentToolsListForRequest(r, child)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"server_id": target, "status": "failed", "error": err})
+		if !catalogChildAllowed(r, child) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "access denied"})
 			return
 		}
-		s.writeTokenSchema(w, r, req, withActionToolHints(s.withSchemaContractMetadata(map[string]any{"server_id": target, "status": "completed", "response": result}), target))
+		result := s.directChildSchemaForRequest(r, child)
+		if result["status"] != "completed" {
+			writeJSON(w, http.StatusOK, result)
+			return
+		}
+		s.writeTokenSchema(w, r, req, withActionToolHints(s.withSchemaContractMetadata(result), target))
 		return
 	}
 	if requestAccessMode(r) == accessModeReadonly {
@@ -6428,6 +5675,9 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 	var markNotes []string
 	r = withVaultUses(r, target, toolName)
 	if toolName == "shell_exec" {
+		if r != nil && !offlineShellMCP(r) {
+			r = r.WithContext(context.WithValue(r.Context(), commandInputKey{}, originalCommand(args)))
+		}
 		marked, err := s.markShellArgs(r, target, args)
 		if err != nil {
 			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
@@ -6443,20 +5693,35 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 		if err := validateShellQueueEnvironment(resolvedArgs["env"]); err != nil {
 			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusBadRequest
 		}
-		args = resolvedArgs
-		secretValues = resolvedSecrets
+		filledArgs, foundValues, notes, err := s.fillFoundShellText(r, marked, resolvedArgs)
+		if err != nil {
+			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
+			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
+		}
+		if len(foundValues) > 0 && !marked.changed {
+			r = withShellMarkDisplay(r, shellDisplayArguments(marked.args))
+		}
+		args, markNotes = filledArgs, notes
+		secretValues = append(resolvedSecrets, foundValues...)
 		r = withCallRequest(r, callRequest{Secrets: secretEnvTexts(marked.args["secret_env"])})
 	} else if target != "hub" && target != "control:hub" {
+		filledArgs, foundValues, err := s.fillFoundArgs(r, args, mapFileStrings)
+		if err != nil {
+			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
+			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
+		}
+		args, secretValues = filledArgs, foundValues
 		markedArgs, firstKey, err := s.markToolArgs(r, args)
 		if err != nil {
 			s.auditToolDecision(r, target, toolName, callArgs, "deny", err.Error(), nil, http.StatusForbidden)
 			return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
 		}
 		args = markedArgs
+		markNotes = foundMarkNotes(args)
 		if containsSecretPlaceholder(args) {
 			resolvedArgs, resolvedSecrets, err := s.substituteSecretArgsForRequest(r, args)
 			if errors.Is(err, ErrSecretNotFound) {
-				if filled, values, askErr := s.substituteBrowserSecret(r, target, toolName, args); askErr == nil || browserSecretRefusal(askErr) {
+				if filled, values, askErr := s.substituteNodeSecret(r, target, toolName, args, callArgs); askErr != ErrSecretNotFound {
 					resolvedArgs, resolvedSecrets, err = filled, values, explainBrowserSecret(firstKey, askErr)
 				}
 			}
@@ -6466,7 +5731,7 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 				return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
 			}
 			args = resolvedArgs
-			secretValues = resolvedSecrets
+			secretValues = append(resolvedSecrets, foundValues...)
 		}
 		r = withCallRequest(r, callRequest{Arguments: callArgs})
 	}
@@ -6483,15 +5748,6 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 	addressedShell := r != nil && hasShellTarget && shellName != "" && shellName == canonicalShellQueueName(shellName) &&
 		toolName == "shell_exec" && filesystemACL == nil
 	operation := func() (map[string]any, int) {
-		if s.quorumControlOnly() && !addressedShell {
-			ctx := context.Background()
-			if r != nil {
-				ctx = r.Context()
-			}
-			if err := s.verifyOwnerDispatch(ctx); err != nil {
-				return unavailableExecutorQueue(err.Error()), http.StatusServiceUnavailable
-			}
-		}
 		if target == "control:hub" {
 			if toolName == "control_catalog" {
 				return map[string]any{"server_id": target, "status": "completed", "response": s.controlCatalog(r, target, firstString(args, "section"))}, http.StatusOK
@@ -6585,6 +5841,13 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 		}
 		return s.waitRelay(jobID, timeout), http.StatusOK
 	}
+	if toolName != "shell_exec" && len(markNotes) > 0 {
+		call := operation
+		operation = func() (map[string]any, int) {
+			response, status := call()
+			return withSecretMarkNotes(response, markNotes), status
+		}
+	}
 	_, virtual := virtualMCPDefinitions[target]
 	clientOperation := r != nil && !offlineShellMCP(r) && target != "hub" && target != "control:hub" && !virtual
 	serverKey, repeated := false, false
@@ -6671,7 +5934,10 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 		return response, status
 	}
 	if offlineShellMCP(r) {
-		return s.replayOfflineSharedShell(r, entryKey, fingerprint, target, background)
+		// The result of a key that another Hub reserved stays with that Hub.
+		return map[string]any{"status": "failed", "error": map[string]any{
+			"code": "task_outcome_unknown", "message": "the cluster-wide key has no provable result on this owner; retry the same key when its owner returns",
+		}, "executed": false}, http.StatusConflict
 	}
 	durableRequestKey = entryKey
 	if s.cfg.ConfigDir != "" && !standaloneRelay {
@@ -6795,29 +6061,12 @@ func (s *Server) approvalGate(r *http.Request, target, toolName string, args map
 		ArgumentsDigest: digest, CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute), Status: "pending",
 	}
 	s.mu.Lock()
-	if s.cfg.ApprovalInbox && s.localShellIdentityLocked(target) != nil {
-		if len(digestBytes) > 16384 {
-			s.mu.Unlock()
-			return map[string]any{"status": "failed", "error": "action too large for approval inbox"}, true
-		}
-		approval.inboxAction = string(digestBytes)
-	}
-	if approval.inboxAction != "" {
-		for id, old := range s.approvals {
-			if old.inboxAction != "" && !now.Before(old.ExpiresAt) {
-				delete(s.approvals, id)
-			}
-		}
-	}
 	if len(s.approvals) >= 256 {
 		s.mu.Unlock()
 		return map[string]any{"status": "failed", "error": "approval queue is full"}, true
 	}
 	s.approvals[approval.ID] = approval
 	s.mu.Unlock()
-	if approval.inboxAction != "" {
-		s.notifyInbox()
-	}
 	return map[string]any{
 		"status": "approval_required", "approval_id": approval.ID,
 		"expires_at": approval.ExpiresAt, "target": target, "tool": toolName,
@@ -7215,21 +6464,6 @@ func (s *Server) mcpRelayJob(w http.ResponseWriter, r *http.Request) {
 		resp := s.shellJobView(shell)
 		acknowledge := ack && (shell.Status == "completed" || shell.Status == "failed")
 		if acknowledge {
-			copy := s.terminalCopyLocked(shell)
-			if copy != nil {
-				copy.Job = nil
-				// A delayed upload cannot resurrect an acknowledged receipt even
-				// if retention is increased to its configured maximum later.
-				copy.Expires = shell.DoneAt + 720*3600
-				s.mu.Unlock()
-				err := s.sendTerminalCopy(r.Context(), copy)
-				s.mu.Lock()
-				if err != nil || s.shellJobs[jobID] != shell {
-					s.mu.Unlock()
-					writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "receipt revocation unavailable; retry"})
-					return
-				}
-			}
 			if err := s.deleteTaskRecordLocked("shell", jobID, shell.Revision); err != nil {
 				s.mu.Unlock()
 				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task state unavailable; retry"})
@@ -7260,18 +6494,6 @@ func (s *Server) mcpRelayJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusNotFound, map[string]any{"detail": "unknown job"})
-}
-
-func (s *Server) enqueueRelay(agentID, method string, params map[string]any) string {
-	return s.enqueueRelayWithTrace(agentID, method, params, "")
-}
-
-func (s *Server) enqueueRelayWithTrace(agentID, method string, params map[string]any, traceID string) string {
-	return s.enqueueRelayWithTraceParent(agentID, method, params, traceID, "")
-}
-
-func (s *Server) enqueueRelayWithTraceParent(agentID, method string, params map[string]any, traceID, traceParent string, requestKeys ...string) string {
-	return s.enqueueRelayWithTraceParentForRequest(nil, agentID, method, params, traceID, traceParent, requestKeys...)
 }
 
 func (s *Server) enqueueRelayWithTraceParentForRequest(r *http.Request, agentID, method string, params map[string]any, traceID, traceParent string, requestKeys ...string) string {
@@ -7363,6 +6585,9 @@ func shellJobResponse(job *shellJob) map[string]any {
 	}
 	if job.Error != nil {
 		out["error"] = redactSecretValues(job.Error, job.SecretValues)
+	}
+	if job.Status == taskAwaitingRoot {
+		out["message"] = rootWaitMessage
 	}
 	return out
 }
@@ -7524,9 +6749,6 @@ func (s *Server) callHubToolForRequest(r *http.Request, name string, args map[st
 		agent.Meta["approved"] = true
 		if err := s.saveRegistryStateLocked(); err != nil {
 			*agent = previous
-			if s.quorumControlOnly() {
-				s.quorumAuthorityActiveWriter.Store(false)
-			}
 			return map[string]any{"error": "executor approval could not be confirmed"}, http.StatusServiceUnavailable
 		}
 		s.addAuditLocked("approve_pending_server", map[string]any{"agent_id": target})
@@ -7726,7 +6948,7 @@ func (s *Server) callHubToolForRequest(r *http.Request, name string, args map[st
 			"build_version": BuildVersion,
 			"access_mode":   requestAccessMode(r),
 			"capabilities":  []string{"mcp", "read_only_demo"},
-			"message":       "Bez Hands safe demo is ready; no command or credential access was used.",
+			"message":       "BezHands safe demo is ready; no command or credential access was used.",
 		}, http.StatusOK
 	default:
 		return map[string]any{"error": "unsupported hub tool", "tool": name, "arguments": args}, http.StatusBadRequest
@@ -7774,18 +6996,6 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	if strings.HasPrefix(target, "control:") {
 		server = canonicalShellQueueName(strings.TrimPrefix(target, "control:"))
 	}
-	if s.memberQuorumHubs.Current() != "" && !offlineShellMCP(r) {
-		return unavailableExecutorQueue("submit new work to the quorum Hub")
-	}
-	if s.quorumNode != nil {
-		ctx := context.Background()
-		if r != nil {
-			ctx = r.Context()
-		}
-		if _, err := s.quorumExecutorUsesLeaderQueue(ctx, "shell:"+server); err != nil {
-			return unavailableExecutorQueue(err.Error())
-		}
-	}
 	if toolName == "" {
 		return map[string]any{"server_id": target, "status": "failed", "error": "missing tool name"}
 	}
@@ -7832,7 +7042,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	id, createdAt := s.newOwnerTaskID(s.localReadbackOwnerID())
 	if binding.admissionSelector == "" {
 		id = id[:len(id)-8] + historySuffix(server)
-	} else if s.taskStatePath() == "" || strings.HasSuffix(id, historySuffix(server)) {
+	} else if s.taskDatabasePath() == "" || strings.HasSuffix(id, historySuffix(server)) {
 		return sequenceExecutorRefusal()
 	}
 	// Only the Hub can authorize poll-only dispatch for an exact, admitted managed child.
@@ -7886,7 +7096,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		}
 	}
 	// A member polls only the coordinator. Read MeshD outside the task and membership locks.
-	if s.ordered != nil && s.quorumNode == nil && s.ordered.id != "" {
+	if s.ordered != nil && s.ordered.id != "" {
 		s.mu.Lock()
 		local := s.localExecutors["shell:"+server] != nil
 		member, enrollmentErr := s.executorEnrollmentLocked("shell:" + server)
@@ -7898,7 +7108,22 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 			return unavailableExecutorQueue("ordered writer changed before queue admission")
 		}
 	}
+	mark := s.takeCommandMark(r, job)
+	defer func() {
+		if mark != nil {
+			go mark.release()
+		}
+	}()
 	s.mu.Lock()
+	if problem := s.homeProblemLocked("shell:"+server); problem != "" {
+		s.mu.Unlock()
+		return map[string]any{"server_id": target, "status": "failed", "error": problem, "executed": false}
+	}
+	// A sequenced command is stored, so the successor delivers it.
+	if refusal := s.restartRefusalLocked(server); refusal != nil && binding.admissionSelector == "" {
+		s.mu.Unlock()
+		return refusal
+	}
 	attach := r != nil && r.Context().Value(adminMCPAttachKey{}) != nil
 	if attach {
 		if state, status := s.adminMCPMachineStateLocked("shell:" + server); status != http.StatusOK {
@@ -7958,6 +7183,18 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		failure["executed"] = false
 		return failure
 	}
+	question, rootErr := s.rootQuestionLocked(r, job)
+	if rootErr == nil && question != nil && sequenced {
+		rootErr = errRootInOrder
+	}
+	if rootErr != nil {
+		releaseMember()
+		s.mu.Unlock()
+		return map[string]any{"server_id": target, "status": "failed", "error": rootErr.Error(), "executed": false}
+	}
+	if question != nil {
+		job.Status = taskAwaitingRoot
+	}
 	change := s.beginTaskMutationLocked(job.ID)
 	s.shellJobs[job.ID] = job
 	fields := map[string]any{"server": server, "job_id": job.ID}
@@ -7972,6 +7209,20 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		releaseMember()
 		s.mu.Unlock()
 		return taskEnqueueFailure(err)
+	}
+	if question != nil {
+		s.holdForRootLocked(job, *question)
+		releaseMember()
+		s.recordVaultUsesLocked(r, job.ID)
+		s.mu.Unlock()
+		return rootWaitResponse(target, job)
+	}
+	if mark != nil {
+		if s.commandMarks == nil {
+			s.commandMarks = make(map[string]*commandMark)
+		}
+		s.commandMarks[job.ID] = mark
+		mark = nil
 	}
 	s.shellQueues[server] = append(s.shellQueues[server], job.ID)
 	releaseMember()
@@ -8012,6 +7263,12 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 					return taskPersistenceFailure(err)
 				}
 				return shellJobResponse(j)
+			}
+			// Nobody took it, and its only record is in this process.
+			if refusal := s.restartRefusalLocked(server); refusal != nil && j.Status == "queued" && !j.offered && binding.admissionSelector == "" {
+				s.shellQueues[server] = slices.DeleteFunc(s.shellQueues[server], func(id string) bool { return id == job.ID })
+				s.cancelTaskLocked(job.ID)
+				return refusal
 			}
 			return s.withPartialText(map[string]any{"server_id": target, "status": "running", "background": true, "job_id": job.ID, "task_id": job.ID, "message": "shell job is still running"}, job.ID)
 		}
@@ -8068,7 +7325,7 @@ func hubTools() []map[string]any {
 		{"name": "schema", "description": "Read the exact input schema for one named target tool, or compact target tool summaries. Use search for MCP tool catalog discovery.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"target": map[string]any{"type": "string"}, "tool": map[string]any{"type": "string"}, "detail": toolOutputDetailSchema()}, "required": []string{"target"}, "additionalProperties": false}, "annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}},
 		{
 			"name":         "resource_receipt",
-			"description":  "Read one Bez Hands MCP resource and return a metadata-only URI, MIME, byte-size, SHA-256, content-count receipt.",
+			"description":  "Read one BezHands MCP resource and return a metadata-only URI, MIME, byte-size, SHA-256, content-count receipt.",
 			"inputSchema":  resourceReceiptInputSchema(),
 			"outputSchema": resourceReceiptOutputSchema(),
 			"annotations":  map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false},
@@ -8402,7 +7659,11 @@ func (s *Server) adminClientsRevokeAll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked_count": revoked})
+	reply := map[string]any{"ok": true, "revoked_count": revoked}
+	if revoked > 0 {
+		s.revokeReply(reply)
+	}
+	writeJSON(w, http.StatusOK, reply)
 }
 
 func (s *Server) adminClientDelete(w http.ResponseWriter, r *http.Request) {
@@ -8445,7 +7706,7 @@ func (s *Server) adminClientDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked": true, "token_id": id})
+	writeJSON(w, http.StatusOK, s.revokeReply(map[string]any{"ok": true, "revoked": true, "token_id": id}))
 }
 
 func (s *Server) adminMCPResourcesList(w http.ResponseWriter, r *http.Request) {
@@ -8735,10 +7996,6 @@ func writeManagedMCPTokenIssued(w http.ResponseWriter, token string, record mana
 	})
 }
 
-func (s *Server) issueManagedMCPToken(clientID string, ttlDays int, origin, resource string) (string, managedMCPToken, error) {
-	return s.issueManagedMCPTokenWithMode(clientID, ttlDays, origin, resource, accessModeFull, "")
-}
-
 func newManagedMCPToken(clientID string, ttlDays int, origin, resource, accessMode, profileID, role string, now int64) (string, managedMCPToken, error) {
 	scope := "gptadmin.read gptadmin.exec"
 	if accessMode == accessModeReadonly {
@@ -8903,7 +8160,10 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var all []auditEvent
-	if r.URL.Query().Get("recent") == "1" {
+	security := query.Get("security") == "1"
+	if security || securityEvent(strings.TrimSpace(query.Get("name"))) {
+		all, err = s.securityAuditSnapshot()
+	} else if query.Get("recent") == "1" {
 		all, err = s.auditSnapshot(5000)
 	} else {
 		all, err = s.auditSnapshot()
@@ -8986,6 +8246,11 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 	if end < total {
 		response["next_offset"] = end
 	}
+	seen := make(map[string]bool, len(clientCounts))
+	for id := range clientCounts {
+		seen[id] = true
+	}
+	response["names"] = s.connectionNames(seen)
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -9009,7 +8274,7 @@ func (s *Server) adminApproval(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	approval, ok := s.approvals[id]
-	if ok && (approval.Status == "pending" || approval.inboxAction != "" && approval.Status == "approved") && !s.now().Before(approval.ExpiresAt) {
+	if ok && approval.Status == "pending" && !s.now().Before(approval.ExpiresAt) {
 		approval.Status = "expired"
 	}
 	if !ok {
@@ -9027,11 +8292,6 @@ func (s *Server) adminApproval(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		w.Header().Set("Allow", "GET, POST")
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"detail": "method not allowed"})
-		return
-	}
-	if approval.inboxAction != "" {
-		s.mu.Unlock()
-		http.Error(w, "request-specific passkey required", http.StatusForbidden)
 		return
 	}
 	var req struct {
@@ -9068,7 +8328,7 @@ func (s *Server) approvalSnapshotLocked() []approvalRequest {
 	items := make([]approvalRequest, 0, len(s.approvals))
 	now := s.now()
 	for _, approval := range s.approvals {
-		if (approval.Status == "pending" || approval.inboxAction != "" && approval.Status == "approved") && !now.Before(approval.ExpiresAt) {
+		if approval.Status == "pending" && !now.Before(approval.ExpiresAt) {
 			approval.Status = "expired"
 		}
 		items = append(items, *approval)
@@ -9278,8 +8538,26 @@ func (s *Server) adminClients(w http.ResponseWriter, r *http.Request) {
 	owner := clientAccessOwnerActor(s.bindingOwnerLocked(r, control), bundle, requestAccessMode(r) == accessModeReadonly, now) != ""
 	writer := s.authContinuityEnabled() && s.authInitialized && !s.authState.Pending && s.authWriteErrorLocked() == nil
 	inventory := operationRegistry[4].clientList(clients, bundle, owner, writer, control, now)
+	registered := registrationsOnly(s.oauthClients, s.managedMCP)
 	s.mu.Unlock()
-	writeJSON(w, 200, map[string]any{"clients": inventory, "client_count": len(inventory)})
+	response := map[string]any{"clients": inventory, "client_count": len(inventory)}
+	if notice := s.standbyNotice(); notice != "" {
+		response["standby_warning"] = notice
+	}
+	// Names are for a person in the panel. An agent reads the same list through
+	// exec, whose answer is limited in size, so it gets them only on request.
+	if r.URL.Query().Get("names") == "1" {
+		ids, registrations := make(map[string]bool, len(clients)), []string{}
+		for _, record := range clients {
+			ids[record.ID] = true
+			if registered[record.ID] {
+				registrations = append(registrations, record.ID)
+			}
+		}
+		slices.Sort(registrations)
+		response["names"], response["registrations_only"] = s.connectionNames(ids), registrations
+	}
+	writeJSON(w, 200, response)
 }
 
 func (s *Server) managedMCPClientsLocked() []managedMCPToken {
@@ -9290,7 +8568,7 @@ func (s *Server) managedMCPClientsLocked() []managedMCPToken {
 	for clientID, metadata := range s.oauthClients {
 		clients = append(clients, oauthClientInventory(metadata, clientID))
 	}
-	if s.cfg.CtlToken != "" && s.legacyCtlTokenAllowed() {
+	if s.cfg.CtlToken != "" {
 		clients = append(clients, managedMCPToken{
 			ID:         "legacy-ctl",
 			ClientID:   "legacy-ctl",
@@ -9395,67 +8673,6 @@ func (s *Server) adminLogout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin/login", http.StatusFound)
 }
 
-func (s *Server) renderAdminLogin(w http.ResponseWriter, r *http.Request, errMsg string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'")
-	next := safeAdminNext(r.URL.Query().Get("next"))
-	if r.Method == http.MethodPost && strings.HasPrefix(r.PostForm.Get("next"), "/oauth/authorize?") {
-		next = safeAdminNext(r.PostForm.Get("next"))
-	}
-	if next == "/admin/login" || next == "/admin/logout" {
-		next = "/admin/"
-	}
-	errHTML := ""
-	if errMsg != "" {
-		errHTML = `<div class="err">` + html.EscapeString(errMsg) + `</div>`
-	}
-	mfaHTML := ""
-	if s.securityRequiresMFA() {
-		passkeyEnrolled := s.webAuthnEnrolled()
-		mfaRequired := " required"
-		if passkeyEnrolled {
-			mfaRequired = ""
-		}
-		mfaHTML = `<label for="mfa_code">MFA-код</label><input id="mfa_code" name="mfa_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}"` + mfaRequired + `>`
-		if passkeyEnrolled {
-			mfaHTML += `<button id="webauthn-login" type="button">Войти с passkey</button><div id="webauthn-status" class="foot" role="status" aria-live="polite"></div><script>
-(function () {
-  const form = document.getElementById('login-form');
-  const button = document.getElementById('webauthn-login');
-  const status = document.getElementById('webauthn-status');
-  const decode = (value) => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4)), (char) => char.charCodeAt(0));
-  const encode = (value) => { let binary = ''; new Uint8Array(value).forEach((byte) => { binary += String.fromCharCode(byte); }); return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, ''); };
-  const fail = (error) => { status.textContent = error instanceof Error ? error.message : 'Passkey не подтверждён'; button.disabled = false; };
-  button.addEventListener('click', async () => {
-    button.disabled = true;
-    status.textContent = 'Подтвердите passkey в браузере';
-    try {
-      if (!window.PublicKeyCredential || !navigator.credentials) throw new Error('Этот браузер не поддерживает passkey');
-      const begin = await fetch('/admin/api/security/mfa/webauthn/login/begin', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-      if (!begin.ok) throw new Error('Не удалось начать проверку passkey');
-      const options = (await begin.json()).publicKey;
-      options.challenge = decode(options.challenge);
-      if (options.allowCredentials) options.allowCredentials = options.allowCredentials.map((item) => ({ ...item, id: decode(item.id) }));
-      const credential = await navigator.credentials.get({ publicKey: options });
-      if (!credential) throw new Error('Passkey не выбран');
-      const response = credential.response;
-      const finish = await fetch('/admin/api/security/mfa/webauthn/login/finish', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: credential.id, rawId: encode(credential.rawId), response: { clientDataJSON: encode(response.clientDataJSON), authenticatorData: encode(response.authenticatorData), signature: encode(response.signature), userHandle: response.userHandle ? encode(response.userHandle) : null }, type: credential.type }) });
-      if (!finish.ok) throw new Error('Сервер отклонил passkey');
-      document.getElementById('mfa_code').required = false;
-      form.submit();
-    } catch (error) { fail(error); }
-  });
-}());
-</script>`
-		}
-	}
-	page := `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BezHands Login</title><style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at 20% 0,#1d2b64 0,#090d18 36%,#05070c 100%);color:#e5eefc;font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.card{width:min(460px,calc(100vw - 32px));padding:30px;border:1px solid rgba(148,163,184,.24);border-radius:26px;background:rgba(15,23,42,.86);box-shadow:0 24px 80px rgba(0,0,0,.42);backdrop-filter:blur(16px)}h1{margin:0 0 8px;font-size:28px}.muted{margin:0 0 22px;color:#94a3b8;line-height:1.45}.hint{margin:0 0 18px;padding:12px 14px;border-radius:16px;background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.18);color:#cbd5e1;line-height:1.45}.hint code{color:#fff}.err{margin:0 0 14px;padding:10px 12px;border-radius:14px;background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.35);color:#fecaca}label{display:block;margin-bottom:8px;color:#cbd5e1;font-size:14px}input,button{width:100%;padding:14px 15px;border-radius:16px;font-size:16px}input{border:1px solid #334155;background:#0b1220;color:#fff;outline:none}input:focus{border-color:#38bdf8;box-shadow:0 0 0 3px rgba(56,189,248,.16)}button{margin-top:14px;border:0;background:linear-gradient(135deg,#7c3aed,#06b6d4);color:white;font-weight:800;cursor:pointer}.foot{margin-top:16px;color:#64748b;font-size:12px;text-align:center}</style></head><body><main class="card"><h1>BezHands</h1><p class="muted">Введите пароль администратора вашей установки. Если BezHands устанавливали не вы, запросите пароль у администратора. При стандартной установке Linux/macOS пароль хранится в защищённом файле настроек, а Windows-установщик показывает его в конце установки. Пароля по умолчанию нет.</p><div class="hint"><a href="https://became.bezrabotnyi.com/#/docs/CONFIGURATION" target="_blank" rel="noopener">Где найти пароль и как задать его в настройках</a></div>` + errHTML + `<form id="login-form" method="post" action="/admin/login"><input type="hidden" name="next" value="` + html.EscapeString(next) + `"><label for="password">Пароль администратора</label><input id="password" name="password" type="password" autocomplete="current-password" autofocus required>` + mfaHTML + `<button type="submit">Войти</button></form><div class="foot">session cookie · 12h</div></main></body></html>`
-	_, _ = io.WriteString(w, page)
-}
-
 func (s *Server) adminSessionValid(r *http.Request) bool {
 	if r.Header.Get("X-GPTAdmin-Airlock-Identity") != "" {
 		_, ok := s.airlockUIIdentity(r)
@@ -9555,23 +8772,32 @@ func (s *Server) addAuditLocked(name string, fields map[string]any) {
 	event := auditEvent{Time: time.Now().Format(time.RFC3339), Name: name, Fields: fields}
 	s.appendAuditMemoryLocked(event)
 	s.enqueueTelemetryAudit(event)
-	if path := s.auditStatePath(); path != "" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-			log.Printf("audit state directory failed path=%s err=%v", path, err)
-			return
-		}
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
-		if err != nil {
-			log.Printf("audit state append failed path=%s err=%v", path, err)
-			return
-		}
-		_ = file.Chmod(0o600)
-		if err := json.NewEncoder(file).Encode(event); err != nil {
-			log.Printf("audit state encode failed path=%s err=%v", path, err)
-		}
-		if err := file.Close(); err != nil {
-			log.Printf("audit state close failed path=%s err=%v", path, err)
-		}
+	path := s.auditStatePath()
+	appendAuditFile(path, event)
+	if securityEvent(name) {
+		appendAuditFile(securityAuditPath(path), event)
+	}
+}
+
+func appendAuditFile(path string, event auditEvent) {
+	if path == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		log.Printf("audit state directory failed path=%s err=%v", path, err)
+		return
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		log.Printf("audit state append failed path=%s err=%v", path, err)
+		return
+	}
+	_ = file.Chmod(0o600)
+	if err := json.NewEncoder(file).Encode(event); err != nil {
+		log.Printf("audit state encode failed path=%s err=%v", path, err)
+	}
+	if err := file.Close(); err != nil {
+		log.Printf("audit state close failed path=%s err=%v", path, err)
 	}
 }
 
@@ -9698,7 +8924,7 @@ func mcpCreateTaskResult(jobID string, createdAt, updatedAt float64, status stri
 		"resultType":     "task",
 		"taskId":         jobID,
 		"status":         mcpTaskStatus(status),
-		"statusMessage":  "Bez Hands operation is running",
+		"statusMessage":  "BezHands operation is running",
 		"createdAt":      mcpTaskTime(createdAt),
 		"lastUpdatedAt":  mcpTaskTime(updatedAt),
 		"ttlMs":          mcpTaskTTLMS,
@@ -10575,9 +9801,6 @@ func (s *Server) oauthRefreshToken(w http.ResponseWriter, r *http.Request) {
 	writeOAuthJSON(w, oauthDiagnosticToken, http.StatusOK, map[string]any{"access_token": accessToken, "token_type": "Bearer", "expires_in": 43200, "refresh_token": newRefreshToken, "refresh_token_expires_in": newRecord.ExpiresAt - s.now().Unix()})
 }
 
-func (s *Server) issueOAuthAccessToken(clientID, resource, scope string) (string, error) {
-	return s.issueOAuthConnectionToken(managedMCPToken{ClientID: clientID, Audience: resource, Scope: scope})
-}
 func (s *Server) issueOAuthConnectionToken(record managedMCPToken) (string, error) {
 	clientID, resource, scope := record.ClientID, record.Audience, record.Scope
 	connectionID := record.OAuthBindingID
@@ -10614,27 +9837,6 @@ func (s *Server) issueOAuthConnectionToken(record managedMCPToken) (string, erro
 	return s.signConnectionJWT(claims)
 }
 
-func (s *Server) issueOAuthRefreshToken(clientID, resource, scope string) (string, managedMCPToken, error) {
-	return s.issueOAuthRefreshGrant(clientID, resource, scope, "", nil)
-}
-
-func (s *Server) issueOAuthRefreshGrant(clientID, resource, scope, redirect string, replacement *oauthRefreshReplacement) (string, managedMCPToken, error) {
-	token, record, err := newOAuthRefreshToken(clientID, resource, scope, s.now())
-	if err != nil {
-		return "", managedMCPToken{}, err
-	}
-	s.mu.Lock()
-	if redirect != "" && slices.Contains(s.oauthClients[clientID].RedirectURIs, redirect) {
-		record.OAuthRedirectDigest = oauthRefreshRedirectDigest(redirect)
-	}
-	err = s.saveOAuthRefreshGrantLocked(record, replacement)
-	s.mu.Unlock()
-	if err != nil {
-		return "", managedMCPToken{}, err
-	}
-	return token, record, nil
-}
-
 func newOAuthRefreshToken(clientID, resource, scope string, now time.Time) (string, managedMCPToken, error) {
 	return oauthRefreshWithID(newID(), clientID, resource, scope, now)
 }
@@ -10649,11 +9851,6 @@ func oauthRefreshWithID(id, clientID, resource, scope string, now time.Time) (st
 	digest := sha256.Sum256([]byte(token))
 	record.TokenDigest = hex.EncodeToString(digest[:])
 	return token, record, nil
-}
-
-func (s *Server) oauthRefreshTokenRecord(token, clientID, resource string) (managedMCPToken, bool) {
-	record, err := s.lookupOAuthRefresh(token, clientID, resource)
-	return record, err == nil
 }
 
 func (s *Server) lookupOAuthRefresh(token, clientID, resource string) (managedMCPToken, error) {
@@ -10688,10 +9885,6 @@ func (s *Server) lookupOAuthRefresh(token, clientID, resource string) (managedMC
 		return managedMCPToken{}, errOAuthConnectionInactive
 	}
 	return record, nil
-}
-
-func (s *Server) rotateOAuthRefreshToken(token string, oldRecord, newRecord managedMCPToken) bool {
-	return s.commitOAuthRefresh(token, oldRecord, &newRecord) == nil
 }
 
 func (s *Server) commitOAuthRefresh(token string, oldRecord managedMCPToken, newRecord *managedMCPToken) error {
@@ -10873,18 +10066,6 @@ func (s *Server) slugLivenessScore(a Agent) int {
 	return 10
 }
 
-func (s *Server) agentCopiesLocked() []Agent {
-	agents := make([]Agent, 0, len(s.agents))
-	for _, a := range s.agents {
-		if a == nil {
-			continue
-		}
-		cp := *a
-		agents = append(agents, cp)
-	}
-	return agents
-}
-
 func parseAgentPath(p string) (slug, tail string, ok bool) {
 	rest := strings.TrimPrefix(strings.TrimPrefix(p, "/server/"), "/agent/")
 	if rest == p || rest == "" {
@@ -11009,7 +10190,7 @@ func (s *Server) serverMCPEndpoint(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, secretMarkHintForRPC(firstString(body, "method"), firstString(mapValue(body["params"]), "name"), s.maskOutput(r, resp, false)))
 }
 
-// agentMCPEndpoint is a deprecated compatibility alias for old pinned MCP URLs.
+// agentMCPEndpoint goes with the /agent/ route.
 func (s *Server) agentMCPEndpoint(w http.ResponseWriter, r *http.Request) {
 	s.serverMCPEndpoint(w, r)
 }
@@ -11184,9 +10365,9 @@ func buildServerActionsOpenAPI(origin, slug string, agent Agent, tools []map[str
 	serverPath := "/server/" + slug + "/actions/tools/"
 	b.WriteString("openapi: 3.1.0\n")
 	b.WriteString("info:\n")
-	b.WriteString("  title: " + yamlQuote("Bez Hands proxy for "+agent.Name) + "\n")
+	b.WriteString("  title: " + yamlQuote("BezHands proxy for "+agent.Name) + "\n")
 	b.WriteString("  version: \"1.0.0\"\n")
-	b.WriteString("  description: " + yamlQuote("OpenAPI action proxy generated from MCP tools/list for one Bez Hands MCP server: "+agent.AgentID) + "\n")
+	b.WriteString("  description: " + yamlQuote("OpenAPI action proxy generated from MCP tools/list for one BezHands MCP server: "+agent.AgentID) + "\n")
 	b.WriteString("servers:\n")
 	b.WriteString("  - url: " + yamlQuote(origin) + "\n")
 	b.WriteString("security:\n")
@@ -11255,7 +10436,7 @@ func buildServerActionsOpenAPIJSON(origin, slug string, agent Agent, tools []map
 	}
 	payload := map[string]any{
 		"openapi":    "3.1.0",
-		"info":       map[string]any{"title": "Bez Hands proxy for " + agent.Name, "version": "1.0.0", "description": "OpenAPI action proxy generated from MCP tools/list for one Bez Hands MCP server: " + agent.AgentID},
+		"info":       map[string]any{"title": "BezHands proxy for " + agent.Name, "version": "1.0.0", "description": "OpenAPI action proxy generated from MCP tools/list for one BezHands MCP server: " + agent.AgentID},
 		"servers":    []map[string]any{{"url": origin}},
 		"security":   []map[string]any{{"bearerAuth": []any{}}},
 		"paths":      paths,
@@ -11645,16 +10826,7 @@ func (s *Server) agentMCPJSONRPC(r *http.Request, agent Agent, body map[string]a
 		if !mcpTasksOptedIn(params) {
 			return nil, mcpTasksCapabilityError(isMCP20260728Request(r, body)), false
 		}
-		task, err := s.mcpTaskGetForRequest(r, firstString(params, "taskId"), agent.AgentID)
-		if err != nil {
-			return nil, err, false
-		}
-		if isChildMCPAgent(agent) {
-			if err, waited := s.childTaskContinue(r, agent, mapValue(task), nil, true); waited {
-				return map[string]any{"resultType": "complete"}, err, false
-			}
-		}
-		result, err := s.mcpTaskCancelForRequest(r, firstString(params, "taskId"), agent.AgentID, nil)
+		result, err := s.agentTaskCancel(r, agent, firstString(params, "taskId"))
 		return result, err, false
 	case "tasks/update":
 		if !mcpTasksOptedIn(params) {
@@ -11733,7 +10905,7 @@ func (s *Server) agentToolsListForRequest(r *http.Request, agent Agent) (any, an
 			if local {
 				result := s.directChildSchemaForRequest(r, agent)
 				if firstString(result, "status") != "completed" {
-					return nil, map[string]any{"code": -32000, "message": "Child schema owner unavailable. On the root Bez Hands connection run discover with this child name, then list its tools with ro on control:<host> using mcp_tools({ref}). To diagnose, run ro: " + childDiagnostic(parent, firstString(agent.Meta, "child_ref")), "data": result["error"]}
+					return nil, map[string]any{"code": -32000, "message": "Child schema owner unavailable. On the root BezHands connection run discover with this child name, then list its tools with ro on control:<host> using mcp_tools({ref}). To diagnose, run ro: " + childDiagnostic(parent, firstString(agent.Meta, "child_ref")), "data": result["error"]}
 				}
 				return mapValue(result["response"]), nil
 			}
@@ -11749,7 +10921,7 @@ func (s *Server) agentToolsListForRequest(r *http.Request, agent Agent) (any, an
 			if s.forwardNodePeerRequest(peer, r, parent, payload, "/mcp-relay/tools") {
 				var reply map[string]any
 				if json.Unmarshal(peer.Body.Bytes(), &reply) != nil || peer.Code >= 400 || firstString(reply, "status") != "completed" {
-					return nil, map[string]any{"code": -32000, "message": "Child schema owner unavailable. On the root Bez Hands connection run discover with this child name, then list its tools with ro on control:<host> using mcp_tools({ref}). To diagnose, run ro: " + childDiagnostic(parent, firstString(agent.Meta, "child_ref")), "data": reply}
+					return nil, map[string]any{"code": -32000, "message": "Child schema owner unavailable. On the root BezHands connection run discover with this child name, then list its tools with ro on control:<host> using mcp_tools({ref}). To diagnose, run ro: " + childDiagnostic(parent, firstString(agent.Meta, "child_ref")), "data": reply}
 				}
 				response := mapValue(reply["response"])
 				if isLogicalBrowserAgent(agent) {
@@ -11961,7 +11133,7 @@ func (s *Server) agentResourcesList(r *http.Request, agent Agent) (any, any) {
 	}
 	if strings.HasPrefix(agent.AgentID, "shell:") {
 		return map[string]any{"resources": []map[string]any{
-			{"uri": startupInstructionsResourceURI, "name": "Bez Hands startup instructions", "mimeType": "text/markdown"},
+			{"uri": startupInstructionsResourceURI, "name": "BezHands startup instructions", "mimeType": "text/markdown"},
 			{"uri": "gptadmin://server/" + agentSlug(agent.AgentID), "name": agent.Name + " card", "mimeType": "application/json"},
 		}}, nil
 	}
@@ -11986,7 +11158,7 @@ func (s *Server) agentResourceRead(r *http.Request, agent Agent, uri string) (an
 	}
 	if isContextPluginResourceURI(uri) {
 		if _, _, ok := contextPluginResource(uri); !ok {
-			return nil, map[string]any{"code": -32602, "message": "unknown Bez Hands context skill"}
+			return nil, map[string]any{"code": -32602, "message": "unknown BezHands context skill"}
 		}
 		return contextPluginResourceRead(uri), nil
 	}
@@ -12066,7 +11238,7 @@ func unwrapMCPUpstream(resp map[string]any) (any, any) {
 
 // Modern MCP clients require resultType on every successful tools/call
 // result. Older child servers may return the otherwise valid content and
-// structuredContent fields without that extension. Bez Hands owns this relay
+// structuredContent fields without that extension. BezHands owns this relay
 // boundary, so complete the envelope here instead of forcing every child
 // server to know the Hub's wire contract.
 func normalizeMCPUpstreamResult(result any) any {
@@ -12169,7 +11341,7 @@ func (s *Server) mcpEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "name": "Bez Hands MCP", "tools": withReadOnlyExecTool(r, withoutExecuteFacade(r, appsSDKToolsForRequest(r)))})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "name": "BezHands MCP", "tools": withReadOnlyExecTool(r, withoutExecuteFacade(r, appsSDKToolsForRequest(r)))})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -12206,7 +11378,7 @@ func (s *Server) mcpEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if offlineShellMCP(r) && !s.offlineShellRPCAllowed(r, body) {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "this MCP operation requires quorum", "executed": false})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "this MCP operation requires the coordinator", "executed": false})
 		return
 	}
 	if firstString(body, "method") == "subscriptions/listen" && isMCP20260728Request(r, body) {
@@ -12574,7 +11746,7 @@ func taskOutputResourceURI(taskID, stream string, offset, limit int64) string {
 func (s *Server) taskOutputResourceRead(r *http.Request, uri, owner string) map[string]any {
 	taskID, stream, offset, limit, ok := parseTaskOutputResourceURI(uri)
 	if !ok {
-		return map[string]any{"contents": []map[string]any{{"uri": uri, "mimeType": "text/plain", "text": "invalid Bez Hands task resource"}}}
+		return map[string]any{"contents": []map[string]any{{"uri": uri, "mimeType": "text/plain", "text": "invalid BezHands task resource"}}}
 	}
 	s.mu.Lock()
 	job := s.shellJobs[taskID]
@@ -12736,7 +11908,11 @@ func (s *Server) mcpTaskResultFromPayload(payload any, params map[string]any) ma
 		if updated <= 0 {
 			updated = j.CreatedAt
 		}
-		return mcpCreateTaskResult(j.ID, j.CreatedAt, updated, j.Status)
+		out := mcpCreateTaskResult(j.ID, j.CreatedAt, updated, j.Status)
+		if j.Status == taskAwaitingRoot {
+			out["statusMessage"] = rootWaitMessage
+		}
+		return out
 	}
 	if j := s.relayJobs[jobID]; j != nil {
 		updated := j.StartedAt
@@ -12988,6 +12164,9 @@ func (s *Server) detailedShellTask(j *shellJob) map[string]any {
 	if text := s.partials.text(j.ID); text != "" && j.Status == "running" {
 		out["statusMessage"] = text
 	}
+	if j.Status == taskAwaitingRoot {
+		out["statusMessage"] = rootWaitMessage
+	}
 	out["launcher"] = launcherSummary(j.Caller)
 	out["executor_node"] = j.Server
 	if j.Status == "input_required" {
@@ -12995,7 +12174,7 @@ func (s *Server) detailedShellTask(j *shellJob) map[string]any {
 	} else if j.Status == "completed" {
 		out["result"] = mcpToolResult(shellJobResponse(j))
 	} else if j.Status == "failed" {
-		out["error"] = map[string]any{"code": -32000, "message": "Bez Hands shell task failed", "data": redactSecretValues(j.Error, j.SecretValues)}
+		out["error"] = map[string]any{"code": -32000, "message": "BezHands shell task failed", "data": redactSecretValues(j.Error, j.SecretValues)}
 	}
 	progress := map[string]any{"stage": mcpTaskStatus(j.Status), "target": "shell:" + j.Server, "tool": j.ToolName}
 	now := nowFloat()
@@ -13047,18 +12226,13 @@ func (s *Server) detailedRelayTask(j *relayJob) map[string]any {
 			out["result"] = v
 		}
 	} else if j.Status == "failed" {
-		out["error"] = map[string]any{"code": -32000, "message": "Bez Hands relay task failed", "data": j.Error}
+		out["error"] = map[string]any{"code": -32000, "message": "BezHands relay task failed", "data": j.Error}
 	}
 	return out
 }
 
 func (s *Server) bridgeKeyMatches(key string) bool {
-	if s.cfg.BridgeKey == "" || key != s.cfg.BridgeKey {
-		return false
-	}
-	// The default bridge key is the legacy CTL bearer. A separately configured
-	// bridge credential remains valid after the migration deadline.
-	return s.cfg.BridgeKey != s.cfg.CtlToken || s.legacyCtlTokenAllowed()
+	return s.cfg.BridgeKey != "" && key == s.cfg.BridgeKey
 }
 
 func (s *Server) mcpPrompt(w http.ResponseWriter, r *http.Request) {
@@ -13077,7 +12251,7 @@ func (s *Server) mcpPrompt(w http.ResponseWriter, r *http.Request) {
 		servers := s.publicServersLocked(nil)
 		s.mu.Unlock()
 		var b strings.Builder
-		b.WriteString("You have Bez Hands MCP tools. Use JSON target/tool/args.\nAvailable servers:\n")
+		b.WriteString("You have BezHands MCP tools. Use JSON target/tool/args.\nAvailable servers:\n")
 		for _, srv := range servers {
 			b.WriteString("  " + fmt.Sprint(srv["server_id"]) + " (" + fmt.Sprint(srv["kind"]) + ")\n")
 		}
@@ -13165,7 +12339,7 @@ func (s *Server) appsSDKCall(name string, args map[string]any) any {
 		s.mu.Unlock()
 		return map[string]any{
 			"status":       "ready",
-			"app":          "Bez Hands MCP",
+			"app":          "BezHands MCP",
 			"server_count": len(servers),
 			"servers":      servers,
 			"hint":         "Interactive dashboard rendered. Search tools, then use exec for calls; discover/schema remain read-only compatibility tools.",
@@ -13251,9 +12425,15 @@ func (s *Server) appsSDKCallRawForRequest(r *http.Request, name string, args map
 	}
 	if name == "discover" || name == "list_mcp_servers" || name == "listMcpServers" {
 		exposeAllowed := name == "discover" && s.exposeOffered(r) && exposeDiscoveryQuery(firstString(args, "query")) && s.requestHasAdminRole(r) && profileAllowsTool(r, exposeToolName)
+		_, scoped := AccessProfileFromRequest(r)
+		inventory := r != nil && !scoped && s.canManageMachineInventory(r)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		result := map[string]any{"servers": s.publicServersLockedWithDetail(r, true)}
+		servers := s.publicServersLockedWithDetail(r, true)
+		if inventory {
+			servers = s.memberTroubles.includeUnrouted(servers, s.now())
+		}
+		result := map[string]any{"servers": servers}
 		// Compact and filtered responses discard topology. Don't wait on heartbeat I/O under the Hub lock.
 		full := args["detail"] == "full" || ((args["detail"] == nil || args["detail"] == "") && s.hubSettingBoolLocked("tool_output_verbose"))
 		if full && firstString(args, "query", "status") == "" {
@@ -13547,14 +12727,14 @@ func appsSDKTools() []map[string]any {
 		"ui":                             map[string]any{"resourceUri": "ui://widget/admin-v3.html", "visibility": []string{"model", "app"}},
 		"openai/outputTemplate":          "ui://widget/admin-v3.html",
 		"openai/widgetAccessible":        true,
-		"openai/toolInvocation/invoking": "Opening Bez Hands…",
-		"openai/toolInvocation/invoked":  "Bez Hands ready.",
+		"openai/toolInvocation/invoking": "Opening BezHands…",
+		"openai/toolInvocation/invoked":  "BezHands ready.",
 	}
 	tools := []map[string]any{
 		{
 			"name":            "ui",
 			"title":           "Open UI",
-			"description":     "Open Bez Hands's interactive server/tool selector.",
+			"description":     "Open BezHands's interactive server/tool selector.",
 			"inputSchema":     map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 			"outputSchema":    map[string]any{"type": "object", "properties": map[string]any{"status": map[string]any{"type": "string"}, "app": map[string]any{"type": "string"}, "server_count": map[string]any{"type": "integer"}, "servers": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": true}}, "hint": map[string]any{"type": "string"}}, "required": []string{"status", "app"}, "additionalProperties": true},
 			"annotations":     map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false},
@@ -13666,16 +12846,16 @@ const startupInstructionsResourceURI = "gptadmin://startup-instructions"
 
 func (s *Server) appsSDKResourcesList() map[string]any {
 	return map[string]any{"resources": []map[string]any{
-		{"uri": startupInstructionsResourceURI, "name": "Bez Hands startup instructions", "description": "Operational guidance for Bez Hands system administration; permissions and approvals remain authoritative.", "mimeType": "text/markdown"},
+		{"uri": startupInstructionsResourceURI, "name": "BezHands startup instructions", "description": "Operational guidance for BezHands system administration; permissions and approvals remain authoritative.", "mimeType": "text/markdown"},
 		{
 			"uri":         "ui://widget/admin-v3.html",
-			"name":        "Bez Hands dashboard widget",
-			"title":       "Bez Hands MCP",
-			"description": "Interactive Bez Hands dashboard for servers, tools, shell commands, and jobs.",
+			"name":        "BezHands dashboard widget",
+			"title":       "BezHands MCP",
+			"description": "Interactive BezHands dashboard for servers, tools, shell commands, and jobs.",
 			"mimeType":    "text/html;profile=mcp-app",
 			"_meta":       appsSDKWidgetMeta(),
 		},
-		{"uri": "gptadmin://servers", "name": "Bez Hands servers", "mimeType": "application/json"},
+		{"uri": "gptadmin://servers", "name": "BezHands servers", "mimeType": "application/json"},
 	}}
 }
 
@@ -13688,7 +12868,7 @@ func appsSDKWidgetMeta() map[string]any {
 			"prefersBorder": true,
 			"csp":           map[string]any{"connectDomains": connectDomains, "resourceDomains": resourceDomains},
 		},
-		"openai/widgetDescription":   "Interactive Bez Hands dashboard for selecting MCP servers, listing tools, running calls, and polling jobs.",
+		"openai/widgetDescription":   "Interactive BezHands dashboard for selecting MCP servers, listing tools, running calls, and polling jobs.",
 		"openai/widgetPrefersBorder": true,
 		"openai/widgetDomain":        "https://your-subdomain.t.became.bezrabotnyi.com",
 		"openai/widgetCSP":           map[string]any{"connect_domains": connectDomains, "resource_domains": resourceDomains, "redirect_domains": []string{"https://became.bezrabotnyi.com", "https://your-subdomain.t.became.bezrabotnyi.com"}},
@@ -13714,7 +12894,7 @@ func (s *Server) appsSDKResourceRead(r *http.Request, uri string) map[string]any
 		return map[string]any{"contents": []map[string]any{{"uri": uri, "mimeType": "application/json", "text": string(b)}}}
 	}
 	if uri != "ui://widget/admin-v3.html" {
-		return map[string]any{"contents": []map[string]any{{"uri": uri, "mimeType": "text/plain", "text": "unknown Bez Hands resource"}}}
+		return map[string]any{"contents": []map[string]any{{"uri": uri, "mimeType": "text/plain", "text": "unknown BezHands resource"}}}
 	}
 	return map[string]any{"contents": []map[string]any{{"uri": uri, "mimeType": "text/html;profile=mcp-app", "text": appsSDKWidgetHTML(s.origin(r)), "_meta": appsSDKWidgetMeta()}}}
 }
@@ -13735,11 +12915,11 @@ func (s *Server) appsSDKResourceReceipt(r *http.Request, uri string) map[string]
 		return failure("invalid_uri", "resource uri is required", 0)
 	}
 	if uri != startupInstructionsResourceURI && uri != "gptadmin://servers" && uri != "gptadmin://agents" && uri != "ui://widget/admin-v3.html" && !isMCPSchemaResourceURI(uri) && !isContextPluginResourceURI(uri) {
-		return failure("resource_not_found", "unknown Bez Hands resource", 0)
+		return failure("resource_not_found", "unknown BezHands resource", 0)
 	}
 	if isContextPluginResourceURI(uri) {
 		if _, _, ok := contextPluginResource(uri); !ok {
-			return failure("resource_not_found", "unknown Bez Hands context skill", 0)
+			return failure("resource_not_found", "unknown BezHands context skill", 0)
 		}
 	}
 	contents, ok := s.appsSDKResourceRead(r, uri)["contents"].([]map[string]any)
@@ -14188,13 +13368,6 @@ func (s *Server) mcpAuth(w http.ResponseWriter, r *http.Request) bool {
 	if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
 		tok := strings.TrimSpace(auth[7:])
 		if s.cfg.CtlToken != "" && tok == s.cfg.CtlToken {
-			s.markLegacyCtlToken(w)
-			if !s.legacyCtlTokenAllowed() {
-				s.authAudit("mcp_auth_denied", r, map[string]any{"reason": "legacy ctl token migration deadline passed"})
-				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+s.oauthResourceMetadataURL(r)+`", scope="gptadmin.read gptadmin.exec"`)
-				writeJSON(w, http.StatusUnauthorized, s.mcpReauthorization(r, "legacy token expired; use OAuth connection"))
-				return false
-			}
 			s.authAudit("mcp_auth_ok", r, map[string]any{"auth_kind": "ctl_token"})
 			return true
 		}
@@ -14256,7 +13429,7 @@ func (s *Server) writeCtlUnauthorized(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminPasswordOK(v string) bool {
 	secret := s.cfg.AdminPassword
-	if secret == "" && s.legacyCtlTokenAllowed() {
+	if secret == "" {
 		secret = s.cfg.CtlToken
 	}
 	return secret != "" && hmac.Equal([]byte(v), []byte(secret))
@@ -14475,30 +13648,3 @@ func (s *Server) verifyJWT(token string) (map[string]any, error) {
 }
 
 func b64url(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
-
-func postJSON(ctx context.Context, client *http.Client, base, p, token string, payload any) (*http.Response, []byte, error) {
-	b, err := json.Marshal(payload)
-	if err != nil {
-		return nil, nil, err
-	}
-	u, err := url.Parse(strings.TrimRight(base, "/"))
-	if err != nil {
-		return nil, nil, err
-	}
-	u.Path = path.Join(u.Path, p)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(b))
-	if err != nil {
-		return nil, nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, nil, err
-	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-	resp.Body.Close()
-	return resp, body, nil
-}

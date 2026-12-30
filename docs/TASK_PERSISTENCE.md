@@ -36,30 +36,10 @@ creator alone.
 
 ## Task storage on a cluster
 
-A new quorum cluster uses `owner_local`. Each admitting Hub stores its task
-input, output and content indexes on its own disk. Voters coordinate leadership,
-access, routing and reservations for explicitly keyed retries. When a result's
-owner is offline, the client can keep its handle and submit fresh work on a
-reachable executor. The executor retains its own undelivered receipts.
-See [quorum failover](QUORUM_FAILOVER.md).
-
-### Existing clusters using replicated storage
-
-In `replicated` mode, a newly accepted, never-dispatched shell task stores its executable input
-as an authenticated encrypted payload under the quorum state key. A promoted
-leader may claim it only after quorum and replica-readiness checks; dispatch is
-committed as running before delivery, and its sealed input is then removed.
-Started or uncertain work is not automatically replayed. This is not an
-exactly-once guarantee for external effects, and it does not reconstruct inputs
-of older tasks that were kept solely in the previous process memory.
-
-Task history now includes an atomic cumulative replay checkpoint. Earlier
-quorum snapshots and already-populated quorum databases without that checkpoint
-cannot be upgraded safely by inventing a digest: they fail closed and need an
-explicit, verified migration. Do not enable a cluster or restart a legacy
-primary with outstanding memory-only work without a proven lossless handover.
-Quorum follower drain also remains blocked until in-flight deliveries can be
-verified against the leader and executor, including cancellation races.
+Each admitting Hub stores its task input, output and content indexes on its own
+disk. When a result's owner is offline, the client can keep its handle and submit
+fresh work on a reachable executor. The executor retains its own undelivered
+receipts.
 
 ## Commit boundary
 
@@ -99,13 +79,7 @@ children when a later child or group commit fails; its response must retain the
 available child results rather than pretending the whole external operation was
 rolled back.
 
-## Migration, dependency and rollout
-
-The first transaction imports `tasks_state.json` and marks migration complete
-atomically. The original file is retained, not rewritten. A version-1 SQLite
-database gains its revision column transactionally and is marked version 2;
-existing results are preserved. Invalid migration input leaves the transaction
-uncommitted and can be repaired and retried.
+## Dependency and rollout
 
 The driver is pinned to `modernc.org/sqlite v1.58.0`; the tested embedded engine
 is SQLite 3.53.4. Building the Hub now requires Go 1.25 or newer. This includes
@@ -148,7 +122,7 @@ reads**, checking rollback of task state, group children, cancellation controls
 and consumed approvals. Other tests cover WAL recovery, migration, stale writes,
 configured retention, long-running request TTL, lost cancellation delivery,
 maintenance retry and preserved timeouts. The existing browser acceptance is
-`python tests/e2e/unified_admin_ui.py` from the repository root.
+`tests/e2e/admin_scenarios/run.py`, which the full check runs.
 
 ### Retry after a known storage failure
 

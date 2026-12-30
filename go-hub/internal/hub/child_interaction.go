@@ -285,3 +285,26 @@ func (s *Server) childTaskContinue(r *http.Request, agent Agent, task, responses
 	}
 	return nil, true
 }
+
+// agentTaskCancel looks at the job before and after it is cancelled. A node may
+// hand the child's work over just then: the job ends by itself, cancelling it
+// does nothing any more, and the work has to be stopped at the child.
+func (s *Server) agentTaskCancel(r *http.Request, agent Agent, id string) (result, rpcErr any) {
+	for {
+		task, rpcErr := s.mcpTaskGetForRequest(r, id, agent.AgentID)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+		if isChildMCPAgent(agent) {
+			if rpcErr, waited := s.childTaskContinue(r, agent, mapValue(task), nil, true); waited {
+				return map[string]any{"resultType": "complete"}, rpcErr
+			}
+		}
+		if result != nil {
+			return result, nil
+		}
+		if result, rpcErr = s.mcpTaskCancelForRequest(r, id, agent.AgentID, nil); rpcErr != nil {
+			return nil, rpcErr
+		}
+	}
+}

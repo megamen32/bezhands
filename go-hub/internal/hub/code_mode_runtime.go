@@ -23,8 +23,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/fastschema/qjs"
@@ -68,9 +68,6 @@ type codeModeLimits struct {
 	maxOut          int
 }
 
-func resolveCodeModeLimits(args map[string]any) (codeModeLimits, error) {
-	return resolveCodeModeLimitsWithOutput(args, codeModeDefaultOutBytes, codeModeMaxOutBytes)
-}
 func resolveCodeModeLimitsWithOutput(args map[string]any, defaultOutput, maximumOutput int) (codeModeLimits, error) {
 	limits := codeModeLimits{
 		query:    firstString(args, "context"),
@@ -161,7 +158,6 @@ func codeModeFailure(code, detail string) *codeModeError {
 
 // codeModeGate bounds how many scripts may run at once across all callers.
 type codeModeGate struct {
-	mu    sync.Mutex
 	slots chan struct{}
 }
 
@@ -314,6 +310,13 @@ func (s *Server) runCodeMode(ctx context.Context, r *http.Request, code string, 
 		return nil, bridge.annotate(codeModeFailure("invalid_return", "sandbox returned an invalid result envelope"))
 	}
 	decoded = envelope["value"]
+	// Compact only an unchanged receipt. Scripts can still use its fields or return their own data.
+	if result, ok := decoded.(map[string]any); ok && bridge.explicitWaitReceipt && result["status"] == "running" && result["wait"] != nil && reflect.DeepEqual(result, bridge.lastReceiptSnapshot()) {
+		result["next_call"] = readCall("return " + firstString(result, "next_action"))
+		for _, key := range []string{"job_id", "task_id", "wait", "next_action", "next_step"} {
+			delete(result, key)
+		}
+	}
 	logs := bridge.logValues()
 	encoded, err := json.Marshal(decoded)
 	if err != nil {
@@ -438,20 +441,6 @@ func (s *Server) saveCodeModeResult(r *http.Request, bridge *codeModeBridge, dec
 		store.addOverflowPreview(principal, source, limits.query, descriptor, limits.maxOut, logBytes)
 	}
 	return descriptor, nil
-}
-
-func codeModeInlinePreview(encoded []byte, maxOut int) map[string]any {
-	const descriptorBytes = 320
-	previewBytes := maxOut - descriptorBytes
-	if previewBytes < 0 {
-		previewBytes = 0
-	}
-	return map[string]any{
-		"preview":     utf8Prefix(encoded, previewBytes),
-		"truncated":   true,
-		"bytes":       len(encoded),
-		"next_action": "Check settings_get for the output ceiling, or use mcp.files.download for a file.",
-	}
 }
 
 // codeModeResultPayload returns the text that is stored for a returned value.

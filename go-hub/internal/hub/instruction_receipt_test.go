@@ -2,8 +2,10 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -90,18 +92,50 @@ func TestInstructionReceiptIsPerCredential(t *testing.T) {
 	}
 }
 
-func TestInstructionReceiptInvalidatedByChangedDocument(t *testing.T) {
+func TestInstructionReceiptSurvivesChangedDocumentAndRestart(t *testing.T) {
 	s, r, path := instructionFixture(t)
 	s.cfg.InstructionSessionReceipts = true
 	s.protocolResourceRead(r, startupInstructionsResourceURI)
 	if !s.hasInstructionReceipt(r) {
 		t.Fatal("receipt missing")
 	}
+	key := instructionReceiptKey(r)
+	expiry := func(set time.Time) time.Time {
+		s.instructionReceiptMu.Lock()
+		defer s.instructionReceiptMu.Unlock()
+		if !set.IsZero() {
+			item := s.instructionReceipts[key]
+			item.Expires = set
+			s.instructionReceipts[key] = item
+			s.persistInstructionReceiptsLocked()
+		}
+		return s.instructionReceipts[key].Expires
+	}
+	soon := time.Now().Add(time.Minute)
+	if expiry(soon); !s.hasInstructionReceipt(r) || !expiry(time.Time{}).After(soon) {
+		t.Fatal("work under the current text must keep the receipt alive")
+	}
 	if err := os.WriteFile(path, []byte("Fixture instructions version two."), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if s.hasInstructionReceipt(r) {
-		t.Fatal("receipt survived a change of the instruction document")
+	expiry(soon)
+	if !s.hasInstructionReceipt(r) || !s.instructionRefreshRequired(r) {
+		t.Fatal("valid prior delivery must authorize refresh after instruction change")
+	}
+	if !expiry(time.Time{}).Equal(soon) {
+		t.Fatal("a receipt for an older text was extended")
+	}
+	restarted := New(s.cfg)
+	restarted.cfg.InstructionSessionReceipts = true
+	if !restarted.hasInstructionReceipt(r) || !restarted.instructionRefreshRequired(r) {
+		t.Fatal("persisted prior delivery did not authorize refresh after restart")
+	}
+	updated := mapValue(restarted.appsSDKCallForRequest(r, "exec", map[string]any{"code": "return {answer:42};"}))
+	if mapValue(updated["result"])["answer"] != json.Number("42") || !strings.Contains(firstString(updated, "instructions"), "version two") || firstString(updated, "context") == "" {
+		t.Fatalf("receipt-authorized call did not execute and deliver new rules: %v", updated)
+	}
+	if repeated := mapValue(restarted.appsSDKCallForRequest(r, "exec", map[string]any{"code": "return 1;"})); repeated["instructions"] != nil {
+		t.Fatalf("refreshed receipt repeated instruction text: %v", repeated)
 	}
 }
 

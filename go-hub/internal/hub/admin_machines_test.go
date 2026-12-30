@@ -348,3 +348,35 @@ func TestAdminMachinesHostnameRenameDoesNotChangeInstallations(t *testing.T) {
 		}
 	}
 }
+
+func TestAClientThatCannotUpdateSaysWhy(t *testing.T) {
+	previous := BuildVersion
+	BuildVersion = "1279"
+	t.Cleanup(func() { BuildVersion = previous })
+	s := New(Config{CtlToken: "compact-admin"})
+	defer s.Close()
+	s.mu.Lock()
+	seedMachineAgent(s, "shell:a", "physical-a", "fp-a", nowFloat(), true)
+	s.mu.Unlock()
+	poll := func(query string) map[string]any {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/queue/a/poll?server_id=physical-a&fingerprint=fp-a&"+query, nil)
+		s.mu.Lock()
+		ok := s.touchShellPollLocked("a", r)
+		s.mu.Unlock()
+		if !ok {
+			t.Fatal("the poll of an approved client was refused")
+		}
+		return machineByTarget(t, adminMachinesHTTP(t, s), "shell:a")
+	}
+	row := poll("build_version=1278&self_repair_state=failed&self_repair_checked_at=1798520000&self_repair_problem=release+check:+HTTP+502")
+	if update := mapValue(row["client_update"]); intFromAny(update["checked_at"]) != 1798520000 || update["state"] != "failed" {
+		t.Fatalf("time of the last check is missing: %v", row["client_update"])
+	}
+	if reason := firstString(row, "status_reason"); !strings.Contains(reason, "до 1279") || !strings.Contains(reason, "HTTP 502") {
+		t.Fatalf("the reason is missing: %q", reason)
+	}
+	if row = poll("build_version=1279&self_repair_state=up_to_date&self_repair_checked_at=1798520600"); row["status_reason"] != "" || firstString(mapValue(row["client_update"]), "problem") != "" {
+		t.Fatalf("an updated client still looks broken: %v %v", row["status_reason"], row["client_update"])
+	}
+}

@@ -6,7 +6,7 @@ set -euo pipefail
 #
 # Usage in Termux:
 #   pkg install -y curl tar
-#   curl -fsSL https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install_android.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install_android.sh | bash
 #
 # Env overrides:
 #   PACKAGE_URL, GPTADMIN_DIR, HUB_URL, SHELLMCP_NAME, SHELLMCP_TOKEN,
@@ -124,7 +124,7 @@ if [[ -z "$PACKAGE_URL" ]]; then
         $2 == "name" && $4 == asset && tag ~ /^v[1-9][0-9]*$/ { print substr(tag, 2) }' \
     | sort -rn | sed -n 1p)
   if [[ -z "$version" ]]; then
-    echo "ERROR: cannot find a Bez Hands release with the Android package on GitHub; set PACKAGE_URL and rerun." >&2
+    echo "ERROR: cannot find a BezHands release with the Android package on GitHub; set PACKAGE_URL and rerun." >&2
     exit 1
   fi
   PACKAGE_URL=https://github.com/megamen32/bezhands/releases/download/v$version/$asset
