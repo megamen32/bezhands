@@ -87,6 +87,34 @@ version pointer. It does not restart the service while enabling. A package chang
 uses the same native drain, ready-to-stop, switch, restart, health and rollback path
 as ordinary `gptadmin-node@` instances.
 
+### Outside check after the switch
+
+A build can answer `/healthz` and still let nobody in. Before the drain the
+manager remembers two things about the common address of the Hub (`HUB_PUBLIC_URL`,
+else `PUBLIC_ORIGIN`, else its local listener): whether the admin token is
+accepted at `/admin/api/node/drain`, and whether a harmless `printf` sent to this
+machine's own executor (`shell:<SHELL_NAME>`, else `shell:<instance>`) through
+`/mcp-relay/call` comes back in the task receipt. After the new version is
+healthy the manager repeats both for up to 30 seconds. What worked before and
+still does not work after fails the update, so the same rollback restores the
+previous version. What did not work before the update is not required after it:
+an entry or a peer that was already down rolls nothing back. The check is part
+of every managed update and has no switch.
+
+What rolls back elsewhere:
+
+- Separate clients (`bezhands update --no-hub --shellmcp`) restore the replaced
+  files only when an update step raises. After ShellMCP restarts nothing checks
+  that it accepts a command.
+- ShellMCP self-repair on Linux and macOS renames the new executable over the
+  old one and keeps no copy, so there is nothing to roll back to.
+- ShellMCP self-repair on Windows keeps `.previous-<tag>` until the new
+  `shellmcp.exe` has been the one running process for about 0.75 seconds, then
+  deletes it. No login or command is tried, so a build that runs but refuses
+  work stays.
+- The macOS Full updater (`gptadmin_node_macos_manage.py install`) is a
+  separate path and has no outside check yet.
+
 ### Publish the admin UI from the same Node package
 
 `tools/build.sh node` builds `admin-ui/dist` from the same source SHA and includes

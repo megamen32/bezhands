@@ -78,6 +78,10 @@ MAX_NODE_RELEASES = 5
 HEALTH_TIMEOUT_SECS = 30.0
 DRAIN_POLL_INTERVAL_SECS = 2.0
 HTTP_CALL_TIMEOUT_SECS = 5.0
+# After the switch, what worked from outside before must work again within this time.
+OUTSIDE_CHECK_TIMEOUT_SECS = 30.0
+OUTSIDE_CHECK_INTERVAL_SECS = 5.0
+OUTSIDE_COMMAND_SECS = 10.0
 # Drain snapshots may wait behind durable task-store commits on a busy Hub.
 DRAIN_HTTP_TIMEOUT_SECS = 20.0
 JOIN_HTTP_TIMEOUT_SECS = 15.0
@@ -98,6 +102,8 @@ HANDOFF_ENDPOINT = '/admin/api/node/handoff'
 JOIN_ENDPOINT = '/admin/api/nodes/join'
 GRANT_ENDPOINT = '/admin/api/nodes/grant'
 NODES_ENDPOINT = '/admin/api/nodes'
+RELAY_CALL_ENDPOINT = '/mcp-relay/call'
+TASK_RECEIPT_ENDPOINT = '/admin/api/tasks/'
 NODE_CAPABILITIES = ['ingress', 'executor', 'replica']
 DEFAULT_BIND_TEXT = f'{DEFAULT_BIND[0]}:{DEFAULT_BIND[1]}'
 AUTOUPDATE_CONFIG = Path('/etc/gptadmin-node/autoupdate.json')
@@ -3259,6 +3265,78 @@ def wait_managed_healthy(origin: str, expected_commit: str, runner, unit: str, s
     return wait_healthy(origin, expected_commit, verify_service=verify_service)
 
 
+def common_origin(env: dict, local: str) -> str:
+    """The address clients use: the Hub's public origin, else its local listener."""
+    return (env.get('HUB_PUBLIC_URL') or env.get('PUBLIC_ORIGIN') or local).rstrip('/')
+
+
+def own_command_works(origin: str, token: str, target: str, deadline: float) -> bool:
+    """True when our own executor returns a unique marker through the given address."""
+    marker = 'gptadmin-update-' + secrets.token_hex(8)
+    body = {'target': target, 'tool': 'shell_exec', 'arguments': {'cmd': f"printf '{marker}'"}, 'background': True}
+    try:
+        for _ in range(2):
+            status, payload = http_json('POST', origin + RELAY_CALL_ENDPOINT, token=token, body=body,
+                                        timeout=HTTP_CALL_TIMEOUT_SECS)
+            if status != 428 or not isinstance(payload, dict) or not payload.get('context'):
+                break
+            body['context'] = payload['context']  # The Hub names the instructions it wants read; the same call once more.
+        if not 200 <= status < 300 or not isinstance(payload, dict):
+            return False
+        if marker in json.dumps(payload):
+            return True
+        job = str(payload.get('job_id') or payload.get('task_id') or '')
+        while job and time.monotonic() < deadline:
+            time.sleep(0.5)
+            status, receipt = http_json('GET', origin + TASK_RECEIPT_ENDPOINT + urllib.parse.quote(job, safe=''),
+                                        token=token, timeout=HTTP_CALL_TIMEOUT_SECS)
+            if status in (404, 503):
+                continue  # The receipt is not readable yet.
+            if not 200 <= status < 300 or not isinstance(receipt, dict):
+                return False
+            state = str(receipt.get('status') or '')
+            if state in ('failed', 'cancelled', 'input_required'):
+                return False
+            # A running task may echo its own arguments: only a finished one proves the run.
+            if state != 'working' and marker in json.dumps(receipt):
+                return True
+    except (OSError, urllib.error.URLError, HTTPException):
+        pass
+    return False
+
+
+def outside_state(origin: str, token: str, target: str) -> dict:
+    """What works from outside right now: a login and a harmless command to our own executor.
+
+    Nothing raises: an entry or a peer that is down reads as "did not work".
+    """
+    try:
+        status, _ = http_json('POST', origin + DRAIN_ENDPOINT, token=token, body={'action': 'status'},
+                              timeout=HTTP_CALL_TIMEOUT_SECS)
+        login = 200 <= status < 300
+    except (OSError, urllib.error.URLError, HTTPException):
+        login = False
+    return {'login': login,
+            'command': own_command_works(origin, token, target, time.monotonic() + OUTSIDE_COMMAND_SECS)}
+
+
+def require_outside_works(before: dict, origin: str, token: str, target: str) -> None:
+    """After the switch, what worked from outside before must work again, for several tries.
+
+    Raising here takes the existing rollback. What did not work before is not
+    required: an entry or another node that is already down rolls nothing back.
+    """
+    deadline = time.monotonic() + OUTSIDE_CHECK_TIMEOUT_SECS
+    while True:
+        after = outside_state(origin, token, target)
+        lost = [probe for probe, worked in before.items() if worked and not after[probe]]
+        if not lost or time.monotonic() + OUTSIDE_CHECK_INTERVAL_SECS >= deadline:
+            break
+        time.sleep(OUTSIDE_CHECK_INTERVAL_SECS)
+    if lost:
+        raise RuntimeFailure(f'outside check failed: {", ".join(lost)} worked before the update and not after it')
+
+
 def ordered_observer_running(pid, slot, name):
     # The supervisor may fork from any Go thread, not just the thread-group leader.
     proc = Path('/proc') / str(pid)
@@ -5237,6 +5315,9 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     previous_invitation = invitation_path.read_bytes() if invitation_path.is_file() else None
     created_pin = False
     drain_receipt: dict = {}
+    # What works from outside before the switch must work again after it.
+    outside = common_origin(env, origin), token, membership_target(env.get('SHELL_NAME') or name)
+    before = outside_state(*outside)
     # The compatibility correction is limited to the exact installed unified
     # node revision pinned by the existing compare-and-swap contract.
     drain_active = prepare_update_drain(origin, token, args.wait_secs,
@@ -5277,6 +5358,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         systemctl(runner, 'restart', unit)
         wait_managed_healthy(origin, new_commit, runner, unit, final)
         wait_ordered_observer(layout, name, env, final, origin, service_identity(runner, unit)['pid'])
+        require_outside_works(before, *outside)
         if name == 'primary' and has_admin_ui:
             ui_source, ui_manifest = verify_ui_payload(final)
             public_root = Path(env.get('GPTADMIN_PUBLIC_DIR') or (Path(env.get('GPTADMIN_ROOT') or '.') / 'public'))
