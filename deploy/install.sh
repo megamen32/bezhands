@@ -91,6 +91,19 @@ fi
 have curl || err "curl required"
 have python3 || err "python3 required"
 
+require_working_systemd() {
+  [ "$GPTADMIN_PLATFORM" = "macos" ] && return
+  local _systemctl=(systemctl)
+  [ "$INSTALL_MODE" = "user" ] && _systemctl+=(--user)
+  local _state
+  _state="$("${_systemctl[@]}" is-system-running 2>/dev/null || true)"
+  case "$_state" in
+    running|degraded) ;;
+    *) err "systemd is required to install BezHands services; enable or start systemd and retry." ;;
+  esac
+}
+require_working_systemd
+
 # The moving GitHub Latest may be a historical Node-only release. Keep both
 # bootstrap layouts on the same numeric Full selector before reading a matrix.
 # $1: build of the managed Full on this host. It moves to the next published

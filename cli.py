@@ -326,6 +326,25 @@ def need_root():
     if os.geteuid() != 0:
         die('run as root (sudo), or use --user / GPTADMIN_INSTALL_MODE=user')
 
+
+SYSTEMD_INSTALL_MESSAGE = (
+    'systemd is required to install BezHands services; enable or start systemd and retry.'
+)
+
+
+def _require_working_systemd():
+    if IS_MACOS or IS_WINDOWS:
+        return
+    command = ['systemctl'] + (['--user'] if IS_USER_INSTALL else []) + ['is-system-running']
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        die(SYSTEMD_INSTALL_MESSAGE)
+    state = (result.stdout or '').strip().lower()
+    if result.returncode != 0 or state not in {'running', 'degraded'}:
+        die(SYSTEMD_INSTALL_MESSAGE)
+
+
 def have(cmd: str) -> bool:
     return shutil.which(cmd) is not None
 
@@ -1815,6 +1834,19 @@ WantedBy=timers.target
         result = subprocess.run(_systemctl_cmd(*args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         return (result.stdout or '').strip()
 
+    def _service_failure_reason(name: str, active: str) -> str:
+        try:
+            result = subprocess.run(
+                _journalctl_cmd('-u', name, '-p', 'err..alert', '-n', '1', '-o', 'cat', '--no-pager'),
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=3, check=False)
+            lines = [line.strip() for line in (result.stdout or '').splitlines() if line.strip()]
+            if lines:
+                return ' '.join(lines[-1].split())[:240]
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return f'systemd reports {active}'
+
+
     def svc_status_multi(names_and_paths):
         names = [n for n, p in names_and_paths if p.exists()]
         if not names:
@@ -1825,13 +1857,15 @@ WantedBy=timers.target
             pid = _systemctl_value('show', name, '--property=MainPID', '--value') or '0'
             if active == 'active':
                 status_str = c_green('● active')
-            elif active in ('inactive', 'deactivating'):
-                status_str = c_red('● inactive')
-            elif active in ('failed',):
-                status_str = c_red('● failed')
+            elif active in ('inactive', 'deactivating', 'failed'):
+                status_str = c_red('● ' + ('inactive' if active != 'failed' else 'failed'))
             else:
                 status_str = c_yellow('● ' + active)
             print(f'  {c_bold(name):<40} {status_str}  PID {c_dim(pid):<8} {c_dim("enabled" if enabled == "enabled" else enabled)}')
+            if active != 'active':
+                service_name = 'server' if name == svc_hub_name() else 'client'
+                print(f'    Reason: {_service_failure_reason(name, active)}')
+                print(f'    Next step: run `bezhands logs {service_name}` and fix that service error.')
 
     def svc_start_multi(names_and_paths):
         names = [n for n, p in names_and_paths if p.exists()]
@@ -3023,6 +3057,12 @@ def _prepare_browser(prefix, stage_only):
         return result['child']
 
 
+def _slot_unavailable_message(slot: str, error: BaseException) -> str:
+    if slot == 'browser_use' and isinstance(error, FileNotFoundError):
+        return 'browser_use unavailable: no browser is installed on this machine; browser_use is optional.'
+    return f'{slot} unavailable ({type(error).__name__}); check prerequisites and register the provider with the MCP manager.'
+
+
 def _configure_slot_children(env, stage_only, fresh, explicit):
     if not fresh and not explicit:
         return  # An ordinary upgrade does not install companions.
@@ -3066,7 +3106,7 @@ def _configure_slot_children(env, stage_only, fresh, explicit):
             if not Path(child['command']).is_absolute() or not Path(child['command']).is_file():
                 raise ValueError('Provider command unavailable')
         except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-            print_warn(f'{slot} unavailable ({type(exc).__name__}); check prerequisites and register the provider with the MCP manager.')
+            print_warn(_slot_unavailable_message(slot, exc))
             continue
         servers[provider] = dict(child, enabled=True, agent_id=provider, gptadmin_builtin=True)
         _mcp_save(cfg)
@@ -3304,6 +3344,7 @@ def setup_interactive(args):
     for c in REQUIRED_CMDS:
         if not have(c):
             die(f'required: {c}')
+    _require_working_systemd()
 
     silent = bool(getattr(args, 'silent', False) or getattr(args, 'yes', False))
     print('=== BezHands setup ===')
@@ -6092,7 +6133,11 @@ def _probe_hub_status(url: str, timeout: float = 4.0) -> tuple[str, int, str]:
             payload = json.loads(response.read(65536).decode('utf-8', 'replace'))
             elapsed = round((time.monotonic() - started) * 1000)
             if response.status == 200 and isinstance(payload, dict) and payload.get('ok') is True:
-                return 'reachable', elapsed, 'HTTP 200'
+                warning = payload.get('node_budget_warning')
+                detail = 'HTTP 200'
+                if isinstance(warning, str) and warning.strip():
+                    detail += '; warning: ' + warning.strip()
+                return 'reachable', elapsed, detail
             return 'unexpected health response', elapsed, f'HTTP {response.status}'
     except urllib.error.HTTPError as exc:
         return 'HTTP error', round((time.monotonic() - started) * 1000), f'HTTP {exc.code}'

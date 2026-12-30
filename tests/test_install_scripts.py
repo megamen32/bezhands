@@ -45,6 +45,17 @@ def feed_page(url, tag):
 '''
 
 
+def _working_systemd(tools):
+    systemctl = tools / "systemctl"
+    systemctl.write_text(
+        '#!/bin/sh\n'
+        '[ "$1" = "--user" ] && shift\n'
+        '[ "$1" = "is-system-running" ] && { echo running; exit 0; }\n'
+        'exit 0\n'
+    )
+    systemctl.chmod(0o755)
+
+
 @pytest.fixture(autouse=True)
 def _hermetic_managed_node_default(monkeypatch, tmp_path):
     """A real /opt/gptadmin-node install on the test host must not flip installer tests into managed routing."""
@@ -55,6 +66,7 @@ def _hermetic_managed_node_default(monkeypatch, tmp_path):
 def test_executor_with_client_mirror_does_not_require_release_feed(tmp_path, role, package_var, full):
     tools = tmp_path / 'tools'
     tools.mkdir()
+    _working_systemd(tools)
     curl = tools / 'curl'
     curl.write_text('''#!/bin/sh
 while [ "$1" != "-o" ]; do shift; done
@@ -84,6 +96,7 @@ def test_install_without_tty_falls_back_to_silent_setup(tmp_path, silent_env):
     """Docker/cloud-init/agent shells have no controlling terminal: pick silent setup instead of crashing."""
     tools = tmp_path / 'tools'
     tools.mkdir()
+    _working_systemd(tools)
     cli = tmp_path / 'fixture-cli'
     cli.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$CAPTURE"\n')
     curl = tools / 'curl'
@@ -125,6 +138,7 @@ def test_install_sh_checks_openable_tty_not_device_node():
 def test_dynamic_full_bootstrap_invokes_real_cli(tmp_path, corrupt, separate_matrix, pinned):
     tools = tmp_path / 'tools'
     tools.mkdir()
+    _working_systemd(tools)
     curl = tools / 'curl'
     curl.write_text(FULL_RELEASE + '''
 url = next(x for x in sys.argv if x.startswith('https://'))
@@ -205,6 +219,7 @@ def assert_cached_package(args, url):
 def test_bootstrap_resolves_full_release_before_cli_fallback(tmp_path):
     tools = tmp_path / 'tools'
     tools.mkdir()
+    _working_systemd(tools)
     curl = tools / 'curl'
     curl_source = FULL_RELEASE + '''
 url = next(x for x in sys.argv[1:] if x.startswith('https://'))
@@ -293,6 +308,7 @@ def test_install_sh_selects_the_release_by_its_tag(tmp_path, mode):
     """The highest version tag wins whatever the release is titled."""
     tools = tmp_path / 'tools'
     tools.mkdir()
+    _working_systemd(tools)
     curl = tools / 'curl'
     curl.write_text(FULL_RELEASE + '''
 url = next(x for x in sys.argv[1:] if x.startswith('https://'))
@@ -385,6 +401,7 @@ def test_install_sh_references_download_url():
 def test_explicit_executor_with_hub_is_noninteractive(tmp_path):
     tools = tmp_path / 'tools'
     tools.mkdir()
+    _working_systemd(tools)
     curl = tools / 'curl'
     curl.write_text('#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\nprintf "#!/bin/sh\\nprintf \\\"%%s\\\\n\\\" \\\"\\$@\\\" > \\\"\\$CAPTURE\\\"\\n" > "$2"\n')
     curl.chmod(0o755)
@@ -420,6 +437,7 @@ def test_role_install_cannot_bypass_release_verification(tmp_path, monkeypatch):
 def test_bootstrap_replaces_file_and_symlink_and_cleans_temp(tmp_path):
     tools = tmp_path / 'tools'
     tools.mkdir()
+    _working_systemd(tools)
     curl = tools / 'curl'
     curl.write_text('#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\nprintf "#!/bin/sh\\nexit 0\\n" > "$2"\n')
     curl.chmod(0o755)
@@ -468,6 +486,7 @@ def _managed_node_fixture(tmp_path, manifest_commit='a' * 40, matrix_commit=None
     import tarfile
     tools = tmp_path / 'tools'
     tools.mkdir()
+    _working_systemd(tools)
     for name, body in (
             ('uname', '#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo x86_64\n'),
             ('id', '#!/bin/sh\necho 0\n')):

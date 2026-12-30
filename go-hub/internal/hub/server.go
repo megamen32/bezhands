@@ -99,8 +99,9 @@ type Config struct {
 	// Partial answers of one running call that the Hub keeps in memory.
 	PartialBytes int
 	// NodePublicURL is the routable origin this node advertises in membership.
-	NodePublicURL string
-	AuthMode      string
+	NodePublicURL     string
+	AuthMode          string
+	NodeBudgetWarning string
 	// Shared signer is opt-in because this node can also mint writer tokens.
 	ReaderOfflineSharedSigner bool
 	OfflineDurableBearer      bool
@@ -235,6 +236,7 @@ func FromEnv() Config {
 		PartialBytes:               positiveIntEnv("GPTADMIN_PARTIAL_BYTES", 64<<10),
 		NodePublicURL:              normalizePublicURL(env("GPTADMIN_NODE_PUBLIC_URL", "")),
 		AuthMode:                   strings.ToLower(strings.TrimSpace(env("GPTADMIN_AUTH_MODE", "legacy"))),
+		NodeBudgetWarning:          strings.TrimSpace(env("GPTADMIN_NODE_BUDGET_WARNING", "")),
 		ReaderOfflineSharedSigner:  truthyString(env("GPTADMIN_READER_OFFLINE_SHARED_SIGNER", "0")),
 		OfflineDurableBearer:       truthyString(env("GPTADMIN_OFFLINE_DURABLE_BEARER", "0")),
 		StandaloneAutoTrust:        truthyString(env("GPTADMIN_STANDALONE", "0")),
@@ -2516,6 +2518,9 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 			response["control_source"] = source
 		}
 		response["local_executor_gate_supported"] = true
+		if s.cfg.NodeBudgetWarning != "" {
+			response["node_budget_warning"] = s.cfg.NodeBudgetWarning
+		}
 		// Task persistence can hold mu across disk I/O. This diagnostic is immutable.
 		if dangling := s.danglingAccessProfiles.Load(); dangling != nil && len(*dangling) > 0 {
 			response["access_profiles_dangling"] = *dangling
@@ -2527,6 +2532,9 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := map[string]any{"ok": true}
+	if s.cfg.NodeBudgetWarning != "" {
+		response["node_budget_warning"] = s.cfg.NodeBudgetWarning
+	}
 	if problem := s.memberProblem.Load(); problem != nil {
 		response["membership_problem"] = *problem
 	}
