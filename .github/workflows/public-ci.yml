@@ -575,6 +575,16 @@ jobs:
         done
         # The coordinator, still running, loses the network and must catch up when it returns.
         sudo unshare -n python3 -B tests/e2e/node/ordered_cut_off.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+    - name: Gate publication on 40 frozen-coordinator runs under four-way contention
+      if: matrix.suite == 'restart-upgrade'
+      timeout-minutes: 35
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        command -v nginx >/dev/null || sudo apt-get install -y --no-install-recommends nginx-light iproute2 iptables
+        python3 -B tests/e2e/node/ordered_slow_commit_repeat.py \
+          "$fixture/bin/gptadmin-node" "$fixture/bin"
     - name: Gate installed updater history selection through isolated HTTPS and package verification
       if: matrix.suite == 'restart-upgrade'
       timeout-minutes: 2
