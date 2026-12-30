@@ -167,6 +167,39 @@ images or retired VPN-only hosts. Public channel publication is not fleet update
 acceptance; record installed source and genuine MCP execution for every active
 Node host.
 
+### Outside check after the switch
+
+`/healthz`, `/version`, the executable of the slot and the meshd state prove only
+that the new build runs. Before the drain the manager also remembers what worked
+from outside: one owner login (`POST /admin/login` with `ADMIN_PASSWORD`) and one
+harmless command (`printf <marker>`) to this machine's own client
+(`shell:<SHELL_NAME>`), both through the common address (`PUBLIC_ORIGIN`, else the
+local listener). After the switch it repeats what worked before, several times for
+30 seconds. If something that worked before still fails, the update takes its
+ordinary rollback; no second mechanism rolls anything back. What did not work
+before is never required after it, so an entry or another node that is already
+down never causes a rollback. The check is always on and has no switch. An install
+without `ADMIN_PASSWORD` has no login to lose, so only the command is required.
+Planned updates and the explicit `rollback` command are not covered.
+
+### What rolls back outside a Linux Full node
+
+- Separate client (Shell MCP executor): its self-update verifies the download and
+  swaps the executable atomically. It rolls back only when the swap itself fails —
+  the staged file is removed and the previous executable stays. After a successful
+  swap nothing checks the new executable and nothing restores the previous one,
+  except on Windows, where the replace script restores the previous executable and
+  restarts it when the new one does not come up.
+- Windows Full (`deploy/install_win.ps1`): an update keeps `<exe>.bak` and checks
+  `/healthz` and that the process stays running. When that fails, the previous
+  executable, environment and scheduled task are restored only if this run also
+  prepared a Reader identity and installed as SYSTEM. A user-mode install restores
+  its configuration only, and an update of an already installed Full without that
+  preparation leaves the new executable in place with `.bak` beside it for a manual
+  restore. Windows has no login or command check.
+- macOS Full: the managed updater returns `current` to the previous release, reloads
+  the service and waits for it when an update fails.
+
 ## Managed macOS Node updater
 
 The standard macOS install enables automatic updates when the user has no saved

@@ -78,6 +78,10 @@ MAX_NODE_RELEASES = 5
 HEALTH_TIMEOUT_SECS = 30.0
 DRAIN_POLL_INTERVAL_SECS = 2.0
 HTTP_CALL_TIMEOUT_SECS = 5.0
+# After the switch, what worked from outside before must work again within this time.
+OUTSIDE_CHECK_TIMEOUT_SECS = 30.0
+OUTSIDE_CHECK_INTERVAL_SECS = 5.0
+OUTSIDE_COMMAND_TIMEOUT_SECS = 15.0
 # Drain snapshots may wait behind durable task-store commits on a busy Hub.
 DRAIN_HTTP_TIMEOUT_SECS = 20.0
 JOIN_HTTP_TIMEOUT_SECS = 15.0
@@ -98,6 +102,8 @@ HANDOFF_ENDPOINT = '/admin/api/node/handoff'
 JOIN_ENDPOINT = '/admin/api/nodes/join'
 GRANT_ENDPOINT = '/admin/api/nodes/grant'
 NODES_ENDPOINT = '/admin/api/nodes'
+LOGIN_ENDPOINT = '/admin/login'
+SHELL_EXEC_ENDPOINT = '/mcp-relay/shell_exec'
 NODE_CAPABILITIES = ['ingress', 'executor', 'replica']
 DEFAULT_BIND_TEXT = f'{DEFAULT_BIND[0]}:{DEFAULT_BIND[1]}'
 AUTOUPDATE_CONFIG = Path('/etc/gptadmin-node/autoupdate.json')
@@ -2742,7 +2748,8 @@ def update_planned_process_owned(layout, runner, *, name, staging, manifest, cur
 def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                      manifest: dict, env: dict, token: str,
                                      expected_revision: str | None = None, rollback: bool = False,
-                                     invitation=None, budget=None, site_current_activation=False) -> dict:
+                                     invitation=None, budget=None, site_current_activation=False,
+                                     outside: dict | None = None) -> dict:
     """Socket-primary release state machine. Caller owns lifecycle_lock."""
     origin = origin_from_env(env)
     if not socket_activation_enabled(runner, origin, token):
@@ -2806,6 +2813,8 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                             expected_commit=target_commit,
                                             expected_dir=final)
         wait_ordered_observer(layout, 'primary', env, final, origin, inherited['pid'])
+        if outside is not None:
+            require_outside_works(outside, env, origin, 'primary', token)
         transition_release(layout, 'committed', previous_dir=current.name,
                            previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit,
@@ -2865,7 +2874,8 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
 def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path,
                              manifest: dict, env: dict, token: str,
                              expected_revision: str | None = None, rollback: bool = False,
-                             invitation=None, budget=None, site_current_activation=False) -> dict:
+                             invitation=None, budget=None, site_current_activation=False,
+                             outside: dict | None = None) -> dict:
     """Release any named node through its systemd-owned listening socket."""
     restore_invitation = None
     if name == 'primary':
@@ -2873,7 +2883,8 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
                                                 manifest=manifest, env=env, token=token,
                                                 expected_revision=expected_revision, rollback=rollback,
                                                 invitation=invitation, budget=budget,
-                                                site_current_activation=site_current_activation)
+                                                site_current_activation=site_current_activation,
+                                                outside=outside)
     origin = origin_from_env(env)
     if not socket_unit_ready_for(runner, name, env):
         raise PreflightError(f'{name} is not running through its canonical socket')
@@ -2924,6 +2935,8 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
         version = wait_healthy(origin, target_commit)
         inherited = verify_inherited_socket_for(runner, name, env, origin, token, target_commit, final)
         wait_ordered_observer(layout, name, env, final, origin, inherited['pid'])
+        if outside is not None:
+            require_outside_works(outside, env, origin, name, token)
         transition_release(layout, 'committed', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit, canary=canary, handoff=handoff,
                            runtime={'version': version, 'inherited': inherited})
@@ -3257,6 +3270,74 @@ def wait_managed_healthy(origin: str, expected_commit: str, runner, unit: str, s
                 and service_identity(runner, unit) == identity)
 
     return wait_healthy(origin, expected_commit, verify_service=verify_service)
+
+
+def common_origin(env: dict, local: str) -> str:
+    """The address clients use: the configured public origin, else the local listener."""
+    return (env.get('PUBLIC_ORIGIN') or local).strip().rstrip('/')
+
+
+def outside_login_works(origin: str, password: str) -> bool:
+    """One real owner login through the common address; every refusal reads as "did not work"."""
+    if not password:
+        return False  # No owner password is configured, so there is no login to lose.
+    class DenyRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    data = urllib.parse.urlencode({'password': password, 'next': '/admin/'}).encode()
+    request = urllib.request.Request(origin + LOGIN_ENDPOINT, data=data, method='POST',
+                                     headers={'Content-Type': 'application/x-www-form-urlencoded'})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), DenyRedirect())
+    try:
+        with opener.open(request, timeout=HTTP_CALL_TIMEOUT_SECS) as response:
+            return response.status == 302
+    except urllib.error.HTTPError as error:
+        return error.code == 302  # The Hub redirects only when it started the administrator session.
+    except (OSError, HTTPException, ValueError):
+        return False
+
+
+def outside_command_works(origin: str, target: str, token: str) -> bool:
+    """One harmless command to this machine's own client through the common address."""
+    marker = 'outside-check-' + secrets.token_hex(8)
+    body = {'target': target, 'cmd': f'printf {marker}', 'timeout': 10, 'idempotency_key': marker}
+    try:
+        for _ in range(2):
+            status, payload = http_json('POST', origin + SHELL_EXEC_ENDPOINT, token=token, body=body,
+                                        timeout=OUTSIDE_COMMAND_TIMEOUT_SECS)
+            if status != 428 or not isinstance(payload, dict) or not payload.get('context'):
+                break
+            body['context'] = payload['context']  # The Hub wants its instructions read; the same call once more.
+        return (200 <= status < 300 and isinstance(payload, dict) and payload.get('status') == 'completed'
+                and marker in json.dumps(payload))
+    except (OSError, HTTPException, ValueError):
+        return False
+
+
+def outside_state(env: dict, origin: str, name: str, token: str) -> dict:
+    """What works from outside right now: a login and a harmless command to this machine's own client."""
+    entry = common_origin(env, origin)
+    return {'login': outside_login_works(entry, env.get('ADMIN_PASSWORD') or ''),
+            'command': outside_command_works(entry, membership_target(env.get('SHELL_NAME') or name), token)}
+
+
+def require_outside_works(before: dict, env: dict, origin: str, name: str, token: str) -> None:
+    """What worked from outside before the switch must work again, for several tries.
+
+    Raising here takes the caller's existing rollback. What did not work before is
+    never required: an entry or another node that is already down rolls nothing back.
+    """
+    lost = [probe for probe, worked in before.items() if worked]
+    deadline = time.monotonic() + OUTSIDE_CHECK_TIMEOUT_SECS
+    while lost:
+        after = outside_state(env, origin, name, token)
+        lost = [probe for probe in lost if not after[probe]]
+        if not lost or time.monotonic() + OUTSIDE_CHECK_INTERVAL_SECS >= deadline:
+            break
+        time.sleep(OUTSIDE_CHECK_INTERVAL_SECS)
+    if lost:
+        raise RuntimeFailure('outside check failed after the switch: ' + ', '.join(sorted(lost))
+                             + ' worked before the update and not after it')
 
 
 def ordered_observer_running(pid, slot, name):
@@ -5205,6 +5286,8 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
                                          previous_manifest, snapshot, args.package)
         raise
 
+    # What works from outside before the switch must work again after it.
+    outside = outside_state(env, origin, name, token)
     # Never fall back to a stop/start update if the configured listener is down.
     if socket_unit_path(name).is_file():
         if ordered_invitation and not ordered_settings(config, None, env)[0]:
@@ -5219,7 +5302,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         result = update_socket_controller(layout, runner, name=name, staging=candidate_slot,
                                            manifest=manifest, env=env, token=token,
                                            expected_revision=expected_revision, invitation=ordered_invitation,
-                                           budget=budget, **existing)
+                                           budget=budget, outside=outside, **existing)
         print(json.dumps(result, sort_keys=True))
         return
 
@@ -5277,6 +5360,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         systemctl(runner, 'restart', unit)
         wait_managed_healthy(origin, new_commit, runner, unit, final)
         wait_ordered_observer(layout, name, env, final, origin, service_identity(runner, unit)['pid'])
+        require_outside_works(outside, env, origin, name, token)
         if name == 'primary' and has_admin_ui:
             ui_source, ui_manifest = verify_ui_payload(final)
             public_root = Path(env.get('GPTADMIN_PUBLIC_DIR') or (Path(env.get('GPTADMIN_ROOT') or '.') / 'public'))
