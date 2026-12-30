@@ -1,0 +1,64 @@
+"""A disconnected executor must not prevent a planned Node restart."""
+from contextlib import ExitStack
+from pathlib import Path
+import sys
+import tempfile
+import time
+
+from topology_fixture import Hub, execute, secret, wait
+
+
+DRAIN = "/admin/api/node/drain"
+CALL = "/mcp-relay/call"
+
+
+def enqueue(hub, target, cmd):
+    reply = hub.api(CALL, dict(target=target, tool="shell_exec", background=True,
+                               idempotency_key=secret(), arguments=dict(cmd=cmd, timeout=60)))
+    return reply["job_id"]
+
+
+def queued(hub, job):
+    rows = hub.api("/admin/api/jobs?view=compact&task_id=" + job)["tasks"]
+    assert len(rows) == 1, "original TaskID missing from queue"
+    row = rows[0]
+    assert row["status"] == "queued" and "started_at" not in row, row["status"]
+    return row["task_id"], row["created_at"], row["queue_context"]["queue_expires_at"]
+
+
+def main(old, candidate, shell):
+    with tempfile.TemporaryDirectory(prefix="drain-queue-") as directory, ExitStack() as stack:
+        root = Path(directory)
+        hub = Hub(stack, root, "fixture-writer", old)
+        hub.start()
+        worker = hub.worker(root, "fixture-executor", shell)
+        worker.stop()
+        effect = worker.path / "effect"
+        job = enqueue(hub, worker.target, "printf 'once\\n' >> effect")
+        before = queued(hub, job)
+        assert not effect.exists()
+
+        started = time.monotonic()
+        result = hub.api(DRAIN, dict(action="begin", reason="fixture update"))
+        while not result["ready_to_stop"] and time.monotonic() - started < 3:
+            time.sleep(.1)
+            result = hub.api(DRAIN)
+        assert result["ready_to_stop"], ("offline queued command prevented update", result["counters"])
+        hub.stop()
+        hub.binary = candidate
+        hub.start()
+
+        assert time.monotonic() - started <= 15, "update left submission admission closed >15s"
+        assert not hub.api(DRAIN)["draining"]
+        assert queued(hub, job) == before, "queue identity or expiry changed on restart"
+        assert not effect.exists()
+        worker.start()
+        wait("original receipt completes",
+             lambda: hub.api("/mcp-relay/job/" + job)["status"] == "completed")
+        execute(hub, hub, worker)  # A later call also passes through the same executor queue.
+        assert effect.read_text() == "once\n", "queued command must execute exactly once"
+        print("PASS offline queue: drain ready, successor accepting within 15s, same TaskID and expiry, one effect", flush=True)
+
+
+if __name__ == "__main__":
+    main(*(Path(arg).resolve() for arg in sys.argv[1:]))
