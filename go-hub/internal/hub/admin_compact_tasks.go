@@ -42,6 +42,7 @@ type compactTaskMetadata struct {
 	Revision       int64
 	Source         string
 	QueueExpiresAt float64
+	DurableQueue   bool
 }
 
 func (q compactTaskQuery) fingerprint() string {
@@ -212,7 +213,8 @@ func (s *Server) compactRoutes(requestedID string) map[string]compactTaskMetadat
 			if id == requestedID && j.pendingUnmaterialized && !s.taskOwnedElsewhereLocked(j.OwnerID) {
 				expiry = compactTaskQueueExpiry(status, j.waitingSince(), s.requestTTLSecondsLocked(), true)
 			}
-			rows[id] = compactTaskMetadata{ID: id, Kind: "shell", Target: target, Tool: j.ToolName, Status: status, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, CompletedAt: j.DoneAt, Caller: j.Caller, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID, TraceID: j.TraceID, Revision: shellCancelRevision(j), Source: "active_route", QueueExpiresAt: expiry}
+			durableQueue := s.cfg.ConfigDir != "" && executorHistoryShell(j) && pendingShellSnapshot(j)
+			rows[id] = compactTaskMetadata{ID: id, Kind: "shell", Target: target, Tool: j.ToolName, Status: status, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, CompletedAt: j.DoneAt, Caller: j.Caller, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID, TraceID: j.TraceID, Revision: shellCancelRevision(j), Source: "active_route", QueueExpiresAt: expiry, DurableQueue: durableQueue}
 		}
 	}
 	return rows
@@ -231,6 +233,7 @@ func (s *Server) compactTaskPage(r *http.Request, q compactTaskQuery) ([]compact
 		}
 	}
 	rows := s.compactRoutes(q.ID)
+	mergeCompactQueueDeadlines(result, rows)
 	if s.cfg.ConfigDir != "" && (q.ID == "" || clientHistoryID(q.ID) && rows[q.ID].ID == "" && len(result) == 0) {
 		for _, answer := range s.compactHistories(r, q) {
 			name, jobs := answer.machine, answer.jobs
@@ -238,7 +241,7 @@ func (s *Server) compactTaskPage(r *http.Request, q compactTaskQuery) ([]compact
 				complete = false
 			}
 			for _, j := range jobs {
-				if _, active := rows[j.ID]; active && !taskTerminal(j.Status) {
+				if route, active := rows[j.ID]; active && (route.DurableQueue || !taskTerminal(j.Status)) {
 					continue
 				}
 				target := j.ReceiptTarget
@@ -250,6 +253,9 @@ func (s *Server) compactTaskPage(r *http.Request, q compactTaskQuery) ([]compact
 		}
 	}
 	for _, row := range rows {
+		if row.DurableQueue {
+			continue
+		}
 		if q.matches(row, false) {
 			counts[row.Status]++
 			if row.MachineID == "" {
@@ -270,6 +276,19 @@ func (s *Server) compactTaskPage(r *http.Request, q compactTaskQuery) ([]compact
 		result = result[:q.Limit+1]
 	}
 	return result, counts, unknownMachine, complete, nil
+}
+
+// A durable queue record is already counted and paginated by SQLite. Only
+// enrich its deadline from the matching live revision, not a stale route.
+func mergeCompactQueueDeadlines(records []compactTaskMetadata, routes map[string]compactTaskMetadata) {
+	for i := range records {
+		row := &records[i]
+		route := routes[row.ID]
+		if row.Kind == "shell" && route.DurableQueue && route.Revision == row.Revision &&
+			(row.Status == "queued" || row.Status == "queued_offline") {
+			row.QueueExpiresAt = route.QueueExpiresAt
+		}
+	}
 }
 
 type machineHistory struct {

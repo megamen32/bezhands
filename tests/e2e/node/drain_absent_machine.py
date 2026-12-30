@@ -21,7 +21,7 @@ def enqueue(hub, target, cmd):
 
 def queued(hub, job):
     rows = hub.api("/admin/api/jobs?view=compact&task_id=" + job)["tasks"]
-    assert len(rows) == 1, "original TaskID missing from queue"
+    assert len(rows) == 1, f"expected one row for original TaskID, got {len(rows)}"
     row = rows[0]
     assert row["status"] == "queued" and "started_at" not in row, row["status"]
     return row["task_id"], row["created_at"], row["queue_context"]["queue_expires_at"]
@@ -73,13 +73,14 @@ def main(old, candidate, shell):
                           f"printf {canary} > started; while [ ! -e release ]; do sleep .1; done")
         try:
             wait("executor started the blocking command", started_file.exists)
-            started = time.monotonic()
             draining = hub.api(DRAIN, dict(action="begin", reason="fixture busy update"))
             assert draining["draining"] and not draining["ready_to_stop"]
             assert draining["counters"]["unfinished_executions"] == 1
             assert draining["blocking_machines"] == {worker.target: 1}
             assert canary not in json.dumps(draining)
-            probe = dict(target=worker.target, tool="system_inspect", background=True, arguments={})
+            probe = dict(target=worker.target, tool="shell_exec", background=True,
+                         idempotency_key=secret(), arguments=dict(cmd="true", timeout=5))
+            started = time.monotonic()
             status, rejection = hub.request(CALL, probe)
             assert status == 503 and rejection["executed"] is False
             time.sleep(max(0, 15 - (time.monotonic() - started)))
