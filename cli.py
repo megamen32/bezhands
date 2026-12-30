@@ -2518,10 +2518,11 @@ def ask(prompt: str, default: str = '') -> str:
 def configure_shellmcp_transport(env: dict, install_hub: bool, install_shellmcp: bool):
     if not install_shellmcp or not env.get('HUB_URL'):
         return
-    print('\nКак ShellMCP будет подключаться к хабу?')
-    print('  1) long-polling / polling — рекомендуется, работает за NAT/firewall')
+    print('\nКак клиент будет связываться с сервером?')
+    print('  1) Клиент сам спрашивает сервер о новых командах (рекомендуем)')
     print('  2) webhook — только если хаб может напрямую достучаться до ShellMCP')
     print('  3) websocket — experimental')
+    print('  Не знаете — выбирайте 1: работает за любым роутером, ничего открывать не нужно.')
     default_transport = env.get('SHELLMCP_TRANSPORT', 'polling')
     default_choice = {'polling': '1', 'webhook': '2', 'websocket': '3'}.get(default_transport, '1')
     ch = ask('Ваш выбор', default_choice)
@@ -2975,6 +2976,8 @@ def _reject_new_executor_admin_password(args, env):
 
 
 SLOT_PROVIDERS = {'browser_use': 'bezbrowser', 'computer_use': 'agent-desktop', 'secrets': 'builtin'}
+_SLOT_TITLES = {'browser_use': 'управление браузером', 'computer_use': 'управление рабочим столом',
+                'secrets': 'хранилище паролей и ключей'}
 
 
 def _slot_choices(saved, requested, fresh):
@@ -2999,7 +3002,8 @@ def _setup_slot_choices(args, env, fresh, silent):
         key = 'GPTADMIN_SLOT_' + slot.upper()
         value = getattr(args, slot, None) or os.environ.get(key)
         if fresh and not silent and not value:
-            answer = ask(f'Use {provider} for {slot}? No permissions are granted', 'y')
+            answer = ask(f'Подключить {_SLOT_TITLES[slot]} ({provider})? Рекомендуем y: возможность появится, '
+                         'а права на неё по-прежнему выдаёте вы сами', 'y')
             value = 'inherit' if answer.lower() in ('y', 'yes', 'да') else 'disabled'
         requested[slot] = value
     return _slot_choices(env, requested, fresh)
@@ -3299,6 +3303,80 @@ def _user_client_to_move(args, silent):
     return client
 
 
+_SETUP_WHAT = {
+    'full': ('  Что: сервер и клиент BezHands вместе, на этот компьютер. К серверу подключаются ChatGPT, Claude '
+             'и другие программы, клиент выполняет их команды здесь.',
+             '  Куда: на компьютер, которым вы хотите управлять через ИИ. Пока он выключен, команды не выполняются.'),
+    'client': ('  Что: только клиент BezHands. Он выполняет здесь команды вашего сервера BezHands, '
+               'который уже установлен на другом компьютере.',
+               '  Сервера ещё нет? Прервите установку (Ctrl+C) и запустите её без GPTADMIN_INSTALL_ROLE=client.'),
+    'server': ('  Что: только сервер BezHands, без клиента.',),
+}
+
+
+def setup_intro_lines(kind, scope, install_dir, config_dir, cli, services):
+    """What setup is about to install, for a person, before any change. Pure."""
+    system = scope == 'system'
+    return ['', 'BezHands: что сейчас будет установлено', *_SETUP_WHAT[kind],
+            f'  Папки: программа — {install_dir}, настройки — {config_dir}',
+            f"  Службы: {', '.join(services)} и вспомогательные по вашим ответам; работают в фоне"
+            + (', запускаются сами после перезагрузки.' if system else ' от вашего имени.'),
+            '  Права администратора используются: программа ставится в систему как служба.' if system
+            else '  Права администратора не нужны: всё ставится от вашего имени.',
+            f"  Удалить потом: {'sudo ' if system else ''}{cli} uninstall", '']
+
+
+def setup_finish_lines(kind, scope, public_url, local_url, env_file, hub_url, fingerprint, moved):
+    """The one next step a person takes after an interactive setup. Pure."""
+    sudo = 'sudo ' if scope == 'system' else ''
+    if kind == 'client':
+        hub = _rstrip_url(hub_url)
+        if moved:
+            return [f'Готово. Машина уже одобрена на сервере {hub}, больше ничего делать не нужно.',
+                    'Прежний клиент выключен, его файлы остались в домашней папке.']
+        return [f'Готово. Этот компьютер ждёт одобрения на сервере {hub}.',
+                f'Откройте {_join_url(hub, "/admin/#security")}, войдите с паролем администратора сервера '
+                f'и в разделе «Безопасность» одобрите эту машину (отпечаток {fingerprint}).']
+    password = [f'Пароль администратора записан в файле {env_file}, строка ADMIN_PASSWORD. '
+                f'Чтобы сменить его, впишите туда новый и выполните: {sudo}bezhands restart']
+    if public_url:
+        return [f'Готово. Откройте {_join_url(public_url, "/connect")}, там показано, как подключить '
+                'ChatGPT, Claude или другую программу.', *password]
+    return ['Готово, но адреса в интернете у этого сервера пока нет: ChatGPT и Claude из интернета к нему не подключатся.',
+            f'На этом компьютере можно открыть {_join_url(local_url, "/connect")}.',
+            f'Получить адрес автоматически: {sudo}bezhands tunnel enable. '
+            f'Свой домен с HTTPS: {sudo}bezhands set-url https://ваш-адрес', *password]
+
+
+def silent_report_head(install_hub, install_shellmcp, public_url, hub_url, fingerprint, moved):
+    """The report a silent or machine setup prints first; kept as it was. Pure.
+
+    None stands for a setting that is absent from the configuration.
+    """
+    lines = ['\n=== Готово ===']
+    if install_hub:
+        lines += [f"Hub URL: {'—' if public_url is None else public_url}",
+                  'Подключение: AdminPassword/OAuth (existing legacy bearer remains valid until explicitly rotated or removed)']
+    if install_shellmcp and not install_hub:
+        lines.append(f"HUB_URL для ShellMCP: {'—' if hub_url is None else hub_url}")
+    if install_shellmcp:
+        lines.append('ShellMCP agent установлен.')
+        if not install_hub:
+            lines.append('Машина уже одобрена на сервере. Прежний клиент выключен, его файлы остались в домашней папке.'
+                         if moved else
+                         f'Следующий шаг: approve device {fingerprint} on {"указанном Hub" if hub_url is None else hub_url}.')
+    return lines
+
+
+def silent_report_tail(public_url):
+    """The connection lines a silent or machine setup prints last; kept as they were. Pure."""
+    if public_url:
+        return ['ChatGPT MCP / Claude: ' + _join_url(public_url, '/mcp'),
+                'ChatGPT Custom GPT → импорт действия: ' + _join_url(public_url, '/actions/openapi.yaml'),
+                'Завершите OAuth-подключение через страницу Hub.']
+    return ['Для подключения облачного клиента настройте публичный HTTPS-адрес. Проверка: bezhands urls']
+
+
 def setup_interactive(args):
     need_root()
     for c in REQUIRED_CMDS:
@@ -3306,8 +3384,11 @@ def setup_interactive(args):
             die(f'required: {c}')
 
     silent = bool(getattr(args, 'silent', False) or getattr(args, 'yes', False))
-    print('=== BezHands setup ===')
-    print(f'Install mode: {INSTALL_SCOPE}  install_dir={INSTALL_DIR}  config_dir={ETC_DIR}')
+    # A person at a terminal; silent and machine installs keep their output.
+    plain = not silent and not getattr(args, 'json', False)
+    if not plain:
+        print('=== BezHands setup ===')
+        print(f'Install mode: {INSTALL_SCOPE}  install_dir={INSTALL_DIR}  config_dir={ETC_DIR}')
     env = env_read()
     fresh_desktop = not env and not ENV_FILE.exists()
     reader_enabled = env.get('FRP_READER') == '1' and env.get('FRP_ENABLE') == 'true'
@@ -3350,9 +3431,19 @@ def setup_interactive(args):
         print('  1) Full (Server + Client)')
         print('  2) Client (под управлением существующего Server)')
         print('  Для миграции старой схемы используйте --legacy-split.')
+        print('  Не знаете — выбирайте 1: это первая установка. 2 нужен, только если сервер BezHands у вас уже есть.')
         ch = ask('Ваш выбор', '1')
         install_hub = ch == '1'
         install_shellmcp = ch == '2'
+
+    kind = 'client' if not install_hub else 'full' if install_shellmcp or role == 'node' else 'server'
+    if plain and not moved:
+        services = [svc_hub_name()] * install_hub + [svc_shellmcp_name()] * install_shellmcp
+        on_path = str(CLI_PATH.parent) in os.environ.get('PATH', '').split(os.pathsep)
+        print('\n'.join(setup_intro_lines(kind, INSTALL_SCOPE, INSTALL_DIR, ETC_DIR,
+                                          'bezhands' if on_path else str(CLI_PATH), services)))
+        if ask('Продолжить установку? [Y/n]').lower() not in ('', 'y', 'yes', 'д', 'да'):
+            die('Ничего не изменено.')
 
     if role in ('node', 'executor'):
         fresh_slots = fresh_desktop and not any((BIN_DIR / name).exists() for name in ('gptadmin-node', 'shellmcp', 'gptadmin_hub'))
@@ -3412,17 +3503,16 @@ def setup_interactive(args):
         if silent:
             mode = (getattr(args, 'tunnel', None) or 'frp').strip().lower()
         else:
-            print('\nДоступ к хабу из Интернета:')
+            print('\nКак ChatGPT и Claude попадут на этот сервер из интернета:')
+            print('  1) Получить адрес в интернете автоматически, через туннель BezHands (рекомендуем)')
             if IS_MACOS:
-                print('  1) Авто-туннель через наш FRP — рекомендуется, по умолчанию')
                 print('  2) Cloudflare Quick Tunnel (*.trycloudflare.com) — без домена/port-forward, но иногда нестабилен и может отдавать 530')
                 print('  3) У меня есть свой домен + HTTPS. Я настрою reverse-proxy на 127.0.0.1:%s' % env['HUB_PORT'])
-                mode = ask('Ваш выбор', '1')
             else:
-                print('  1) Авто-туннель через наш FRP (без вашего домена). Быстрый старт.')
                 print('  2) У меня есть свой домен + HTTPS. Я настрою reverse-proxy (nginx/caddy/traefik)')
                 print('     на 127.0.0.1:%s (его можно позже сменить: bezhands port <port>)' % env['HUB_PORT'])
-                mode = ask('Ваш выбор', '1')
+            print('  Не знаете — выбирайте 1: свой домен и настройка роутера не нужны.')
+            mode = ask('Ваш выбор', '1')
         if mode in {'1', 'frp', 'auto'}:
             _select_reader_relay(env)
             env['TUNNEL_MODE'] = 'frp'
@@ -3466,7 +3556,8 @@ def setup_interactive(args):
     else:
         print('\nУстановка только ShellMCP agent.')
         _reject_new_executor_admin_password(args, env)
-        url = getattr(args, 'hub_url', None) if silent else ask('Введите HUB_URL (публичный HTTPS адрес вашего хаба, например, https://gptadmin.example.com)')
+        url = getattr(args, 'hub_url', None) if silent else ask(
+            'Адрес вашего сервера BezHands, начинается с https:// (его показал сервер в конце своей установки, без /connect)')
         ensure_https(url)
         env['FRP_ENABLE'] = 'false'
         env['HUB_URL'] = url
@@ -3480,7 +3571,8 @@ def setup_interactive(args):
             _remove_known_legacy_standalone_token(_known_standalone_admin_credentials(env, enrollment_password))
             _prepare_standalone_credentials(env, admin_password=enrollment_password)
         elif not silent:
-            enrollment_token = ask('Введите одноразовый scoped credential устройства/relay для enrollment (Enter — настроить позже)')
+            enrollment_token = ask('Одноразовый ключ подключения, если администратор сервера его дал. '
+                                   'Рекомендуем просто Enter: машину одобрят на сервере [Enter — без ключа]')
             if enrollment_token:
                 _remove_known_legacy_standalone_token(_known_standalone_admin_credentials(env))
                 _prepare_standalone_credentials(env, enrollment_token=enrollment_token)
@@ -3516,7 +3608,8 @@ def setup_interactive(args):
             default_choice = 'y'
         print()
         print(c_bold('  Автообновление'))
-        ch = ask('Включить автообновление (проверка каждые 6ч, systemd timer / launchd)?', default_choice)
+        print('  Рекомендуем y: исправления приходят сами, проверка раз в 6 часов.')
+        ch = ask('Включить автообновление?', default_choice)
         if ch.lower() in ('n', 'no', 'нет'):
             env['GPTADMIN_AUTO_UPDATE'] = 'false'
             print(f'  {c_dim("Автообновление выключено. Включить потом:")} {c_green("bezhands auto-update enable")}')
@@ -3672,24 +3765,16 @@ def setup_interactive(args):
         (ETC_DIR / '.reader-setup-pending').unlink()
     elif install_hub:
         _require_reader_origin(env_read())
-    auto_configure_ai_mcp_clients(env_read(), install_hub)
+    auto_configure_ai_mcp_clients(env_read(), install_hub, plain)
 
     env = env_read()
-    print('\n=== Готово ===')
-    if install_hub:
-        print(f"Hub URL: {env.get('HUB_PUBLIC_URL', '—')}")
-        print('Подключение: AdminPassword/OAuth (existing legacy bearer remains valid until explicitly rotated or removed)')
+    fingerprint = ''
     if install_shellmcp and not install_hub:
-        print(f"HUB_URL для ShellMCP: {env.get('HUB_URL', '—')}")
-    if install_shellmcp:
-        print('ShellMCP agent установлен.')
-        if not install_hub:
-            identity = _normalize_local_shell_identity(_load_local_shellmcp_identity(env_read(), timeout_s=30))
-            fingerprint = identity.get('fingerprint') or identity.get('server_id') or 'созданный fingerprint'
-            if moved:
-                print('Машина уже одобрена на сервере. Прежний клиент выключен, его файлы остались в домашней папке.')
-            else:
-                print(f'Следующий шаг: approve device {fingerprint} on {env.get("HUB_URL", "указанном Hub")}.')
+        identity = _normalize_local_shell_identity(_load_local_shellmcp_identity(env_read(), timeout_s=30))
+        fingerprint = identity.get('fingerprint') or identity.get('server_id') or 'созданный fingerprint'
+    if not plain:
+        print('\n'.join(silent_report_head(install_hub, install_shellmcp, env.get('HUB_PUBLIC_URL', '—'),
+                                           env.get('HUB_URL'), fingerprint, moved)))
 
     installed = [n for n, p in [
         ('gptadmin-hub' if not IS_MACOS else SVC_HUB_LABEL, UNIT_PATH_HUB),
@@ -3700,7 +3785,8 @@ def setup_interactive(args):
         ('gptadmin-cloudflared' if not IS_MACOS else SVC_CLOUDFLARED_LABEL,
          UNIT_PATH_CLOUDFLARED if env.get('TUNNEL_MODE') == 'cloudflare' or env.get('CLOUDFLARE_TUNNEL_ENABLE', 'false') == 'true' else None)
     ] if p and Path(p).exists()]
-    print("Сервисы: " + ", ".join(installed))
+    if not plain:
+        print("Сервисы: " + ", ".join(installed))
     indicator = INSTALL_DIR / 'setup' / 'gptadmin-status'
     if IS_USER_INSTALL and sys.platform == 'linux' and indicator.is_file() and role in ('node', 'executor'):
         url = f"http://127.0.0.1:{env.get('HUB_PORT', '9001')}" if role == 'node' else env.get('HUB_URL', '')
@@ -3709,20 +3795,20 @@ def setup_interactive(args):
         print('BezHands: bezhands --user indicator show | hide | status')
         desktop = os.environ.get('DBUS_SESSION_BUS_ADDRESS') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))
         if fresh_desktop and not silent and desktop and sys.stdin.isatty():
-            choice = input('Show BezHands in the notification area? [Y/n] ').strip().lower()
-            if choice in ('', 'y', 'yes'):
+            choice = input('Показывать значок BezHands рядом с часами? Рекомендуем Y: по нему видно, '
+                           'работает ли BezHands [Y/n] ').strip().lower()
+            if choice in ('', 'y', 'yes', 'д', 'да'):
                 run_indicator('show')
     if IS_USER_INSTALL and str(CLI_PATH.parent) not in os.environ.get('PATH', '').split(os.pathsep):
         print(f'Добавьте CLI в PATH: export PATH="{CLI_PATH.parent}:$PATH"')
 
-    if install_hub:
-        public = env.get('HUB_PUBLIC_URL', '')
-        if public:
-            print('ChatGPT MCP / Claude: ' + _join_url(public, '/mcp'))
-            print('ChatGPT Custom GPT → импорт действия: ' + _join_url(public, '/actions/openapi.yaml'))
-            print('Завершите OAuth-подключение через страницу Hub.')
-        else:
-            print('Для подключения облачного клиента настройте публичный HTTPS-адрес. Проверка: bezhands urls')
+    if plain:
+        print('\n' + '\n'.join(setup_finish_lines(
+            kind, INSTALL_SCOPE, env.get('HUB_PUBLIC_URL', ''), f"http://127.0.0.1:{env.get('HUB_PORT', '9001')}",
+            ENV_FILE, env.get('HUB_URL', ''), fingerprint, bool(moved))))
+        print('Все команды: bezhands --help')
+    elif install_hub:
+        print('\n'.join(silent_report_tail(env.get('HUB_PUBLIC_URL', ''))))
     if getattr(args, 'json', False):
         return {'status': 'installed', 'services': installed, 'hub': install_hub, 'shellmcp': install_shellmcp,
                 'hub_url': _machine_url(env.get('HUB_PUBLIC_URL') or env.get('HUB_URL')),
@@ -10405,7 +10491,8 @@ def cmd_notice_place(args):
         )
 
 
-def auto_configure_ai_mcp_clients(env: dict, install_hub: bool) -> None:
+def auto_configure_ai_mcp_clients(env: dict, install_hub: bool, plain: bool = False) -> None:
+    """Connect BezHands to AI programs on this computer; a person sees only what got connected."""
     if not install_hub:
         return
     flag = os.environ.get('GPTADMIN_AUTO_CONFIGURE_AI_MCP', env.get('GPTADMIN_AUTO_CONFIGURE_AI_MCP', '1')).strip().lower()
@@ -10415,6 +10502,11 @@ def auto_configure_ai_mcp_clients(env: dict, install_hub: bool) -> None:
     try:
         results = configure_ai_mcp_clients(env, rotate=False)
         url = results.pop('_url')
+        if plain:
+            connected = [name for name, status in results.items() if status == 'ok']
+            if connected:
+                print('BezHands уже подключён к программам на этом компьютере: ' + ', '.join(connected))
+            return
         print('AI MCP clients auto-config: ' + ', '.join(f'{k}={v}' for k, v in results.items()))
         print(f'Hub URL: {url.removesuffix("/mcp")}')
     except Exception as e:
