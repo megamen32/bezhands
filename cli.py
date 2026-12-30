@@ -341,11 +341,14 @@ def _install_fail(message):
     raise SystemExit(1)
 
 
-def need_root():
+def need_root(*, setup=False):
     if IS_USER_INSTALL:
         return
     if os.geteuid() != 0:
-        die('run as root (sudo), or use --user / GPTADMIN_INSTALL_MODE=user')
+        message = 'run as root (sudo), or use --user / GPTADMIN_INSTALL_MODE=user'
+        if setup:
+            _install_fail(_installer_text()(message, 'Запустите установку с sudo или выберите установку для себя: --user или GPTADMIN_INSTALL_MODE=user.'))
+        die(message)
 
 def have(cmd: str) -> bool:
     return shutil.which(cmd) is not None
@@ -3434,7 +3437,7 @@ def silent_report_tail(language, public_url):
 def setup_interactive(args):
     language = installer_language(os.environ)
     text = _locale_text(language)
-    need_root()
+    need_root(setup=True)
     for c in REQUIRED_CMDS:
         if not have(c):
             _install_fail(text(f'required: {c}', f'Требуется {c}.'))
@@ -11418,7 +11421,7 @@ def _run_install_command(args):
     # The update's snapshot, rollback and service restarts must share one lock.
     import fcntl
 
-    need_root()
+    need_root(setup=args.func is setup_interactive)
     ETC_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(ETC_DIR, os.O_RDONLY | os.O_DIRECTORY)
     request_lock = None
