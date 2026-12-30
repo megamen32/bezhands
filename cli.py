@@ -4285,7 +4285,26 @@ def _mcp_sync_go_supervisor_config(cfg: dict) -> None:
         if transport in {'stdio', 'streamable-http', 'sse'}:
             agent['transport'] = transport
         agents.append(agent)
-    _json_write(MCP_SUPERVISOR_CONFIG, agents)
+    _write_mcp_supervisor_registry(MCP_SUPERVISOR_CONFIG, agents)
+
+
+def _write_mcp_supervisor_registry(path: Path, agents: list) -> None:
+    payload = json.dumps(agents, ensure_ascii=False, indent=2) + '\n'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Both the standalone service and its local CLI use the installation UID
+    # (the login user for a user install, root for a system install).
+    with ExitStack() as cleanup:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as out:
+            cleanup.callback(Path(out.name).unlink, missing_ok=True)
+            if IS_USER_INSTALL and os.geteuid() == 0:
+                owner = USER_HOME.stat()
+                if owner.st_uid != 0:
+                    os.fchown(out.fileno(), owner.st_uid, owner.st_gid)
+            os.fchmod(out.fileno(), 0o600)
+            out.write(payload)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(out.name, path)
 
 
 def _mcp_retire_legacy_relay_services(cfg: dict, names: list[str], backend: str | None = None) -> None:

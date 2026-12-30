@@ -109,6 +109,7 @@ type Config struct {
 	AuthSnapshotReserveBytes  int64
 	AuthSnapshotBudget        int
 	DefaultTimeout            time.Duration
+	ChildSchemaLogInterval    time.Duration
 	PollMaxTimeout            time.Duration
 	// ActionSyncWait bounds how long the HTTP Actions facade waits for a
 	// queued shell/child MCP operation before returning a durable job handle.
@@ -194,6 +195,10 @@ func FromEnv() Config {
 	root := env("GPTADMIN_ROOT", ".")
 	cfgDir := env("GPTADMIN_CONFIG_DIR", filepath.Join(root, "config"))
 	defTimeout := secondsEnv("MCP_RELAY_DEFAULT_TIMEOUT", 30)
+	schemaLogInterval, intervalValid := parseChildSchemaLogInterval(strings.TrimSpace(os.Getenv("GPTADMIN_CHILD_SCHEMA_LOG_INTERVAL")))
+	if !intervalValid {
+		log.Print("invalid GPTADMIN_CHILD_SCHEMA_LOG_INTERVAL; using the documented default")
+	}
 	pollTimeout := 0
 	if raw := strings.TrimSpace(os.Getenv("MCP_RELAY_POLL_MAX_TIMEOUT")); raw != "" {
 		value, err := strconv.Atoi(raw)
@@ -244,6 +249,7 @@ func FromEnv() Config {
 		AuthSnapshotReserveBytes:   authSnapshotReserveFromEnv(),
 		AuthSnapshotBudget:         positiveIntEnv("GPTADMIN_AUTH_SNAPSHOT_MAX_BYTES", authSnapshotDefaultBudget),
 		DefaultTimeout:             time.Duration(defTimeout) * time.Second,
+		ChildSchemaLogInterval:     schemaLogInterval,
 		PollMaxTimeout:             time.Duration(pollTimeout) * time.Second,
 		ActionSyncWait:             time.Duration(actionSyncWaitMS) * time.Millisecond,
 		ShutdownGrace:              time.Duration(shutdownGrace) * time.Second,
@@ -720,6 +726,7 @@ type Server struct {
 	drainingPolls        bool            // guarded by mu
 	stopSubscriptions    <-chan struct{} // set before serving; ordinary calls keep their shutdown grace
 	schemaResources      mcpSchemaResourceCache
+	childSchemaLog       childSchemaLogWindow
 	instructionReceiptMu sync.Mutex
 	instructionReceipts  map[string]instructionReceipt
 	contextHintMu        sync.Mutex
@@ -892,6 +899,9 @@ type Server struct {
 }
 
 func New(cfg Config) *Server {
+	if !validChildSchemaLogInterval(cfg.ChildSchemaLogInterval) {
+		cfg.ChildSchemaLogInterval = defaultChildSchemaLogInterval
+	}
 	if cfg.AuthSnapshotReserveBytes == 0 {
 		cfg.AuthSnapshotReserveBytes = authSnapshotDefaultReserve
 	}
