@@ -215,8 +215,7 @@ func TestLocalExecutorCatalogSanitizedAndUnchanged(t *testing.T) {
 		"url": "https://secret", "headers": map[string]any{"Authorization": "secret"}, "env": map[string]any{"SECRET": "secret"},
 		"catalog_digest": "digest", "health": map[string]any{"protocol": map[string]any{"state": "ready", "tools_count": 84, "error": "secret"}},
 	}}
-	probes := make(map[string]string)
-	raw, counts, err := s.localNodeExecutorCatalog(probes)
+	raw, counts, err := s.localNodeExecutorCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +225,7 @@ func TestLocalExecutorCatalogSanitizedAndUnchanged(t *testing.T) {
 	if strings.Contains(string(raw), "tools_count") {
 		t.Fatal("legacy heartbeat contains new descriptor field")
 	}
-	items, err := decodeNodeExecutorCatalog(raw, counts, probes)
+	items, err := decodeNodeExecutorCatalog(raw, counts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,8 +279,8 @@ func TestMembershipExecutorCatalogRoundTrip(t *testing.T) {
 	defer fixture.Close()
 	for _, state := range []string{"ready", "stopped"} {
 		children := []any{}
-		for ref, probe := range map[string]string{"bezbrowser": "browser_status", "agent-desktop": "desktop_status"} {
-			protocol := map[string]any{"state": state, "tools_count": 1, "slot_probe": probe}
+		for _, ref := range []string{"bezbrowser", "agent-desktop"} {
+			protocol := map[string]any{"state": state, "tools_count": 1}
 			process := "running"
 			if state == "stopped" {
 				process = "stopped"
@@ -294,7 +293,7 @@ func TestMembershipExecutorCatalogRoundTrip(t *testing.T) {
 		member.mu.Unlock()
 		// Strict subset of the v1278 descriptor for this fixture. Any extra
 		// key would make a legacy reader reject the complete catalog.
-		raw, _, err := member.localNodeExecutorCatalog(make(map[string]string))
+		raw, _, err := member.localNodeExecutorCatalog()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -312,10 +311,8 @@ func TestMembershipExecutorCatalogRoundTrip(t *testing.T) {
 		}
 		member.membershipMemberTick(client, true)
 		got := compactJSON(writer.appsSDKCallForRequest(request, "discover", map[string]any{"query": "slots"}))
-		if state == "ready" && (strings.Count(got, "protocol_ready") != 2 || !strings.Contains(got, "browser_status") || !strings.Contains(got, "desktop_status")) {
-			t.Fatal(got)
-		}
-		if state == "stopped" && (strings.Count(got, `"reason":"process_stopped","state":"unavailable"`) != 2 || strings.Contains(got, "protocol_ready")) {
+		want := map[string]string{"ready": "protocol_ready", "stopped": "starts_on_call"}[state]
+		if strings.Count(got, want) != 2 || !strings.Contains(got, "browser_status") || !strings.Contains(got, "desktop_status") {
 			t.Fatal(got)
 		}
 	}

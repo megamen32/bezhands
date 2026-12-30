@@ -1142,22 +1142,21 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var request struct {
-		Revision              uint64            `json:"revision"`
-		State                 string            `json:"state"`
-		Build                 string            `json:"build"`
-		HubBuildVersion       int               `json:"hub_build_version"`
-		StorageOK             bool              `json:"storage_ok"`
-		SnapshotRev           uint64            `json:"snapshot_revision"`
-		ExecutorCatalog       json.RawMessage   `json:"executor_catalog"`
-		ExecutorCatalogStatus string            `json:"executor_catalog_status"`
-		ExecutorToolCounts    map[string]int    `json:"executor_tool_counts"`
-		ExecutorSlotProbes    map[string]string `json:"executor_slot_probes"`
-		OutboundWS            bool              `json:"outbound_ws"`
-		Endpoint              string            `json:"endpoint,omitempty"`
-		LocalID               string            `json:"local_id,omitempty"`
-		LocalName             string            `json:"local_name,omitempty"`
-		LocalFingerprint      string            `json:"local_fingerprint,omitempty"`
-		ExecutorMeta          map[string]any    `json:"executor_meta,omitempty"`
+		Revision              uint64          `json:"revision"`
+		State                 string          `json:"state"`
+		Build                 string          `json:"build"`
+		HubBuildVersion       int             `json:"hub_build_version"`
+		StorageOK             bool            `json:"storage_ok"`
+		SnapshotRev           uint64          `json:"snapshot_revision"`
+		ExecutorCatalog       json.RawMessage `json:"executor_catalog"`
+		ExecutorCatalogStatus string          `json:"executor_catalog_status"`
+		ExecutorToolCounts    map[string]int  `json:"executor_tool_counts"`
+		OutboundWS            bool            `json:"outbound_ws"`
+		Endpoint              string          `json:"endpoint,omitempty"`
+		LocalID               string          `json:"local_id,omitempty"`
+		LocalName             string          `json:"local_name,omitempty"`
+		LocalFingerprint      string          `json:"local_fingerprint,omitempty"`
+		ExecutorMeta          map[string]any  `json:"executor_meta,omitempty"`
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &request) != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "heartbeat body must be JSON"})
@@ -1171,12 +1170,10 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "incomplete executor catalog cannot replace descriptors"})
 		return
 	}
-	catalog, catalogErr := decodeNodeExecutorCatalog(request.ExecutorCatalog, request.ExecutorToolCounts, request.ExecutorSlotProbes)
+	catalog, catalogErr := decodeNodeExecutorCatalog(request.ExecutorCatalog, request.ExecutorToolCounts)
 	if catalogErr != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": catalogErr.Error()})
 		return
-	}
-	if request.ExecutorMeta != nil {
 	}
 	executorMeta, metaErr := validateNodeExecutorMeta(request.ExecutorMeta)
 	if metaErr != nil {
@@ -1969,18 +1966,25 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		defer client.CloseIdleConnections()
 	}
 	s.membershipMu.Lock()
-	viewRevision := uint64(0)
+	viewRevision, writerBuild := uint64(0), 0
 	if s.membershipView != nil {
 		viewRevision = s.membershipView.Revision
+		if !candidate {
+			for _, node := range s.membershipView.Nodes {
+				if node != nil && node.NodeID == s.membershipView.WriterID {
+					writerBuild = node.HubBuildVersion
+					break
+				}
+			}
+		}
 	}
 	s.membershipMu.Unlock()
-	probes := make(map[string]string)
-	catalog, counts, err := s.localNodeExecutorCatalog(probes)
+	catalog, counts, err := s.localNodeExecutorCatalog()
 	if err != nil {
 		log.Printf("membership executor catalog incomplete: %v", err)
 	}
 	localName, localID, localFingerprint := s.memberLocalExecutorIdentity()
-	executorMeta := s.memberLocalExecutorMeta()
+	executorMeta := executorMetaForWriter(s.memberLocalExecutorMeta(), writerBuild)
 	generation := s.writerAuthGeneration()
 	payload := map[string]any{
 		"revision": viewRevision, "state": s.membershipReportedState(), "build": GitCommit,
@@ -1995,10 +1999,7 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		payload["executor_catalog_status"] = "incomplete"
 	} else if catalog != nil {
 		// Older writers strictly decode each descriptor but ignore additional
-		// heartbeat fields. Keep counts and probes outside the descriptor array.
-		if len(probes) > 0 {
-			payload["executor_slot_probes"] = probes
-		}
+		// heartbeat fields. Keep counts outside the descriptor array.
 		if len(counts) > 0 {
 			payload["executor_tool_counts"] = counts
 		}
@@ -2006,10 +2007,6 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		payload["executor_catalog_status"] = "complete"
 	}
 	body, _ := json.Marshal(payload)
-	if len(body) > nodeHeartbeatBodyLimit && len(probes) > 0 {
-		delete(payload, "executor_slot_probes")
-		body, _ = json.Marshal(payload)
-	}
 	if len(body) > nodeHeartbeatBodyLimit && len(counts) > 0 {
 		delete(payload, "executor_tool_counts")
 		body, _ = json.Marshal(payload)
