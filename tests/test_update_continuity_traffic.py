@@ -71,6 +71,74 @@ def test_probe_requires_real_overlap_and_bounded_latency():
         continuity.check_traffic(good, 2.5, 6, 1)
 
 
+def test_lasting_refusal_is_measured_on_the_trailing_run_and_window():
+    now = 100.0
+    assert continuity.lasting_refusal([], now) is None
+    fresh = [{'start': 99.98, 'refused': 'a'}, {'start': 99.98, 'refused': 'a'}]
+    assert continuity.lasting_refusal(fresh, now) is None
+    old = [{'start': 60.0, 'refused': 'a'}, {'start': 99.9, 'refused': 'a'}]
+    assert continuity.lasting_refusal(old, now) == 2
+    recovered = old + [{'start': 99.95, 'end': 99.99}]
+    assert continuity.lasting_refusal(recovered, now) is None
+    receipt_recovered = old + [{'start': 99.9, 'receipt_refused': 'exact receipt recovered'}]
+    assert continuity.lasting_refusal(receipt_recovered, now) is None
+
+
+class RecordingDone:
+    """A real Event that records the pacing wait each round asks for."""
+
+    def __init__(self):
+        self.event = Event()
+        self.waits = []
+
+    def is_set(self):
+        return self.event.is_set()
+
+    def set(self):
+        self.event.set()
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        return self.event.wait(seconds)
+
+
+def test_refused_rounds_are_paced_like_successful_rounds(tmp_path):
+    error = continuity.RequestRefused('fixture refusal')
+    calls = []
+    done = RecordingDone()
+    def call(seq, tool, code):
+        calls.append(seq)
+        if len(calls) <= 3:
+            raise error
+        done.set()
+        return {'stdout': re.search(r'content=([a-f0-9]+)', code).group(1), 'returncode': 0}
+    records = continuity.traffic(call, 'write', tmp_path, Event(), done)
+    assert len(records) == 4
+    assert [r.get('refused') for r in records[:3]] == ['fixture refusal'] * 3
+    assert done.waits == [.025] * 4, 'every round, refused or not, waits one pace'
+
+
+
+def test_sustained_refusal_ends_traffic_as_one_bounded_failure(tmp_path):
+    calls = []
+    def call(seq, tool, code):
+        calls.append(seq)
+        if len(calls) > 60:
+            raise RuntimeError('loop spun past the probe bound instead of failing bounded')
+        raise continuity.RequestRefused('fixture refusal')
+    with pytest.raises(AssertionError, match='refused attempts'):
+        continuity.traffic(call, 'read', tmp_path, Event(), Event(), refusal_window=.05)
+    assert len(calls) <= 60
+
+
+def test_run_initializes_remote_before_the_try_that_stops_it():
+    source = (NODE / 'update_continuity.py').read_text()
+    body = source[source.index('def run('):]
+    assert re.search(r'^\s*background = command = remote = None$', body, re.M), \
+        'remote must be initialized before try so cleanup cannot mask a setup failure'
+
+
+
 def test_probe_signals_completed_post_switch_request(tmp_path):
     done, after = Event(), Event()
     def call(*args):
@@ -248,3 +316,95 @@ def test_write_probe_reads_on_when_the_node_restarts_under_the_command():
     assert asked == ['return await mcp.tasks.wait(' + json.dumps({**task, 'timeout_ms': 8000}) + ');']
     with_handle = {'status': 'running', 'wait': {'args': task}}
     assert continuity.accepted_handle(with_handle) == task
+
+
+def alternate_executor(tmp_path, wait_status='completed', effects=1):
+    """A fake spare executor: runs the shell write itself, answers 'running'."""
+    calls, isolated = [], []
+    handle = {"taskId": "alt-task", "owner_target": "shell:remote"}
+    def call(seq, tool, code):
+        calls.append(code)
+        if 'shell_exec' in code:
+            isolated.append((tmp_path / 'writer-route-isolated').exists())
+            marker = re.search(r'printf %s ([a-f0-9]+)', code).group(1)
+            path = tmp_path / ('alternate-' + marker)
+            for _ in range(effects):
+                with path.open('a') as stream:
+                    stream.write(marker)
+            calls.append(('marker', marker))
+            return {"status": "running", "wait": {"args": handle}}
+        if code.startswith('return await mcp.tasks.wait('):
+            marker = next(c[1] for c in calls if isinstance(c, tuple))
+            return {"status": wait_status, "taskId": handle["taskId"],
+                    "result": {"stdout": marker, "returncode": 0}}
+        return 'alternate-authorized'
+    return call, calls, isolated, handle
+
+
+def test_alternate_preflight_writes_once_through_spare_route_and_waits_for_receipt(tmp_path):
+    import json
+    call, calls, isolated, handle = alternate_executor(tmp_path)
+    evidence = continuity.alternate_preflight(call, 'shell:fixture', tmp_path)
+    codes = [c for c in calls if isinstance(c, str)]
+    assert sum('shell_exec' in c for c in codes) == 1
+    assert isolated == [True], 'writer route must be closed while the spare executor writes'
+    assert codes[-1] == f'return await mcp.tasks.wait({json.dumps({**handle, "timeout_ms": 8000})});'
+    assert evidence == {'effect': 'present once', 'receipt': 'alt-task', 'writer_route': 'isolated'}
+    assert (tmp_path / 'writer-route-isolated').exists()
+
+
+@pytest.mark.parametrize("status", ["working", "failed"])
+def test_alternate_preflight_never_repeats_command_while_receipt_pending(tmp_path, status):
+    call, calls, _, _ = alternate_executor(tmp_path, wait_status=status)
+    with pytest.raises(RuntimeError, match='receipt not completed; command not repeated'):
+        continuity.alternate_preflight(call, 'shell:fixture', tmp_path)
+    codes = [c for c in calls if isinstance(c, str)]
+    assert sum('shell_exec' in c for c in codes) == 1
+    assert sum('mcp.tasks.wait' in c for c in codes) == 1
+
+
+def test_alternate_preflight_refuses_duplicated_effect(tmp_path):
+    call, _, _, _ = alternate_executor(tmp_path, effects=2)
+    with pytest.raises(RuntimeError, match='single completed effect'):
+        continuity.alternate_preflight(call, 'shell:fixture', tmp_path)
+
+
+def test_alternate_preflight_refuses_unauthorized_spare(tmp_path):
+    with pytest.raises(RuntimeError, match='not authorized'):
+        continuity.alternate_preflight(lambda *a: 'nope', 'shell:fixture', tmp_path)
+    assert not (tmp_path / 'writer-route-isolated').exists()
+
+
+def test_redacted_tail_hides_long_tokens_and_bounds_lines(tmp_path):
+    log = tmp_path / 'runtime.log'
+    log.write_text('\n'.join(f'line {i} token=' + 'A' * 30 for i in range(40)))
+    tail = continuity.redacted_tail(log, 5)
+    assert tail.count('\n') == 4 and 'line 39' in tail and 'line 34' not in tail
+    assert 'AAAA' not in tail and '[redacted]' in tail
+    assert continuity.redacted_tail(tmp_path / 'missing', 5) == ''
+
+
+def test_remote_executor_with_unapproved_fingerprint_is_refused():
+    import normal_ingress
+    approvals = []
+    def api(fingerprint):
+        def call(path, body=None):
+            if path == '/servers':
+                status = 'online' if approvals else 'awaiting_approval'
+                return {'servers': [{'server_id': 'shell:remote', 'status': status,
+                                     'meta': {'fingerprint': fingerprint}}]}
+            if path == '/mcp-relay/servers':
+                return {'context': 'ctx'}
+            approvals.append(body)
+            return {'response': {'ok': True}}
+        return call
+    run_wait = lambda label, check: check() or (_ for _ in ()).throw(AssertionError(label))
+    with pytest.raises(normal_ingress.ExecutorIdentityRefused, match='not approved'):
+        normal_ingress.approve_remote_executor(api('SHA256:other'), 'shell:remote', 'SHA256:enrolled', run_wait)
+    assert approvals == []
+    with pytest.raises(normal_ingress.ExecutorIdentityRefused):
+        normal_ingress.approve_remote_executor(api(None), 'shell:remote', None, run_wait)
+    assert approvals == []
+    normal_ingress.approve_remote_executor(api('SHA256:enrolled'), 'shell:remote', 'SHA256:enrolled', run_wait)
+    assert [a['arguments'] for a in approvals] == [{'server_id': 'shell:remote'}]
+    assert approvals[0]['tool'] == 'approve_pending_server' and approvals[0]['context'] == 'ctx'

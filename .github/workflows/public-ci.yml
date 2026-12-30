@@ -465,6 +465,10 @@ jobs:
       if: matrix.suite == 'general'
       timeout-minutes: 5
       run: sudo python3 -B tests/e2e/node/update_continuity.py .tmp/node-packages/bezhands-full-linux-amd64.tar.gz --remote-ingress
+    - name: Gate one exact write through the alternate executor with the writer route closed
+      if: matrix.suite == 'general'
+      timeout-minutes: 5
+      run: sudo python3 -B tests/e2e/node/update_continuity.py .tmp/node-packages/bezhands-full-linux-amd64.tar.gz --remote-ingress --alternate-preflight
     - name: Gate publication on OAuth and direct MCP on the packaged Node
       if: matrix.suite == 'general'
       timeout-minutes: 4

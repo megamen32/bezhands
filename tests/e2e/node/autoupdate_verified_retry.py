@@ -16,6 +16,8 @@ from pathlib import Path
 import secrets
 import ctypes
 import errno
+import re
+import stat
 import select
 import struct
 import signal
@@ -225,22 +227,196 @@ def own_directory(path, mode):
             raise
 
 
-def manager_words(name):
-    """The manager's own refusal; request lines and tokens stay in the private log."""
-    log = node.Layout().state_root / "autoupdate" / (name + "-last-private.log")
-    lines = log.read_text().splitlines() if log.is_file() else []
-    return [line for line in lines if line.startswith("gptadmin-node-manage: ")]
+# Diagnostic receipts are fixture-only and never consumed as acceptance evidence.
+# This deliberately emits no free-form content from private logs or exceptions.
+DIAGNOSTIC_LIMIT = 64 * 1024
+MANAGER_REASONS = {
+    "verified_deadline_rollback", "verified_deadline_no_replacement",
+    "manager_update_failed_review_required", "manager_in_progress",
+    "manager_cleanup_unverified", "manager_completed_readback_pending",
+    "busy_drain_cancelled_retry_on_next_timer", "failed_update_restored",
+    "rollback_reserve_unavailable", "update_deadline_restored",
+}
 
 
-def run_child(candidate, scripts, name, old_sha, downloads, deadline=180, fault="", marker=""):
+def read_diagnostic_file(path, started_ns):
+    """Read a fresh bounded regular fixture artifact, never follow a symlink."""
+    if any(parent.is_symlink() for parent in path.parents):
+        return None, "unsafe"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None, "missing"
+    except OSError:
+        return None, "unsafe"
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return None, "unsafe"
+        if info.st_mtime_ns < started_ns:
+            return None, "stale"
+        if info.st_size > DIAGNOSTIC_LIMIT:
+            return None, "oversized"
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            data = stream.read(DIAGNOSTIC_LIMIT + 1)
+        if len(data) > DIAGNOSTIC_LIMIT:
+            return None, "oversized"
+        try:
+            return data.decode("utf-8"), "present"
+        except UnicodeDecodeError:
+            return None, "invalid"
+    except OSError:
+        return None, "unsafe"
+    finally:
+        os.close(fd)
+
+
+def known_diagnostic_receipt(record):
+    if (not isinstance(record, dict) or not isinstance(record.get("reason"), str)
+            or record["reason"] not in MANAGER_REASONS):
+        return {}
+    result = {"reason": record["reason"]}
+    for key in ("source", "target_commit", "restored_commit", "package_sha256"):
+        value = record.get(key)
+        length = 64 if key == "package_sha256" else 40
+        if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{%d}" % length, value):
+            result[key] = value
+    for key in ("complete", "rollback_verified", "no_replacement_verified"):
+        if isinstance(record.get(key), bool):
+            result[key] = record[key]
+    return result
+
+
+def manager_failure_summary(text):
+    """Classify exact manager prefix + known stages; never echo error text."""
+    result = {"manager_error": "no_manager_error_line"}
+    for line in text.splitlines():
+        if line.startswith("gptadmin-node-manage: "):
+            error = line.lower()
+            categories = (
+                ("rollback_failed", ("rollback also failed", "manual recovery required")),
+                ("deadline", ("deadline exceeded", "deadline reached", "finite deadline")),
+                ("ordered_preflight", ("ordered ", "mesh-roster", "mesh-node")),
+                ("candidate_process_inventory", ("process inventory", "release reference")),
+                ("release_slot", ("release slot", "release directory", "staging", "retention")),
+                ("package_preflight", ("manifest", "package", "elf", "checksum", "digest")),
+                ("disk_floor", ("disk", "free space")),
+                ("drain", ("drain",)),
+                ("systemd", ("systemctl", "systemd", "service identity", "service start")),
+                ("switch_cas", ("current switch", "current pointer", "expected revision", "compare-and-swap")),
+                ("health", ("health", "observer")),
+                ("helper_refresh", ("helper",)),
+            )
+            result["manager_error"] = next(
+                (label for label, needles in categories if any(word in error for word in needles)),
+                "preflight_unclassified" if "preflight failed:" in error else "runtime_unclassified")
+        elif line.startswith("{"):
+            try:
+                value = known_diagnostic_receipt(json.loads(line))
+            except (ValueError, RecursionError):
+                continue
+            if value and value["reason"] in ("verified_deadline_rollback",
+                                             "verified_deadline_no_replacement"):
+                result["manager_receipt"] = value
+    return result
+
+
+def diagnostic_identity(path):
+    try:
+        info = path.lstat()
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    except OSError:
+        return None
+
+
+def child_diagnostic_paths(layout, name):
+    if name != "primary" and not re.fullmatch(r"retry-[0-9a-f]{12}", name):
+        return {}
+    state = layout.state_root / "autoupdate"
+    return {"manager_log": state / (name + "-last-private.log"),
+            **{filename: state / filename for filename in
+               ("hold.json", "partial-update.json", "retry.json")}}
+
+
+def fresh_diagnostic(path, previous):
+    # Filesystem timestamps may be coarser than time.time_ns(). Compare the
+    # pre-call artifact identity instead of assuming wall-clock granularity.
+    if previous is not None and diagnostic_identity(path) == previous:
+        return None, "stale"
+    return read_diagnostic_file(path, 0)
+
+
+def child_failure_evidence(paths, downloads, previous):
+    if not paths:
+        return {"diagnostics": "unknown_fixture_instance"}
+    evidence = {}
+    manager, status = fresh_diagnostic(paths["manager_log"], previous["manager_log"])
+    evidence["manager_log"] = status
+    if manager is not None:
+        evidence.update(manager_failure_summary(manager))
+    for filename in ("hold.json", "partial-update.json", "retry.json"):
+        content, status = fresh_diagnostic(paths[filename], previous[filename])
+        evidence[filename] = {"status": status}
+        if content is not None:
+            try:
+                record = known_diagnostic_receipt(json.loads(content))
+                evidence[filename].update(record)
+            except (ValueError, RecursionError):
+                evidence[filename]["status"] = "invalid"
+    # These externally observable fixture latches are the durable boundary,
+    # not the manager's implementation details or sensitive command output.
+    evidence["candidate_start_reached"] = any(
+        (downloads.parent / marker).is_file()
+        for marker in ("candidate-blocked", "socket-fired"))
+    evidence["preflight_open_reached"] = (downloads.parent / "preflight-fired").is_file()
+    return evidence
+
+
+def updater_result_summary(stdout):
+    """Allowlisted zero-exit result, not a new acceptance receipt."""
+    if len(stdout) > DIAGNOSTIC_LIMIT:
+        return {"status": "oversized"}
+    try:
+        record = json.loads(stdout)
+    except (ValueError, RecursionError):
+        return {"status": "invalid"}
+    if not isinstance(record, dict):
+        return {"status": "invalid"}
+    summary = known_diagnostic_receipt(record)
+    reason = record.get("reason")
+    if isinstance(reason, str) and reason in (
+            "already_current", "release_index_rate_limited", "site_upgrade_plan_refused",
+            "verified_manager_readback_recovered", "verified_runtime_but_helper_refresh_failed"):
+        summary["reason"] = reason
+    source = record.get("source")
+    if isinstance(source, str) and re.fullmatch(r"[0-9a-f]{40}", source):
+        summary["source"] = source
+    for key in ("updated", "complete", "waiting_for_retry", "retryable"):
+        if isinstance(record.get(key), bool):
+            summary[key] = record[key]
+    rollback = known_diagnostic_receipt(record.get("rollback_receipt"))
+    if rollback:
+        summary["rollback_receipt"] = rollback
+    return summary
+
+
+def run_child(candidate, scripts, name, old_sha, downloads, deadline=180, fault="", marker="",
+              *, expected_marker=None, missing_marker_message="deadline marker missing"):
+    paths = child_diagnostic_paths(node.Layout(), name)
+    previous = {key: diagnostic_identity(path) for key, path in paths.items()}
     result = subprocess.run(
         [sys.executable, str(Path(__file__).resolve()), "--child",
          str(candidate), str(scripts), name, old_sha, str(downloads), str(deadline), fault, str(marker)],
         capture_output=True, text=True, timeout=300, check=False,
     )
     if result.returncode:
-        # Logs contain fixture-only identities and requests; do not dump secrets.
-        raise AssertionError(f"real updater exited {result.returncode}: {result.stderr[-1000:]} {manager_words(name)}")
+        evidence = child_failure_evidence(paths, downloads, previous)
+        raise AssertionError(f"real updater exited {result.returncode}: " + json.dumps(evidence, sort_keys=True))
+    if expected_marker is not None and not expected_marker.is_file():
+        evidence = child_failure_evidence(paths, downloads, previous)
+        evidence["updater_exit"] = result.returncode
+        evidence["updater_receipt"] = updater_result_summary(result.stdout)
+        raise AssertionError(missing_marker_message + ": " + json.dumps(evidence, sort_keys=True))
     return json.loads(result.stdout)
 
 
@@ -359,8 +535,8 @@ def run(previous, candidate):
         assert fixture_command(hub, 1, cmd) == "one"
         first_pid = node.service_identity(runner, unit)["pid"]
         args = (candidate, accepted / "scripts", name, old_sha, downloads)
-        first = run_child(*args, deadline=DEADLINE)
-        assert blocked.is_file(), ("deadline did not reach candidate service start", first, manager_words(name))
+        first = run_child(*args, deadline=DEADLINE, expected_marker=blocked,
+                          missing_marker_message="deadline did not reach candidate service start")
         assert first.get("reason") == "verified_deadline_rollback", first
         assert first.get("rollback_receipt", {}).get("restored_commit") == old_sha, first
         failed_slots = list(layout.versions_root().glob(new_sha + "-*"))
@@ -527,7 +703,9 @@ def run_primary_deadlines(previous, candidate):
         assert fixture_command(hub, 10, write) == "one"
         args = (candidate, accepted / "scripts", name, old_sha, downloads)
 
-        first = run_child(*args, fault="preflight", marker=preflight_marker)
+        first = run_child(*args, fault="preflight", marker=preflight_marker,
+                          expected_marker=preflight_marker,
+                          missing_marker_message="deadline did not reach package-open marker")
         assert preflight_marker.read_text() == "package-open\n"
         assert first.get("reason") == "verified_deadline_no_replacement", first
         proof = first["rollback_receipt"]
@@ -547,9 +725,8 @@ def run_primary_deadlines(previous, candidate):
         assert journal.read_bytes() == committed and data.read_text() == "one"
         wait_retry(retry)
 
-        second = run_child(*args, deadline=DEADLINE)
-        assert socket_marker.is_file(), ("deadline did not reach real candidate startup latch", second,
-                                        manager_words(name))
+        second = run_child(*args, deadline=DEADLINE, expected_marker=socket_marker,
+                           missing_marker_message="deadline did not reach real candidate startup latch")
         latch.unlink()
         assert second.get("reason") == "verified_deadline_rollback", second
         proof = second["rollback_receipt"]

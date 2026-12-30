@@ -71,6 +71,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Изменено
 
 - Установка в терминале (Linux, macOS) до начала говорит, что и куда ставится, нужны ли права администратора и как удалить, и спрашивает, продолжать ли. В вопросах рекомендованный ответ стоит первым, с причиной. В конце один следующий шаг: открыть страницу `/connect` сервера и где лежит пароль администратора; клиенту — где одобрить машину. Вывод установки с `--silent` и `--json` не изменился.
+- The remote executor in that check is approved only when the hub sees the fingerprint it enrolled with; any other identity is refused.
+- `--alternate-preflight` closes the writer route and proves the already authorized alternate executor performs one exact write once; a pending receipt is waited on through `mcp.tasks.wait`, the command is never repeated.
+- A failing updater retry fixture now names its reason through a bounded manager classification, the receipt identity and latch state, without raw stderr or log text.
 
 ## [1.2.7.9] — 2026-12-29
 
