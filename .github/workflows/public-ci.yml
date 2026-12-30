@@ -597,8 +597,8 @@ jobs:
             "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario $scenario
         done
         # The role leaves the first coordinator and comes back; a plain client keeps its commands and gets the new rights,
-        # also when the shared address no longer answers, or every voter has an address of its own and one is tied to the first.
-        for client in "--observe 15" "--observe 15 --asleep" "--observe 25 --lost-entry" "--observe 20 --own-addresses"; do
+        # also when the shared address only refuses while the coordinator is well, or every voter has an address of its own and one is tied to the first.
+        for client in "--observe 15" "--observe 15 --asleep" "--observe 20 --lost-entry --own-addresses" "--observe 20 --own-addresses"; do
           sudo unshare -n python3 -B tests/e2e/node/ordered_source_change.py \
             "$fixture/bin/gptadmin-node" "$fixture/bin" $client
         done

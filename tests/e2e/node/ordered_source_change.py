@@ -3,8 +3,9 @@
 A member trusts one control source, the coordinator it was enrolled with. The
 successor must keep that name, or the member refuses it as a foreign server and
 its queue closes. No installation pin is set here: the network keeps the name.
-With --lost-entry the shared address stops answering first. The member then has
-to find the coordinator at the address each candidate states for itself.
+With --lost-entry the shared address refuses everybody with a 503 while the
+coordinator is well. The member then has to find the coordinator at the address
+each candidate states for itself; with --own-addresses so have the voters.
 With --own-addresses every voter states its own address while the shared one
 works, and one voter is tied to the first coordinator's: the shape of a real
 fleet. A member must keep the shared address, and the tied voter must follow the
@@ -13,7 +14,7 @@ program; the role may move once.
 With --fall b or c another server stops first and stays off for --observe
 seconds. The entry lives on b: without it the client must find another way.
 Run inside a fresh network namespace:
-sudo unshare -n python3 ordered_source_change.py NODE MESH_BIN_DIR [--asleep | --lost-entry | --own-addresses [--stall N]]
+sudo unshare -n python3 ordered_source_change.py NODE MESH_BIN_DIR [--asleep | [--lost-entry] --own-addresses [--stall N]]
 """
 import argparse
 from collections import Counter
@@ -100,7 +101,7 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     sp.run([*namespaces[1][0], 'nginx', '-c', str(inner), '-s', 'reload'], check=True)
     for i, env in enumerate(configs):
         env.update(GPTADMIN_NODE_PUBLIC_URL=OWN[i] if args.lost_entry or args.own_addresses else ENTRY)
-        if i == 1 and args.own_addresses:
+        if i == 1 and args.own_addresses and not args.lost_entry:
             env['GPTADMIN_NODE_SEED'] = OWN[0]
         stop(processes[i][1])
         start_hub(i)
@@ -256,7 +257,7 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
         saved = json.loads((home / 'node-identity.json').read_text())
         print('the member knows', saved['writer_url'], 'and', saved.get('writer_candidates'), flush=True)
         assert saved['writer_url'] == ENTRY
-        config.write_text(text.replace(shared, 'location / { return 502; }'))
+        config.write_text(text.replace(shared, 'location / { return 503; }'))
         sp.run(['nginx', '-c', str(config), '-s', 'reload'], check=True)
         asked[0] = OWN[0]
         observe('entry lost', args.observe, not args.report)
@@ -348,7 +349,7 @@ if __name__ == '__main__':
     parser.add_argument('mesh', type=Path)
     parser.add_argument('--voter-binary', type=Path, help='the three voters run this release, the member runs NODE')
     parser.add_argument('--asleep', action='store_true', help='the member is off while the role moves')
-    parser.add_argument('--lost-entry', action='store_true', help='the shared address stops answering before the role moves')
+    parser.add_argument('--lost-entry', action='store_true', help='the shared address refuses everybody before the role moves')
     parser.add_argument('--own-addresses', action='store_true', help='voters state their own addresses, b is tied to the first coordinator')
     parser.add_argument('--stall', type=int, default=0, help="stop the first coordinator's disk this many times instead of its programs")
     parser.add_argument('--fall', choices=['b', 'c'], help='another server falls instead of the first coordinator; with --own-addresses')
