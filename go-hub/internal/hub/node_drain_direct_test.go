@@ -90,32 +90,44 @@ func directDrainHTTP(t *testing.T, s *Server, agent Agent, token, name string, a
 	return w
 }
 
-func directDrainLedgerCount(t *testing.T, s *Server) int {
+type directDrainTaskCounts struct{ memory, durable int }
+
+func readDirectDrainTasks(t *testing.T, s *Server, wantPending int, approval bool) directDrainTaskCounts {
 	t.Helper()
+	s.mu.Lock()
+	memory := len(s.shellJobs)
+	s.mu.Unlock()
+
 	path := filepath.Join(s.cfg.ConfigDir, "tasks_state.sqlite")
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return 0
+	if _, err := os.Stat(path); os.IsNotExist(err) && wantPending == 0 {
+		return directDrainTaskCounts{memory: memory}
 	}
 	db, err := openTaskReadDatabase(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	var count int
-	if err := db.QueryRow("SELECT count(*) FROM task_records WHERE kind IN ('shell','relay')").Scan(&count); err != nil {
+	var durable, pending, awaitingApproval int
+	// ADR 0005: no executor history at the Hub. The offline delivery
+	// envelope is temporary and must not expose the command or its key.
+	err = db.QueryRow(`SELECT count(*),
+		count(CASE WHEN kind='shell' AND json_extract(payload,'$.status')='queued'
+			AND json_type(payload,'$.sealed_pending')='object'
+			AND COALESCE(json_extract(payload,'$.started_at'),0)=0
+			AND json_type(payload,'$.request_key') IS NULL
+			AND json_type(payload,'$.result') IS NULL
+			AND json_type(payload,'$.error') IS NULL
+			AND instr(payload,'printf synthetic')=0 THEN 1 END),
+		count(CASE WHEN kind='shell' AND json_extract(payload,'$.status')='input_required' THEN 1 END)
+		FROM task_records WHERE kind IN ('shell','relay')`).Scan(&durable, &pending, &awaitingApproval)
+	if err != nil {
 		t.Fatal(err)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	// ADR 0005: a live delivery must not become a persisted command.
-	for _, j := range s.shellJobs {
-		if j.Status != "input_required" {
-			if count != 0 {
-				t.Fatal("durable Server task for an active route")
-			}
-		}
+	if pending != wantPending || durable != pending+awaitingApproval || awaitingApproval > 1 || !approval && awaitingApproval != 0 {
+		t.Fatalf("unexpected durable records: total=%d sealed pending=%d (want %d) awaiting approval=%d",
+			durable, pending, wantPending, awaitingApproval)
 	}
-	return len(s.shellJobs)
+	return directDrainTaskCounts{memory: memory, durable: durable}
 }
 
 func TestNodeDrainDirectHTTPRejectsBeforeTaskPersistence(t *testing.T) {
@@ -136,9 +148,14 @@ func TestNodeDrainDirectHTTPRejectsBeforeTaskPersistence(t *testing.T) {
 			if tc.child {
 				agent, arguments = child, map[string]any{}
 			}
+			pending := 0
+			if !tc.child && !tc.approval {
+				pending = 1
+			}
 			before := directDrainHTTP(t, s, agent, token, tc.tool, arguments, tc.tasks, tc.action)
-			if count := directDrainLedgerCount(t, s); count != 1 {
-				t.Fatalf("control request did not create its one real task: count=%d status=%d body=%s", count, before.Code, before.Body.String())
+			counts := readDirectDrainTasks(t, s, pending, tc.approval)
+			if counts.memory != 1 {
+				t.Fatalf("control request did not create its one real task: count=%d status=%d body=%s", counts.memory, before.Code, before.Body.String())
 			}
 			if tc.approval && !strings.Contains(before.Body.String(), `"status":"input_required"`) {
 				t.Fatalf("control request did not enter actual approval flow: %s", before.Body.String())
@@ -150,8 +167,8 @@ func TestNodeDrainDirectHTTPRejectsBeforeTaskPersistence(t *testing.T) {
 				t.Fatalf("drain begin: %d %s", w.Code, w.Body.String())
 			}
 			during := directDrainHTTP(t, s, agent, token, tc.tool, arguments, tc.tasks, tc.action)
-			if count := directDrainLedgerCount(t, s); count != 1 {
-				t.Fatalf("drained direct HTTP request persisted a new task: count=%d status=%d body=%s", count, during.Code, during.Body.String())
+			if got := readDirectDrainTasks(t, s, pending, tc.approval); got != counts {
+				t.Fatalf("drained direct HTTP request changed task counts: before=%+v after=%+v status=%d body=%s", counts, got, during.Code, during.Body.String())
 			}
 			if !strings.Contains(during.Body.String(), nodeDrainRetryDetail) || !strings.Contains(during.Body.String(), `"retryable":true`) || !strings.Contains(during.Body.String(), `"executed":false`) {
 				t.Fatalf("missing explicit retryable drain refusal: %d %s", during.Code, during.Body.String())
@@ -170,7 +187,7 @@ func TestNodeDrainDirectHTTPRejectsBeforeTaskPersistence(t *testing.T) {
 			}
 			if !tc.approval {
 				directDrainHTTP(t, s, agent, token, tc.tool, arguments, tc.tasks, tc.action)
-				if directDrainLedgerCount(t, s) != 2 {
+				if readDirectDrainTasks(t, s, 2*pending, false).memory != 2 {
 					t.Fatal("cancel did not restore normal submission")
 				}
 			}

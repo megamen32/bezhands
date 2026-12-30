@@ -1,7 +1,7 @@
 name: Node drain with absent executor
 on:
   push:
-    branches: [main, 'release/**', 'work/bh-114-drain-absent-machines']
+    branches: [main, 'release/**']
     paths: &paths
       - .github/workflows/drain-absent-machine.yml
       - go-hub/**
