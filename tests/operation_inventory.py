@@ -98,7 +98,7 @@ def routes(directory):
         for match in re.finditer(r'^func (?:\([^\n]+?\) )?(\w+)\(.*?(?:^}|(?=^func )|\Z)', text, re.M | re.S):
             funcs[match[1]] = file, match[0]
     for file, text in files.items():
-        for match in re.finditer(r'\.Handle(?:Func)?\(([^,]+), (.+)', text):
+        for match in re.finditer(r'\.Handle(?:Func)?\(("[^"\n]*"|\w+), (.+)', text):
             key, expr = match.groups()
             path = key.strip('"') if key.startswith('"') else constants[key]
             if 'func(' in expr:
