@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import {
   ApiError, getAccessProfile, putAccessProfile, getClientAccess, putClientAccess, getClientAccessOperation, revokeConnectionAccess,
   type AccessProfile, type ClientInventoryItem, type ClientAccessRequest, type ClientAccessOperation, type ClientAccessConstraints,
@@ -51,12 +52,12 @@ function clearPending(clientId: string): void { localStorage.removeItem(pendingP
 
 export function accessResultConnection(connection: ClientInventoryItem, result: ClientAccessOperation): ClientInventoryItem {
   const current = result.current_access;
-  if (result.client_id !== connection.id || current.client_id !== connection.id) throw new ApiError(502, "Результат относится к другому подключению.");
+  if (result.client_id !== connection.id || current.client_id !== connection.id) throw new ApiError(502, t("accessMutation.the-result-is-for-a"));
   return { ...connection, ...(typeof current.alias === "string" ? { bootstrap_label: current.alias } : {}), profile_id: current.profile_id || null, role: current.role, binding_revision: current.binding_revision,
     access_mode: current.access_mode, status: current.state, ...(current.state === "revoked" ? { revoked_at: result.applied_at } : {}) };
 }
 function validateOperation(result: ClientAccessOperation, pending: PendingAccessChange): ClientAccessOperation {
-  if (result.request_key !== pending.request.request_key || result.client_id !== pending.clientId) throw new ApiError(502, "Сервер вернул результат другого запроса.");
+  if (result.request_key !== pending.request.request_key || result.client_id !== pending.clientId) throw new ApiError(502, t("accessMutation.the-server-returned-a-result"));
   const input = pending.request;
   if (input.alias !== undefined) {
     const before = result.previous_access, after = result.access;
@@ -65,20 +66,20 @@ function validateOperation(result: ClientAccessOperation, pending: PendingAccess
       after.profile_version !== before.profile_version || after.state !== before.state || after.access_mode !== before.access_mode ||
       typeof result.current_access.alias !== "string" || (!result.replayed && input.alias && result.current_access.alias !== input.alias) ||
       result.current_access.binding_revision < after.binding_revision) {
-      throw new ApiError(502, "Сервер не подтвердил переименование без изменения прав.");
+      throw new ApiError(502, t("accessMutation.the-server-did-not-confirm"));
     }
     return result;
   }
-  if (result.previous_access.binding_revision !== input.binding_revision || result.access.binding_revision !== input.binding_revision + 1 || result.current_access.binding_revision < result.access.binding_revision) throw new ApiError(502, "Сервер не подтвердил новую ревизию операции.");
-  if (pending.action === "revoke" && result.access.state !== "revoked") throw new ApiError(502, "Сервер не подтвердил отзыв подключения.");
+  if (result.previous_access.binding_revision !== input.binding_revision || result.access.binding_revision !== input.binding_revision + 1 || result.current_access.binding_revision < result.access.binding_revision) throw new ApiError(502, t("accessMutation.the-server-did-not-confirm-2"));
+  if (pending.action === "revoke" && result.access.state !== "revoked") throw new ApiError(502, t("accessMutation.the-server-did-not-confirm-3"));
   if (input.level) {
-    if (!result.profile || result.profile.id !== result.access.profile_id || result.profile.version !== result.access.profile_version) throw new ApiError(502, "Результат не соответствует сохранённому профилю.");
+    if (!result.profile || result.profile.id !== result.access.profile_id || result.profile.version !== result.access.profile_version) throw new ApiError(502, t("accessMutation.the-result-does-not-match"));
     const role = input.level === "owner" ? "owner" : "client";
-    if (result.access.role !== role || (!input.constraints && result.access.profile_id !== input.profile_id)) throw new ApiError(502, "Сервер сохранил другой уровень доступа.");
+    if (result.access.role !== role || (!input.constraints && result.access.profile_id !== input.profile_id)) throw new ApiError(502, t("accessMutation.the-server-saved-a-different"));
     if (!input.constraints && input.level !== "custom") resolveAccessLevel(input.level as AccessLevel, [result.profile]);
-    if (input.constraints?.allowed_targets && JSON.stringify([...input.constraints.allowed_targets].sort()) !== JSON.stringify([...result.profile.allowed_targets].sort())) throw new ApiError(502, "Сервер не подтвердил ограничения целей.");
+    if (input.constraints?.allowed_targets && JSON.stringify([...input.constraints.allowed_targets].sort()) !== JSON.stringify([...result.profile.allowed_targets].sort())) throw new ApiError(502, t("accessMutation.the-server-did-not-confirm-4"));
     for (const field of ["read_roots", "write_roots"] as const) {
-      if (input.constraints && Object.hasOwn(input.constraints, field) && JSON.stringify(input.constraints[field] ?? null) !== JSON.stringify(result.profile[field] ?? null)) throw new ApiError(502, "Сервер не подтвердил ограничения папок.");
+      if (input.constraints && Object.hasOwn(input.constraints, field) && JSON.stringify(input.constraints[field] ?? null) !== JSON.stringify(result.profile[field] ?? null)) throw new ApiError(502, t("accessMutation.the-server-did-not-confirm-5"));
     }
   }
   return result;
@@ -92,7 +93,7 @@ async function submitPending(pending: PendingAccessChange, api: AccessMutationAp
   } catch (error) {
     if (!mutationOutcomeUnknown(error)) {
       clearPending(pending.clientId);
-      throw new AccessMutationError(error instanceof Error ? error.message : "Сервер отклонил изменение.", error, pending.request.request_key);
+      throw new AccessMutationError(error instanceof Error ? error.message : t("accessMutation.the-server-rejected-the-change"), error, pending.request.request_key);
     }
     // Recovery is a read. Never compensate an unknown outcome or silently send
     // a new mutation key after a connection loss.
@@ -100,41 +101,41 @@ async function submitPending(pending: PendingAccessChange, api: AccessMutationAp
       const result = validateOperation(await api.getClientAccessOperation(pending.clientId, pending.request.request_key), pending);
       clearPending(pending.clientId); return result;
     } catch {
-      throw new AccessMutationError("Результат операции пока неизвестен. Ключ сохранён: проверьте результат перед следующим изменением.", error, pending.request.request_key);
+      throw new AccessMutationError(t("accessMutation.the-operation-result-is-not"), error, pending.request.request_key);
     }
   }
 }
 export async function recoverAccessChange(clientId: string, api: AccessMutationApi = defaultApi): Promise<ClientAccessOperation> {
   const pending = pendingAccessChange(clientId);
-  if (!pending) throw new Error("Сохранённой незавершённой операции нет.");
+  if (!pending) throw new Error(t("accessMutation.there-is-no-saved-unfinished"));
   const result = validateOperation(await api.getClientAccessOperation(clientId, pending.request.request_key), pending);
   clearPending(clientId); return result;
 }
 export async function retryAccessChange(clientId: string, api: AccessMutationApi = defaultApi): Promise<ClientAccessOperation> {
   const pending = pendingAccessChange(clientId);
-  if (!pending) throw new Error("Сохранённой незавершённой операции нет.");
+  if (!pending) throw new Error(t("accessMutation.there-is-no-saved-unfinished"));
   return submitPending(pending, api);
 }
 async function requireCurrentCapability(connection: ClientInventoryItem, level: string | null, api: AccessMutationApi): Promise<void> {
-  if (pendingAccessChange(connection.id)) throw new Error("Сначала проверьте сохранённую операцию этого подключения.");
-  if (!connection.role || !["client", "admin", "owner"].includes(connection.role)) throw new Error("Сервер не сообщил роль подключения. Обновите список.");
-  if (connection.binding_revision === undefined) throw new Error("Сервер не сообщил ревизию подключения. Обновите список.");
+  if (pendingAccessChange(connection.id)) throw new Error(t("accessMutation.check-the-saved-operation-for"));
+  if (!connection.role || !["client", "admin", "owner"].includes(connection.role)) throw new Error(t("accessMutation.the-server-did-not-return"));
+  if (connection.binding_revision === undefined) throw new Error(t("accessMutation.the-server-did-not-return-2"));
   let capabilities = connection.capabilities;
   if (!capabilities) {
     const fresh = await api.getClientAccess(connection.id);
-    if (fresh.access.binding_revision !== connection.binding_revision) throw new ApiError(412, "Подключение изменилось. Обновите данные и проверьте доступ.");
+    if (fresh.access.binding_revision !== connection.binding_revision) throw new ApiError(412, t("accessMutation.the-connection-has-changed-refresh"));
     capabilities = fresh.capabilities;
   }
-  if (!capabilities.atomic_access) throw new Error("На этой ноде атомарное изменение доступа сейчас недоступно.");
-  if (level && !capabilities.allowed_levels.includes(level)) throw new Error(capabilities.unavailable_reasons[level] || capabilities.unavailable_reasons.change || "Для этого уровня требуется переподключение.");
-  if (level === null && !capabilities.can_revoke_connection) throw new Error("Сервер не разрешает отключить это подключение.");
+  if (!capabilities.atomic_access) throw new Error(t("accessMutation.atomic-access-changes-are-currently"));
+  if (level && !capabilities.allowed_levels.includes(level)) throw new Error(capabilities.unavailable_reasons[level] || capabilities.unavailable_reasons.change || t("accessMutation.this-access-level-requires-reconnecting"));
+  if (level === null && !capabilities.can_revoke_connection) throw new Error(t("accessMutation.the-server-does-not-allow"));
 }
 export function undoSnapshot(result: ClientAccessOperation): AccessSnapshot {
   return { clientId: result.client_id, profileId: result.previous_access.profile_id || null, role: result.previous_access.role,
     appliedRevision: result.access.binding_revision, operationId: result.operation_id };
 }
 export function snapshotAccess(connection: ClientInventoryItem): AccessSnapshot {
-  if (!connection.role || !["client", "admin", "owner"].includes(connection.role) || connection.binding_revision === undefined) throw new Error("Сервер не сообщил роль и ревизию подключения.");
+  if (!connection.role || !["client", "admin", "owner"].includes(connection.role) || connection.binding_revision === undefined) throw new Error(t("accessMutation.the-server-did-not-return-3"));
   return { clientId: connection.id, profileId: connection.profile_id, role: connection.role, appliedRevision: connection.binding_revision, operationId: "" };
 }
 export type ChangeAccessLevelInput = {
@@ -157,8 +158,8 @@ export async function ensureAccessLevelProfile(input: EnsureAccessLevelInput, ap
   return { profile, role: resolved.role };
 }
 function checkedChange(connection: ClientInventoryItem, result: ClientAccessOperation): AccessChangeResult {
-  if (!result.profile) throw new ApiError(502, "Сервер не вернул сохранённый профиль.");
-  if (result.current_access.binding_revision !== result.access.binding_revision) throw new AccessMutationError("Операция выполнена, затем доступ изменился ещё раз. Обновите данные.", new ApiError(409, "connection changed"));
+  if (!result.profile) throw new ApiError(502, t("accessMutation.the-server-did-not-return-4"));
+  if (result.current_access.binding_revision !== result.access.binding_revision) throw new AccessMutationError(t("accessMutation.the-operation-completed-then-access"), new ApiError(409, "connection changed"));
   return { connection: accessResultConnection(connection, result), profile: result.profile, undo: undoSnapshot(result) };
 }
 export async function changeAccessLevel(input: ChangeAccessLevelInput, api: AccessMutationApi = defaultApi): Promise<AccessChangeResult> {
@@ -182,9 +183,9 @@ export async function changeAccessScope(connection: ClientInventoryItem, profile
   return checkedChange(connection, await submitPending({ clientId: connection.id, action: "change", request }, api));
 }
 export async function restoreAccess(snapshot: AccessSnapshot, currentConnection: ClientInventoryItem, api: AccessMutationApi = defaultApi): Promise<ClientInventoryItem> {
-  if (snapshot.clientId !== currentConnection.id || !snapshot.operationId) throw new Error("Нет подтверждённой операции для отмены этого подключения.");
-  if (pendingAccessChange(currentConnection.id)) throw new Error("Сначала проверьте сохранённую операцию.");
-  if (snapshot.appliedRevision !== currentConnection.binding_revision) throw new AccessMutationError("После операции доступ уже изменился. Отмена недоступна.", new ApiError(412, "connection changed"));
+  if (snapshot.clientId !== currentConnection.id || !snapshot.operationId) throw new Error(t("accessMutation.there-is-no-confirmed-operation"));
+  if (pendingAccessChange(currentConnection.id)) throw new Error(t("accessMutation.check-the-saved-operation-first"));
+  if (snapshot.appliedRevision !== currentConnection.binding_revision) throw new AccessMutationError(t("accessMutation.access-changed-again-after-the"), new ApiError(412, "connection changed"));
   const request: ClientAccessRequest = { undo_of: snapshot.operationId, binding_revision: snapshot.appliedRevision, request_key: crypto.randomUUID(), confirm: true };
   const result = await submitPending({ clientId: currentConnection.id, action: "change", request }, api);
   return accessResultConnection(currentConnection, result);
@@ -203,7 +204,7 @@ export async function renameOAuthConnection(connection: ClientInventoryItem, ali
     binding_revision: connection.binding_revision!, request_key: crypto.randomUUID(), confirm: true,
   };
   if (!connection.capabilities?.can_rename_connection || connection.binding_revision === undefined || pendingAccessChange(connection.id)) {
-    throw new Error("Переименование недоступно. Обновите список подключений.");
+    throw new Error(t("accessMutation.renaming-is-unavailable-refresh-the"));
   }
   return accessResultConnection(connection, await submitPending({ clientId: connection.id, action: "change", request }, api));
 }

@@ -1,9 +1,16 @@
 name: Admin panel language
 on:
   push:
-    branches: ['work/i18n-panel-base']
+    paths:
+      - 'admin-ui/**'
+      - 'go-hub/internal/hub/panelcopy/**'
+      - 'go-hub/internal/hub/admin_login_page.go'
+      - 'go-hub/internal/hub/panel_language.go'
+      - 'tests/e2e/admin_scenarios/**'
+      - '.github/workflows/admin-panel-language.yml'
+    branches: ['work/*i18n-panel-base*', 'release/**', 'main']
   pull_request:
-    branches: ['release/**']
+    branches: ['release/**', 'main']
     paths:
       - 'admin-ui/**'
       - 'go-hub/internal/hub/**'
@@ -18,22 +25,53 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
-        with:
-          go-version: 1.27.2
-          cache: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: admin-ui/package-lock.json
+      - name: Install admin UI dependencies
+        working-directory: admin-ui
+        run: npm ci --no-audit --no-fund
+      - name: Enforce dictionary parity and legacy copy ratchet
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            BASE=$(git merge-base HEAD origin/release/1280)
+          fi
+          node admin-ui/check-i18n.mjs "$BASE"
+      - name: Prove that new component copy is rejected
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            BASE=$(git merge-base HEAD origin/release/1280)
+          fi
+          file=admin-ui/src/LanguagePicker.tsx
+          cp "$file" "$RUNNER_TEMP/language-picker.original"
+          trap 'cp "$RUNNER_TEMP/language-picker.original" "$file"' EXIT
+          printf '\\nexport const copyGuardProbe = <p>Deliberately untranslated text.</p>;\\n' >> "$file"
+          if node admin-ui/check-i18n.mjs "$BASE" > "$RUNNER_TEMP/panel-copy-check" 2>&1; then
+            echo "Inline copy was accepted" >&2
+            exit 1
+          fi
+          grep -F 'Move visible text to the panel dictionaries: "Deliberately untranslated text."' "$RUNNER_TEMP/panel-copy-check"
+      - name: Test language formatting and the consent form
+        working-directory: admin-ui
+        run: npm test -- src/i18n.test.ts src/ConsentScreen.test.tsx
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: 1.27.2
+          cache: false
       - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: |
-          (cd admin-ui && npm ci --no-audit --no-fund && npm run build -- --base=/admin/) & panel=$!
+          (cd admin-ui && npm run build -- --base=/admin/) & panel=$!
           (cd go-hub && go build -buildvcs=false -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node) & node=$!
           (cd go-shellmcp && go build -buildvcs=false -o "$RUNNER_TEMP/client" ./cmd/shellmcp-go) & client=$!
           (uv sync && uv run python -m playwright install chromium) & browser=$!

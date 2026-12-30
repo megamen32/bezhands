@@ -1,3 +1,4 @@
+import { number, t } from "./i18n";
 import TaskOutputView from "./TaskOutputView";
 import { shortId } from "./connections";
 import { taskOutputStreams } from "./taskOutput";
@@ -8,7 +9,7 @@ import { formatTimestamp, friendlyActionName } from "./ui/format";
 import { ErrorNotice } from "./ui/Primitives";
 import "./TaskList.css";
 
-const errorText = (error: unknown) => error instanceof Error ? error.message : "Не удалось прочитать задачи.";
+const errorText = (error: unknown) => error instanceof Error ? error.message : t("taskList.could-not-read-tasks");
 const chunkSize = 64 * 1024;
 function ReceiptView({ id, receipt }: { id: string; receipt: Record<string, unknown> }) {
   const [part, setPart] = useState(0), [raw, setRaw] = useState(false);
@@ -18,12 +19,12 @@ function ReceiptView({ id, receipt }: { id: string; receipt: Record<string, unkn
     const anchor = document.createElement("a"); anchor.href = url; anchor.download = id + ".json"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   return <section className="detail-section">
-    <h3>Сохранённый результат</h3>
-    <pre className="raw-native-box job-full-result">{output ? output.slice(part * chunkSize, (part + 1) * chunkSize) : "Текстового вывода нет. Структурированные данные и ссылки на файлы доступны в квитанции."}</pre>
-    {parts > 1 && <div className="task-receipt-pages"><button type="button" className="text-button" disabled={part === 0} onClick={() => setPart((n) => n - 1)}>Предыдущая часть</button><span>Часть {part + 1} из {parts}</span><button type="button" className="text-button" disabled={part + 1 >= parts} onClick={() => setPart((n) => n + 1)}>Следующая часть</button></div>}
+    <h3>{t("taskList.saved-result")}</h3>
+    <pre className="raw-native-box job-full-result">{output ? output.slice(part * chunkSize, (part + 1) * chunkSize) : t("taskList.there-is-no-text-output")}</pre>
+    {parts > 1 && <div className="task-receipt-pages"><button type="button" className="text-button" disabled={part === 0} onClick={() => setPart((n) => n - 1)}>{t("taskList.previous-part")}</button><span>{t("taskList.part") + " "}{number(part + 1)}{" " + t("taskList.of") + " "}{number(parts)}</span><button type="button" className="text-button" disabled={part + 1 >= parts} onClick={() => setPart((n) => n + 1)}>{t("taskList.next-part")}</button></div>}
     {taskOutputStreams(receipt).map(stream => <TaskOutputView key={stream} taskId={id} stream={stream} />)}
-    <button className="button secondary" type="button" onClick={download}>Скачать квитанцию JSON</button>
-    <button className="text-button" type="button" aria-expanded={raw} onClick={() => setRaw(!raw)}>{raw ? "Скрыть Raw" : "Показать Raw"}</button>
+    <button className="button secondary" type="button" onClick={download}>{t("taskList.download-json-receipt")}</button>
+    <button className="text-button" type="button" aria-expanded={raw} onClick={() => setRaw(!raw)}>{raw ? t("taskList.hide-raw-data") : t("taskList.show-raw-data")}</button>
     {raw && <pre className="raw-native-box">{JSON.stringify(receipt, null, 2)}</pre>}
   </section>;
 }
@@ -107,57 +108,57 @@ export default function TaskList({ initialFilters = {}, initialTaskId = "", comp
     } catch (failure) {
       blockedSince.current.set(task.task_id, ++metadataSequence.current);
       setBlocked((current) => ({ ...current, [task.task_id]: true }));
-      setError(failure instanceof ApiError && failure.status === 412 ? "Задача изменилась в другом окне. Обновите её состояние перед остановкой." : "Результат остановки не подтверждён. Обновите состояние исходной задачи; команда автоматически не повторяется.");
+      setError(failure instanceof ApiError && failure.status === 412 ? t("taskList.this-task-changed-in-another") : t("taskList.the-stop-result-was-not"));
     } finally { mutations.current.delete(task.task_id); setBusy((current) => ({ ...current, [task.task_id]: false })); }
   };
-  const cancelButton = (task: CompactTask) => task.cancel.supported ? <button className="text-button task-cancel" type="button" aria-label={"Остановить задачу " + task.task_id} disabled={busy[task.task_id] || blocked[task.task_id] || loading} onClick={() => void cancel(task)}>{busy[task.task_id] ? "Запрашиваем остановку…" : "Остановить"}</button> : null;
-  const count = (n: number | null | undefined) => n == null ? "нет данных" : n;
+  const cancelButton = (task: CompactTask) => task.cancel.supported ? <button className="text-button task-cancel" type="button" aria-label={t("taskList.stop-task") + task.task_id} disabled={busy[task.task_id] || blocked[task.task_id] || loading} onClick={() => void cancel(task)}>{busy[task.task_id] ? t("taskList.requesting-a-stop") : t("taskList.stop")}</button> : null;
+  const count = (n: number | null | undefined) => n == null ? t("taskList.no-data") : n;
   const pageCurrent = pageKey === JSON.stringify(filters);
   const needle = search.trim().toLocaleLowerCase();
   const visibleJobs = needle ? jobs.filter(task => [task.tool_name, friendlyActionName(task.tool_name), task.task_id, task.target].some(value => value.toLocaleLowerCase().includes(needle))) : jobs;
   return <div className={compact ? "task-list task-list-compact" : "task-list"}>
     {compact ? <ErrorNotice message={error} /> : <><div className="task-list-heading">
-      <div className="task-counts" aria-label="Количество задач"><span>Активные: {count(page?.coverage.active)}</span><span>В очереди: {count(page?.coverage.queued)}</span><span>История: {count(page?.coverage.history)}</span></div>
-      <button className="button secondary" type="button" aria-label="Обновить задачи" disabled={loading} onClick={() => { setRevision((n) => n + 1); if (selectedRef.current) void open(selectedRef.current); }}>{loading ? "Обновляем…" : "Обновить задачи"}</button>
+      <div className="task-counts" aria-label={t("taskList.task-counts")}><span>{t("taskList.active") + " "}{count(page?.coverage.active)}</span><span>{t("taskList.queued") + " "}{count(page?.coverage.queued)}</span><span>{t("taskList.history") + " "}{count(page?.coverage.history)}</span></div>
+      <button className="button secondary" type="button" aria-label={t("taskList.refresh-tasks")} disabled={loading} onClick={() => { setRevision((n) => n + 1); if (selectedRef.current) void open(selectedRef.current); }}>{loading ? t("taskList.refreshing") : t("taskList.refresh-tasks")}</button>
     </div>
-    {page && <p className="muted-help">{!pageCurrent && "Предыдущий снимок. "}Показано {jobs.length} из {page.total}. {page.coverage.scope === "node_task_ledger" ? "История этого узла." : "Область истории не подтверждена."} {page.observed_at ? "Снимок: " + formatTimestamp(page.observed_at) + "." : ""} {!page.coverage.complete && "Полнота истории не подтверждена."} {!!page.coverage.unknown_machine_total && "Для " + page.coverage.unknown_machine_total + " задач машина запуска не записана."}</p>}
+    {page && <p className="muted-help">{!pageCurrent && t("taskList.previous-snapshot")}{t("taskList.showing") + " "}{number(jobs.length)}{" " + t("taskList.of") + " "}{number(page.total)}. {page.coverage.scope === "node_task_ledger" ? t("taskList.history-for-this-node") : t("taskList.history-scope-not-confirmed")} {page.observed_at ? t("taskList.snapshot") + " " + formatTimestamp(page.observed_at) + "." : ""} {!page.coverage.complete && t("taskList.history-completeness-not-confirmed")} {!!page.coverage.unknown_machine_total && t("taskList.for") + " " + number(page.coverage.unknown_machine_total) + " " + t("taskList.tasks-the-machine-that-ran")}</p>}
     <ErrorNotice message={error} /></>}
-    {!compact && <form className="task-filters" aria-label="Фильтры задач" onSubmit={(event) => { event.preventDefault(); const next = { ...draft }; filtersRef.current = next; setFilters(next); }}>
-      <label>Клиент<input aria-label="Идентификатор клиента" value={draft.client_id ?? ""} onChange={(event) => setDraft({ ...draft, client_id: event.target.value })} /></label>
-      <label>Машина<input aria-label="Идентификатор машины" value={draft.machine_id ?? ""} onChange={(event) => setDraft({ ...draft, machine_id: event.target.value })} /></label>
-      <label>PID<input aria-label="PID процесса" inputMode="numeric" value={draft.pid ?? ""} onChange={(event) => setDraft({ ...draft, pid: event.target.value })} /></label>
-      <label>Цель<input aria-label="Точная цель задачи" value={draft.target ?? ""} onChange={(event) => setDraft({ ...draft, target: event.target.value })} /></label>
-      <label>Раздел<select aria-label="Раздел задач" value={draft.bucket ?? "all"} onChange={(event) => setDraft({ ...draft, bucket: event.target.value as TaskBucket })}><option value="all">Все задачи</option><option value="active">Активные</option><option value="queued">Очередь</option><option value="history">История</option></select></label>
-      <label>Статус<select aria-label="Статус задач" value={draft.status ?? ""} onChange={(event) => setDraft({ ...draft, status: event.target.value })}><option value="">Любой</option><option value="running">Выполняется</option><option value="cancel_requested">Остановка запрошена</option><option value="completed">Завершена</option><option value="failed">Ошибка</option><option value="cancelled">Остановлена</option></select></label>
-      <button className="button secondary" type="submit" disabled={loading}>Применить фильтры</button>
+    {!compact && <form className="task-filters" aria-label={t("taskList.task-filters")} onSubmit={(event) => { event.preventDefault(); const next = { ...draft }; filtersRef.current = next; setFilters(next); }}>
+      <label>{t("taskList.client")}<input aria-label={t("taskList.client-id")} value={draft.client_id ?? ""} onChange={(event) => setDraft({ ...draft, client_id: event.target.value })} /></label>
+      <label>{t("taskList.machine")}<input aria-label={t("taskList.machine-id")} value={draft.machine_id ?? ""} onChange={(event) => setDraft({ ...draft, machine_id: event.target.value })} /></label>
+      <label>PID<input aria-label={t("taskList.process-id")} inputMode="numeric" value={draft.pid ?? ""} onChange={(event) => setDraft({ ...draft, pid: event.target.value })} /></label>
+      <label>{t("taskList.target")}<input aria-label={t("taskList.exact-task-target")} value={draft.target ?? ""} onChange={(event) => setDraft({ ...draft, target: event.target.value })} /></label>
+      <label>{t("taskList.section")}<select aria-label={t("taskList.task-section")} value={draft.bucket ?? "all"} onChange={(event) => setDraft({ ...draft, bucket: event.target.value as TaskBucket })}><option value="all">{t("taskList.all-tasks")}</option><option value="active">{t("taskList.active-2")}</option><option value="queued">{t("taskList.queue")}</option><option value="history">{t("taskList.history-2")}</option></select></label>
+      <label>{t("taskList.status")}<select aria-label={t("taskList.task-status")} value={draft.status ?? ""} onChange={(event) => setDraft({ ...draft, status: event.target.value })}><option value="">{t("taskList.any")}</option><option value="running">{t("taskList.running")}</option><option value="cancel_requested">{t("taskList.stop-requested")}</option><option value="completed">{t("taskList.completed")}</option><option value="failed">{t("taskList.error")}</option><option value="cancelled">{t("taskList.stopped")}</option></select></label>
+      <button className="button secondary" type="submit" disabled={loading}>{t("taskList.apply-filters")}</button>
     </form>}
     <section className={"job-native-layout " + (selectedId ? "has-detail" : "")}>
       <article className="card job-native-list">
-        {!compact && <label className="muted-help">Поиск по загруженным задачам<input aria-label="Поиск по загруженным задачам" placeholder="Имя инструмента или ID" value={search} onChange={event => setSearch(event.target.value)} /></label>}
-        {needle && <p className="muted-help">Найдено {visibleJobs.length} из {jobs.length} загруженных. Поиск не охватывает незагруженные страницы.</p>}
+        {!compact && <label className="muted-help">{t("taskList.search-loaded-tasks")}<input aria-label={t("taskList.search-loaded-tasks")} placeholder={t("taskList.tool-name-or-id")} value={search} onChange={event => setSearch(event.target.value)} /></label>}
+        {needle && <p className="muted-help">{t("taskList.found") + " "}{number(visibleJobs.length)}{" " + t("taskList.of") + " "}{number(jobs.length)}{" " + t("taskList.loaded-tasks-search-does-not")}</p>}
         <div className="compact-list">{visibleJobs.map((task) => <div key={task.task_id} className="task-row-with-actions">
-          <button type="button" className={"job-native-row " + (selectedId === task.task_id ? "selected" : "")} aria-label={"Открыть задачу " + task.task_id} onClick={() => void open(task.task_id, task)}>
+          <button type="button" className={"job-native-row " + (selectedId === task.task_id ? "selected" : "")} aria-label={t("taskList.open-task") + task.task_id} onClick={() => void open(task.task_id, task)}>
             <span className={"job-state job-" + task.status}>{compactTaskStatus(task)}</span>
-            <span className="job-native-main"><strong>{friendlyActionName(task.tool_name)}</strong><span>{task.caller.connection_name || task.caller.client_id || "Клиент: нет данных"}</span>{task.caller.connection_id && <code>{shortId(task.caller.connection_id)}</code>}<small>Профиль: {task.caller.profile_name || task.caller.profile_id || "нет данных"} · {compactTaskDuration(task, now)}</small><code>{task.target}</code><small>Машина: {task.machine_id ?? "не записана"} · В очереди с {formatTimestamp(task.queued_at ?? task.created_at)}</small>{(task.status === "queued" || task.status === "queued_offline") && <><small>{queueContextView(task).initiator} · Сессия: {queueContextView(task).session}</small>{task.caller.client_id && task.caller.connection_name && <small>Клиент: {task.caller.client_id}</small>}<small>Назначение: {queueContextView(task).purpose} · Класс операции: {queueContextView(task).operationClass} · Срок: {queueContextView(task).deadline}</small></>}</span>
+            <span className="job-native-main"><strong>{friendlyActionName(task.tool_name)}</strong><span>{task.caller.connection_name || task.caller.client_id || t("taskList.client-no-data")}</span>{task.caller.connection_id && <code>{shortId(task.caller.connection_id)}</code>}<small>{t("taskList.profile") + " "}{task.caller.profile_name || task.caller.profile_id || t("taskList.no-data")} · {compactTaskDuration(task, now)}</small><code>{task.target}</code><small>{t("taskList.machine-2") + " "}{task.machine_id ?? t("taskList.not-recorded")}{" " + t("taskList.queued-since") + " "}{formatTimestamp(task.queued_at ?? task.created_at)}</small>{(task.status === "queued" || task.status === "queued_offline") && <><small>{queueContextView(task).initiator}{" " + t("taskList.session") + " "}{queueContextView(task).session}</small>{task.caller.client_id && task.caller.connection_name && <small>{t("taskList.client-2") + " "}{task.caller.client_id}</small>}<small>{t("taskList.purpose") + " "}{queueContextView(task).purpose}{" " + t("taskList.operation-class") + " "}{queueContextView(task).operationClass}{" " + t("taskList.deadline") + " "}{queueContextView(task).deadline}</small></>}</span>
           </button>{cancelButton(task)}
         </div>)}</div>
-        {loading && !page && <p className="muted-help">Читаю…</p>}
-        {!loading && jobs.length === 0 && !error && <p className="muted-help">{compact ? "Сейчас ничего не выполняется." : page?.coverage.complete ? "Задачи по этим условиям не найдены." : "Нет подтверждённых данных о задачах."}</p>}
-        {page?.next_cursor && <div className="load-more-row"><button className="button secondary" type="button" disabled={loading || !pageCurrent} onClick={() => void load(page.next_cursor!)}>Показать ещё</button></div>}
+        {loading && !page && <p className="muted-help">{t("taskList.reading")}</p>}
+        {!loading && jobs.length === 0 && !error && <p className="muted-help">{compact ? t("taskList.nothing-is-running-right-now") : page?.coverage.complete ? t("taskList.no-tasks-match-these-filters") : t("taskList.there-is-no-confirmed-task")}</p>}
+        {page?.next_cursor && <div className="load-more-row"><button className="button secondary" type="button" disabled={loading || !pageCurrent} onClick={() => void load(page.next_cursor!)}>{t("taskList.show-more")}</button></div>}
       </article>
-      {selectedId && <aside className="card job-detail-pane"><div className="card-heading"><h2 className="job-detail-heading">{selectedId}</h2><button className="text-button" type="button" onClick={() => { detailRequest.current?.abort(); detailSequence.current += 1; selectedRef.current = ""; setSelectedId(""); setSelected(null); setReceipt(null); }}>Закрыть</button></div>
-        {selected && <dl className="detail-facts"><div><dt>Состояние</dt><dd>{compactTaskStatus(selected)}</dd></div><div><dt>Клиент</dt><dd>{selected.caller.client_id ?? "не записан"}</dd></div><div><dt>Профиль</dt><dd>{selected.caller.profile_id ?? "не записан"}</dd></div><div><dt>Машина запуска</dt><dd>{selected.machine_id ?? "не записана"}</dd></div><div><dt>Цель</dt><dd><code>{selected.target}</code></dd></div><div><dt>В очереди</dt><dd>{formatTimestamp(selected.queued_at ?? selected.created_at)}</dd></div><div><dt>Начало</dt><dd>{selected.started_at ? formatTimestamp(selected.started_at) : "ещё не запущена"}</dd></div><div><dt>Окончание</dt><dd>{selected.completed_at ? formatTimestamp(selected.completed_at) : "не подтверждено"}</dd></div><div><dt>Длительность</dt><dd>{compactTaskDuration(selected, now)}</dd></div></dl>}
+      {selectedId && <aside className="card job-detail-pane"><div className="card-heading"><h2 className="job-detail-heading">{selectedId}</h2><button className="text-button" type="button" onClick={() => { detailRequest.current?.abort(); detailSequence.current += 1; selectedRef.current = ""; setSelectedId(""); setSelected(null); setReceipt(null); }}>{t("taskList.close")}</button></div>
+        {selected && <dl className="detail-facts"><div><dt>{t("taskList.status-2")}</dt><dd>{compactTaskStatus(selected)}</dd></div><div><dt>{t("taskList.client")}</dt><dd>{selected.caller.client_id ?? t("taskList.not-recorded-2")}</dd></div><div><dt>{t("taskList.profile-2")}</dt><dd>{selected.caller.profile_id ?? t("taskList.not-recorded-2")}</dd></div><div><dt>{t("taskList.machine-that-ran-the-task")}</dt><dd>{selected.machine_id ?? t("taskList.not-recorded")}</dd></div><div><dt>{t("taskList.target")}</dt><dd><code>{selected.target}</code></dd></div><div><dt>{t("taskList.queued-2")}</dt><dd>{formatTimestamp(selected.queued_at ?? selected.created_at)}</dd></div><div><dt>{t("taskList.start")}</dt><dd>{selected.started_at ? formatTimestamp(selected.started_at) : t("taskList.not-started-yet")}</dd></div><div><dt>{t("taskList.end")}</dt><dd>{selected.completed_at ? formatTimestamp(selected.completed_at) : t("taskList.not-confirmed")}</dd></div><div><dt>{t("taskList.duration")}</dt><dd>{compactTaskDuration(selected, now)}</dd></div></dl>}
         {selected && <dl className="detail-facts">
-          <div><dt>Источник инициатора</dt><dd>{queueContextView(selected).initiator}</dd></div>
-          <div><dt>Назначение</dt><dd>{queueContextView(selected).purpose}</dd></div>
-          <div><dt>Класс операции</dt><dd>{queueContextView(selected).operationClass}</dd></div>
-          <div><dt>Срок</dt><dd>{queueContextView(selected).deadline}</dd></div>
-          <div><dt>Кто запустил</dt><dd>{selected.caller.connection_name || "Имя не записано"} · {selected.caller.connection_id || "подключение неизвестно"}</dd></div>
-          <div><dt>Профиль при запуске</dt><dd>{selected.caller.profile_name || "Имя не записано"}{!!selected.caller.profile_version && ` · v${selected.caller.profile_version}`}</dd></div>
-          <div><dt>Сессия клиента</dt><dd>{queueContextView(selected).session}</dd></div>
-          <div><dt>Процесс</dt><dd>{selected.caller.pid && selected.caller.process_started_at_ms ? `PID ${selected.caller.pid} · ${new Date(selected.caller.process_started_at_ms).toISOString()}` : "нет данных"}</dd></div>
+          <div><dt>{t("taskList.initiator-source")}</dt><dd>{queueContextView(selected).initiator}</dd></div>
+          <div><dt>{t("taskList.purpose-2")}</dt><dd>{queueContextView(selected).purpose}</dd></div>
+          <div><dt>{t("taskList.operation-class-2")}</dt><dd>{queueContextView(selected).operationClass}</dd></div>
+          <div><dt>{t("taskList.deadline-2")}</dt><dd>{queueContextView(selected).deadline}</dd></div>
+          <div><dt>{t("taskList.started-by")}</dt><dd>{selected.caller.connection_name || t("taskList.name-not-recorded")} · {selected.caller.connection_id || t("taskList.unknown-connection")}</dd></div>
+          <div><dt>{t("taskList.profile-at-start")}</dt><dd>{selected.caller.profile_name || t("taskList.name-not-recorded")}{!!selected.caller.profile_version && ` · v${selected.caller.profile_version}`}</dd></div>
+          <div><dt>{t("taskList.client-session")}</dt><dd>{queueContextView(selected).session}</dd></div>
+          <div><dt>{t("taskList.process")}</dt><dd>{selected.caller.pid && selected.caller.process_started_at_ms ? `PID ${selected.caller.pid} · ${new Date(selected.caller.process_started_at_ms).toISOString()}` : t("taskList.no-data")}</dd></div>
         </dl>}
-        {detailLoading ? <p role="status">Загружаем исходную квитанцию…</p> : receipt && <ReceiptView key={selectedId} id={selectedId} receipt={receipt} />}
+        {detailLoading ? <p role="status">{t("taskList.loading-the-original-receipt")}</p> : receipt && <ReceiptView key={selectedId} id={selectedId} receipt={receipt} />}
       </aside>}
     </section>
   </div>;

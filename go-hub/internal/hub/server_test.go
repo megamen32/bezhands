@@ -1373,6 +1373,7 @@ func TestAdminLegacyRouteRedirectsToUnifiedConsole(t *testing.T) {
 	h := s.Handler()
 	req := httptest.NewRequest(http.MethodGet, "/admin/legacy/", nil)
 	req.Header.Set("Accept", "text/html")
+	req.Header.Set("Accept-Language", "ru")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Вход в BezHands") || !strings.Contains(w.Body.String(), "Пароль администратора") {
@@ -1429,6 +1430,7 @@ func TestAuthPagesUseApprovedAuthenticationLanguage(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/", nil)
 	req.Header.Set("Accept", "text/html")
+	req.Header.Set("Accept-Language", "ru")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {

@@ -8727,14 +8727,14 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		s.renderAdminLogin(w, r, "")
 	case http.MethodPost:
 		if err := r.ParseForm(); err != nil {
-			s.renderAdminLogin(w, r, "bad request")
+			s.renderAdminLogin(w, r, "login.bad-request")
 			return
 		}
 		if !s.adminCredentialOK(r, r.FormValue("password"), r.FormValue("mfa_code")) {
 			reason := "bad_password"
-			message := "неверный пароль"
+			message := "login.bad-password"
 			if hmac.Equal([]byte(r.FormValue("password")), []byte(s.cfg.AdminPassword)) {
-				reason, message = "mfa_required_or_invalid", "нужен корректный MFA-код"
+				reason, message = "mfa_required_or_invalid", "login.bad-mfa"
 			}
 			s.authAudit("admin_login_denied", r, map[string]any{"reason": reason})
 			if s.authFailureRateLimited(w, r) {

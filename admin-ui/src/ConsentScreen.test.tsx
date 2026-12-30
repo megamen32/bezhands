@@ -2,9 +2,10 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccessProfile, ClientInventoryItem } from "./api";
+import { setLanguage } from "./i18n";
 import ConsentScreen, { type ConsentScreenProps } from "./ConsentScreen";
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); setLanguage("ru"); vi.restoreAllMocks(); });
 
 const profile = (id: string, access_mode: "full" | "readonly" = "full"): AccessProfile => ({
   id, name: id === "my-profile" ? "Только мой сервер" : id, access_mode,
@@ -137,4 +138,16 @@ describe("ConsentScreen", () => {
     expect(screen.getByRole("heading", { name: "Другой клиент подключается" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Владелец" })).toBeChecked();
   });
+});
+
+it("translates the actual consent form without changing the chosen access", async () => {
+  const { props } = renderConsent({ viewerRole: "client" });
+  expect(screen.getByRole("heading", { name: "ChatGPT подключается" })).toBeVisible();
+  expect(screen.getByRole("radio", { name: "Только чтение" })).toBeChecked();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Язык" }), "en");
+  expect(screen.getByRole("heading", { name: "ChatGPT is connecting" })).toBeVisible();
+  expect(screen.getByRole("radio", { name: "Read-only" })).toBeChecked();
+  expect(screen.getByRole("radio", { name: "Owner" })).toBeDisabled();
+  expect(screen.getByRole("main").textContent).not.toMatch(/\\p{Script=Cyrillic}/u);
+  expect(props.onAuthorize).not.toHaveBeenCalled();
 });

@@ -1,3 +1,4 @@
+import { locale, t } from "./i18n";
 import type { ProfileToolCatalog, ServerResourceSummary } from "./api";
 import { friendlyServerName } from "./ui/format";
 
@@ -23,9 +24,9 @@ function buildNumber(value: unknown): number | undefined {
 
 export function reportedBuildLabel(component: string, value: unknown, current: boolean, target?: number): string {
   const build = buildNumber(value);
-  if (!build) return `${component} неизвестной версии`;
-  if (!current) return `${component} ${build}, когда отвечала в последний раз`;
-  return `${component} ${build}` + (target && build < target ? `, пора обновить до ${target}` : "");
+  if (!build) return t("machineData.version-unknown", { v0: component });
+  if (!current) return t("machineData.when-last-seen", { v0: component, v1: build });
+  return `${component} ${build}` + (target && build < target ? t("machineData.update-to", { v0: target }) : "");
 }
 
 export function parseRuntimeOverview(body: Record<string, unknown>) {
@@ -49,26 +50,26 @@ export function machineRuntime(machine: Machine, overview: ReturnType<typeof par
   const version = (name: string, build: number | undefined, confirmed: boolean) => {
     const label = reportedBuildLabel(name, build, confirmed, machine.targetBuild);
     return confirmed && !machine.targetBuild && build && overview?.hub && build < overview.hub
-      ? `${label}, старее хаба` : label;
+      ? t("machineData.older-than-the-hub", { v0: label }) : label;
   };
   const reasons: Record<string, string> = {
-    draining: "Узел завершает работу и не принимает новые задачи.",
-    disabled: "Узел отключён. Выполнение задач недоступно.",
-    awaiting_approval: "Подключение ждёт одобрения администратора.",
-    auth_required: "Для подключения требуется вход.",
-    failed: "Ошибка подключения. Узел не сообщил подробностей.",
-    stale: "Давно не было ответа. Текущую версию подтвердить нельзя.",
+    draining: t("machineData.the-node-is-shutting-down"),
+    disabled: t("machineData.the-node-is-disabled-and"),
+    awaiting_approval: t("machineData.the-connection-is-waiting-for"),
+    auth_required: t("machineData.sign-in-is-required-to"),
+    failed: t("machineData.connection-failed-the-node-gave"),
+    stale: t("machineData.the-node-has-not-responded"),
     offline: machine.statusSource === "authenticated_membership" && machine.lifecycle === "ready"
-      ? "Истёк срок подтверждения связи с узлом."
-      : machine.lastSeen ? "Узел не отвечает." : "Связь с узлом не подтверждена.",
+      ? t("machineData.the-node-s-connectivity-confirmation")
+      : machine.lastSeen ? t("machineData.the-node-is-not-responding") : t("machineData.connectivity-has-not-been-confirmed"),
   };
   return {
-    hub: version("хаб", machine.hubBuild, current && !!machine.lastSeen),
-    shell: version("клиент", machine.shellBuild ?? shell?.build, shellCurrent),
-    reason: stale || !active ? undefined : machine.statusReason || (current ? undefined : reasons[machine.status] || "Доступность узла не подтверждена."),
+    hub: version(t("machineData.hub"), machine.hubBuild, current && !!machine.lastSeen),
+    shell: version(t("machineData.client"), machine.shellBuild ?? shell?.build, shellCurrent),
+    reason: stale || !active ? undefined : machine.statusReason || (current ? undefined : reasons[machine.status] || t("machineData.the-node-s-availability-has")),
   };
 }
-const number = (value: number) => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format(value);
+const number = (value: number) => new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 }).format(value);
 
 /** Resolve a registered child against the longest *known* shell id. A prefix
  * such as host-1 must never absorb host-10 or another known nested id. */
@@ -104,19 +105,19 @@ function parseMcp(row: Record<string, unknown>, machineId?: string): MachineMcp 
 /** The server has already resolved enrolled identity and explicit child ownership.
  * Keep registration IDs marked unverified; never re-group them by hostname. */
 function parseCanonicalMachines(body: Record<string, unknown>): MachineOverview {
-  if (!Array.isArray(body.machines)) throw new Error("Нет данных о машинах.");
+  if (!Array.isArray(body.machines)) throw new Error(t("machineData.no-machine-data"));
   const targetMap = record(body.target_to_machine);
-  if (!targetMap) throw new Error("Нет данных о целях машин.");
+  if (!targetMap) throw new Error(t("machineData.no-machine-target-data"));
   const seen = new Set<string>();
   const registered: MachineMcp[] = [];
   const machines = body.machines.map((value): Machine => {
     const row = record(value);
     const id = text(row?.machine_id);
     const primary = text(row?.primary_target);
-    if (!row || !id || seen.has(id) || !primary.startsWith("shell:") || !Array.isArray(row.targets) || !Array.isArray(row.children)) throw new Error("Некорректная запись машины.");
+    if (!row || !id || seen.has(id) || !primary.startsWith("shell:") || !Array.isArray(row.targets) || !Array.isArray(row.children)) throw new Error(t("machineData.invalid-machine-record"));
     seen.add(id);
     const targets = row.targets.filter((target): target is string => typeof target === "string" && targetMap[target] === id);
-    if (targets.length !== row.targets.length) throw new Error("Неоднозначная принадлежность цели машине.");
+    if (targets.length !== row.targets.length) throw new Error(t("machineData.a-target-belongs-to-more"));
     const catalog = record(row.catalog);
     const countBody = record(row.counts);
     const completeBody = record(row.counts_complete);
@@ -127,7 +128,7 @@ function parseCanonicalMachines(body: Record<string, unknown>): MachineOverview 
     for (const raw of row.children) {
       const child = record(raw);
       const target = text(child?.target), ref = text(child?.ref);
-      if (!child || !target || !ref || child.machine_id !== id) throw new Error("Некорректная принадлежность MCP машине.");
+      if (!child || !target || !ref || child.machine_id !== id) throw new Error(t("machineData.invalid-mcp-association-with-a"));
       registered.push({ target, ref, name: text(child.name) || ref, status: text(child.status) || "unknown",
         machineId: id, parentId: text(child.parent_target), configured: child.configured === true, registered: child.registered === true,
         ...(typeof child.enabled === "boolean" ? { enabled: child.enabled } : {}),
@@ -159,9 +160,9 @@ function parseCanonicalMachines(body: Record<string, unknown>): MachineOverview 
 export function parseMachineOverview(value: unknown): MachineOverview {
   const body = record(value);
   if (body?.schema === "gptadmin.machines/v1") return parseCanonicalMachines(body);
-  if (!body || !Array.isArray(body.servers)) throw new Error("Нет данных о машинах.");
+  if (!body || !Array.isArray(body.servers)) throw new Error(t("machineData.no-machine-data"));
   const rows = body.servers.map(record);
-  if (rows.some((row) => row === null)) throw new Error("Некорректный список машин.");
+  if (rows.some((row) => row === null)) throw new Error(t("machineData.invalid-machine-list"));
   const machines = new Map<string, Machine>();
   const registered = new Map<string, MachineMcp>();
   for (const row of rows) {
@@ -184,7 +185,7 @@ export function parseMachineOverview(value: unknown): MachineOverview {
     const target = text(row.server_id) || text(row.server);
     if (!id || !target) continue;
     jobs?.set(id, {
-      id, target, status: text(row.status), tool: text(row.tool_name) || "нет данных",
+      id, target, status: text(row.status), tool: text(row.tool_name) || t("machineData.no-data"),
       ...(typeof row.created_at === "string" || finite(row.created_at) ? { createdAt: row.created_at } : {}),
     });
   }
@@ -193,9 +194,9 @@ export function parseMachineOverview(value: unknown): MachineOverview {
 
 export function parseMachineMcpInventory(value: unknown, machineId: string): MachineMcpInventory {
   const body = record(value);
-  if (!body || body.ok === false) throw new Error("Список MCP недоступен.");
+  if (!body || body.ok === false) throw new Error(t("machineData.the-mcp-list-is-unavailable"));
   const envelope = body.response === undefined ? body : record(body.response);
-  if (!envelope || !Array.isArray(envelope.servers)) throw new Error("Нет данных о MCP на машине.");
+  if (!envelope || !Array.isArray(envelope.servers)) throw new Error(t("machineData.no-mcp-data-for-this"));
   const servers = new Map<string, MachineMcp>();
   let identifiable = true;
   for (const value of envelope.servers) {
@@ -222,10 +223,10 @@ export function mergeMachineMcps(machineId: string, machines: readonly Machine[]
 }
 
 export function filterMachineMcps(rows: readonly MachineMcp[], query: string, catalog: ProfileToolCatalog | null): MachineMcp[] {
-  const needle = query.trim().toLocaleLowerCase("ru-RU");
+  const needle = query.trim().toLocaleLowerCase(locale());
   if (!needle) return [...rows];
   return rows.filter((row) => [row.name, row.ref, row.target, row.transport ?? "", ...(catalog?.sources.find((source) => source.target === row.target)?.tools.map((tool) => tool.name) ?? [])]
-    .some((value) => value.toLocaleLowerCase("ru-RU").includes(needle)));
+    .some((value) => value.toLocaleLowerCase(locale()).includes(needle)));
 }
 
 export function machineToolCount(row: MachineMcp, catalog: ProfileToolCatalog | null): { count: number; cached: boolean; truncated: boolean } | null {
@@ -241,20 +242,20 @@ export function runningMachineJobs(jobs: readonly MachineJob[] | null, machineId
 }
 
 export function machineStatusLabel(status: string): string {
-  const labels: Record<string, string> = { online: "На связи", ready: "Готов", auth_required: "Требуется вход", draining: "Завершает работу", offline: "Не на связи", stale: "Давно не отвечает", failed: "Ошибка", configured: "Настроен", awaiting_approval: "Ждёт одобрения", disabled: "Выключен", unknown: "Состояние неизвестно" };
-  return labels[status] || "Состояние неизвестно";
+  const labels: Record<string, string> = { online: t("machineData.online"), ready: t("machineData.ready"), auth_required: t("machineData.sign-in-required"), draining: t("machineData.shutting-down"), offline: t("machineData.offline"), stale: t("machineData.not-responding-recently"), failed: t("machineData.error"), configured: t("machineData.configured"), awaiting_approval: t("machineData.awaiting-approval"), disabled: t("machineData.disabled"), unknown: t("machineData.unknown-status") };
+  return labels[status] || t("machineData.unknown-status");
 }
 
 export function resourceGauges(summary: ServerResourceSummary | null): ResourceGauge[] {
   const cpu = summary?.cpu;
   const cpuPercent = cpu && cpu.status !== "unavailable" && finite(cpu.utilization_percent) && cpu.utilization_percent >= 0 && cpu.utilization_percent <= 100 ? cpu.utilization_percent : null;
-  const gauges: ResourceGauge[] = [{ label: "CPU", percent: cpuPercent, value: cpuPercent === null ? "нет данных" : `${number(cpuPercent)}%`, detail: cpu && finite(cpu.cores) && cpu.cores > 0 ? `Ядер: ${cpu.cores}` : "" }];
-  for (const [label, resource] of [["Память", summary?.memory], ["Диск", summary?.root_filesystem]] as const) {
+  const gauges: ResourceGauge[] = [{ label: "CPU", percent: cpuPercent, value: cpuPercent === null ? t("machineData.no-data") : `${number(cpuPercent)}%`, detail: cpu && finite(cpu.cores) && cpu.cores > 0 ? t("machineData.cores", { v0: cpu.cores }) : "" }];
+  for (const [label, resource] of [[t("machineData.memory"), summary?.memory], [t("machineData.disk"), summary?.root_filesystem]] as const) {
     const total = resource?.total_bytes;
     const used = resource?.used_bytes;
     const known = resource && resource.status !== "unavailable" && finite(total) && total > 0 && finite(used) && used >= 0 && used <= total;
     const percent = known ? used / total * 100 : null;
-    gauges.push({ label, percent, value: percent === null ? "нет данных" : `${number(percent)}%`, detail: known ? `${number(used / 1024 ** 3)} из ${number(total / 1024 ** 3)} ГиБ` : "" });
+    gauges.push({ label, percent, value: percent === null ? t("machineData.no-data") : `${number(percent)}%`, detail: known ? t("machineData.of-gib", { v0: number(used / 1024 ** 3), v1: number(total / 1024 ** 3) }) : "" });
   }
   return gauges;
 }
