@@ -50,6 +50,30 @@ func (s *Server) authSource() string {
 	return s.cfg.AuthSourceID
 }
 
+// adoptRecordedSource makes a voter go by the rights it holds. Its settings
+// and enrollment may still name a coordinator from before the ordered mode, and
+// a coordinator that restarts must go on under the network's id: members refuse
+// any other.
+func (s *Server) adoptRecordedSource() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.authState.Generation == 0 {
+		return
+	}
+	// Until the role first moves, the id is that of the coordinator itself.
+	id := s.authState.ControlSource
+	if id == "" {
+		id = s.authState.WriterID
+	}
+	s.controlSource.Store(&id)
+	s.authState.ControlSource = id
+	if s.authState.ReadOnly {
+		s.followSourceLocked(s.authState.WriterID)
+	} else {
+		s.followSourceLocked(id)
+	}
+}
+
 func (s *Server) followSourceLocked(id string) {
 	if id == "" {
 		return

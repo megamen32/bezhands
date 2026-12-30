@@ -357,6 +357,7 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	s.ordered = control
 	if meshClient != nil {
 		s.rightsUnconfirmed.Store(true)
+		s.adoptRecordedSource()
 	}
 	if snapshot := s.sequenceAdmissionBindings; snapshot != nil && snapshot.provisioned != nil {
 		s.ordered.sequenceVoters = snapshot.provisioned.voters

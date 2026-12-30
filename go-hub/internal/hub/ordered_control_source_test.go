@@ -97,6 +97,7 @@ func TestVoterFollowsOnlyTheElectedCoordinator(t *testing.T) {
 		}
 		s := ingressServer(t, mesh, "c", 7)
 		s.nodeIdentity = &nodeIdentity{WriterID: "old-id"}
+		s.adoptRecordedSource()
 		network := s.networkSource()
 		if got := s.takesControlSource(context.Background(), bundle, orderedObservation{}); got != c.want {
 			t.Errorf("%s: taken=%t", name, got)
