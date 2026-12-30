@@ -1480,6 +1480,10 @@ jobs:
     - name: Check the exact release Ubuntu package through its lifecycle
       if: matrix.pair == 'linux_amd64'
       run: tests/e2e/systemd/run-lifecycle.sh build/bezhands-ubuntu-x64-full.tar.gz
+    - name: Let the previous client take this release by itself, and this client the next one
+      if: matrix.pair == 'linux_amd64'
+      timeout-minutes: 4
+      run: python3 tests/e2e/update/client_updates_itself.py --release build
     - name: Retain the two source-bound release bundles and provenance
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
@@ -1591,6 +1595,10 @@ jobs:
     - name: Check the exact release Ubuntu package through its lifecycle
       if: matrix.pair == 'linux_amd64'
       run: tests/e2e/systemd/run-lifecycle.sh build/bezhands-ubuntu-x64-full.tar.gz
+    - name: Let the previous client take this release by itself, and this client the next one
+      if: matrix.pair == 'linux_amd64'
+      timeout-minutes: 4
+      run: python3 tests/e2e/update/client_updates_itself.py --release build
     - name: Retain the two source-bound release bundles and provenance
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:
@@ -1708,6 +1716,10 @@ jobs:
     - name: Check the exact release Ubuntu package through its lifecycle
       if: matrix.pair == 'linux_amd64'
       run: tests/e2e/systemd/run-lifecycle.sh build/bezhands-ubuntu-x64-full.tar.gz
+    - name: Let the previous client take this release by itself, and this client the next one
+      if: matrix.pair == 'linux_amd64'
+      timeout-minutes: 4
+      run: python3 tests/e2e/update/client_updates_itself.py --release build
     - name: Retain the two source-bound release bundles and provenance
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
       with:

@@ -736,6 +736,53 @@ class TestJoin(BaseTempCase):
         with self.assertRaisesRegex(mgr.UsageError, '--connect-to must be a literal IP'):
             mgr.cmd_join(args, self.layout, mgr.Runner())
 
+    def join_answered_by(self, answers):
+        """Join a hub that gives these answers in turn, the last one for ever."""
+        asked = []
+
+        class Handler(QuietHandler):
+            def do_POST(self):
+                asked.append(read_body(self))
+                status, body = answers[min(len(asked), len(answers)) - 1]
+                if body is not None:
+                    return respond_json(self, status, body)
+                self.send_response(status)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+
+        origin = f'http://127.0.0.1:{self.start(Handler).server_address[1]}'
+        clock = [0.0]
+        with patch.object(mgr.time, 'monotonic', lambda: clock[0]), \
+             patch.object(mgr.time, 'sleep', lambda seconds: clock.__setitem__(0, clock[0] + seconds)):
+            try:
+                result = mgr.perform_join(origin, 'g', self.layout.identity_file('edge-9'), 'edge-9',
+                                          ['http://203.0.113.10:9001'], None, None)
+            except mgr.RuntimeFailure as error:
+                result = str(error)
+        return result, asked
+
+    def test_join_waits_until_the_hubs_have_a_coordinator(self):
+        joined = (200, {'revision': 7})
+        electing = [(503, None), (409, {'detail': 'ordered write refused: coordinator_in_transition'}),
+                    (409, {'detail': 'ordered majority unavailable'}),
+                    (409, {'detail': 'ordered authority changed during majority confirmation'})]
+        payload, asked = self.join_answered_by([*electing, joined])
+        self.assertEqual(payload['revision'], 7)
+        self.assertEqual(len(asked), 5)
+        self.assertEqual({body['node_key'] for body in asked}, {asked[0]['node_key']})
+        message, asked = self.join_answered_by([(503, None)])
+        self.assertIn('HTTP 503', message)
+        self.assertEqual(len(asked), mgr.JOIN_ELECTION_WAIT_SECS + 1)
+
+    def test_join_repeats_no_other_refusal(self):
+        for refusal in ((403, {'detail': 'join grant is invalid, expired or already used'}),
+                        (409, {'detail': 'node name already belongs to another member'}),
+                        (409, {'detail': 'ordered join requires a matching domain pin and node key'}),
+                        (503, {'detail': 'membership store unavailable'}), (502, None), (500, None)):
+            message, asked = self.join_answered_by([refusal, (200, {'revision': 7})])
+            self.assertIn(f'HTTP {refusal[0]}', str(message))
+            self.assertEqual(len(asked), 1, refusal)
+
     def test_join_failure_is_a_runtime_failure(self):
         class Handler(QuietHandler):
             def do_POST(self):

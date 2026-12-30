@@ -2,12 +2,16 @@ package hub
 
 import "sort"
 
-func (s *Server) requestTTLExpiredLocked(created float64) bool {
+func (s *Server) requestTTLSecondsLocked() int {
 	ttl := s.hubSettingIntLocked("request_ttl_seconds")
 	if ttl <= 0 {
 		ttl = 10800
 	}
-	return created > 0 && nowFloat()-created >= float64(ttl)
+	return ttl
+}
+
+func (s *Server) requestTTLExpiredLocked(created float64) bool {
+	return created > 0 && nowFloat()-created >= float64(s.requestTTLSecondsLocked())
 }
 
 // waitingSince starts anew when the owner allows root: they have a day to
