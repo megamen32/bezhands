@@ -47,4 +47,3 @@ func applyPathOwnership(path string, ownership fileOwnership, symlink bool) erro
 	}
 	return os.Chown(path, ownership.UID, ownership.GID)
 }
-
