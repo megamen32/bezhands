@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux || darwin || windows
 
 package server
 
@@ -62,7 +62,7 @@ func (s *Server) executeDetachedWorker(ctx context.Context, root *os.Root, id wo
 			s.commitDetachedWorkerStart(root, a, id, pid)
 			return nil
 		}
-		result = s.protectReceipt(s.runCallbackJob(withExecutionTask(ctx, id.Job, req.TraceID, origin), id.Job, req))
+		result = s.protectReceipt(s.runShellReceipt(withExecutionTask(ctx, id.Job, req.TraceID, origin), id.Job, req, ""))
 	}
 	result.OperationID = id.Operation
 	var local *workerLocalOutput

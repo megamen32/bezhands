@@ -343,8 +343,9 @@ type Server struct {
 	queuePollsInFlight    int
 
 	detachedWorkerExecutable string
-	detachedWorkerPausedTo   atomic.Int64 // Unix time; set after a launch that never began
+	detachedWorkerPausedTo   atomic.Int64 // Unix time; set after detachedWorkerMissLimit launches in a row never began
 	detachedWorkerFallbacks  atomic.Int64
+	detachedWorkerMisses     atomic.Int32                      // launches in a row that did not start
 	detachedWorkerBudget     atomic.Pointer[nodebudget.Limits] // set on the commands' slice
 	detachedPending          sync.Map                          // job IDs whose command runs in a worker of an earlier daemon
 	callbackStopping         chan struct{}                     // closed once, when callbacks begin to stop
@@ -1829,7 +1830,16 @@ type streamedResult struct {
 	Streams map[string][]byte `json:"protected_streams"`
 }
 
+// ordinaryPathRestartNote tells the caller that a command ran inside the
+// executor process. A restart during such a command ends it.
+const ordinaryPathRestartNote = "ran inside the executor, not in a process of its own: a restart or update of the executor during the command ends it, and its answer is then task_outcome_unknown"
+
+// runCallbackJob runs a command inside this executor process.
 func (s *Server) runCallbackJob(runCtx context.Context, jobID string, req shell.Request) hub.TaskResult {
+	return s.runShellReceipt(runCtx, jobID, req, ordinaryPathRestartNote)
+}
+
+func (s *Server) runShellReceipt(runCtx context.Context, jobID string, req shell.Request, restartNote string) hub.TaskResult {
 	var process *hub.LaunchProcess
 	previous := req.OnStarted
 	req.OnStarted = func(pid int) error {
@@ -1866,6 +1876,7 @@ func (s *Server) runCallbackJob(runCtx context.Context, jobID string, req shell.
 			res.Error = "execution failed; output withheld"
 		}
 	}
+	res.Restart = restartNote
 	s.auditLog.Event(audit.ExecEnd, map[string]any{"job_id": jobID, "trace_id": req.TraceID, "traceparent": req.TraceParent, "return_code": res.ReturnCode, "elapsed_ms": res.DurationMS})
 	out := redactShellReceipt(hub.TaskResult{ID: jobID, TraceID: req.TraceID, TraceParent: req.TraceParent, Result: res, Process: process}, req)
 	if len(req.OutputKey) != 0 && out.Result != nil {

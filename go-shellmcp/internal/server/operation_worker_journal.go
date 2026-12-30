@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux || darwin || windows
 
 package server
 
@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
@@ -32,7 +31,7 @@ func (s *Server) openWorkerOperationStorage(op string, create bool) (*os.Root, e
 		return nil, err
 	}
 	info, err := root.Stat(".")
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+	if err != nil || !info.IsDir() || !privateWorkerMode(info, 0700) {
 		root.Close()
 		return nil, errors.New("worker operation storage is not private")
 	}
@@ -45,6 +44,8 @@ const maxWorkerOperationDirectories = 128
 
 const workerCapacityLock = ".capacity.lock"
 
+var errWorkerLockBusy = errors.New("detached worker lock is held")
+
 func reserveWorkerOperationStorage(base, op string) error {
 	if err := os.MkdirAll(base, 0700); err != nil {
 		return err
@@ -55,7 +56,7 @@ func reserveWorkerOperationStorage(base, op string) error {
 	}
 	defer root.Close()
 	info, err := root.Stat(".")
-	if err != nil || info.Mode().Perm() != 0700 {
+	if err != nil || !privateWorkerMode(info, 0700) {
 		return errors.New("worker journal is not private")
 	}
 	guard, err := root.OpenFile(workerCapacityLock, os.O_CREATE|os.O_RDWR, 0600)
@@ -63,11 +64,11 @@ func reserveWorkerOperationStorage(base, op string) error {
 		return err
 	}
 	defer guard.Close()
-	if err = syscall.Flock(int(guard.Fd()), syscall.LOCK_EX); err != nil {
+	if err = lockWorkerFile(guard, true); err != nil {
 		return err
 	}
 	if item, err := root.Stat(op); err == nil {
-		if !item.IsDir() || item.Mode().Perm() != 0700 {
+		if !item.IsDir() || !privateWorkerMode(item, 0700) {
 			return errors.New("invalid worker directory")
 		}
 		return nil
@@ -94,7 +95,7 @@ func tryLockDetachedWorker(root *os.Root) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = lockWorkerFile(f, false); err != nil {
 		f.Close()
 		return nil, err
 	}
@@ -109,7 +110,7 @@ func lockDetachedWorker(ctx context.Context, root *os.Root) (*os.File, error) {
 			return nil, ctx.Err()
 		}
 		f, err := tryLockDetachedWorker(root)
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
+		if !errors.Is(err, errWorkerLockBusy) {
 			return f, err
 		}
 		select {
@@ -212,7 +213,7 @@ func (s *Server) reconcileDetachedOperation(record operationRecord, now time.Tim
 		}
 	}
 	f, lockErr := tryLockDetachedWorker(root)
-	if errors.Is(lockErr, syscall.EWOULDBLOCK) {
+	if errors.Is(lockErr, errWorkerLockBusy) {
 		if _, err := currentWorkerBoot(); err != nil {
 			return empty, workerOutcomeUnknown, err
 		}

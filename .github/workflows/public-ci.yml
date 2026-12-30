@@ -1048,6 +1048,13 @@ jobs:
       run: |
         ./tests/e2e/install/windows_roles.ps1
         ./tests/e2e/install/windows_release_resolution.ps1
+    - name: Keep a running command through a Windows Node restart
+      shell: pwsh
+      timeout-minutes: 8
+      run: |
+        Set-Location go-hub
+        go test ./cmd/gptadmin-node -run '^TestWindowsCommandSurvivesNodeRestart$' -v -count=1 -timeout 7m
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Exercise Windows standalone polling and successor policy
       shell: pwsh
       run: |
