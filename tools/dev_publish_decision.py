@@ -11,6 +11,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
@@ -22,12 +23,19 @@ WORKFLOW_NAME = 'Public Product CI'
 FULL_EVENTS = ('workflow_dispatch',)
 
 
-def refusal(run, *, repository, repository_id, branch, version, tip):
-    """None when the run may be published, otherwise the reason in one sentence."""
+def wrong_release_branch(branch, version):
     if not isinstance(version, str) or re.fullmatch(r'[1-9][0-9]*', version) is None:
         return f'VERSION is not a release number: {version!r}'
     if branch != f'release/{version}':
         return f'publication must run on release/{version}, not on {branch}'
+    return None
+
+
+def refusal(run, *, repository, repository_id, branch, version, tip):
+    """None when the run may be published, otherwise the reason in one sentence."""
+    reason = wrong_release_branch(branch, version)
+    if reason:
+        return reason
     if not isinstance(run, dict):
         return 'the CI run was not found'
     for key in ('repository', 'head_repository'):
@@ -38,6 +46,10 @@ def refusal(run, *, repository, repository_id, branch, version, tip):
         return f'the CI run is not of the {WORKFLOW_NAME} workflow'
     if run.get('event') not in FULL_EVENTS:
         return 'the CI run is not of the full tier (a manual run of the whole suite)'
+    head = run.get('head_branch')
+    if head != branch and (not isinstance(head, str) or not head.startswith(f'set/{version}-')
+                           or head == f'set/{version}-'):
+        return f'the CI run branch must be {branch} or set/{version}-…, not {head!r}'
     if run.get('status') != 'completed':
         return f'the CI run is not finished: {run.get("status")}'
     if run.get('conclusion') != 'success':
@@ -53,6 +65,32 @@ def refusal(run, *, repository, repository_id, branch, version, tip):
     return None
 
 
+def checked_run(ci_run_id, *, repository, repository_id, branch, version, source=None, attempt=None):
+    """Read the live run and branch tip; if given, recheck the downloaded package identity."""
+    if not re.fullmatch(r'[1-9][0-9]*', ci_run_id):
+        raise ValueError('ci_run_id must be a run number')
+    reason = wrong_release_branch(branch, version)
+    if reason:
+        raise ValueError(reason)
+    prefix = f'repos/{repository}'
+    try:
+        run = github_get(f'{prefix}/actions/runs/{ci_run_id}', 30)
+        ref = github_get(f'{prefix}/git/ref/heads/{branch}', 30)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+        raise ValueError(f'could not read CI run {ci_run_id} and branch {branch} from GitHub') from error
+    if run.get('id') != int(ci_run_id):
+        raise ValueError(f'GitHub returned the wrong CI run for {ci_run_id}')
+    tip = (ref.get('object') or {}).get('sha') if ref.get('ref') == f'refs/heads/{branch}' else None
+    reason = refusal(run, repository=repository, repository_id=repository_id, branch=branch, version=version, tip=tip)
+    if reason:
+        raise ValueError(reason)
+    if source is not None and run['head_sha'] != source:
+        raise ValueError('CI source changed after selecting packages')
+    if attempt is not None and run['run_attempt'] != attempt:
+        raise ValueError('CI run attempt changed after selecting packages')
+    return run
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ci-run-id', required=True)
@@ -62,18 +100,12 @@ def main() -> int:
     parser.add_argument('--version-file', type=Path, default=Path('VERSION'))
     parser.add_argument('--github-output', type=Path)
     args = parser.parse_args()
-    if not args.ci_run_id.isdecimal() or not args.ci_run_id.strip('0'):
-        print('refused: ci_run_id must be a run number', file=sys.stderr)
-        return 1
-    version = args.version_file.read_text().strip()
-    prefix = f'repos/{args.repository}'
-    run = github_get(f'{prefix}/actions/runs/{args.ci_run_id}', 30)
-    ref = github_get(f'{prefix}/git/ref/heads/{args.branch}', 30)
-    tip = (ref.get('object') or {}).get('sha') if ref.get('ref') == f'refs/heads/{args.branch}' else None
-    reason = refusal(run, repository=args.repository, repository_id=args.repository_id,
-                     branch=args.branch, version=version, tip=tip)
-    if reason:
-        print('refused: ' + reason, file=sys.stderr)
+    try:
+        version = args.version_file.read_text().strip()
+        run = checked_run(args.ci_run_id, repository=args.repository, repository_id=args.repository_id,
+                          branch=args.branch, version=version)
+    except (OSError, ValueError) as error:
+        print('refused: ' + str(error), file=sys.stderr)
         return 1
     if args.github_output:
         with args.github_output.open('a') as stream:

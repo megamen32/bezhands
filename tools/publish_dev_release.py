@@ -13,6 +13,7 @@ import sys
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import publish_node_release as node
+from dev_publish_decision import checked_run
 from merge_release_shards import MATRIX_SCHEMA, NODE_TARGETS, validate_node_packages
 from scripts.gptadmin_node_autoupdate import FINAL_BUILD, dev_build, dev_channel_order
 
@@ -59,7 +60,8 @@ def follows_newest_build(rows, source):
     return api(f'compare/{newest}...{source}')['status'] == 'ahead'
 
 
-def publish(directory, source, version, keep=DEFAULT_KEEP):
+def publish(directory, source, version, keep=DEFAULT_KEEP, *, confirm):
+    confirm()
     rows = api('releases?per_page=100')
     tag = next_dev_tag(rows, version, source)
     if tag is None or not follows_newest_build(rows, source):
@@ -85,6 +87,11 @@ def publish(directory, source, version, keep=DEFAULT_KEEP):
                                       '-H', 'Content-Type: application/octet-stream', '--input', str(path)))
         if not node.asset_matches(uploaded, path):
             raise ValueError('uploaded dev asset digest differs')
+    try:
+        confirm()
+    except ValueError:
+        api(f'releases/{release["id"]}', '--method', 'DELETE')
+        raise
     final = api(f'releases/{release["id"]}', '--method', 'PATCH', '-F', 'draft=false',
                 '-F', 'prerelease=true', '-f', 'make_latest=false')
     if dev_channel_order(final) is None or final['tag_name'] != tag:
@@ -109,10 +116,22 @@ def main():
     parser.add_argument('--directory', required=True, type=Path)
     parser.add_argument('--source', required=True)
     parser.add_argument('--version', required=True, type=int)
+    parser.add_argument('--ci-run-id', required=True)
+    parser.add_argument('--ci-attempt', required=True, type=int)
     parser.add_argument('--keep', type=retained_builds, default=DEFAULT_KEEP,
                         help=f'dev builds to keep, 1 to {MAX_KEEP} (default: %(default)s); older ones are deleted')
     args = parser.parse_args()
-    publish(args.directory, args.source, args.version, args.keep)
+
+    def confirm():
+        checked_run(args.ci_run_id, repository=REPOSITORY,
+                    repository_id=int(os.environ.get('GITHUB_REPOSITORY_ID') or 0),
+                    branch=os.environ.get('GITHUB_REF_NAME'), version=str(args.version),
+                    source=args.source, attempt=args.ci_attempt)
+
+    try:
+        publish(args.directory, args.source, args.version, args.keep, confirm=confirm)
+    except ValueError as error:
+        parser.exit(1, f'refused: {error}\n')
 
 
 if __name__ == '__main__':

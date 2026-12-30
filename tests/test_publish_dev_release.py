@@ -18,6 +18,7 @@ from tools import publish_dev_release as publisher
 
 ROOT = Path(__file__).resolve().parents[1]
 A, B, C = 'a' * 40, 'b' * 40, 'c' * 40
+REPO, REPO_ID = 'megamen32/bezhands', 1235588595
 
 
 def row(tag, **changes):
@@ -90,7 +91,7 @@ class PublishTests(unittest.TestCase):
                     Path(str(path) + '.sha256').write_text(publisher.node.digest(path) + '  ' + path.name + '\n')
             with patch.object(publisher.node, 'gh', github), \
                     patch.object(publisher.node, 'verify_package', return_value={'build_version': 1277}):
-                return publisher.publish(Path(temp), C, 1277)
+                return publisher.publish(Path(temp), C, 1277, confirm=lambda: None)
 
     def test_published_build_is_selected_by_a_dev_node_and_old_ones_are_removed(self):
         github = FakeGitHub([dev(1277, n, A if n < 4 else B) for n in (4, 3, 2)] + [row('v1276')])
@@ -121,6 +122,17 @@ sys.path.insert(0, {root!r})
 from tests.test_publish_dev_release import FakeGitHub
 store = pathlib.Path({store!r})
 github = FakeGitHub(json.loads((store / 'rows.json').read_text()))
+endpoint = sys.argv[sys.argv.index('GET') + 1] if 'GET' in sys.argv else ''
+owner = {{'full_name': {repo!r}, 'id': {repo_id}}}
+if endpoint.endswith('/actions/runs/7'):
+    print(json.dumps({{'id': 7, 'run_attempt': 2, 'head_sha': {source!r}, 'head_branch': 'set/1277-9',
+        'name': 'Public Product CI', 'path': '.github/workflows/public-ci.yml', 'event': 'workflow_dispatch',
+        'status': 'completed', 'conclusion': 'success', 'repository': owner, 'head_repository': owner}}))
+    sys.exit(0)
+if endpoint.endswith('/git/ref/heads/release/1277'):
+    moved = (store / 'advance-branch-on-upload').exists() and any(r['assets'] for r in github.rows)
+    print(json.dumps({{'ref': 'refs/heads/release/1277', 'object': {{'sha': {other!r} if moved else {source!r}}}}}))
+    sys.exit(0)
 sys.stdout.buffer.write(github(*sys.argv[1:]))
 (store / 'rows.json').write_text(json.dumps(github.rows))
 if '--input' in sys.argv:
@@ -131,7 +143,7 @@ if '--input' in sys.argv:
 class CommandTests(unittest.TestCase):
     """The command CI runs, as a process, with real packages and a `gh` that keeps a store."""
 
-    def run_command(self, *options):
+    def run_command(self, *options, advance_branch_on_upload=False):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         packages, store, bin_dir = (Path(temp.name) / name for name in ('packages', 'store', 'bin'))
@@ -141,13 +153,18 @@ class CommandTests(unittest.TestCase):
             for arch in ('amd64', 'arm64'):
                 package(packages, arch, platform, git_commit=C, build_version=1277)
         (store / 'rows.json').write_text(json.dumps([dev(1277, n, A) for n in (4, 3, 2)] + [row('v1276')]))
+        if advance_branch_on_upload:
+            (store / 'advance-branch-on-upload').touch()
         gh = bin_dir / 'gh'
-        gh.write_text(GH_COMMAND.format(python=sys.executable, root=str(ROOT), store=str(store)))
+        gh.write_text(GH_COMMAND.format(python=sys.executable, root=str(ROOT), store=str(store),
+                                       repo=REPO, repo_id=REPO_ID, source=C, other=B))
         gh.chmod(0o755)
         result = subprocess.run(
             [sys.executable, str(ROOT / 'tools/publish_dev_release.py'), '--directory', str(packages),
-             '--source', C, '--version', '1277', *options],
-            env={**os.environ, 'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}'},
+             '--source', C, '--version', '1277', '--ci-run-id', '7', '--ci-attempt', '2', *options],
+            env={**os.environ, 'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}',
+                 'GITHUB_REPOSITORY': REPO, 'GITHUB_REPOSITORY_ID': str(REPO_ID),
+                 'GITHUB_REF_NAME': 'release/1277'},
             capture_output=True, text=True, timeout=60, check=False)
         return result, json.loads((store / 'rows.json').read_text()), store
 
@@ -157,6 +174,11 @@ class CommandTests(unittest.TestCase):
         published = rows[0]
         self.assertEqual((published['tag_name'], published['draft'], published['prerelease']),
                          ('v1277-dev.5-' + C[:12], False, True))
+        expected = {'bezhands-full-' + os_name + '-' + arch + '.tar.gz' + suffix
+                    for os_name in ('linux', 'darwin') for arch in ('amd64', 'arm64')
+                    for suffix in ('', '.sha256')}
+        self.assertEqual({asset['name'] for asset in published['assets']},
+                         expected | {'bezhands-release-matrix.json'})
         self.assertEqual([r['tag_name'].split('-')[1] for r in rows if r['prerelease']], ['dev.5', 'dev.4'])
         matrix = json.loads((store / 'bezhands-release-matrix.json').read_text())
         self.assertEqual((matrix['git_commit'], matrix['build_version'], len(matrix['node_artifacts'])), (C, 1277, 4))
@@ -173,6 +195,18 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn('1 to 5', result.stderr)
                 self.assertEqual(len(rows), 4)
+
+    def test_ref_advance_during_upload_does_not_publish_or_prune(self):
+        result, rows, _ = self.run_command(advance_branch_on_upload=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('release/1277 is now at', result.stderr)
+        self.assertEqual([r['tag_name'] for r in rows], [dev(1277, n, A)['tag_name'] for n in (4, 3, 2)] + ['v1276'])
+
+    def test_superseded_attempt_does_not_publish(self):
+        result, rows, _ = self.run_command('--ci-attempt', '1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('attempt changed', result.stderr)
+        self.assertEqual(len(rows), 4)
 
 
 class WorkflowTests(unittest.TestCase):
@@ -194,6 +228,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("startsWith(github.ref, 'refs/heads/release/')", job['if'])
         text = (workflows / 'publish-dev-release.yml').read_text()
         self.assertIn('tools/dev_publish_decision.py', text)
+        self.assertEqual(job['needs'], ['preflight'])
+        (download,) = [step for step in job['steps'] if 'download-artifact' in step.get('uses', '')]
+        self.assertEqual(download['with']['pattern'],
+                         'gptadmin-node-*-*-${{ needs.preflight.outputs.source }}-${{ needs.preflight.outputs.attempt }}')
         self.assertLess(text.index('dev_publish_decision.py'), text.index('download-artifact'))
 
 
