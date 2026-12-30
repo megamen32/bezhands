@@ -30,7 +30,7 @@ BezHarness — новое продуктовое название Agent Herder; 
 | [MCP Proxy Relay](./MCP_PROXY_RELAY.md) | BezHands как защищённый прокси MCP и OpenAPI Action для отдельных серверов |
 | [Безопасность](./SECURITY_DOCS.md) | Авторизация, токены, OAuth, ответственное раскрытие уязвимостей |
 | [Туннели](./TUNNELS_DOCS.md) | Туннели FRP и Cloudflare для публикации Server |
-| [Дорожная карта](./ROADMAP.md) | Что сделано, что планируется, разделение open-core |
+| [Дорожная карта](../../ROADMAP.md) | Открытые задачи |
 | [FAQ](./FAQ.md) | Частые вопросы |
 
 ## Быстрые ссылки

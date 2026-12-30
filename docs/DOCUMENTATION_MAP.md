@@ -14,7 +14,7 @@ must update the relevant section here and the [Changelog](../CHANGELOG.md).
 | --- | --- | --- |
 | First install and Hub URL | [Getting Started](./GETTING_STARTED.md) | Install, Tunnel, first connection and harmless action |
 | Node and executor architecture | [Unified Node architecture](./UNIFIED_NODE_ARCHITECTURE.md) and [ShellMCP](./SHELLMCP.md) | The two supported artifacts, roles and executor boundary |
-| Deployment topology | [Topology roadmap](./TOPOLOGY_ROADMAP.md) and [Peer routing](./NODE_PEER_ROUTING.md) | Network links, delegated authority and acceptance status |
+| Deployment topology | [Deployment acceptance](./UNIFIED_NODE_ARCHITECTURE.md#приёмка-развёртывания) and [Peer routing](./NODE_PEER_ROUTING.md) | Network links, delegated authority and acceptance status |
 | Floating MCP servers | [MCP servers that belong to no machine](./FLOATING_MCP.md) | Records, moves, secrets and how one call runs once |
 | MCP clients | [Integrations](./INTEGRATIONS.md) | Codex, Claude-compatible clients and MCP connection flow |
 | Calling chat and connection | [Caller context](./CALLER_CONTEXT.md) | Unverified chat id from client metadata: what a child MCP and the call log receive |

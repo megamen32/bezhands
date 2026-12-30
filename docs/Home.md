@@ -29,7 +29,7 @@ govern setup, resilience, MCP context cost and progressive configuration.
 | [MCP Proxy Relay](./MCP_PROXY_RELAY.md) | Use BezHands as a secure per-server MCP and OpenAPI Action proxy |
 | [Security](./SECURITY_DOCS.md) | Auth, tokens, OAuth, responsible disclosure |
 | [Tunnels](./TUNNELS_DOCS.md) | FRP and Cloudflare tunnels to expose the hub |
-| [Roadmap](./ROADMAP.md) | What's built, what's coming, open-core split |
+| [Roadmap](../ROADMAP.md) | Open tasks |
 | [FAQ](./FAQ.md) | Common questions |
 
 ## Quick links

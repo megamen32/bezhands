@@ -1,6 +1,6 @@
 # Full Node replacement and rollback — isolated, 2026-12-13
 
-Extends [ADR 0002](../adr/0002-staged-ordered-commit.md) and #266. Two
+Extends ADR 0002 (staged ordered commit, ADR-файла в репозитории нет) and #266. Two
 `stagedcommit` builds of the **same source** have different build labels.
 The whole Hub + embedded executor process changes A → B → A. Each successor
 must have a new PID, the expected executable, the inherited listener, local

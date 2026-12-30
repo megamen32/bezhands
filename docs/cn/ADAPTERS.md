@@ -67,7 +67,7 @@ systemd 等）可用。
 在部署相关修复之前，
 验证新的授权、定义的重新启动/刷新场景以及真实的
 无害的 `discover -> schema -> execute` 交互。所需的证据是
-在 [集成控制合同](./INTEGRATION_CONTROL_CONTRACT.md#authorization-durability) 中指定。
+在 [集成控制合同](../INTEGRATION_CONTROL_CONTRACT.md#authorization-durability) 中指定。
 
 ---
 
