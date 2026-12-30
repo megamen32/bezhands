@@ -822,7 +822,7 @@ def _published_full_release():
     return version, {asset['file'] for asset in matrix['artifacts']}
 
 
-# REMOVE_AFTER(2027-03-31): the name before the rename; an older site script still passes it.
+# REMOVE_AFTER(1279): the old site wrapper may still pass this repository URL.
 OLD_RELEASES = 'https://github.com/megamen32/gptadmin_opensource/releases/'
 
 
