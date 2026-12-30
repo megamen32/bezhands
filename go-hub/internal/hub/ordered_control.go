@@ -411,7 +411,7 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	if s.ordered.mesh != nil {
 		go vouchForNode(ctx, s.ordered.mesh)
 		go s.yieldStalledRole(ctx)
-		go s.followUpdateTurns(ctx, updateTurnLook)
+		go s.followUpdateTurns(ctx)
 		if cfg.StatusFile != "" {
 			s.republishOrderedView(ctx, time.Second)
 			go s.mirrorOrderedStatus(ctx, time.Second, orderedStatusRefresh)

@@ -136,3 +136,14 @@ func TestAHubIsBackWhenItsInstallerIsThrough(t *testing.T) {
 		t.Fatal("it is back when the promise of the others has run out, and has nothing to end")
 	}
 }
+
+func TestAHubLooksAtTheOthersOftenOnlyUntilItIsBack(t *testing.T) {
+	o := &orderedControl{turns: updateTurns{started: time.Now()}}
+	if next := o.nextUpdateLook(); next != updateTurnLook {
+		t.Fatalf("the others wait for it, it looks again after %s", next)
+	}
+	o.turns.back = true
+	if next := o.nextUpdateLook(); next != 5*time.Minute {
+		t.Fatalf("nobody waits for it, it looks again after %s", next)
+	}
+}

@@ -24,8 +24,10 @@ const (
 	// A voter that is off, or behind the others, for so long holds nobody back.
 	updateAbsentAfter = 24 * time.Hour
 	updateTurnTimeout = 5 * time.Second
-	updateTurnLook    = 15 * time.Second
-	updateTurnPassed  = "уже пропустил вперёд другой сервер"
+	// How often a Hub looks at the others: until it is back, and from then on.
+	updateTurnLook   = 15 * time.Second
+	updateTurnCount  = 5 * time.Minute
+	updateTurnPassed = "уже пропустил вперёд другой сервер"
 )
 
 type updateRelease struct {
@@ -406,9 +408,7 @@ func (s *Server) followsCoordinator(ctx context.Context, group orderedElectorate
 
 // followUpdateTurns keeps count of who is there and not behind, and tells the
 // others once when this Hub is back. That ends the promise they gave before.
-func (s *Server) followUpdateTurns(ctx context.Context, every time.Duration) {
-	ticker := time.NewTicker(every)
-	defer ticker.Stop()
+func (s *Server) followUpdateTurns(ctx context.Context) {
 	o := s.ordered
 	o.turns.mu.Lock()
 	o.turns.started = time.Now()
@@ -426,9 +426,18 @@ func (s *Server) followUpdateTurns(ctx context.Context, every time.Duration) {
 			return
 		case <-s.taskRuntimeStop:
 			return
-		case <-ticker.C:
+		case <-time.After(o.nextUpdateLook()):
 		}
 	}
+}
+
+// nextUpdateLook is short only while the others wait for this Hub. The count of
+// who is off runs for a day, and a turn asks everybody again before it is taken.
+func (o *orderedControl) nextUpdateLook() time.Duration {
+	if o.turns.isBack() {
+		return min(updateTurnCount, o.absentAfter()/5)
+	}
+	return updateTurnLook
 }
 
 // updateTurnHTTP is what the installer asks right before it stops this Hub, and
