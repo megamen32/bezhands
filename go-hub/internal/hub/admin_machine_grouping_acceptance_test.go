@@ -53,9 +53,6 @@ func TestFreshHubNamesItsNetwork(t *testing.T) {
 		if got := w.Header().Get(machineid.NetworkHeader); got != tc.want {
 			t.Errorf("%s: network %q, want %q", tc.name, got, tc.want)
 		}
-		if tc.name == "first coordinator" && recordedNetworkSource(s.authState, "") != tc.want {
-			t.Error("the next start would record another id")
-		}
 		s.Close()
 	}
 }

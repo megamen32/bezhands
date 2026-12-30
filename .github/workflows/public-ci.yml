@@ -750,54 +750,6 @@ jobs:
       run: |
         test -s dist/index.html
         grep -q '/admin/assets/' dist/index.html
-  failover-e2e:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
-    name: Real failover (${{ matrix.suite }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        suite:
-        - legacy
-        - member-outage
-        - public-app-binding
-    steps:
-    - name: Checkout exact source
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        ref: ${{ github.sha }}
-        persist-credentials: false
-    - name: Setup Docker Buildx
-      uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-      with:
-        cleanup: false
-    - name: Verify the clean exact checkout used by Docker
-      run: |
-        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-        test -z "$(git status --porcelain --untracked-files=all)"
-    - name: Build exact source with reusable Docker layers
-      uses: docker/bake-action@5be5f02ff8819ecd3092ea6b2e6261c31774f2b4
-      with:
-        source: .
-        files: tests/e2e/failover/docker-compose.yml
-        targets: failover-e2e
-        load: true
-        set: |
-          *.context=.
-          failover-e2e.cache-from=type=gha,scope=public-failover-base-v1
-          failover-e2e.tags=gptadmin-ci-failover:${{ github.sha }}
-      env:
-        DOCKER_BUILD_RECORD_UPLOAD: 'false'
-    - name: Expose scoped Docker cache runtime
-      if: matrix.suite == 'member-outage'
-      continue-on-error: true
-      uses: megamen32/bezhands/.github/actions/cache-runtime@36322c5f522630d619e4e4d485690e674e989e1c
-    - name: Run real scenario alongside optional cache upload
-      env:
-        SUITE: ${{ matrix.suite }}
-      run: |
-        bash tools/ci_failover.sh "$SUITE"
   installer-e2e-linux:
     needs: [release-platform-critical]
     runs-on: ubuntu-latest
@@ -1278,7 +1230,6 @@ jobs:
     - node-runtime-acceptance
     - android-dns
     - admin-ui-build
-    - failover-e2e
     - installer-e2e-linux
     - candidate-client-contract
     - macos-release-packages

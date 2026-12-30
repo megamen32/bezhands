@@ -211,7 +211,6 @@ HTTP	go-hub/internal/hub	GET /admin/api/webhook-jobs	s.requireCtl(s.adminWebhook
 HTTP	go-hub/internal/hub	GET /admin/api/webhook-jobs/	s.requireCtl(s.adminWebhookJobEndpoint))	webhook_tools.go:adminWebhookJobEndpoint	cda28990c5eb582b	related: webhook job; published: GET /admin/api/webhook-jobs/{job_id}
 HTTP	go-hub/internal/hub	GET /admin/login	s.adminLogin)	server.go:adminLogin	ee72bb3878d01248	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
-HTTP	go-hub/internal/hub	GET /agent/	s.agentMCPEndpoint)	server.go:agentMCPEndpoint	f5e90a4c4ce0e0e8	no verified counterpart
 HTTP	go-hub/internal/hub	GET /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
 HTTP	go-hub/internal/hub	GET /api/v1/cloud-os/browser/connectors	s.cloudOSBrowserConnectors)	cloudos_shell.go:cloudOSBrowserConnectors	16df58ad2cfbcfbf	no verified counterpart
 HTTP	go-hub/internal/hub	GET /api/v1/cloud-os/shell/computers	s.cloudOSShellComputers)	cloudos_shell.go:cloudOSShellComputers	b3fedd2379414a4d	no verified counterpart
@@ -242,7 +241,6 @@ HTTP	go-hub/internal/hub	GET /webhook-routes/	s.requireCtl(s.webhookRoutesEndpoi
 HTTP	go-hub/internal/hub	HEAD /_file-share/	s.httpFileShare)	file_share.go:httpFileShare	804d556f762d3c26	no verified counterpart
 HTTP	go-hub/internal/hub	HEAD /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
 HTTP	go-hub/internal/hub	HEAD /bootstrap/	bootstrapNoStore(s.externalBootstrap))	external_bootstrap.go:externalBootstrap	294b9568bc754cbf	no verified counterpart
-HTTP	go-hub/internal/hub	OPTIONS /agent/	s.agentMCPEndpoint)	server.go:agentMCPEndpoint	f5e90a4c4ce0e0e8	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	5f89a7050d9ca5f2	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	f4cad1bdaf3d1b4c	no verified counterpart
@@ -298,7 +296,6 @@ HTTP	go-hub/internal/hub	POST /admin/api/telemetry/event	s.requireCtl(s.adminTel
 HTTP	go-hub/internal/hub	POST /admin/api/update	s.requireCtl(s.adminTriggerUpdate))	server.go:adminTriggerUpdate	a7287cecfec44135	partial: legacy launcher
 HTTP	go-hub/internal/hub	POST /admin/login	s.adminLogin)	server.go:adminLogin	ee72bb3878d01248	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
-HTTP	go-hub/internal/hub	POST /agent/	s.agentMCPEndpoint)	server.go:agentMCPEndpoint	f5e90a4c4ce0e0e8	no verified counterpart
 HTTP	go-hub/internal/hub	POST /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
 HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/browser/click	s.cloudOSBrowserClick)	cloudos_shell.go:cloudOSBrowserClick	2ff003371238c465	no verified counterpart
 HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/browser/navigate	s.cloudOSBrowserNavigate)	cloudos_shell.go:cloudOSBrowserNavigate	ab5935334ceb3936	no verified counterpart

@@ -69,10 +69,7 @@ def test_homeassistant_deploy_refreshes_existing_addon_options() -> None:
 def test_rollout_previews_redact_bearer_and_access_token_fields() -> None:
     """Deployment config previews must not echo bearer-shaped credentials."""
     root = cli.Path(__file__).resolve().parents[1]
-    scripts = (
-        root / "scripts/deploy_haos_shellmcp.sh",
-        root / "scripts/deploy_haos_hub_standby.sh",
-    )
+    scripts = (root / "scripts/deploy_haos_shellmcp.sh",)
 
     for path in scripts:
         source = path.read_text(encoding="utf-8")

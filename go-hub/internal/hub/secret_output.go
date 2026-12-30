@@ -17,11 +17,7 @@ import (
 var errOutputUnavailable = errors.New("secret masking unavailable; output withheld")
 var receiptAlias = regexp.MustCompile(`gptmask_[a-f0-9]{64}`)
 
-// receiptMark matches a stored mark; it renders as the caller's label.
-// REMOVE_AFTER(1279): the form <redacted:secret:ALIAS> and legacyHiddenMark
-// stand only in output that 1277 stored.
-var receiptMark = regexp.MustCompile(`<(?:redacted:)?secret:(gptmask_[a-f0-9]{64})>`)
-var legacyHiddenMark = "<redacted:secret:hidden>"
+var receiptMark = regexp.MustCompile(`<secret:(gptmask_[a-f0-9]{64})>`)
 var serviceHandle = regexp.MustCompile(`^ot1\.[A-Za-z0-9_.-]+$`)
 
 func serviceIdentifierKey(k string) bool { return k == "taskId" || k == "task_id" || k == "job_id" }
@@ -353,9 +349,6 @@ scan:
 
 func (m *outputMask) text(v string) string {
 	out, _ := m.chunk(v, true)
-	if strings.Contains(out, legacyHiddenMark) {
-		out = strings.ReplaceAll(out, legacyHiddenMark, secretMarkText(hiddenMarkKey))
-	}
 	if !m.internal && strings.Contains(out, "gptmask_") {
 		out = receiptMark.ReplaceAllStringFunc(out, func(a string) string {
 			return secretMarkText(m.labelFor(receiptMark.FindStringSubmatch(a)[1]))

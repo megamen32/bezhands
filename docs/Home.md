@@ -29,7 +29,6 @@ govern setup, resilience, MCP context cost and progressive configuration.
 | [MCP Proxy Relay](./MCP_PROXY_RELAY.md) | Use BezHands as a secure per-server MCP and OpenAPI Action proxy |
 | [Security](./SECURITY_DOCS.md) | Auth, tokens, OAuth, responsible disclosure |
 | [Tunnels](./TUNNELS_DOCS.md) | FRP and Cloudflare tunnels to expose the hub |
-| [Failover](./FAILOVER.md) | How fallback nodes keep BezHands alive in degraded mode and how to recover |
 | [Roadmap](./ROADMAP.md) | What's built, what's coming, open-core split |
 | [FAQ](./FAQ.md) | Common questions |
 
@@ -39,4 +38,4 @@ govern setup, resilience, MCP context cost and progressive configuration.
 - **Want to understand the design?** Read [Architecture](./ARCHITECTURE.md).
 - **Connecting a specific AI?** Jump to [Adapters](./ADAPTERS.md).
 - **Going to production?** See [Security](./SECURITY_DOCS.md) and [Tunnels](./TUNNELS_DOCS.md).
-- **Planning resilience?** Read [Failover](./FAILOVER.md) after [Tunnels](./TUNNELS_DOCS.md).
+- **Planning resilience?** Read [Ordered Mesh](./ORDERED_MESH.md) after [Tunnels](./TUNNELS_DOCS.md).
