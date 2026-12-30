@@ -513,6 +513,9 @@ elif os.environ.get('NODE_ARTIFACTS') == 'malformed':
 elif os.environ.get('NODE_ARTIFACTS') == 'arm64-only':
     matrix['node_artifacts'] = [{{'file': 'bezhands-full-linux-arm64.tar.gz', 'platform': 'linux', 'arch': 'arm64'}}]
 published = os.environ.get('PUBLISHED', '').split()
+if os.environ.get('API_DOWN') and url.startswith('https://api.github.com/'):
+    sys.stderr.write('curl: (22) The requested URL returned error: 403\\n')
+    sys.exit(22)
 if published and url.startswith('https://api.github.com/') and not os.environ.get('API_DOWN'):
     out.write_text(json.dumps([release(int(version)) for version in published]))
 elif published and url == repository + '/releases.atom':
@@ -643,6 +646,8 @@ def test_managed_node_moves_one_release_at_a_time(tmp_path, api_down, installed,
     assert download + '/bezhands-release-matrix.json' in (tmp_path / 'requests').read_text().splitlines()
     assert (tmp_path / 'capture').read_text().splitlines()[0] == 'site-upgrade'
     waits = installed and not api_down and chosen < max(map(int, published.split()))
+    # A refused GitHub API is expected: the feed answers, a person sees no curl error.
+    assert 'curl: (22)' not in result.stdout + result.stderr
     assert ('повторите команду' in result.stdout) == bool(waits)
 
 

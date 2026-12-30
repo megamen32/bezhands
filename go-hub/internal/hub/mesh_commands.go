@@ -84,7 +84,7 @@ func registerMeshStreamService(cfg orderedConfig) error {
 		return err
 	}
 	updated, changed := withMeshStreamService(current, socket)
-	if entryEnabled() {
+	if entryReady() {
 		var err error
 		updated, err = registerEntry(updated, entryPath(socket))
 		if err != nil {

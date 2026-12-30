@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -1141,23 +1142,22 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var request struct {
-		Revision              uint64            `json:"revision"`
-		State                 string            `json:"state"`
-		Build                 string            `json:"build"`
-		HubBuildVersion       int               `json:"hub_build_version"`
-		StorageOK             bool              `json:"storage_ok"`
-		SnapshotRev           uint64            `json:"snapshot_revision"`
-		ExecutorCatalog       json.RawMessage   `json:"executor_catalog"`
-		ExecutorCatalogStatus string            `json:"executor_catalog_status"`
-		ExecutorToolCounts    map[string]int    `json:"executor_tool_counts"`
-		ExecutorSlotProbes    map[string]string `json:"executor_slot_probes"`
-		OutboundWS            bool              `json:"outbound_ws"`
-		Endpoint              string            `json:"endpoint,omitempty"`
-		LocalID               string            `json:"local_id,omitempty"`
-		LocalName             string            `json:"local_name,omitempty"`
-		LocalFingerprint      string            `json:"local_fingerprint,omitempty"`
-		ExecutorMeta          map[string]any    `json:"executor_meta,omitempty"`
-		ExecutorMeta1279      map[string]any    `json:"executor_meta_1279,omitempty"`
+		Revision              uint64          `json:"revision"`
+		State                 string          `json:"state"`
+		Build                 string          `json:"build"`
+		HubBuildVersion       int             `json:"hub_build_version"`
+		StorageOK             bool            `json:"storage_ok"`
+		SnapshotRev           uint64          `json:"snapshot_revision"`
+		ExecutorCatalog       json.RawMessage `json:"executor_catalog"`
+		ExecutorCatalogStatus string          `json:"executor_catalog_status"`
+		ExecutorToolCounts    map[string]int  `json:"executor_tool_counts"`
+		OutboundWS            bool            `json:"outbound_ws"`
+		Endpoint              string          `json:"endpoint,omitempty"`
+		LocalID               string          `json:"local_id,omitempty"`
+		LocalName             string          `json:"local_name,omitempty"`
+		LocalFingerprint      string          `json:"local_fingerprint,omitempty"`
+		ExecutorMeta          map[string]any  `json:"executor_meta,omitempty"`
+		ExecutorMeta1279      map[string]any  `json:"executor_meta_1279,omitempty"`
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &request) != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "heartbeat body must be JSON"})
@@ -1171,12 +1171,13 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "incomplete executor catalog cannot replace descriptors"})
 		return
 	}
-	catalog, catalogErr := decodeNodeExecutorCatalog(request.ExecutorCatalog, request.ExecutorToolCounts, request.ExecutorSlotProbes)
+	catalog, catalogErr := decodeNodeExecutorCatalog(request.ExecutorCatalog, request.ExecutorToolCounts)
 	if catalogErr != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": catalogErr.Error()})
 		return
 	}
 	if request.ExecutorMeta != nil {
+		// REMOVE_AFTER(1280): a node of 1279 sends its root facts apart, for 1278.
 		maps.Copy(request.ExecutorMeta, request.ExecutorMeta1279)
 	}
 	executorMeta, metaErr := validateNodeExecutorMeta(request.ExecutorMeta)
@@ -1782,23 +1783,12 @@ func (s *Server) memberNodeKey() string {
 // capability gates observe the same fields for remote executors.
 var nodeExecutorMetaIntKeys = []string{"build_version", "file_transfer_version", "file_stream_version", "filesystem_acl_version", "cores", "mem_mb", rootDoorMeta}
 
-var nodeExecutorMetaStringKeys = []string{"git_commit", "os", "hostname", "backend", "mode", "default_user", "default_home", "default_cwd", "physical_machine_id", rootRunsAsMeta, rootChildrenMeta}
+var nodeExecutorMetaStringKeys = []string{"git_commit", "os", "hostname", "backend", "mode", "default_user", "default_home", "default_cwd", "physical_machine_id", rootRunsAsMeta, rootChildrenMeta,
+	"self_repair_state", "self_repair_problem", updateCheckedAt}
+
+const updateCheckedAt = "self_repair_checked_at"
 
 var nodeExecutorMetaKeys = append(append([]string{}, nodeExecutorMetaIntKeys...), nodeExecutorMetaStringKeys...)
-
-// splitNodeExecutorMeta keeps the keys that 1278 does not know apart.
-// REMOVE_AFTER(1279): a writer of 1278 refuses the whole heartbeat over an
-// unknown key and ignores an unknown field. Then all keys go in executor_meta.
-func splitNodeExecutorMeta(meta map[string]any) (known, added map[string]any) {
-	known, added = maps.Clone(meta), map[string]any{}
-	for _, key := range []string{rootDoorMeta, rootRunsAsMeta, rootChildrenMeta} {
-		if value, ok := known[key]; ok {
-			added[key] = value
-			delete(known, key)
-		}
-	}
-	return known, added
-}
 
 // validateNodeExecutorMeta bounds the heartbeat capability announcement to
 // whitelisted scalar fields before it is stored or projected.
@@ -1841,10 +1831,12 @@ func validateNodeExecutorMeta(meta map[string]any) (map[string]any, error) {
 
 // executorMetaForWriter leaves out what the writer would refuse the whole
 // heartbeat for.
-// REMOVE_AFTER(1279): a 1280 node meets no writer older than 1279.
 func executorMetaForWriter(meta map[string]any, writerBuild int) map[string]any {
-	if writerBuild < 1279 {
-		delete(meta, "physical_machine_id")
+	// REMOVE_AFTER(1280): a writer of 1279 does not know the update report.
+	if writerBuild < 1280 {
+		for _, key := range []string{"self_repair_state", "self_repair_problem", updateCheckedAt} {
+			delete(meta, key)
+		}
 	}
 	return meta
 }
@@ -1875,6 +1867,12 @@ func (s *Server) memberLocalExecutorMeta() map[string]any {
 		}
 		if len(meta) == 0 {
 			return nil
+		}
+		// A time does not fit the bound of the integer fields.
+		if checked := intFromAny(meta[updateCheckedAt]); checked > 0 {
+			meta[updateCheckedAt] = strconv.Itoa(checked)
+		} else {
+			delete(meta, updateCheckedAt)
 		}
 		return meta
 	}
@@ -1976,15 +1974,17 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 	viewRevision, writerBuild := uint64(0), 0
 	if s.membershipView != nil {
 		viewRevision = s.membershipView.Revision
-		for _, node := range s.membershipView.Nodes {
-			if node != nil && node.NodeID == s.membershipView.WriterID {
-				writerBuild = node.HubBuildVersion
+		if !candidate {
+			for _, node := range s.membershipView.Nodes {
+				if node != nil && node.NodeID == s.membershipView.WriterID {
+					writerBuild = node.HubBuildVersion
+					break
+				}
 			}
 		}
 	}
 	s.membershipMu.Unlock()
-	probes := make(map[string]string)
-	catalog, counts, err := s.localNodeExecutorCatalog(probes)
+	catalog, counts, err := s.localNodeExecutorCatalog()
 	if err != nil {
 		log.Printf("membership executor catalog incomplete: %v", err)
 	}
@@ -1998,16 +1998,13 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		"endpoint": s.cfg.NodePublicURL, "local_name": localName, "local_id": localID, "local_fingerprint": localFingerprint,
 	}
 	if executorMeta != nil {
-		payload["executor_meta"], payload["executor_meta_1279"] = splitNodeExecutorMeta(executorMeta)
+		payload["executor_meta"] = executorMeta
 	}
 	if err != nil {
 		payload["executor_catalog_status"] = "incomplete"
 	} else if catalog != nil {
 		// Older writers strictly decode each descriptor but ignore additional
-		// heartbeat fields. Keep counts and probes outside the descriptor array.
-		if len(probes) > 0 {
-			payload["executor_slot_probes"] = probes
-		}
+		// heartbeat fields. Keep counts outside the descriptor array.
 		if len(counts) > 0 {
 			payload["executor_tool_counts"] = counts
 		}
@@ -2015,10 +2012,6 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		payload["executor_catalog_status"] = "complete"
 	}
 	body, _ := json.Marshal(payload)
-	if len(body) > nodeHeartbeatBodyLimit && len(probes) > 0 {
-		delete(payload, "executor_slot_probes")
-		body, _ = json.Marshal(payload)
-	}
 	if len(body) > nodeHeartbeatBodyLimit && len(counts) > 0 {
 		delete(payload, "executor_tool_counts")
 		body, _ = json.Marshal(payload)

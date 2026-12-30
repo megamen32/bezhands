@@ -380,3 +380,13 @@ func TestAClientThatCannotUpdateSaysWhy(t *testing.T) {
 		t.Fatalf("an updated client still looks broken: %v %v", row["status_reason"], row["client_update"])
 	}
 }
+
+func TestAFullThatCannotUpdateSaysWhy(t *testing.T) {
+	update := map[string]any{"problem": "HTTP 503"}
+	if reason := clientUpdateReason(update, 1280, 1280, true); reason != "Full не смог обновиться и попробует снова: HTTP 503" {
+		t.Fatalf("a full finds its next version itself, its trouble must show: %q", reason)
+	}
+	if reason := clientUpdateReason(update, 1280, 1280, false); reason != "" {
+		t.Fatalf("a client that already has the version of the hub: %q", reason)
+	}
+}

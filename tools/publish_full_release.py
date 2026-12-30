@@ -18,7 +18,6 @@ try:
     from .publisher_channel_cli import add_channel_store_argument, publisher_channel_head
     from .publish_node_release import CHANNEL_REPOSITORY
     from .ci_node_acceptance import SUITES as CI_NODE_RUNTIME_SUITES
-    from . import client_names_before_1279 as former
 except ImportError:
     import publish_node_release as node
     import verify_macos_release as macos
@@ -27,7 +26,6 @@ except ImportError:
     from publisher_channel_cli import add_channel_store_argument, publisher_channel_head
     from publish_node_release import CHANNEL_REPOSITORY
     from ci_node_acceptance import SUITES as CI_NODE_RUNTIME_SUITES
-    import client_names_before_1279 as former
 
 
 # A write to a renamed repository is not redirected: use the name of this run.
@@ -335,8 +333,6 @@ def publish(directory: Path, source: str, private_source: str, version: int,
         desktop_note = ('\nDesktop installers: Windows and notarized macOS available.' if mac_ready else
                         '\nDesktop installers: Windows and macOS (Intel and Apple Silicon). The DMG is ad hoc signed, without Developer ID or Apple notarization. Verify SHA-256 before opening. For a trusted copy blocked as unidentified, use System Settings → Privacy & Security → Open Anyway.')
     assets.extend(checked_node_assets(directory, node_dir))
-    if former.names(version):  # REMOVE_AFTER(1279): clients of 1276 to 1278 find this release only so.
-        assets.extend(former.write(directory, directory))
     ci_state = verify_ci_and_node(repository, source, private_source, version, ci_run, node_dir,
                                   node_release=node_release)
     if ci_artifact_attempt is not None:

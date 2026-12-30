@@ -338,7 +338,7 @@ def _full_tier_parallel(value):
 def test_initial_ci_wave_leaves_capacity_for_early_publisher():
     jobs = yaml.safe_load((WORKFLOWS / "public-ci.yml").read_text())["jobs"]
     initial = {name: job for name, job in jobs.items() if not job.get("needs")}
-    assert set(initial) == {"go-unit-tests", "node-artifact", "failover-e2e",
+    assert set(initial) == {"go-unit-tests", "node-artifact",
                             "candidate-client-contract", "macos-release-packages",
                             "public-python", "release-platform-critical"}
     total = 0
@@ -346,11 +346,10 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
         matrix = job.get("strategy", {}).get("matrix", {})
         expanded = len(matrix["include"]) if "include" in matrix else math.prod(len(values) for values in matrix.values())
         total += min(expanded, _full_tier_parallel(job.get("strategy", {}).get("max-parallel", expanded)))
-    assert "public-app-binding" in jobs["failover-e2e"]["strategy"]["matrix"]["suite"]
-    assert total == 16
+    assert total == 13
     assert total + 1 <= 20
     assert jobs["go-unit-tests-linux"]["needs"] == "macos-release-packages"
-    assert jobs["macos-build"]["needs"] == "macos-release-packages"
+    assert jobs["macos-build"]["needs"] == ["macos-release-packages", "node-artifact"]
     assert jobs["release-platform-android"]["needs"] == "node-artifact"
     assert jobs["windows-shellmcp"]["needs"] == ["node-artifact"]
     assert jobs["release-platform"]["needs"] == "release-platform-critical"
@@ -366,8 +365,6 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
     assert native["jobs"]["windows"]["needs"] == "windows-package"
     expanded_jobs = 0
     for name, job in jobs.items():
-        if name == "dev-release":
-            continue  # runs alone after the gate, only for a manual run of a release branch
         children = [job]
         if job.get("uses", "").startswith("./.github/workflows/"):
             workflow = Path(job["uses"]).name
@@ -379,9 +376,8 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
         for child in children:
             matrix = child.get("strategy", {}).get("matrix", {})
             expanded_jobs += len(matrix["include"]) if "include" in matrix else math.prod(len(values) for values in matrix.values())
-    # 49 before splitting Node acceptance into three separate exact-artifact shards,
-    # 52 before the browser tests got a job of their own.
-    assert expanded_jobs == 49
+    # 46 after retiring the obsolete failover matrix.
+    assert expanded_jobs == 46
 
     visiting, visited = set(), set()
 
@@ -400,7 +396,7 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
     for name in jobs:
         visit(name)
     assert visited == set(jobs)
-    assert set(jobs["ci-gate"]["needs"]) == set(jobs) - {"ci-gate", "dev-release"}
+    assert set(jobs["ci-gate"]["needs"]) == set(jobs) - {"ci-gate"}
 
 
 def _release_stage(*, matrix_node_assets=True, node_release="absent"):

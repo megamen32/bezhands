@@ -444,6 +444,8 @@ func bindOrderedRoster(ctx context.Context, control *orderedControl, cfg ordered
 				}
 			}
 			current, seen, cached, confirmed = next, info, cache, floor
+			self := next.nodes[cfg.NodeID]
+			control.self.Store(&self)
 		}
 		return current, nil
 	}

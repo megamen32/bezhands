@@ -521,8 +521,9 @@ def enable_autoupdate(root):
     job = {
         'Label': AUTOUPDATE_LABEL,
         'ProgramArguments': [sys.executable, str(script)],
-        'StartInterval': 600,
-        'RunAtLoad': True,
+        # The running Full starts the later checks. launchd only repeats one that
+        # left the Full itself unloaded: only then the check exits with an error.
+        'RunAtLoad': True, 'KeepAlive': {'SuccessfulExit': False},
         'StandardOutPath': str(root / 'logs/autoupdate.log'),
         'StandardErrorPath': str(root / 'logs/autoupdate.log'),
         'EnvironmentVariables': {'GPTADMIN_NODE_MACOS_ROOT': str(root)},
@@ -561,7 +562,7 @@ def cmd_autoupdate(args):
         script = root / 'current/scripts/gptadmin_node_macos_autoupdate.py'
         subprocess.run([sys.executable,str(script)],check=True,timeout=360); return
     enable_autoupdate(root)
-    print(json.dumps({'enabled':True,'interval_seconds':600,'launchd_loaded':True}))
+    print(json.dumps({'enabled':True,'launchd_loaded':True}))
 
 
 def main():

@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestNodeConnRedialsEstablishedSocketOnceBeforeBackoff(t *testing.T) {
+func TestNodeConnRedialsAtOnceAfterARestartOrTwo(t *testing.T) {
 	writer := nodeConnWriterNode(t, "writer-node")
 	target := "shell:member-a"
 	h := writer.Handler()
@@ -42,18 +42,20 @@ func TestNodeConnRedialsEstablishedSocketOnceBeforeBackoff(t *testing.T) {
 	}
 	await(8 * time.Second)
 	waitForNodeConn(t, writer, target)
-	first := writer.nodeConns.get(target)
-	first.close()
-	await(3 * time.Second)
-	waitForNodeConn(t, writer, target)
-	second := writer.nodeConns.get(target)
-	if second == first {
-		t.Fatal("old connection was not replaced")
+	// An update and the rollback right after it are two restarts in a few seconds.
+	for restart := 1; restart <= nodeConnImmediateRedials; restart++ {
+		conn := writer.nodeConns.get(target)
+		conn.close()
+		await(3 * time.Second)
+		waitForNodeConn(t, writer, target)
+		if writer.nodeConns.get(target) == conn {
+			t.Fatal("old connection was not replaced")
+		}
 	}
-	second.close()
+	writer.nodeConns.get(target).close()
 	select {
 	case <-attempts:
-		t.Fatal("a rapid second disconnect drained the bounded reconnect allowance")
+		t.Fatal("closing again and again was not slowed down")
 	case <-time.After(300 * time.Millisecond):
 	}
 }

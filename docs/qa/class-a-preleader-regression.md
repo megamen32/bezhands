@@ -21,7 +21,7 @@ the resource is Class A.
   classification test or a mesh routing guarantee.
 * In quorum mode, ordinary execution lands after
   `CurrentTerm` and `VerifyLeader` in
-  [quorum_runtime.go](../../go-hub/internal/hub/quorum_runtime.go),
+  `quorum_runtime.go` (удалён вместе с кворумным режимом),
   around 436. Limited local/fenced/schema cases follow that
   verification. The local-dispatch helper only considers `/mcp` and
   `/mcp-relay/call{,_mcp_tool}`, not `/server/<alias>/mcp`.

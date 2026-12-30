@@ -255,18 +255,25 @@ func claimsSubject(claims map[string]any) connectionrights.Subject {
 }
 
 type connectionRightsBundle struct {
-	Profiles map[string]AccessProfile `json:"profiles,omitempty"`
-	Schema   int                      `json:"schema"`
-	Revision string                   `json:"revision"`
+	Apps     map[string]standbyApp     `json:"standby_apps,omitempty"`
+	Bindings map[string]standbyBinding `json:"token_profiles,omitempty"`
+	Profiles map[string]AccessProfile  `json:"profiles,omitempty"`
+	Schema   int                       `json:"schema"`
+	Revision string                    `json:"revision"`
 	// Generation is the access state these decisions were made from.
-	Generation  uint64                        `json:"generation,omitempty"`
-	Unchanged   bool                          `json:"unchanged,omitempty"`
-	Key         string                        `json:"key,omitempty"`
-	Transitions []connectionrights.Transition `json:"home_transitions,omitempty"`
-	TokenKID    string                        `json:"token_kid,omitempty"`
-	Issuers     []string                      `json:"issuers,omitempty"`
-	Resources   []string                      `json:"resources,omitempty"`
-	Records     []connectionrights.Record     `json:"records,omitempty"`
+	Generation uint64 `json:"generation,omitempty"`
+	Unchanged  bool   `json:"unchanged,omitempty"`
+	// StandbyAccess confirms that the leader journaled the reported sign-ins.
+	StandbyAccess bool                          `json:"standby_access_received,omitempty"`
+	Key           string                        `json:"key,omitempty"`
+	Transitions   []connectionrights.Transition `json:"home_transitions,omitempty"`
+	TokenKID      string                        `json:"token_kid,omitempty"`
+	Issuers       []string                      `json:"issuers,omitempty"`
+	Resources     []string                      `json:"resources,omitempty"`
+	Records       []connectionrights.Record     `json:"records,omitempty"`
+	// Machines are the machines the owner approved at home, signed with Key.
+	// Only a standby receives them; see standby_machines.go.
+	Machines *connectionrights.MachineList `json:"approved_machines,omitempty"`
 }
 
 func (b connectionRightsBundle) withRecords(records connectionRecords) connectionRightsBundle {

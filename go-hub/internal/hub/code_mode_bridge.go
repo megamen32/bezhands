@@ -1669,7 +1669,7 @@ func (b *codeModeBridge) dispatchMode(callRequest *http.Request, target, tool st
 		// The same number must reach the executor whichever Hub forwards the call.
 		if match, err := operationMatch(callRequest, target, tool, callArgs); err == nil {
 			request, _ := callRequest.Context().Value(operationRequestKey{}).(*operationRequest)
-			idempotencyKey = request.numberedKey(match)
+			idempotencyKey = b.server.floatingKey(callRequest, target, request.numberedKey(match))
 		}
 	}
 	// The script needs the same envelope from another node as from this one; the

@@ -89,7 +89,7 @@ sudo bezhands urls --json  # machine-readable output
 可选附加功能：
 
 - [MCP 代理中继](./MCP_PROXY_RELAY.md)
-- [网络钩子](./WEBHOOKS.md)
+- [网络钩子](../WEBHOOKS.md)
 
 ## 故障排除
 

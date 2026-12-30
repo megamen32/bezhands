@@ -106,10 +106,10 @@ type Config struct {
 	ReaderOfflineSharedSigner bool
 	OfflineDurableBearer      bool
 	AuthSourceID              string
-	LegacyMemberControlSource string
 	AuthSnapshotReserveBytes  int64
 	AuthSnapshotBudget        int
 	DefaultTimeout            time.Duration
+	ChildSchemaLogInterval    time.Duration
 	PollMaxTimeout            time.Duration
 	// ActionSyncWait bounds how long the HTTP Actions facade waits for a
 	// queued shell/child MCP operation before returning a durable job handle.
@@ -153,9 +153,6 @@ type Config struct {
 	BridgeKey                  string
 	Now                        func() time.Time
 	RegistryStateFile          string
-	FailoverConfigFile         string
-	FailoverStateFile          string
-	FailoverReclaimCommandFile string
 	InstructionContextRequired bool
 	InstructionSessionReceipts bool
 	StartupInstructionsFile    string
@@ -189,12 +186,15 @@ type Config struct {
 func FromEnv() Config {
 	port := env("GPTADMIN_HUB_PORT", env("HUB_PORT", env("PORT", "9001")))
 	// Keep the installer/legacy HUB_BIND input while failing closed to the
-	// loopback interface when no explicit deployment host is configured. Public
-	// HAOS/failover deployments set HUB_HOST explicitly at their boundary.
+	// loopback interface when no explicit deployment host is configured.
 	host := env("GPTADMIN_HUB_HOST", env("HUB_HOST", env("HUB_BIND", "127.0.0.1")))
 	root := env("GPTADMIN_ROOT", ".")
 	cfgDir := env("GPTADMIN_CONFIG_DIR", filepath.Join(root, "config"))
 	defTimeout := secondsEnv("MCP_RELAY_DEFAULT_TIMEOUT", 30)
+	schemaLogInterval, intervalValid := parseChildSchemaLogInterval(strings.TrimSpace(os.Getenv("GPTADMIN_CHILD_SCHEMA_LOG_INTERVAL")))
+	if !intervalValid {
+		log.Print("invalid GPTADMIN_CHILD_SCHEMA_LOG_INTERVAL; using the documented default")
+	}
 	pollTimeout := 0
 	if raw := strings.TrimSpace(os.Getenv("MCP_RELAY_POLL_MAX_TIMEOUT")); raw != "" {
 		value, err := strconv.Atoi(raw)
@@ -242,10 +242,10 @@ func FromEnv() Config {
 		StandaloneAutoTrust:        truthyString(env("GPTADMIN_STANDALONE", "0")),
 		OperationSequenceV1:        truthyString(env("GPTADMIN_OPERATION_SEQUENCE_V1", "0")),
 		AuthSourceID:               strings.TrimSpace(env("GPTADMIN_AUTH_SOURCE_ID", "")),
-		LegacyMemberControlSource:  strings.TrimSpace(env("GPTADMIN_LEGACY_MEMBER_CONTROL_SOURCE_ID", "")),
 		AuthSnapshotReserveBytes:   authSnapshotReserveFromEnv(),
 		AuthSnapshotBudget:         positiveIntEnv("GPTADMIN_AUTH_SNAPSHOT_MAX_BYTES", authSnapshotDefaultBudget),
 		DefaultTimeout:             time.Duration(defTimeout) * time.Second,
+		ChildSchemaLogInterval:     schemaLogInterval,
 		PollMaxTimeout:             time.Duration(pollTimeout) * time.Second,
 		ActionSyncWait:             time.Duration(actionSyncWaitMS) * time.Millisecond,
 		ShutdownGrace:              time.Duration(shutdownGrace) * time.Second,
@@ -269,9 +269,6 @@ func FromEnv() Config {
 		BridgeKey:                  env("MCP_BRIDGE_KEY", env("CTL_TOKEN", "")),
 		Now:                        time.Now,
 		RegistryStateFile:          env("GPTADMIN_REGISTRY_STATE_FILE", filepath.Join(cfgDir, "registry_state.json")),
-		FailoverConfigFile:         env("GPTADMIN_FAILOVER_CONFIG_FILE", filepath.Join(cfgDir, "failover_config.json")),
-		FailoverStateFile:          env("GPTADMIN_FAILOVER_STATE_FILE", filepath.Join(cfgDir, "failover_state.json")),
-		FailoverReclaimCommandFile: env("GPTADMIN_FAILOVER_RECLAIM_COMMAND_FILE", filepath.Join(cfgDir, "failover_reclaim_command.json")),
 		InstructionContextRequired: truthyString(env("GPTADMIN_INSTRUCTION_CONTEXT_REQUIRED", "1")),
 		InstructionSessionReceipts: truthyString(env("GPTADMIN_INSTRUCTION_SESSION_RECEIPTS", "1")),
 		StartupInstructionsFile:    env("GPTADMIN_STARTUP_INSTRUCTIONS_FILE", filepath.Join(cfgDir, "startup_instructions.md")),
@@ -459,6 +456,7 @@ var hubSettingRegistry = []hubSettingDefinition{
 	{Key: "mcp_offline_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Когда машина считается не на связи", Description: "Сколько секунд хаб ждёт сигнала от машины, прежде чем показать «Не в сети».", Default: 90, Minimum: intPtr(15), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 10},
 	{Key: "mcp_stale_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Когда связь считается давно потерянной", Description: "Через сколько секунд без сигнала машина считается давно пропавшей. Не меньше предыдущего срока.", Default: 3600, Minimum: intPtr(60), Maximum: intPtr(2592000), Unit: "seconds", RestartRequired: false, Order: 20},
 	{Key: "completed_job_retention_hours", Type: "integer", Category: "jobs", Title: "Хранение завершённых задач", Description: "Сколько часов хранить завершённые задачи.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 10},
+	{Key: childCallWaitSetting, Type: "integer", Category: "jobs", Title: "Сколько ждать ответа дочернего MCP", Description: "Сколько секунд вызов дочернего сервера по его прямому адресу ждёт окончательный ответ, прежде чем вернуть номер задачи. Ответ приходит целиком и клиенту с потоком, и клиенту без потока. Машина сама прерывает вызов дочернего сервера через EXEC_TIMEOUT, по умолчанию 300 секунд.", Default: 330, Minimum: intPtr(1), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 19},
 	{Key: "orphan_shell_job_min_age_seconds", Type: "integer", Category: "jobs", Title: "Когда потерянная команда считается сорвавшейся", Description: "Если машина перестала сообщать о команде, хаб отметит её ошибкой не раньше этого срока и не раньше её собственного срока плюс 5 минут.", Default: 900, Minimum: intPtr(300), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 20},
 	{Key: "audit_max_events", Type: "integer", Category: "audit", Title: "Audit events в памяти", Description: "Максимальное число последних audit events, удерживаемых Hub в памяти.", Default: 500, Minimum: intPtr(100), Maximum: intPtr(50000), Unit: "events", RestartRequired: false, Advanced: true, Order: 10},
 	{Key: "audit_security_events", Type: "integer", Category: "audit", Title: "События безопасности в журнале", Description: "Сколько последних входов, открытий секретов и изменений защиты просматривает журнал. Сам файл не обрезается.", Default: 5000, Minimum: intPtr(100), Maximum: intPtr(20000), Unit: "events", RestartRequired: false, Advanced: true, Order: 12},
@@ -722,6 +720,7 @@ type Server struct {
 	drainingPolls        bool            // guarded by mu
 	stopSubscriptions    <-chan struct{} // set before serving; ordinary calls keep their shutdown grace
 	schemaResources      mcpSchemaResourceCache
+	childSchemaLog       childSchemaLogWindow
 	instructionReceiptMu sync.Mutex
 	instructionReceipts  map[string]instructionReceipt
 	contextHintMu        sync.Mutex
@@ -777,6 +776,7 @@ type Server struct {
 	fleetTransferAllowlistErr error
 	meshCore                  *meshroute.Verifier
 	meshCoreErr               error
+	floating                  *floatingServers
 	ordered                   *orderedControl
 	peerTLS                   *peerTLS
 	nodePeerClient            *http.Client
@@ -798,12 +798,15 @@ type Server struct {
 	membershipLoadErr         error
 	nodeIdentity              *nodeIdentity
 	memberProblem             atomic.Pointer[string]
-	memberCandidate           string // membership loop only
-	memberRoute               string // guarded by mu
-	writerAnswered            chan struct{} // after a failure, for the connection loop
+	memberCandidate           string                 // membership loop only
+	memberRoute               string                 // guarded by mu
+	writerAnswered            chan struct{}          // after a failure, for the connection loop
 	foundWriter               atomic.Pointer[string] // host:port that the writer's pin does not cover
 	membership                *nodeMembershipState
 	membershipView            *nodeMembershipView
+	standbyVerifiers          sync.Map // executors that polled this standby asking for signed access
+	standbyAccess             standbyAccess
+	standbyKey                func() []byte
 	membershipRoutes          map[string]nodePeerRoute
 	membershipRouteMeta       map[string]map[string]any
 	authMu                    sync.RWMutex
@@ -857,7 +860,6 @@ type Server struct {
 	foundKeys                 foundKeys
 	audit                     []auditEvent
 	authRate                  map[string]authRateWindow
-	failover                  FailoverConfig
 
 	updateStatePath     string
 	updateLockPath      string
@@ -894,6 +896,9 @@ type Server struct {
 }
 
 func New(cfg Config) *Server {
+	if !validChildSchemaLogInterval(cfg.ChildSchemaLogInterval) {
+		cfg.ChildSchemaLogInterval = defaultChildSchemaLogInterval
+	}
 	if cfg.AuthSnapshotReserveBytes == 0 {
 		cfg.AuthSnapshotReserveBytes = authSnapshotDefaultReserve
 	}
@@ -958,6 +963,11 @@ func New(cfg Config) *Server {
 		webauthnState = defaultWebAuthnState()
 	}
 	s := &Server{
+		standbyKey: sync.OnceValue(func() []byte {
+			key := make([]byte, 32)
+			rand.Read(key)
+			return key
+		}),
 		taskRuntimeStop:   make(chan struct{}),
 		nodeConns:         newNodeConnRegistry(),
 		fileShares:        fileShareStore{path: filepath.Join(cfg.ConfigDir, "file-shares.json")},
@@ -1147,7 +1157,6 @@ func New(cfg Config) *Server {
 	if err := s.loadWebhookState(); err != nil {
 		log.Printf("webhook state load failed path=%s err=%v", s.webhookStatePath(), err)
 	}
-	s.failover = s.loadFailoverConfig()
 	home := os.Getenv("GPTADMIN_HOME")
 	if home == "" {
 		userHome, _ := os.UserHomeDir()
@@ -2090,6 +2099,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc(memberQueuePrefix, s.memberExecutorQueue)
 	mux.HandleFunc(meshCommandsPath, s.requireCtl(s.meshCommandsHTTP))
 	mux.HandleFunc("/admin/api/node/drain", s.requireCtl(s.nodeDrainHTTP))
+	mux.HandleFunc(updateTurnPath, s.requireCtl(s.updateTurnHTTP))
 	mux.HandleFunc(plannedCapabilityPath, s.plannedCapabilityHTTP)
 	mux.HandleFunc("/admin/api/node/handoff", s.requireCtl(s.nodeHandoffHTTP))
 	mux.HandleFunc("/admin/api/agents/connect-info", s.requireCtl(s.trackAccessOperation(s.adminAgentConnectInfo)))
@@ -2116,10 +2126,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/artifacts/shellmcp.tar.gz", s.requireArtifact(s.shellmcpArtifactDownload))
 	mux.HandleFunc("/artifacts/shellmcp-android-arm64.json", s.requireArtifact(s.androidShellmcpArtifactManifest))
 	mux.HandleFunc("/artifacts/shellmcp-android-arm64.bin", s.requireArtifact(s.androidShellmcpArtifactDownload))
-	// REMOVE_AFTER(1279): old names of the shellmcp artifacts, for services that
-	// still have ROOTD_UPDATE_MANIFEST_URL.
-	mux.HandleFunc("/artifacts/rootd.json", s.requireArtifact(s.shellmcpArtifactManifest))
-	mux.HandleFunc("/artifacts/rootd.tar.gz", s.requireArtifact(s.shellmcpArtifactDownload))
 	mux.HandleFunc("/heartbeat", s.requireShell(s.heartbeat))
 	mux.HandleFunc("/servers", s.requireCtl(s.serversList))
 	mux.HandleFunc("/bulk/exec", s.requireCtl(s.bulkExec))
@@ -2133,8 +2139,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/mcp-relay/list_mcp_servers", s.requireCtl(s.mcpRelayServers))
 	// Read by the installer in cli.py. Not in OpenAPI.
 	mux.HandleFunc("/mcp-relay/agents", s.requireCtl(s.mcpRelayAgents))
-	// REMOVE_AFTER(1279): the old name of /mcp-relay/servers.
-	mux.HandleFunc("/mcp-relay/list_mcp_agents", s.requireCtl(s.mcpRelayAgents))
 	mux.HandleFunc("/mcp-relay/list_mcp_tools", s.requireCtl(s.mcpRelayTools))
 	mux.HandleFunc("/mcp-relay/tools", s.requireCtl(s.mcpRelayTools))
 	mux.HandleFunc("/mcp-relay/expand", s.requireCtl(s.mcpRelayExpand))
@@ -2172,8 +2176,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/_services/", s.httpServiceEndpoint)
 	mux.HandleFunc(browserGrepMeshPrefix, s.browserGrepMeshEndpoint)
 	mux.HandleFunc("/server/", s.serverMCPEndpoint)
-	// REMOVE_AFTER(1279): the old form of /server/, for MCP URLs pinned in clients.
-	mux.HandleFunc("/agent/", s.agentMCPEndpoint)
 	mux.HandleFunc("/connection/", s.connectionMCPEndpoint)
 	mux.HandleFunc("/mcp-prompt/prompt", s.mcpPrompt)
 	mux.HandleFunc("/mcp-prompt/call", s.mcpPromptCall)
@@ -2238,10 +2240,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/admin/api/instruction-sets", s.requireCtl(s.adminInstructionSets))
 	mux.HandleFunc("/admin/api/instruction-sets/", s.requireCtl(s.adminInstructionSet))
 	mux.HandleFunc("/admin/api/update", s.requireCtl(s.adminTriggerUpdate))
-	mux.HandleFunc("/admin/api/failover/state", s.requireCtl(s.adminFailoverState))
-	mux.HandleFunc("/admin/api/failover/reclaim/accept", s.requireCtl(s.adminFailoverReclaimAccept))
-	mux.HandleFunc("/admin/api/failover/reclaim", s.requireCtl(s.adminFailoverReclaim))
-	mux.HandleFunc("/admin/api/failover", s.requireCtl(s.adminFailover))
 	mux.HandleFunc("/admin/api/jobs", s.requireCtl(s.adminJobs))
 	mux.HandleFunc("/admin/api/tasks/", s.requireCtl(s.adminTaskReceipt))
 	mux.HandleFunc("/admin/api/mcp/tool", s.requireCtl(s.adminMCPTool))
@@ -2280,7 +2278,7 @@ func (s *Server) Handler() http.Handler {
 		operationalErrors = &operationalErrorStore{dir: filepath.Join(s.cfg.ConfigDir, "operational-errors"), segmentBytes: segment, now: s.now}
 	}
 	handler := withRequestTrace(withIngressAudit(withCORS(s.withCloudOSAuth(s.withMemberAdmission(s.authSnapshotGate(mux)))), operationalErrors))
-	return s.withLocalIngressReadiness(s.withExposeIngress(s.trackAnswers(handler)))
+	return s.withLocalIngressReadiness(s.withExposeIngress(s.trackAnswers(s.standbyGate(handler))))
 }
 
 // cloudOSUI serves the locally installed CloudOS UI (cloudos-ui build output
@@ -2443,8 +2441,21 @@ func (s *Server) withCloudOSAuth(next http.Handler) http.HandlerFunc {
 }
 
 func (s *Server) cloudOSAuthOk(w http.ResponseWriter, r *http.Request) bool {
-	if strings.TrimSpace(r.Header.Get("Authorization")) != "" {
-		return s.mcpAuth(w, r)
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
+		if !s.mcpAuth(w, r) {
+			return false
+		}
+		// The control token is the owner's own credential. Every other
+		// connection needs the rights requireCtl demands for the admin API.
+		if s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken) {
+			return true
+		}
+		if !s.clientHTTPPathAllowed(r) {
+			s.authAudit("cloudos_auth_denied", r, map[string]any{"reason": "connection rights"})
+			writeJSON(w, http.StatusForbidden, map[string]any{"detail": "Cloud OS requires an administrator connection"})
+			return false
+		}
+		return true
 	}
 	if s.cfg.AdminPassword != "" && s.adminSessionValid(r) {
 		s.authAudit("cloudos_auth_ok", r, map[string]any{"auth_kind": "admin_cookie"})
@@ -2724,6 +2735,16 @@ func (s *Server) requireArtifact(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) requireShell(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if s.localStandby() {
+			r.Header.Del(selfEnrollTokenHeader)
+			r.Header.Del(globalShellAuthHeader)
+			if !s.standbyShellAuthenticated(r) {
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "unauthorized"})
+				return
+			}
+			next(w, r)
+			return
+		}
 		expected := s.cfg.ShellToken
 		credentialClass := durableProbeNoCredential
 		if expected != "" {
@@ -3611,9 +3632,6 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if err := s.saveObservedRegistryLocked(); err != nil {
 		log.Printf("registry state save failed: %v", err)
 	}
-	if err := s.saveFailoverStateBundleLocked(); err != nil {
-		log.Printf("failover state save failed: %v", err)
-	}
 	runtimeSettings := s.executorSettingsLocked(name)
 	s.mu.Unlock()
 	s.announceRevocations(runtimeSettings)
@@ -3634,6 +3652,10 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, _ := url.PathUnescape(parts[0])
+	if checksConnectionRights(r) {
+		// Authenticated by requireShell: a standby may send this executor commands.
+		s.standbyVerifiers.Store(canonicalShellQueueName(name), true)
+	}
 	origin := s.memberPollOriginFallback()
 	if len(parts) == 2 && parts[1] == "durable-capability" && r.Method == http.MethodGet {
 		s.mu.Lock()
@@ -4062,12 +4084,12 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 		mode = "long_poll"
 	}
 	meta := map[string]any{
-		"mode":                  mode,
-		"transport_role":        firstNonEmpty(r.URL.Query().Get("transport_role"), "shellmcp_transport_layer"),
-		"backend":               firstNonEmpty(r.URL.Query().Get("backend"), "local"),
-		"poll_heartbeat":        true,
-		"connection_rights":     checksConnectionRights(r),
-		"heartbeat_best_effort": true,
+		"mode":                          mode,
+		"transport_role":                firstNonEmpty(r.URL.Query().Get("transport_role"), "shellmcp_transport_layer"),
+		"backend":                       firstNonEmpty(r.URL.Query().Get("backend"), "local"),
+		"poll_heartbeat":                true,
+		"executor_checks_signed_rights": checksConnectionRights(r),
+		"heartbeat_best_effort":         true,
 	}
 	for _, key := range []string{"server_id", "public_key", "fingerprint", "hostname", "base_url", "os", "arch", "git_commit", "default_user", "default_home", "default_cwd", "self_repair_state", "physical_machine_id"} {
 		if v := strings.TrimSpace(r.URL.Query().Get(key)); v != "" {
@@ -4142,6 +4164,9 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 		for k, v := range meta {
 			a.Meta[k] = v
 		}
+		// The old meta key sat in a machine card where its false value read as
+		// "the caller has no rights"; it names an executor capability only.
+		delete(a.Meta, "connection_rights")
 		if recordedIdentity != nil {
 			syncShellIdentityRecord(a.Meta, recordedIdentity)
 		}
@@ -4189,9 +4214,6 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 	if err := s.saveObservedRegistryLocked(); err != nil {
 		log.Printf("registry state save failed: %v", err)
 	}
-	if err := s.saveFailoverStateBundleLocked(); err != nil {
-		log.Printf("failover state save failed: %v", err)
-	}
 	return approved
 }
 
@@ -4206,6 +4228,9 @@ func shellIdentityFromMap(values map[string]any) map[string]string {
 }
 
 func (s *Server) shellIdentityApprovedLocked(agentID string, identity map[string]string) bool {
+	if s.localStandby() {
+		return s.standbyMachineApproved(agentID, identity)
+	}
 	if len(identity) == 0 {
 		return true
 	}
@@ -4792,24 +4817,44 @@ func (s *Server) mcpRelayResult(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"detail": "relay job already has a terminal result"})
 		return
 	}
+	var failure any
+	if res.OK != nil && !*res.OK {
+		if failure = res.Error; failure == nil {
+			failure = "the MCP server reported a failure without a reason"
+		}
+	}
+	if err := s.finishRelayJobLocked(job, res.Result, failure); err != nil {
+		log.Printf("task result commit failed: %v", err)
+		s.mu.Unlock()
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task result persistence failed; retry delivery"})
+		return
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// finishRelayJobLocked stores the end of a relay job and wakes who waits for it.
+func (s *Server) finishRelayJobLocked(job *relayJob, result map[string]any, failure any) error {
 	change := s.beginTaskMutationLocked(job.ID)
 	job.DoneAt = nowFloat()
-	job.Result = mapValue(s.maskOutput(nil, res.Result, true))
-	if res.OK != nil && !*res.OK {
+	job.Result = mapValue(s.maskOutput(nil, result, true))
+	job.Status = "completed"
+	if failure != nil {
 		job.Status = "failed"
-		job.Error = s.maskOutput(nil, res.Error, true)
-	} else {
-		job.Status = "completed"
+		job.Error = s.maskOutput(nil, failure, true)
 	}
 	// A dispatch job that shares the task id follows the receipt into its
 	// terminal state, so no record of this task stays unfinished.
 	s.finishTaskRecordsLocked(job.ID, job.Status, job.Error)
-	for _, entry := range s.idempotency {
+	for key, entry := range s.idempotency {
 		if entry.JobID == job.ID {
 			entry.Response = cloneMap(relayJobResponse(job))
+			if notExecuted(failure) {
+				delete(s.idempotency, key)
+			}
 		}
 	}
-	fields := map[string]any{"server_id": agentID, "job_id": res.ID, "status": job.Status}
+	fields := map[string]any{"server_id": job.AgentID, "job_id": job.ID, "status": job.Status}
 	if job.TraceID != "" {
 		fields["trace_id"] = job.TraceID
 	}
@@ -4818,14 +4863,10 @@ func (s *Server) mcpRelayResult(w http.ResponseWriter, r *http.Request) {
 	}
 	s.addAuditLocked("mcp_result", fields)
 	if err := change.commit(); err != nil {
-		log.Printf("task result commit failed: %v", err)
-		s.mu.Unlock()
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task result persistence failed; retry delivery"})
-		return
+		return err
 	}
 	s.cond.Broadcast()
-	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	return nil
 }
 
 func (s *Server) mcpRelayServers(w http.ResponseWriter, r *http.Request) {
@@ -4913,7 +4954,7 @@ func agentAsServer(a Agent) map[string]any {
 		"status":       a.Status,
 		"last_seen":    a.LastSeen,
 		"capabilities": a.Capabilities,
-		"meta":         redactPublicMetadata(a.Meta),
+		"meta":         executorRightsMeta(redactPublicMetadata(a.Meta)),
 	}
 	if a.Label != "" {
 		server["label"] = a.Label
@@ -4923,6 +4964,23 @@ func agentAsServer(a Agent) map[string]any {
 		server["paired"] = true
 	}
 	return server
+}
+
+// executorRightsMeta renames a registry's legacy connection_rights entry to
+// the executor-capability name in every detailed discovery answer, so the old
+// key can no longer sit beside the caller's own access fields.
+func executorRightsMeta(value any) any {
+	meta, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	if legacy, found := meta["connection_rights"]; found {
+		if _, kept := meta["executor_checks_signed_rights"]; !kept {
+			meta["executor_checks_signed_rights"] = legacy
+		}
+		delete(meta, "connection_rights")
+	}
+	return meta
 }
 
 // redactPublicMetadata removes credentials from agent metadata before it is
@@ -5048,7 +5106,7 @@ func (s *Server) publicAgentsLocked(r *http.Request) []Agent {
 	agents := make([]Agent, 0, len(s.agents)+len(virtualMCPDefinitions)+1)
 	hub := s.hubAgentLocked()
 	agents = append(agents, s.withExposeMetaLocked(hub, r))
-	agents = append(agents, s.withExposeMetaLocked(Agent{AgentID: "control:hub", Name: "Control: Hub", Kind: "virtual_control", Transport: "internal", Status: "online", Capabilities: []string{"hub_settings", "webhooks", "failover"}, Meta: map[string]any{"backing_server_id": "hub"}}, r))
+	agents = append(agents, s.withExposeMetaLocked(Agent{AgentID: "control:hub", Name: "Control: Hub", Kind: "virtual_control", Transport: "internal", Status: "online", Capabilities: []string{"hub_settings", "webhooks"}, Meta: map[string]any{"backing_server_id": "hub"}}, r))
 	for _, virtual := range s.virtualAgentsLocked() {
 		agents = append(agents, s.withExposeMetaLocked(virtual, r))
 	}
@@ -5117,6 +5175,9 @@ func (s *Server) publicAgentsLocked(r *http.Request) []Agent {
 		for key, value := range s.membershipRouteMeta[id] {
 			member.Meta[key] = value
 		}
+		if problem := s.memberTroubles.text(id, s.now()); problem != "" {
+			member.Meta["connection_problem"] = problem
+		}
 		agents = append(agents, s.withExposeMetaLocked(member, r))
 		if route.CatalogFresh && firstString(member.Meta, "membership_catalog_status") == "complete" {
 			parents = append(parents, member)
@@ -5124,6 +5185,9 @@ func (s *Server) publicAgentsLocked(r *http.Request) []Agent {
 		if supportsPairedFileTarget(member) {
 			agents = append(agents, s.withExposeMetaLocked(fileAgentForShell(member), r))
 		}
+	}
+	for _, agent := range s.floatingAgents() {
+		agents = append(agents, s.withExposeMetaLocked(agent, r))
 	}
 	bindings := s.validPublicBindingsLocked()
 	usedSlugs := map[string]bool{}
@@ -5559,6 +5623,10 @@ func (s *Server) mcpRelayCall(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, status, map[string]any{"detail": "personal MCP ownership reservation failed", "executed": false})
 		return
 	}
+	if refusal := s.standbyTargetRefusal(target); refusal != "" {
+		writeJSON(w, http.StatusConflict, standbyFailure(target, refusal))
+		return
+	}
 	if s.forwardNodePeerCall(w, r, target, originalBody.Bytes()) {
 		return
 	}
@@ -5868,6 +5936,9 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 			key, fromClient, repeated = s.keyForOperation(r, target, toolName, args)
 			serverKey = !fromClient
 		}
+		if _, floats := s.floatingRecord(target); floats {
+			r = withKeyBirth(r, key, serverKey, repeated)
+		}
 	} else {
 		key = strings.TrimSpace(key)
 	}
@@ -6017,6 +6088,9 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 	entry.Response = cloneMap(response)
 	entry.Status = status
 	close(entry.Done)
+	if notExecuted(response["error"]) {
+		delete(s.idempotency, entryKey)
+	}
 	if entry.JobID != "" {
 		if err := s.saveTaskStateLocked(entry.JobID); err != nil {
 			log.Printf("task/idempotency state save failed: %v", err)
@@ -6417,7 +6491,7 @@ func (s *Server) mcpRelayJob(w http.ResponseWriter, r *http.Request) {
 	}
 	relay := s.relayJobs[jobID]
 	shell := s.shellJobs[jobID]
-	if needsClientReceipt(r, shell) {
+	if s.needsClientReceipt(r, shell) {
 		relay, shell = nil, nil
 	}
 	var relayCaller, shellCaller *taskCaller
@@ -6531,6 +6605,9 @@ func (s *Server) enqueueRelayWithTraceParentForRequest(r *http.Request, agentID,
 	} else {
 		s.recordVaultUsesLocked(r, id)
 		s.relayQueues[agentID] = append(s.relayQueues[agentID], id)
+		if record, floats := s.floatingRecord(agentID); floats {
+			go s.runFloatingJob(id, record, keyBirth(r))
+		}
 	}
 	s.cond.Broadcast()
 	s.mu.Unlock()
@@ -6655,6 +6732,9 @@ func (s *Server) callHubToolForRequest(r *http.Request, name string, args map[st
 	}
 	if isWebhookHubTool(name) {
 		return s.callWebhookHubTool(name, args)
+	}
+	if name == floatingTool {
+		return s.callFloatingTool(r, args)
 	}
 	if name == "expand" {
 		return s.expandOperation(r, args), http.StatusOK
@@ -7007,6 +7087,9 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	if toolName == "" {
 		return map[string]any{"server_id": target, "status": "failed", "error": "missing tool name"}
 	}
+	if refusal := s.standbyShellRefusal(server, len(secretValues) > 0); refusal != "" {
+		return standbyFailure(target, refusal)
+	}
 	if toolName == "shell_exec" {
 		if _, hasStdin := args["stdin"]; hasStdin {
 			// Older agents silently discard unknown stdin fields. Refuse before
@@ -7123,7 +7206,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		}
 	}()
 	s.mu.Lock()
-	if problem := s.homeProblemLocked("shell:"+server); problem != "" {
+	if problem := s.homeProblemLocked("shell:" + server); problem != "" {
 		s.mu.Unlock()
 		return map[string]any{"server_id": target, "status": "failed", "error": problem, "executed": false}
 	}
@@ -7328,6 +7411,7 @@ func (s *Server) hubTools() []map[string]any {
 func hubTools() []map[string]any {
 	tools := []map[string]any{
 		publishPortDefinition(),
+		floatingToolDefinition(),
 		{"name": "discover", "description": "Find hosts and children by name/ref. Query password, secret or API key for secret_request. Setup help: control:hub control_catalog(section=deployment).", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}, "status": map[string]any{"type": "string"}, "detail": toolOutputDetailSchema(), "client": connectorClientSchema()}}},
 		searchToolDefinition(),
 		{"name": "schema", "description": "Read the exact input schema for one named target tool, or compact target tool summaries. Use search for MCP tool catalog discovery.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"target": map[string]any{"type": "string"}, "tool": map[string]any{"type": "string"}, "detail": toolOutputDetailSchema()}, "required": []string{"target"}, "additionalProperties": false}, "annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}},
@@ -7390,10 +7474,10 @@ func shellTools() []map[string]any {
 func childMCPToolDefinitions() []map[string]any {
 	return []map[string]any{
 		{"name": "mcp_manage", "description": "Add, inspect or remove child MCP servers on this host. Add stdio: {action:'upsert', config:{ref, command, args}}. Add remote: {action:'upsert', config:{ref, url}} plus oauth:true for an OAuth server, then {action:'oauth_start', ref} returns authorization_url that a human can open on any device (the callback returns through this Hub); {action:'oauth_state', ref} shows progress. Use the child with mcp_tools {ref} / mcp_call {ref,name,arguments} here or target mcp:shell:<host>:<ref>.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"expected_revision": map[string]any{"type": "string", "pattern": "^(absent|[0-9a-f]{64})$", "description": "upsert/remove only: absent requires a missing ref; otherwise use config_revision from list/config/status. Omit for an unconditional legacy write."}, "action": map[string]any{"type": "string", "enum": []string{"list", "upsert", "remove", "enable", "disable", "restart", "status", "config", "oauth_start", "oauth_state", "oauth_complete"}}, "ref": map[string]any{"type": []string{"string", "null"}}, "config": map[string]any{"type": []string{"object", "null"}, "additionalProperties": true, "description": "upsert: stdio {ref, command, args?, env?} or remote {ref, url, oauth?:true, headers?}; transport is inferred"}, "redirect_uri": map[string]any{"type": "string"}, "state": map[string]any{"type": "string"}, "code": map[string]any{"type": "string"}, "error": map[string]any{"type": "string"}}, "required": []string{"action"}, "additionalProperties": false}},
-		{"name": "mcp_tools", "description": "Read tools/list for one configured child MCP. Use the ref returned by mcp_manage.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"ref": map[string]any{"type": "string"}, "_connection_scope": map[string]any{"type": "string"}, "_connection_instance": map[string]any{"type": "string"}, "_connection_expires_at": map[string]any{"type": "integer"}}, "required": []string{"ref"}, "additionalProperties": false}},
-		{"name": "mcp_call", "description": "Call a named tool on a child MCP hosted by this node.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"ref": map[string]any{"type": "string"}, "name": map[string]any{"type": "string"}, "arguments": map[string]any{"type": "object", "additionalProperties": true}, "_connection_scope": map[string]any{"type": "string"}, "_connection_instance": map[string]any{"type": "string"}, "_connection_expires_at": map[string]any{"type": "integer"}}, "required": []string{"ref", "name"}, "additionalProperties": false}},
-		{"name": "mcp_connection_close", "description": "Close one owned child MCP connection partition.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"ref": map[string]any{"type": "string"}, "_connection_scope": map[string]any{"type": "string"}, "_connection_instance": map[string]any{"type": "string"}, "_connection_expires_at": map[string]any{"type": "integer"}}, "required": []string{"ref", "_connection_scope", "_connection_instance"}, "additionalProperties": false}},
-		{"name": "mcp_request", "description": "Forward a supported resource or prompt request to a child MCP.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"ref": map[string]any{"type": "string"}, "_connection_scope": map[string]any{"type": "string"}, "_connection_instance": map[string]any{"type": "string"}, "_connection_expires_at": map[string]any{"type": "integer"}, "method": map[string]any{"type": "string", "enum": []string{"resources/list", "resources/templates/list", "resources/read", "prompts/list", "prompts/get", "completion/complete"}}, "params": map[string]any{"type": "object", "additionalProperties": true}}, "required": []string{"ref", "method"}, "additionalProperties": false}},
+		{"name": "mcp_tools", "description": "Read tools/list for one configured child MCP. Use the ref returned by mcp_manage.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"ref": map[string]any{"type": "string"}, "_connection_scope": map[string]any{"type": "string"}, "_connection_instance": map[string]any{"type": "string"}, "_connection_expires_at": map[string]any{"type": "integer"}, "_connection_reopen": map[string]any{"type": "boolean"}}, "required": []string{"ref"}, "additionalProperties": false}},
+		{"name": "mcp_call", "description": "Call a named tool on a child MCP hosted by this node.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"ref": map[string]any{"type": "string"}, "name": map[string]any{"type": "string"}, "arguments": map[string]any{"type": "object", "additionalProperties": true}, "_connection_scope": map[string]any{"type": "string"}, "_connection_instance": map[string]any{"type": "string"}, "_connection_expires_at": map[string]any{"type": "integer"}, "_connection_reopen": map[string]any{"type": "boolean"}}, "required": []string{"ref", "name"}, "additionalProperties": false}},
+		{"name": "mcp_connection_close", "description": "Close one owned child MCP connection partition.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"ref": map[string]any{"type": "string"}, "_connection_scope": map[string]any{"type": "string"}, "_connection_instance": map[string]any{"type": "string"}, "_connection_expires_at": map[string]any{"type": "integer"}, "_connection_reopen": map[string]any{"type": "boolean"}}, "required": []string{"ref", "_connection_scope", "_connection_instance"}, "additionalProperties": false}},
+		{"name": "mcp_request", "description": "Forward a supported resource or prompt request to a child MCP.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"ref": map[string]any{"type": "string"}, "_connection_scope": map[string]any{"type": "string"}, "_connection_instance": map[string]any{"type": "string"}, "_connection_expires_at": map[string]any{"type": "integer"}, "_connection_reopen": map[string]any{"type": "boolean"}, "method": map[string]any{"type": "string", "enum": []string{"resources/list", "resources/templates/list", "resources/read", "prompts/list", "prompts/get", "completion/complete"}}, "params": map[string]any{"type": "object", "additionalProperties": true}}, "required": []string{"ref", "method"}, "additionalProperties": false}},
 	}
 }
 
@@ -7403,7 +7487,7 @@ func controlToolNames() []string {
 
 func controlTools(target string) []map[string]any {
 	if target == "control:hub" {
-		allowed := map[string]bool{"settings_schema": true, "settings_get": true, "settings_set": true, "settings_history": true, "settings_rollback": true, "handover_status": true, "handover_start": true, "diagnose": true, "webhook_routes_list": true, "webhook_route_create": true, "webhook_route_replace": true, "webhook_route_delete": true, "webhook_job_get": true}
+		allowed := map[string]bool{"settings_schema": true, "settings_get": true, "settings_set": true, "settings_history": true, "settings_rollback": true, "handover_status": true, "handover_start": true, "diagnose": true, "webhook_routes_list": true, "webhook_route_create": true, "webhook_route_replace": true, "webhook_route_delete": true, "webhook_job_get": true, floatingTool: true}
 		out := []map[string]any{}
 		for _, tool := range hubTools() {
 			if allowed[firstString(tool, "name")] {
@@ -7845,7 +7929,7 @@ func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request) {
 			updateState["last_result"] = st.LastResult
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "build": map[string]any{"name": "gptadmin-go-hub", "build_version": BuildVersion, "git_commit": GitCommit}, "now": time.Now().Unix(), "now_fmt": time.Now().Format("2006-01-02 15:04:05 MST"), "hub_public_url": hubPublicURL, "public_origin": s.cfg.PublicOrigin, "mcp_resource": s.resource(r), "tunnel": tunnel, "servers": servers, "server_counts": serverStatusCounts(servers), "shell_builds": shellBuilds, "update": updateState, "clients": clients, "client_count": len(clients), "clients_with_multiple_ips": []any{}, "jobs": jobs, "audit": audit, "state_files": map[string]any{"mode": "go-persistent", "registry_state": s.registryStatePath(), "mcp_token_state": s.managedMCPStatePath(), "failover_config": s.failoverConfigPath(), "failover_state": s.failoverStatePath()}, "failover_config": s.failover, "settings": s.settings})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "build": map[string]any{"name": "gptadmin-go-hub", "build_version": BuildVersion, "git_commit": GitCommit}, "now": time.Now().Unix(), "now_fmt": time.Now().Format("2006-01-02 15:04:05 MST"), "hub_public_url": hubPublicURL, "public_origin": s.cfg.PublicOrigin, "mcp_resource": s.resource(r), "tunnel": tunnel, "servers": servers, "server_counts": serverStatusCounts(servers), "shell_builds": shellBuilds, "update": updateState, "clients": clients, "client_count": len(clients), "clients_with_multiple_ips": []any{}, "jobs": jobs, "audit": audit, "state_files": map[string]any{"mode": "go-persistent", "registry_state": s.registryStatePath(), "mcp_token_state": s.managedMCPStatePath()}, "settings": s.settings})
 }
 
 func (s *Server) adminTriggerUpdate(w http.ResponseWriter, r *http.Request) {
@@ -8820,11 +8904,17 @@ func (s *Server) auditStatePath() string {
 }
 
 func readJSON(r *http.Request, dst any) error {
-	body, err := io.ReadAll(http.MaxBytesReader(nilWriter{}, r.Body, 64<<20))
-	if err != nil {
+	const limit = 64 << 20
+	// A declared length sizes the buffer once: a large receipt is not copied
+	// again and again while it grows.
+	var buffer bytes.Buffer
+	if r.ContentLength > 0 && r.ContentLength <= limit {
+		buffer.Grow(int(r.ContentLength) + bytes.MinRead)
+	}
+	if _, err := buffer.ReadFrom(http.MaxBytesReader(nilWriter{}, r.Body, limit)); err != nil {
 		return err
 	}
-	body = bytes.TrimSpace(body)
+	body := bytes.TrimSpace(buffer.Bytes())
 	if len(body) == 0 {
 		return errors.New("empty JSON body")
 	}
@@ -8851,11 +8941,23 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 		status = http.StatusInternalServerError
 		b = []byte(`{"error":"json encode failed"}`)
 	}
-	b = append(b, '\n')
+	// Small responses are a single write. For large ones avoid reallocating
+	// the marshaled body just to add the trailing newline.
+	const singleWriteLimit = 32 << 10
+	split := len(b) >= singleWriteLimit && len(b) == cap(b)
+	if !split {
+		b = append(b, '\n')
+	}
+	length := len(b)
+	if split {
+		length++
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	w.Header().Set("Content-Length", strconv.Itoa(length))
 	w.WriteHeader(status)
-	_, _ = w.Write(b)
+	if _, err := w.Write(b); err == nil && split {
+		_, _ = w.Write([]byte{'\n'})
+	}
 }
 
 func mcpToolResult(payload any) map[string]any {
@@ -10049,7 +10151,10 @@ func (s *Server) resolveExposedAgent(slug string) (Agent, bool) {
 	if a, ok := pick(exact); ok {
 		return a, true
 	}
-	return pick(byName)
+	if a, ok := pick(byName); ok {
+		return a, true
+	}
+	return s.floatingBySlug(want)
 }
 
 // slugLivenessScore prefers a child whose parent shell is currently polling;
@@ -10075,7 +10180,7 @@ func (s *Server) slugLivenessScore(a Agent) int {
 }
 
 func parseAgentPath(p string) (slug, tail string, ok bool) {
-	rest := strings.TrimPrefix(strings.TrimPrefix(p, "/server/"), "/agent/")
+	rest := strings.TrimPrefix(p, "/server/")
 	if rest == p || rest == "" {
 		return "", "", false
 	}
@@ -10196,11 +10301,6 @@ func (s *Server) serverMCPEndpoint(w http.ResponseWriter, r *http.Request) {
 		resp["result"] = result
 	}
 	writeJSON(w, http.StatusOK, secretMarkHintForRPC(firstString(body, "method"), firstString(mapValue(body["params"]), "name"), s.maskOutput(r, resp, false)))
-}
-
-// agentMCPEndpoint goes with the /agent/ route.
-func (s *Server) agentMCPEndpoint(w http.ResponseWriter, r *http.Request) {
-	s.serverMCPEndpoint(w, r)
 }
 
 func (s *Server) agentCard(r *http.Request, agent Agent) map[string]any {
@@ -11107,7 +11207,7 @@ func (s *Server) agentToolCall(r *http.Request, agent Agent, name string, args m
 			if scope, ok := r.Context().Value(connectionContextKey{}).(connectionScope); ok && scope.AppsMeta != nil {
 				childArgs["_mcp_apps_meta"] = scope.AppsMeta
 			}
-			raw = s.callShellToolWithReceiptTargetForRequest(r, parent, agent.AgentID, "mcp_call", childArgs, false, s.cfg.DefaultTimeout, requestTraceID(r), requestTraceParent(r), nil, nil)
+			raw = s.callShellToolWithReceiptTargetForRequest(r, parent, agent.AgentID, "mcp_call", childArgs, false, s.childCallWait(), requestTraceID(r), requestTraceParent(r), nil, nil)
 		}
 		if firstString(raw, "status") == "failed" || truthy(raw["background"]) {
 			return unwrapMCPUpstream(raw)
@@ -12109,7 +12209,7 @@ func (s *Server) mcpTaskGetForRequest(r *http.Request, taskID, owner string) (an
 			s.mu.Unlock()
 			return nil, map[string]any{"code": -32602, "message": "invalid taskId for this MCP server"}
 		}
-		if needsClientReceipt(r, j) {
+		if s.needsClientReceipt(r, j) {
 			s.mu.Unlock()
 			if stored, complete := s.clientHistoryTask(r, taskID, owner); stored != nil {
 				return s.detailedShellTask(stored), nil
@@ -13035,6 +13135,9 @@ func (s *Server) verifyBearerJWTFromRequest(r *http.Request) (map[string]any, er
 }
 
 func (s *Server) verifyJWTForRequest(r *http.Request, token string) (map[string]any, error) {
+	if s.localStandby() {
+		return s.verifyStandbyBearer(token)
+	}
 	if offlineShellMCP(r) && !strings.HasPrefix(token, "gptk_") && strings.Count(token, ".") != 2 {
 		return nil, errors.New("offline shell requires a durable bearer or signed OAuth JWT")
 	}
