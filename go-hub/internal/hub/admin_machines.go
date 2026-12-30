@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -236,22 +237,23 @@ func (s *Server) machineObservationsWithPhysicalID(physicalID string) ([]machine
 	// never hold both while projecting the inventory.
 	members := []nodeMember{}
 	s.membershipMu.Lock()
-	copyMember := func(m *nodeMember) {
-		if m != nil {
-			c := *m
-			c.ExecutorMeta = cloneMap(m.ExecutorMeta)
-			c.ExecutorCatalog = append([]nodeExecutorDescriptor(nil), m.ExecutorCatalog...)
-			members = append(members, c)
-		}
-	}
+	var source []*nodeMember
 	if s.membership != nil {
-		for _, m := range s.membership.Nodes {
-			copyMember(m)
-		}
+		source = memberRows(s.membership.Nodes)
 	} else if s.membershipView != nil {
-		for _, m := range s.membershipView.Nodes {
-			copyMember(m)
+		source = s.membershipView.Nodes
+	}
+	// A retired row stays on record for the mesh, but the panel must show one
+	// machine per name: the live keyed member, or the lone disabled one.
+	rows := slices.Values(source)
+	for _, m := range source {
+		if m == nil || leftoverSelfRow(m, rows) || retiredMembershipRow(m, rows) {
+			continue
 		}
+		c := *m
+		c.ExecutorMeta = cloneMap(m.ExecutorMeta)
+		c.ExecutorCatalog = append([]nodeExecutorDescriptor(nil), m.ExecutorCatalog...)
+		members = append(members, c)
 	}
 	s.membershipMu.Unlock()
 	s.mu.Lock()
