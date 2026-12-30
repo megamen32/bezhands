@@ -20,5 +20,8 @@ jobs:
       - name: Build isolated Node
         working-directory: go-hub
         run: go build -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node
+      - name: Check retention decisions and content store
+        working-directory: go-hub
+        run: go test ./internal/hub -run '^(TestPlanContentReclaim|TestContentStore)'
       - name: Reproduce cache pressure over the MCP wire
         run: python3 tests/e2e/exec_content_quota.py "$RUNNER_TEMP/node"
