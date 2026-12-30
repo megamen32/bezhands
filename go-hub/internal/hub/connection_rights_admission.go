@@ -221,7 +221,7 @@ func (s *Server) ensureConnectionRights(r *http.Request, claims map[string]any) 
 	if bundle.Revision == "" {
 		return // The leader is older, or nothing was received yet.
 	}
-	client := newNodeMembershipClient(s.cfg.NodeWriterConnectTo)
+	client := newNodeMembershipClient(s.cfg.NodeWriterConnectTo, &s.foundWriter)
 	defer client.CloseIdleConnections()
 	client.Timeout = connectionRightsInterval
 	if writer, route := s.memberWriterRoute(client); writer != "" {

@@ -83,6 +83,10 @@ DRAIN_HTTP_TIMEOUT_SECS = 20.0
 JOIN_HTTP_TIMEOUT_SECS = 15.0
 # A relay join can await the bounded publish and provider readback.
 JOIN_REGISTRATION_TIMEOUT_SECS = 100.0
+# The voters agree again within seconds after a restart or a change of coordinator.
+JOIN_ELECTION_WAIT_SECS = 20.0
+# These refusals come before the join itself: the grant is unused, no node is recorded.
+JOIN_ELECTION_REFUSALS = ('ordered authority changed', 'ordered majority', 'ordered write refused')
 SOCKET_STOP_TIMEOUT_SECS = 120.0
 SOCKET_START_TIMEOUT_SECS = 45.0
 ELF_MAGIC = b'\x7fELF'
@@ -609,7 +613,7 @@ def verify_manifest_schema(manifest, expected_arch: str, *, stored: bool = False
 
 # Releases stay compatible with the previous one only, so a later Full may rely
 # on what this one migrated. Raise it with every release; a test compares it with VERSION.
-OLDEST_UPDATABLE_BUILD = 1278
+OLDEST_UPDATABLE_BUILD = 1279
 
 
 def update_path_refusal(installed, candidate: int) -> str | None:
@@ -3618,6 +3622,21 @@ def stage_socket_invitation(layout, name, env, invitation):
     return undo
 
 
+def post_join(url: str, grant: str, body: dict):
+    """Send a join; repeat it while the hubs are only choosing their coordinator."""
+    deadline = time.monotonic() + JOIN_ELECTION_WAIT_SECS
+    while True:
+        status, payload = http_json('POST', url, token=grant, body=body,
+                                    timeout=JOIN_REGISTRATION_TIMEOUT_SECS, allow_redirects=False)
+        detail = payload.get('detail') if isinstance(payload, dict) else None
+        # The entry refuses without a body, a hub names the reason.
+        electing = (status == 503 and payload is None
+                    or status == 409 and isinstance(detail, str) and detail.startswith(JOIN_ELECTION_REFUSALS))
+        if not electing or time.monotonic() >= deadline:
+            return status, payload
+        time.sleep(1)
+
+
 def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoints: list[str],
                  connect_to: str | None, manifest: dict | None,
                  ordered_node_id: str | None = None, *, config: Path | None = None,
@@ -3641,8 +3660,7 @@ def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoi
             body['ordered_domain_pubkey'] = pin
         if urllib.parse.urlsplit(final_origin).scheme == 'https':
             for attempt in range(2):
-                status, probe = http_json('POST', final_origin + JOIN_ENDPOINT + '-preflight', token=grant,
-                                          body=body, allow_redirects=False, timeout=JOIN_REGISTRATION_TIMEOUT_SECS)
+                status, probe = post_join(final_origin + JOIN_ENDPOINT + '-preflight', grant, body)
                 if attempt or status != 409 or not isinstance(probe, dict) or not probe.get('writer_url'):
                     break
                 final_origin = validate_origin(str(probe['writer_url']), 'writer_url redirect')
@@ -3671,12 +3689,10 @@ def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoi
             body['ordered_role'] = ordered_role
             save_ordered_pin(config, pin)
             body['ordered_domain_pubkey'] = pin
-    status, payload = http_json('POST', final_origin + JOIN_ENDPOINT, token=grant, body=body,
-                                timeout=JOIN_REGISTRATION_TIMEOUT_SECS, allow_redirects=False)
+    status, payload = post_join(final_origin + JOIN_ENDPOINT, grant, body)
     if not ordered_node_id and status == 409 and isinstance(payload, dict) and payload.get('writer_url'):
         final_origin = validate_origin(str(payload['writer_url']), 'writer_url redirect')
-        status, payload = http_json('POST', final_origin + JOIN_ENDPOINT, token=grant, body=body,
-                                    timeout=JOIN_REGISTRATION_TIMEOUT_SECS, allow_redirects=False)
+        status, payload = post_join(final_origin + JOIN_ENDPOINT, grant, body)
     if not 200 <= status < 300:
         raise RuntimeFailure(f'join at {final_origin} failed: HTTP {status} {payload!r}')
     invitation = payload.get('ordered_invitation') if isinstance(payload, dict) else None

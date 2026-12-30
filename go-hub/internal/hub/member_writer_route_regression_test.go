@@ -30,7 +30,7 @@ func TestPinnedReaderWriterRouteAfterOwnerMove(t *testing.T) {
 		NodeSeedURL: seed, NodeWriterConnectTo: "127.0.0.1", DefaultTimeout: time.Second})
 	defer s.Close()
 	s.nodeIdentity = &nodeIdentity{NodeID: "fixture-member-id", NodeKey: strings.Repeat("k", 32), WriterID: writerID, WriterURL: stale}
-	membershipClient := newNodeMembershipClient(s.cfg.NodeWriterConnectTo)
+	membershipClient := newNodeMembershipClient(s.cfg.NodeWriterConnectTo, &s.foundWriter)
 	if got, client := s.memberWriterRoute(membershipClient); got != seed || client != membershipClient {
 		t.Fatalf("heartbeat route=%q, expected pinned seed %q", got, seed)
 	}

@@ -286,7 +286,7 @@ func (s *Server) pullStandby() {
 		s.connectionRights.report(err)
 		return
 	}
-	client := newNodeMembershipClient(s.cfg.NodeWriterConnectTo)
+	client := newNodeMembershipClient(s.cfg.NodeWriterConnectTo, &s.foundWriter)
 	defer client.CloseIdleConnections()
 	if writer := s.memberWriterURL(); writer != "" {
 		s.pullConnectionRights(client, writer, true)

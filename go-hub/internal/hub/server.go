@@ -545,6 +545,7 @@ type shellJob struct {
 	ClientKey                 string         `json:"-"`
 	ClientOperation           bool           `json:"-"`
 	ClientHistory             bool           `json:"-"`
+	offered                   bool           // the executor may hold it, though it stays queued until accepted
 	ClientMeta                map[string]any `json:"-"`
 	CancelPending             bool           `json:"-"`
 	historyStreams            map[string][]byte
@@ -713,6 +714,7 @@ type Server struct {
 	unanswered                *unansweredOperations
 
 	stoppingPolls        bool // guarded by mu
+	localQueueClosed     bool // guarded by mu; the embedded executor stops
 	pollGeneration       int  // guarded by mu; a planned stop ends the polls of earlier ones
 	linkCalls            linkCalls
 	drainingPolls        bool            // guarded by mu
@@ -796,6 +798,8 @@ type Server struct {
 	memberProblem             atomic.Pointer[string]
 	memberCandidate           string // membership loop only
 	memberRoute               string // guarded by mu
+	writerAnswered            chan struct{} // after a failure, for the connection loop
+	foundWriter               atomic.Pointer[string] // host:port that the writer's pin does not cover
 	membership                *nodeMembershipState
 	membershipView            *nodeMembershipView
 	standbyVerifiers          sync.Map // executors that polled this standby asking for signed access
@@ -1026,9 +1030,10 @@ func New(cfg Config) *Server {
 	if s.sequenceStartupErr != nil {
 		return s
 	}
+	s.writerAnswered = make(chan struct{}, 1)
 	s.meshCore, s.meshCoreErr = meshroute.New(cfg.MeshCoreSocket, cfg.MeshCoreHostID)
 	s.nodePeerClient = newNodePeerClient(cfg.DefaultTimeout + 10*time.Second)
-	s.nodeBearerAdmissionClient = newNodeBearerAdmissionClient(cfg.NodeWriterConnectTo)
+	s.nodeBearerAdmissionClient = newNodeBearerAdmissionClient(cfg.NodeWriterConnectTo, &s.foundWriter)
 	s.nodeBearerAdmissionSlots = make(chan struct{}, nodeBearerAdmissionSlotCount)
 	s.nodePeerPinnedClients = map[nodePeerRoute]*http.Client{}
 	s.initNodeMembership()
@@ -4011,6 +4016,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if !s.offerAuditReadyLocked(w, job) {
 					return
 				}
+				job.offered = true
 				writeShellQueueEnvelope(w, choice.Payload)
 				return
 			}
@@ -4086,6 +4092,8 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 	// announcement, including an executor rollback to an older binary.
 	meta["file_transfer_version"] = intFromString(r.URL.Query().Get("file_transfer_version"))
 	meta["slot_choices"] = r.URL.Query().Get("slot_choices")
+	// A client whose update has worked since says so by leaving the reason out.
+	meta["self_repair_problem"] = strings.TrimSpace(r.URL.Query().Get("self_repair_problem"))
 	// The same holds for root: a client that no longer keeps its tools away from
 	// root must not go on looking protected.
 	meta[rootDoorMeta] = intFromString(r.URL.Query().Get(rootDoorMeta))
@@ -4093,7 +4101,7 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 	if s.localExecutors[agentID] != nil && s.fileShareExecutor != nil {
 		meta["file_stream_version"] = 1
 	}
-	for _, key := range []string{"cores", "mem_mb", "build_version", "filesystem_acl_version", "spool_bytes", "storage_bytes", "outbox_depth", "outbox_retry_attempts", "queue_poll_count", "queue_poll_errors", "queue_poll_latency_ms", "outbox_retry_failures", "outbox_delivered", "self_repair_desired"} {
+	for _, key := range []string{"cores", "mem_mb", "build_version", "filesystem_acl_version", "spool_bytes", "storage_bytes", "outbox_depth", "outbox_retry_attempts", "queue_poll_count", "queue_poll_errors", "queue_poll_latency_ms", "outbox_retry_failures", "outbox_delivered", "self_repair_desired", "self_repair_checked_at"} {
 		if v := intFromString(r.URL.Query().Get(key)); v > 0 {
 			meta[key] = v
 		}
@@ -7143,6 +7151,11 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		s.mu.Unlock()
 		return map[string]any{"server_id": target, "status": "failed", "error": problem, "executed": false}
 	}
+	// A sequenced command is stored, so the successor delivers it.
+	if refusal := s.restartRefusalLocked(server); refusal != nil && binding.admissionSelector == "" {
+		s.mu.Unlock()
+		return refusal
+	}
 	attach := r != nil && r.Context().Value(adminMCPAttachKey{}) != nil
 	if attach {
 		if state, status := s.adminMCPMachineStateLocked("shell:" + server); status != http.StatusOK {
@@ -7282,6 +7295,12 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 					return taskPersistenceFailure(err)
 				}
 				return shellJobResponse(j)
+			}
+			// Nobody took it, and its only record is in this process.
+			if refusal := s.restartRefusalLocked(server); refusal != nil && j.Status == "queued" && !j.offered && binding.admissionSelector == "" {
+				s.shellQueues[server] = slices.DeleteFunc(s.shellQueues[server], func(id string) bool { return id == job.ID })
+				s.cancelTaskLocked(job.ID)
+				return refusal
 			}
 			return s.withPartialText(map[string]any{"server_id": target, "status": "running", "background": true, "job_id": job.ID, "task_id": job.ID, "message": "shell job is still running"}, job.ID)
 		}

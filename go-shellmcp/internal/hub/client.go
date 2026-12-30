@@ -187,6 +187,8 @@ type Beat struct {
 	OutboxDelivered      int64            `json:"outbox_delivered,omitempty"`
 	SelfRepairDesired    int              `json:"self_repair_desired,omitempty"`
 	SelfRepairState      string           `json:"self_repair_state,omitempty"`
+	SelfRepairProblem    string           `json:"self_repair_problem,omitempty"`
+	SelfRepairCheckedAt  int64            `json:"self_repair_checked_at,omitempty"`
 	HomeKeyUnreadable    bool             `json:"home_key_unreadable,omitempty"`
 }
 
@@ -490,6 +492,12 @@ func (c *Client) pollQueue(ctx context.Context, beat Beat, timeout int, challeng
 	}
 	if beat.SelfRepairState != "" {
 		q.Set("self_repair_state", beat.SelfRepairState)
+	}
+	if beat.SelfRepairProblem != "" {
+		q.Set("self_repair_problem", beat.SelfRepairProblem)
+	}
+	if beat.SelfRepairCheckedAt > 0 {
+		q.Set("self_repair_checked_at", fmt.Sprintf("%d", beat.SelfRepairCheckedAt))
 	}
 	if challenge != "" && c.Identity != nil {
 		sig := ed25519.Sign(c.Identity.PrivateKey, []byte("gptadmin-shell-identity-v1\n"+q.Encode()))

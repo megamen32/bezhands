@@ -41,7 +41,7 @@ func (s *Server) offlineRemoteRoute(r *http.Request, target string) (nodePeerRou
 		return nodePeerRoute{}, false
 	}
 	var active *nodeMember
-	for _, member := range s.membershipView.Nodes {
+	for _, member := range withoutLeftovers(s.membershipView.Nodes) {
 		if member == nil || member.Name != target || member.State == nodeStateDisabled {
 			continue
 		}

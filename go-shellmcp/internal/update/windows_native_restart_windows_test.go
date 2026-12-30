@@ -268,9 +268,7 @@ func runWindowsNativeRestartChild(t *testing.T, root string) {
 	client := &http.Client{Transport: windowsNativeReleaseTransport(func(req *http.Request) (*http.Response, error) {
 		var body []byte
 		switch req.URL.Path {
-		case "/repos/owner/repo/releases":
-			body = []byte(nativeWindowsPublishedFixture)
-		case "/owner/repo/releases/download/v1250/gptadmin-checksums.txt":
+		case "/owner/repo/releases/download/v1250/bezhands-checksums.txt":
 			body = []byte(fmt.Sprintf("%x  %s\n", sha256.Sum256(archive.Bytes()), name))
 		case "/owner/repo/releases/download/v1250/" + name:
 			body = archive.Bytes()
