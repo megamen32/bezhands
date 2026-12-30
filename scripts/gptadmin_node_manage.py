@@ -6706,7 +6706,7 @@ def main(argv: list[str] | None = None) -> None:
         os.execv(sys.executable, [sys.executable, str(manager), *(argv if argv is not None else sys.argv[1:])])
     parser = build_parser()
     args = parser.parse_args(argv)
-    layout = Layout()
+    layout = DEFAULT_LAYOUT
     runner = Runner()
     try:
         args.func(args, layout, runner)
