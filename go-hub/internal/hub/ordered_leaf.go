@@ -163,5 +163,6 @@ func StartOrderedLeaf(ctx context.Context, cfg Config) (string, error) {
 	s.superviseOrdered(ctx, c)
 	// Candidates renew the signed list twice a day and revoke members in it.
 	go s.followRosterMesh(ctx)
+	go vouchForNode(ctx, control.mesh)
 	return c.MeshSocket, nil
 }
