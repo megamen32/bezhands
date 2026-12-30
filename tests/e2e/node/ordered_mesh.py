@@ -48,7 +48,7 @@ def stop(proc):
         proc.wait()
 
 
-def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False):
+def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False, member_urls=()):
     try:
         assert os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino
     except PermissionError:
@@ -87,7 +87,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
             try: yield
             finally:
                 if setns(original.fileno(),0)!=0: raise OSError(ctypes.get_errno(),"leave node netns")
-    run("openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost","-addext","subjectAltName=DNS:localhost","-keyout",root/"nginx.key","-out",root/"nginx.crt")
+    run("openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost","-addext","subjectAltName=DNS:localhost,IP:192.0.2.1","-keyout",root/"nginx.key","-out",root/"nginx.crt")
     common = dict(PATH=os.environ["PATH"], NO_PROXY="*", GOMAXPROCS="1", SSL_CERT_FILE=str(root/"nginx.crt"))
     token = secrets.token_hex(24)
     browser_password = secrets.token_hex(24)
@@ -98,6 +98,9 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         common['SSL_CERT_FILE'] = str(ca)
     writer_url = 'https://192.0.2.2:4300' if direct else 'https://localhost:4444'
     reader_url = 'https://192.0.2.3:4301' if direct else 'https://localhost:4445'
+    successor_url = 'https://localhost:4446'
+    if member_urls:  # the members state addresses that work from every namespace
+        reader_url, successor_url = member_urls
     entry_url = writer_url if direct else 'https://localhost:4443'
     def keygen(path):
         run(signer,"keygen","--key",path)
@@ -234,7 +237,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
             # Supply distinct fixture InvocationIDs, but use real live PIDs.
             env["INVOCATION_ID"] = secrets.token_hex(16)
         if member_recovery:
-            env.update(GPTADMIN_NODE_PUBLIC_URL="https://localhost:4443" if ws_recovery and i == 0 else f"https://localhost:{4444+i}",
+            env.update(GPTADMIN_NODE_PUBLIC_URL="https://localhost:4443" if ws_recovery and i == 0 else (writer_url, reader_url, successor_url)[i],
                        GPTADMIN_NODE_WRITER_CONNECT_TO="192.0.2.1",
                        GPTADMIN_NODE_HEARTBEAT_INTERVAL_S="1")
         if direct:
@@ -388,7 +391,7 @@ http {{
                                       token=token, body=dict(name='shell:c', ttl_minutes=5))
             assert status == 200, ('successor grant', status)
             joined = perform_join('https://localhost:4443', grant['grant'], root/'c'/'node-identity.json',
-                                  'c', ['https://localhost:4446'], '192.0.2.1', None)
+                                  'c', [successor_url], '192.0.2.1', None)
             assert joined['writer_id'] == source
             processes[2] = (processes[2][0], launch([initial_binary], root/'c', configs[2], index=2))
             def synced():

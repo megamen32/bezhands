@@ -53,7 +53,7 @@ func (s *Server) pinCatalogOwner(name, id, ref, owner string) int {
 		return http.StatusForbidden
 	}
 	matched := false
-	for _, member := range s.membership.Nodes {
+	for _, member := range withoutLeftovers(memberRows(s.membership.Nodes)) {
 		if member.Name == name && member.State != nodeStateDisabled {
 			if matched || (member.LocalID != "" && member.LocalID != id) {
 				return http.StatusConflict

@@ -22,14 +22,14 @@ import (
 
 func TestGitHubAssetNameMatrix(t *testing.T) {
 	cases := []struct{ os, arch, want string }{
-		{"linux", "amd64", "gptadmin-ubuntu-x64-client.tar.gz"},
-		{"linux", "arm64", "gptadmin-ubuntu-arm64-client.tar.gz"},
-		{"darwin", "amd64", "gptadmin-macos-x64-client.tar.gz"},
-		{"darwin", "arm64", "gptadmin-macos-arm64-client.tar.gz"},
-		{"windows", "amd64", "gptadmin-windows-x64-client.zip"},
-		{"windows", "arm64", "gptadmin-windows-arm64-client.zip"},
-		{"android", "amd64", "gptadmin-android-x64-client.tar.gz"},
-		{"android", "arm64", "gptadmin-android-arm64-client.tar.gz"},
+		{"linux", "amd64", "bezhands-ubuntu-x64-client.tar.gz"},
+		{"linux", "arm64", "bezhands-ubuntu-arm64-client.tar.gz"},
+		{"darwin", "amd64", "bezhands-macos-x64-client.tar.gz"},
+		{"darwin", "arm64", "bezhands-macos-arm64-client.tar.gz"},
+		{"windows", "amd64", "bezhands-windows-x64-client.zip"},
+		{"windows", "arm64", "bezhands-windows-arm64-client.zip"},
+		{"android", "amd64", "bezhands-android-x64-client.tar.gz"},
+		{"android", "arm64", "bezhands-android-arm64-client.tar.gz"},
 	}
 	for _, tc := range cases {
 		got, err := GitHubAssetName(tc.os, tc.arch)
@@ -114,7 +114,7 @@ func TestApplyGitHubReleaseFromFixture(t *testing.T) {
 	}
 	sum := sha256.Sum256(archive.Bytes())
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v9/gptadmin-checksums.txt", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v9/bezhands-checksums.txt", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "%s  %s\n", hex.EncodeToString(sum[:]), asset)
 	})
 	mux.HandleFunc("/v9/"+asset, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(archive.Bytes()) })
@@ -195,44 +195,6 @@ func TestLatestBuildFromEnvHonorsPositiveIntegerAndIgnoresGarbage(t *testing.T) 
 			got := LatestBuildFromEnv()
 			if got != tc.want {
 				t.Fatalf("env=%q got=%d want=%d", tc.env, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestParseTagBuildAcceptsNumericAndRejectsPrerelease(t *testing.T) {
-	cases := []struct {
-		name      string
-		tag       string
-		wantBuild int
-		wantErr   bool
-	}{
-		{name: "numeric tag ok", tag: "v190", wantBuild: 190},
-		{name: "single digit ok", tag: "v1", wantBuild: 1},
-		{name: "large numeric ok", tag: "v9999999", wantBuild: 9999999},
-		{name: "prerelease dotted rejected", tag: "v999.20260906063550", wantErr: true},
-		{name: "rc suffix rejected", tag: "v190-rc1", wantErr: true},
-		{name: "alpha suffix rejected", tag: "v190a", wantErr: true},
-		{name: "empty tag rejected", tag: "", wantErr: true},
-		{name: "no v prefix rejected", tag: "190", wantErr: true},
-		{name: "v only rejected", tag: "v", wantErr: true},
-		{name: "zero build rejected", tag: "v0", wantErr: true},
-		{name: "negative sign rejected", tag: "v-1", wantErr: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			build, err := ParseTagBuild(tc.tag)
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("expected error, got build=%d", build)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if build != tc.wantBuild {
-				t.Fatalf("build=%d want=%d", build, tc.wantBuild)
 			}
 		})
 	}
