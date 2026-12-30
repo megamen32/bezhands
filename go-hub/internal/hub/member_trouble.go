@@ -54,6 +54,13 @@ func (m *memberTroubles) note(target, kind, reason string, mark uint64, now time
 	return begun
 }
 
+func (m *memberTroubles) lasts(target, kind string, now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, known := m.rows[[2]string{target, kind}]
+	return known && row.Last.Sub(row.Since) >= memberTroubleShown && now.Sub(row.Last) <= memberTroubleFresh
+}
+
 func (m *memberTroubles) clear(target, kind string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -114,7 +121,7 @@ next:
 func (m *memberTroubles) text(target string, now time.Time) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, kind := range []string{troubleQueue, troubleRights} {
+	for _, kind := range []string{troubleQueue, troubleRights, troubleSigning} {
 		row, known := m.rows[[2]string{target, kind}]
 		if known && row.Last.Sub(row.Since) >= memberTroubleShown && now.Sub(row.Last) <= memberTroubleFresh {
 			return fmt.Sprintf("for %d min: %s", int(now.Sub(row.Since).Minutes()), row.Reason)
