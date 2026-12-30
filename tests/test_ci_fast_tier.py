@@ -57,8 +57,9 @@ def test_every_release_only_job_is_skipped_on_the_fast_tier():
     roots = {name for name, job in jobs.items() if not job.get("needs")} - FAST_JOBS
     for name in roots:
         assert jobs[name]["if"] == "${{ !" + FAST_EXPR + " }}", name
-    for name in FAST_JOBS:
+    for name in FAST_JOBS - {"go-cross-compile-platforms"}:
         assert FAST_EXPR not in str(jobs[name].get("if", "")), name
+    assert jobs["go-cross-compile-platforms"]["if"] == "${{ " + FAST_EXPR + " }}"
 
 
 def test_gate_table():

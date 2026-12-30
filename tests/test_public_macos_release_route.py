@@ -193,7 +193,7 @@ def test_public_workflows_run_macos_gate_then_auto_publish_node_and_manual_full_
     command = next(step['run'] for step in ci['jobs']['macos-release-packages']['steps']
                    if step.get('name') == 'Build and verify both macOS client bundles')
     assert './tools/build.sh macos-client' in command and 'verify_macos_release.py' in command
-    assert ci['jobs']['macos-build']['needs'] == ['macos-release-packages', 'node-artifact']
+    assert ci['jobs']['macos-build']['needs'] == ['macos-release-packages', 'node-artifact', 'platform-change-detect']
     mac_steps = ci['jobs']['macos-build']['steps']
     assert any('actions/download-artifact@' in step.get('uses', '') for step in mac_steps)
     assert any('smoke_macos_release.py' in step.get('run', '') for step in mac_steps)

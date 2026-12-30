@@ -54,7 +54,8 @@ class NodeAcceptanceSplit(unittest.TestCase):
     def test_initial_runner_wave_and_fast_tier_unchanged(self):
         initial = {name: job for name,job in self.jobs.items() if not job.get('needs')}
         self.assertEqual(set(initial), {'go-unit-tests','node-artifact',
-            'candidate-client-contract','macos-release-packages','public-python','release-platform-critical'})
+            'candidate-client-contract','public-python','release-platform-critical',
+            'go-cross-compile-platforms','platform-change-detect'})
         def expanded(job):
             matrix=job.get('strategy',{}).get('matrix',{})
             count=len(matrix['include']) if 'include' in matrix else math.prod(len(v) for v in matrix.values())
