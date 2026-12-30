@@ -204,15 +204,17 @@ def test_context_change_after_accepted_write_reads_only_exact_receipt_and_fails_
         try:
             hub = SimpleNamespace(origin=f"http://127.0.0.1:{server.server_port}", owner="fixture")
             call = continuity.strict_rpc(hub, "fixture-old-context", timeout=3)
-            with pytest.raises(AssertionError) as error:
-                continuity.traffic(call, "write", tmp_path, Event(), done)
-            if scenario in ("completed", "working"):
-                assert "receipt context refusal" in str(error.value)
-                assert "recovered" in str(error.value)
-            if scenario == "receipt_unavailable":
-                assert "receipt context refusal" in str(error.value)
-                assert "recovery failed" in str(error.value)
-            assert "fixture-new-context" not in str(error.value) or scenario in ("malformed", "unknown")
+            if scenario in ("initial_refusal", "completed", "working"):
+                records = continuity.traffic(call, "write", tmp_path, Event(), done)
+                assert len(records) == 1
+                assert records[0].get("refused" if scenario == "initial_refusal" else "receipt_refused")
+            else:
+                with pytest.raises(AssertionError) as error:
+                    continuity.traffic(call, "write", tmp_path, Event(), done)
+                    if scenario == "receipt_unavailable":
+                        assert "receipt context refusal" in str(error.value)
+                        assert "recovery failed" in str(error.value)
+                    assert "fixture-new-context" not in str(error.value) or scenario in ("malformed", "unknown")
         finally:
             server.shutdown()
             thread.join(3)

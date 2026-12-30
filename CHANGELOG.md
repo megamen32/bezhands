@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.8.0] — не выпущен
 - Удалена просроченная HAOS/failover-схема и переходные пути выпуска; сохранён единый ordered mesh standby.
+
+### Проверено
+
+- E2E continuity can run through disposable TLS nginx to a separately enrolled Node over WebSocket; explicit pre-execution refusals are recorded instead of being treated as lost replies. Existing ordered-entry, rolling-upgrade and pause-bound checks remain the coverage for those separate cases.
+
 ## [1.2.7.9] — не выпущен
 - Исправлена ночная проверка: она выбирает актуальную ветку выпуска, скачивает последнюю стабильную версию и корректно проверяет оба Linux-узла.
 - Добавлен поэтапный план перехода старого кода на функциональный стиль; изменения кода в этот выпуск не входят.

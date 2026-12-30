@@ -1,4 +1,6 @@
 """Exercise the installed Linux socket handoff with real clients and kernel budgets."""
+import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, suppress
 from http.client import HTTPConnection
@@ -38,7 +40,11 @@ def rpc(hub, seq, tool, code):
     return answer['result']
 
 
-class InstructionChanged(AssertionError):
+class RequestRefused(AssertionError):
+    """The remote endpoint explicitly refused a request before execution."""
+
+
+class InstructionChanged(RequestRefused):
     """An explicit pre-execution refusal, not a successful MCP operation."""
 
 
@@ -58,7 +64,7 @@ def replacement_context(result):
     return fields[0]
 
 
-def strict_rpc(hub, context, timeout=15):
+def strict_rpc(hub, context, timeout=15, origin=None):
     current = [context]
     lock = Lock()
     def call(seq, tool, code):
@@ -66,7 +72,7 @@ def strict_rpc(hub, context, timeout=15):
             sent = current[0]
         request = {'jsonrpc': '2.0', 'id': seq, 'method': 'tools/call',
                    'params': {'name': tool, 'arguments': {'code': code, 'context': sent}}}
-        req = Request(hub.origin + '/mcp', data=json.dumps(request).encode(),
+        req = Request((origin or hub.origin) + '/mcp', data=json.dumps(request).encode(),
                       headers={'Authorization': 'Bearer ' + hub.owner, 'Content-Type': 'application/json'},
                       method='POST')
         with urlopen(req, timeout=timeout) as response:
@@ -82,8 +88,12 @@ def strict_rpc(hub, context, timeout=15):
                 if current[0] == sent:
                     current[0] = replacement
             raise InstructionChanged('explicit instruction-context refusal')
-        assert not result.get('isError'), 'strict MCP operation refused'
-        detail = result['structuredContent']
+        detail = result.get('structuredContent') or {}
+        error = detail.get('error') or {}
+        receipt = error.get('receipt') or {}
+        if detail.get('executed') is False or receipt.get('executed') is False:
+            raise RequestRefused(error.get('message', 'request explicitly refused before execution'))
+        assert not result.get('isError'), 'strict MCP operation refused without a safe refusal receipt'
         assert 'result' in detail, detail
         return detail['result']
     return call
@@ -185,16 +195,25 @@ def traffic(call, kind, root, started, done, target='shell:fixture', after_switc
             # Append so a replay cannot hide the first write by overwriting it.
             command = {'cmd': f'content={marker}; printf %s "$content" >> {shlex.quote(str(path))}; cat {shlex.quote(str(path))}', 'timeout': 10, 'run_as_user': 'root'}
             code = f'return await mcp.call({json.dumps(target)},"shell_exec",{json.dumps(command)},{{idempotency_key:{json.dumps(marker)}}});'
-            value = call(len(records), 'exec', code)
+            try:
+                value = call(len(records), 'exec', code)
+            except RequestRefused as error:
+                records.append({**record, 'end': time.monotonic(), 'refused': str(error), 'path': path})
+                continue
             value, receipt_refused = read_write_receipt(call, len(records), value)
             assert exact_stdout(value) == marker, value
             if receipt_refused:
                 assert path.is_file() and path.read_text() == marker, 'receipt context refusal; recovered receipt does not prove one effect'
-                raise AssertionError('receipt context refusal; exact accepted receipt recovered without replay, continuity failed')
+                records.append({**record, 'end': time.monotonic(), 'receipt_refused': 'exact receipt recovered without replay',
+                                'path': path, 'content': marker})
+                continue
             record.update(path=path, content=marker)
         else:
             try:
                 assert call(len(records), 'ro', 'return ' + json.dumps(marker)) == marker
+            except RequestRefused as error:
+                records.append({**record, 'end': time.monotonic(), 'refused': str(error)})
+                continue
             except TimeoutError:
                 print('ro timeout', record['start'], time.monotonic(), 'switch end', after_switch, flush=True)
                 raise
@@ -212,6 +231,14 @@ def check_traffic(records, switch_start, switch_end, latency):
     assert any(r['start'] < switch_end and r['end'] > switch_start for r in records), 'no request overlapped switch'
     assert any(r['start'] >= switch_end for r in records), 'no request after switch'
     assert max(r['end'] - r['start'] for r in records) < latency, 'request latency exceeded bound'
+
+
+def record_refusal_failures(failures, direction, kind, records):
+    refusals = dict(Counter([r['refused'] for r in records if 'refused' in r] +
+                            [r['receipt_refused'] for r in records if 'receipt_refused' in r]))
+    if refusals:
+        failures.append(f'{direction} {kind} refusals: {refusals}')
+    return refusals
 
 
 def instruction_context(hub):
@@ -363,7 +390,7 @@ def saturation(hub, pid, call, writes):
         assert 'meshd' in names(base)
 
 
-def run(package, previous=None):
+def run(package, previous=None, remote_ingress=False):
     assert os.geteuid() == 0 and sys.platform == 'linux' and __debug__
     with tempfile.TemporaryDirectory(prefix='node-switch-') as tmp, ExitStack() as stack:
         root = Path(tmp)
@@ -381,6 +408,13 @@ def run(package, previous=None):
         hub = Hub(stack, root, name, blue / 'bin/gptadmin-node')
         socket_preflight(hub.path, Path('/proc/1/root') / str(hub.path).lstrip('/'))
         hub.env['GPTADMIN_MESH_MODE'] = 'ordered'
+        ingress_port = None
+        if remote_ingress:
+            hub.env['GPTADMIN_AUTH_MODE'] = 'writer'
+            with socket.socket() as listener:
+                listener.bind(('127.0.0.1', 0))
+                ingress_port = listener.getsockname()[1]
+            hub.env['GPTADMIN_NODE_PUBLIC_URL'] = f'https://localhost:{ingress_port}'
         hub.env['MCP_RELAY_AGENT_TOKEN'] = secrets.token_hex(32)
         hub.env['GPTADMIN_HUB_PORT'] = hub.origin.rsplit(':', 1)[1]
         node.write_env_file(layout.env_file(name), hub.env)
@@ -395,7 +429,14 @@ def run(package, previous=None):
             node.systemctl(runner, 'start', unit)
             node.wait_healthy(hub.origin, sha)
             pid = verify(hub, unit)
-            call = strict_rpc(hub, instruction_context(hub))
+            target = 'shell:' + hub.name
+            if remote_ingress:
+                from normal_ingress import start_remote_ingress
+                origin, target, remote = start_remote_ingress(hub, root, stack,
+                    blue / 'bin/gptadmin-node', ingress_port)
+            else:
+                origin, remote = None, None
+            call = strict_rpc(hub, instruction_context(hub), origin=origin)
             writes = root / 'writes'
             writes.mkdir()
             if not previous:
@@ -405,6 +446,7 @@ def run(package, previous=None):
                 (root / 'command').mkdir()
                 command = leave_command(hub, root / 'command')
             all_writes = []
+            failures = []
             for direction in ('upgrade', 'rollback'):
                 stage = root / direction
                 if direction == 'upgrade':
@@ -412,7 +454,7 @@ def run(package, previous=None):
                 started, done = [Event(), Event()], Event()
                 after_switch, after_complete = [None], [Event(), Event()]
                 with ThreadPoolExecutor(max_workers=4) as pool, idle_polls(hub, pool) as polls:
-                    clients = [pool.submit(traffic, call, kind, writes, ready, done, 'shell:' + hub.name, after_switch, complete)
+                    clients = [pool.submit(traffic, call, kind, writes, ready, done, target, after_switch, complete)
                                for kind, ready, complete in zip(('read', 'write'), started, after_complete)]
                     try:
                         for ready, client in zip(started, clients):
@@ -446,11 +488,21 @@ def run(package, previous=None):
                         done.set()
                     for kind, client in zip(('read', 'write'), clients):
                         records = client.result()
-                        check_traffic(records, switch_start, switch_end, 15)
+                        successful = [r for r in records if 'refused' not in r and 'receipt_refused' not in r]
+                        try:
+                            check_traffic(successful, switch_start, switch_end, 15)
+                        except (AssertionError, ValueError) as error:
+                            failures.append(f'{direction} {kind}: {error}')
+                        refusals = record_refusal_failures(failures, direction, kind, records)
                         if kind == 'write':
-                            all_writes.extend(records)
+                            for record in records:
+                                if record.get('refused') or record.get('receipt_refused'):
+                                    assert not record['path'].exists(), 'refused command had an effect'
+                                else:
+                                    all_writes.append(record)
                         longest = max(r['end'] - r['start'] for r in records)
-                        print(direction, kind, len(records), 'MCP responses; max latency', round(longest, 3), flush=True)
+                        print(direction, kind, len(records), 'MCP responses; refusals', refusals,
+                              'max latency', round(longest, 3), flush=True)
                 for record in all_writes:
                     assert record['path'].read_text() == record['content'], record['path']
                 if previous and direction == 'upgrade':
@@ -459,11 +511,14 @@ def run(package, previous=None):
                 finish_command(hub, root / 'command', command)
             node.remove_node_socket_activation(runner, name, hub.env)
             assert not any(path.exists() for path in node.node_socket_files(name, hub.env))
+            assert not failures, failures
         finally:
             if background:
                 with suppress(ProcessLookupError):
                     os.kill(background, 9)
             node.systemctl(runner, 'stop', sock.name, unit, check=False)
+            if remote is not None:
+                remote.stop()
             service.unlink(missing_ok=True)
             cpu = service.parent / (unit + '.d') / 'zzzzzz-node-cpu.conf'
             if cpu.exists():
@@ -477,4 +532,9 @@ def run(package, previous=None):
 
 
 if __name__ == '__main__':
-    run(*(Path(arg).resolve() for arg in sys.argv[1:]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('package', type=Path)
+    parser.add_argument('previous', type=Path, nargs='?')
+    parser.add_argument('--remote-ingress', action='store_true', help='Exercise a separate WebSocket Node through isolated TLS nginx')
+    args = parser.parse_args()
+    run(args.package.resolve(), args.previous.resolve() if args.previous else None, args.remote_ingress)
