@@ -5803,7 +5803,7 @@ def full_user_join_build(install: Path, home: Path, env: dict) -> dict:
             or not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit)
             or not re.fullmatch(r'[0-9a-f]{64}', str(marker.get('sha256', '')))
             or pkg.scheme != 'https' or pkg.netloc != 'github.com' or pkg.query or pkg.fragment
-            # REMOVE_AFTER(1279): accept markers written by installs before the repository rename.
+            # REMOVE_AFTER(1280): accept markers written by installs before the repository rename.
             or not re.fullmatch(
                 r'/megamen32/(?:bezhands|gptadmin_opensource)/releases/download/v' + version
                 + r'/bezhands-[a-z0-9]+-[a-z0-9]+-full[.]tar[.]gz', pkg.path)

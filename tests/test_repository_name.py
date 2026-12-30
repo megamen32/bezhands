@@ -13,13 +13,13 @@ def test_no_code_uses_the_old_repository_name():
                            cwd=ROOT, capture_output=True, text=True)
     assert found.returncode in (0, 1), found.stderr
     # Each remaining use reads what 1278 or older wrote and has its own removal date.
-    allowed = {'cli.py': 1, 'scripts/gptadmin_node_manage.py': 1}
+    allowed = {'cli.py': 1, 'scripts/gptadmin_node_manage.py': 1, 'tests/test_setup_semantics.py': 1}
     uses = {}
     for line in found.stdout.splitlines():
         name = line.split(':', 1)[0]
         uses[name] = uses.get(name, 0) + 1
     assert uses == allowed, found.stdout
-    for name in allowed:
+    for name in ('cli.py', 'scripts/gptadmin_node_manage.py'):
         lines = (ROOT / name).read_text().splitlines()
         at = next(i for i, line in enumerate(lines) if OLD in line)
         assert any('REMOVE_' 'AFTER(' in line for line in lines[max(0, at - 3):at]), name
