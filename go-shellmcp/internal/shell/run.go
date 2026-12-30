@@ -86,6 +86,8 @@ type Result struct {
 	StderrBytes      int64             `json:"stderr_bytes,omitempty"`
 	StdoutBase64     string            `json:"stdout_base64,omitempty"`
 	Files            []string          `json:"files,omitempty"`
+	// Restart says when a restart of the executor would have ended the command.
+	Restart string `json:"restart,omitempty"`
 }
 
 // stdoutTailRawBytes reports whether the captured stdout tail needs an

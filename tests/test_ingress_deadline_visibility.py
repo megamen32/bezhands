@@ -16,6 +16,40 @@ import update_continuity as continuity
 
 
 class IngressDeadlineTest(unittest.TestCase):
+    def test_explicit_refusal_is_reported_without_retrying_the_request(self):
+        requests = []
+
+        class Ingress(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                requests.append(body)
+                reply = json.dumps({'id': json.loads(body)['id'], 'result': {
+                    'isError': True, 'structuredContent': {
+                        'status': 'failed', 'executed': False,
+                        'error': {'code': 'executor_unavailable', 'message': 'fixture refusal'},
+                    }}}).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(reply)))
+                self.end_headers()
+                self.wfile.write(reply)
+
+        with HTTPServer(('127.0.0.1', 0), Ingress) as ingress:
+            address, port = ingress.server_address
+            hub = SimpleNamespace(origin=f'http://{address}:{port}', owner='fixture')
+            thread = Thread(target=ingress.serve_forever)
+            thread.start()
+            try:
+                call = continuity.strict_rpc(hub, 'fixture-context')
+                with self.assertRaises(continuity.RequestRefused):
+                    call(9, 'exec', 'return 1')
+            finally:
+                ingress.shutdown()
+                thread.join(timeout=3)
+        self.assertEqual(len(requests), 1)
+
     def test_deadlines_do_not_alter_the_request_received_by_ingress(self):
         requests = []
         deadlines = []

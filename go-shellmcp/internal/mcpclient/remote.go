@@ -126,6 +126,15 @@ func IsAuthorizationRequired(err error) bool {
 	return errors.As(err, &statusErr) && statusErr.status == http.StatusUnauthorized
 }
 
+// ServerRefused reports an error that the server itself stated, so the outcome
+// of the call is known. A gateway that lost the answer says 408, 499 or 5xx.
+func ServerRefused(err error) bool {
+	var application *rpcApplicationError
+	var status *httpStatusError
+	return errors.As(err, &application) || errors.As(err, &status) && status.status < http.StatusInternalServerError &&
+		status.status != http.StatusRequestTimeout && status.status != 499
+}
+
 // A tool execution may legitimately outlive the discovery/handshake timeout.
 // Only an explicit caller deadline grants that budget; retain the configured
 // HTTP bound otherwise. Copy the client so other calls and sessions keep their
@@ -248,7 +257,9 @@ func (c *Client) remoteSession(ctx context.Context, agent supervisor.Agent, meth
 		cleanupErr := closeSession()
 		c.mu.Lock()
 		if c.remote[agent.Ref] == session {
-			if cleanupErr == nil {
+			if cleanupErr == nil || !c.frozenHeaders {
+				// Nobody retries the close of a shared connection: keeping it
+				// would only fail the next call too.
 				delete(c.remote, agent.Ref)
 			}
 			delete(c.remoteClosing, agent.Ref)

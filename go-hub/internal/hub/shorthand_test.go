@@ -192,7 +192,7 @@ func (s *Server) flushTelemetry(timeout time.Duration) bool {
 // waiting for approval are always named: that is the one actionable state,
 // and approve_pending_server needs their exact server_id.
 func compactDiscovery(raw, args map[string]any) map[string]any {
-	return discoveryView(raw, args, false)
+	return discoveryView(raw, args, false, nil)
 }
 
 func oauthProfileDescription(profile AccessProfile, agents map[string]Agent) string {

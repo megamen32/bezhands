@@ -23,9 +23,6 @@ def observed_status(tmp_path, service_line, *, journal_rc=0):
 
     def run(argv, timeout):
         calls.append(argv)
-        if argv in (["systemctl", "is-active", manager.AUTOUPDATE_TIMER],
-                    ["systemctl", "is-enabled", manager.AUTOUPDATE_TIMER]):
-            return SimpleNamespace(returncode=0, stdout="")
         assert argv == expected_query and timeout == 5
         return SimpleNamespace(returncode=journal_rc, stdout=service_line)
 
@@ -46,9 +43,9 @@ def entry(message, **change):
 
 def test_unit_exit_zero_can_still_mean_admission_deferred(tmp_path):
     report, calls = observed_status(tmp_path, entry({"admitted": False, "deferred": "protected_recovery_hold"}))
-    assert report["enabled"] and report["timer_active"] and report["timer_enabled"]
+    assert report["enabled"] and report["last_check"] is None
     assert report["last_observed_admission"] == {"admitted": False, "deferred": "protected_recovery_hold"}
-    assert len(calls) == 3 and not {"installed", "updated"} & report.keys()
+    assert len(calls) == 1 and not {"installed", "updated"} & report.keys()
 
 
 def test_retry_disposition_reports_durable_attempt_and_time(tmp_path):
@@ -63,6 +60,14 @@ def test_retry_disposition_reports_durable_attempt_and_time(tmp_path):
     assert report['retry_status'] == {'source':'a'*40,'reason':'verified_deadline_rollback',
                                       'attempt':2,'last_attempt_at':1000,'next_retry_at':2200}
     assert not {'installed','updated'} & report.keys()
+
+
+def test_status_shows_the_last_check(tmp_path):
+    state = tmp_path / "state" / "autoupdate"
+    state.mkdir(parents=True, mode=0o700)
+    (state/'last-check.json').write_text(json.dumps({'at': 1800000000, 'problem': 'HTTP 503'}))
+    report, _ = observed_status(tmp_path, "")
+    assert report['last_check'] == {'at': 1800000000, 'problem': 'HTTP 503'}
 
 
 def test_status_preserves_protected_hold_without_exposing_raw_record(tmp_path):

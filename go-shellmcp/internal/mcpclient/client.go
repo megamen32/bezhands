@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +56,7 @@ type Client struct {
 	scopedHTTPAdmission   chan struct{}
 	scopedStreamAdmission chan struct{}
 	scopedEpoch           uint64
+	abandonedScopes       uint64
 	closedScopes          map[string]closedScopeRecord
 	scopedBlockedUntil    time.Time
 	frozenEnv             []string
@@ -173,13 +175,12 @@ func (c *Client) Start(ctx context.Context, agent supervisor.Agent) error {
 	return err
 }
 
-// Restart replaces the active stdio protocol session and initializes its
-// replacement before returning.
+// Restart replaces the current connection and initializes its replacement
+// before returning.
 func (c *Client) Restart(ctx context.Context, agent supervisor.Agent) error {
-	if agent.Transport != "stdio" {
-		return fmt.Errorf("mcp child %q restart only applies to stdio transport", agent.Ref)
-	}
-	if err := c.Close(agent.Ref); err != nil {
+	if err := c.Close(agent.Ref); err != nil && agent.Transport == "stdio" {
+		// A remote server that does not confirm the close is no reason to keep
+		// the old connection.
 		return err
 	}
 	forgetLegacyChild(agent)
@@ -230,7 +231,7 @@ func (c *Client) Close(ref string) error {
 		err := remote.close()
 		c.mu.Lock()
 		if c.remote[ref] == remote {
-			if err == nil {
+			if err == nil || !c.frozenHeaders {
 				delete(c.remote, ref)
 			}
 			delete(c.remoteClosing, ref)
@@ -675,7 +676,7 @@ func startStdioProcess(ctx context.Context, agent supervisor.Agent, frozenEnv []
 	session = &stdioClient{grouped: grouped, cmd: cmd, stdin: stdin, enc: json.NewEncoder(stdin), dec: json.NewDecoder(reader), responseReader: reader, responseLimit: limit, nextID: 1, startedAt: time.Now(), done: make(chan struct{}), protectedEnvironment: agent.EnvCredential != "", protectedValues: protectedStdioSecretValues(protectedValues)}
 	cmd.Stderr = &session.stderr
 	if err := nodebudget.Start(cmd); err != nil {
-		return nil, fmt.Errorf("mcp child %q start: %w", agent.Ref, err)
+		return nil, stdioLaunchError(cmd, agent.Ref, err)
 	}
 	go func() {
 		_ = cmd.Wait()
@@ -697,6 +698,31 @@ func startStdioProcess(ctx context.Context, agent supervisor.Agent, frozenEnv []
 		return session, stdioTransportError(err, contextErr)
 	}
 	return session, nil
+}
+
+// ErrStdioExecutableNotFound is safe across the child credential boundary.
+var ErrStdioExecutableNotFound = errors.New("the configured MCP executable was not found")
+
+func stdioLaunchError(cmd *exec.Cmd, ref string, launchErr error) error {
+	var probeErr error
+	// ENOENT may refer to the working directory or the executable's interpreter.
+	// Only claim a missing executable if the command itself cannot be found.
+	if errors.Is(launchErr, os.ErrNotExist) {
+		path := cmd.Path
+		if cmd.Dir != "" && !filepath.IsAbs(path) {
+			path = filepath.Join(cmd.Dir, path)
+		}
+		_, probeErr = os.Stat(path)
+	}
+	return classifyStdioLaunchError(ref, launchErr, probeErr)
+}
+
+func classifyStdioLaunchError(ref string, launchErr, probeErr error) error {
+	if errors.Is(launchErr, exec.ErrNotFound) ||
+		(errors.Is(launchErr, os.ErrNotExist) && errors.Is(probeErr, os.ErrNotExist)) {
+		return ErrStdioExecutableNotFound
+	}
+	return fmt.Errorf("mcp child %q start: %w", ref, launchErr)
 }
 
 func modernRequestParams(method string, params any) map[string]any {

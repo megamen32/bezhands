@@ -83,7 +83,7 @@ func TestHomeFileProblem(t *testing.T) {
 		for _, a := range agents {
 			if a.AgentID == "shell:test" {
 				found = true
-				problem := firstString(machineCard(a, ""), "problem")
+				problem := firstString(machineCard(a, "", true), "problem")
 				if strings.Contains(problem, "connection-home.pub") != strings.Contains(body, "unreadable") {
 					t.Fatal("wrong problem", problem)
 				}

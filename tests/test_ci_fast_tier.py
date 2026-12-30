@@ -49,7 +49,7 @@ def test_every_tier_condition_is_the_same_expression():
     # A second spelling of the tier would let one job run on the wrong tier.
     text = PUBLIC_CI.read_text()
     assert text.count("github.base_ref") == text.count(FAST_EXPR) > len(FAST_JOBS)
-    assert text.count("startsWith(github.ref") == 1  # the dev channel publisher
+    assert text.count("startsWith(github.ref") == 0  # publishing lives in publish-dev-release.yml
 
 
 def test_every_release_only_job_is_skipped_on_the_fast_tier():

@@ -1,6 +1,6 @@
 # Client
 
-> **Deployment roles (2026-11-26).** Standalone Client is the executor-only installation for a managed machine. A Full embeds the same executor and owns its local lifecycle. A separate local Server service plus a standalone Client service is the historical full layout. See [deployment and update acceptance](TOPOLOGY_ROADMAP.md) and [Full architecture](UNIFIED_NODE_ARCHITECTURE.md).
+> **Deployment roles (2026-11-26).** Standalone Client is the executor-only installation for a managed machine. A Full embeds the same executor and owns its local lifecycle. A separate local Server service plus a standalone Client service is the historical full layout. See [deployment and update acceptance](UNIFIED_NODE_ARCHITECTURE.md#приёмка-развёртывания) and [Full architecture](UNIFIED_NODE_ARCHITECTURE.md).
 
 Client is the agent that runs on each target machine. It registers with the
 hub, executes commands locally, and returns real output.

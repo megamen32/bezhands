@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -137,18 +139,10 @@ type nodeExecutorDescriptor struct {
 	CatalogDigest           string `json:"catalog_digest,omitempty"`
 	ProtocolState           string `json:"protocol_state,omitempty"`
 	ToolsCount              *int   `json:"tools_count,omitempty"`
-	SlotProbe               string `json:"slot_probe,omitempty"`
 	ProcessState            string `json:"process_state,omitempty"`
 }
 
-func slotProbe(ref, probe string) string {
-	if (ref == "bezbrowser" && probe == "browser_status") || (ref == "agent-desktop" && probe == "desktop_status") {
-		return probe
-	}
-	return ""
-}
-
-func decodeNodeExecutorCatalog(raw json.RawMessage, counts map[string]int, probes map[string]string) ([]nodeExecutorDescriptor, error) {
+func decodeNodeExecutorCatalog(raw json.RawMessage, counts map[string]int) ([]nodeExecutorDescriptor, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
@@ -164,7 +158,6 @@ func decodeNodeExecutorCatalog(raw json.RawMessage, counts map[string]int, probe
 	seen := map[string]bool{}
 	for i := range items {
 		item := &items[i]
-		item.SlotProbe = slotProbe(item.Ref, probes[item.Ref])
 		if n, ok := counts[item.Ref]; ok {
 			item.ToolsCount = &n
 		}
@@ -195,16 +188,12 @@ func nodeExecutorCatalogMaps(items []nodeExecutorDescriptor) []any {
 		descriptor := map[string]any{}
 		_ = json.Unmarshal(raw, &descriptor)
 		delete(descriptor, "tools_count")
-		delete(descriptor, "slot_probe")
 		delete(descriptor, "protocol_state")
 		delete(descriptor, "process_state")
 		if item.ProtocolState != "" || item.ProcessState != "" {
 			protocol := map[string]any{"state": item.ProtocolState}
 			if item.ToolsCount != nil && item.ProtocolState == "ready" {
 				protocol["tools_count"] = *item.ToolsCount
-				if item.SlotProbe != "" {
-					protocol["slot_probe"] = item.SlotProbe
-				}
 			}
 			descriptor["health"] = map[string]any{"protocol": protocol, "process": map[string]any{"state": item.ProcessState}}
 		}
@@ -215,7 +204,7 @@ func nodeExecutorCatalogMaps(items []nodeExecutorDescriptor) []any {
 
 // Only the in-process installed executor can supply the member's catalog.
 // Missing metadata means not initialized, never an authoritative empty list.
-func (s *Server) localNodeExecutorCatalog(probes map[string]string) (json.RawMessage, map[string]int, error) {
+func (s *Server) localNodeExecutorCatalog() (json.RawMessage, map[string]int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var parent *Agent
@@ -248,10 +237,6 @@ func (s *Server) localNodeExecutorCatalog(probes map[string]string) (json.RawMes
 		protocol := mapValue(health["protocol"])
 		if protocol["tools_count"] != nil && firstString(protocol, "state") == "ready" {
 			counts[firstString(m, "ref")] = intFromAny(protocol["tools_count"])
-			ref := firstString(m, "ref")
-			if probe := slotProbe(ref, firstString(protocol, "slot_probe")); probe != "" {
-				probes[ref] = probe
-			}
 		}
 		items = append(items, nodeExecutorDescriptor{
 			Ref: firstString(m, "ref"), Name: firstString(m, "name"), Transport: firstString(m, "transport"), Enabled: truthyAny(m["enabled"]),
@@ -266,13 +251,52 @@ func (s *Server) localNodeExecutorCatalog(probes map[string]string) (json.RawMes
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err = decodeNodeExecutorCatalog(encoded, counts, probes); err != nil {
+	if _, err = decodeNodeExecutorCatalog(encoded, counts); err != nil {
 		return nil, nil, err
 	}
 	if len(encoded) > nodeHeartbeatBodyLimit-2048 {
 		return nil, nil, errors.New("executor catalog byte limit exceeded")
 	}
 	return encoded, counts, nil
+}
+
+// childrenByOwner splits a member's children into those whose owner is the one
+// reserved here and the refs of the rest. nil stays nil: no catalog was sent.
+func childrenByOwner(items []nodeExecutorDescriptor, owners map[string]any) (kept []nodeExecutorDescriptor, withheld []string) {
+	if items == nil {
+		return nil, nil
+	}
+	kept = make([]nodeExecutorDescriptor, 0, len(items))
+	for _, item := range items {
+		if item.OwnerProfileID == firstString(owners, item.Ref) {
+			kept = append(kept, item)
+		} else {
+			withheld = append(withheld, item.Ref)
+		}
+	}
+	return kept, withheld
+}
+
+// withholdForeignChildren keeps a child with another owner out of the catalog.
+// The machine itself stays connected: one wrong entry must not cut it off.
+func (s *Server) withholdForeignChildren(target string, items []nodeExecutorDescriptor, owners map[string]any) []nodeExecutorDescriptor {
+	kept, withheld := childrenByOwner(items, owners)
+	if len(withheld) == 0 {
+		if items != nil {
+			s.memberTroubles.clear(target, troubleChildren)
+		}
+		return kept
+	}
+	names := strings.Join(withheld, ", ")
+	mark := fnv.New64a()
+	mark.Write([]byte(names))
+	// The card is open to profiles that may not see these servers: it gives
+	// their number, and only the log of this Hub names them.
+	if s.memberTroubles.note(target, troubleChildren, fmt.Sprintf("personal MCP servers hidden: %d. The network has another owner or none on record for them. "+
+		"The leading Hub's log names them; add each again through that Hub with its owner profile", len(withheld)), mark.Sum64(), s.now()) {
+		log.Printf("personal MCP servers hidden member=%s refs=%q reason=owner_not_on_record", target, names)
+	}
+	return kept
 }
 
 // Lock order matches registry readers: registry first, then membership.
@@ -298,11 +322,7 @@ func (s *Server) applyNodeExecutorCatalog(member *nodeMember, items []nodeExecut
 		if member.LocalID == "" {
 			return false, nil
 		}
-		for _, item := range items {
-			if item.OwnerProfileID != "" {
-				return false, errors.New("route-only executor catalog cannot claim an owner profile")
-			}
-		}
+		items = s.withholdForeignChildren(member.Name, items, nil)
 		oldJSON, _ := json.Marshal(member.ExecutorCatalog)
 		newJSON, _ := json.Marshal(items)
 		changed := !member.ExecutorCatalogSet || !bytes.Equal(oldJSON, newJSON) || (items == nil && member.CatalogFresh)
@@ -355,12 +375,7 @@ func (s *Server) applyNodeExecutorCatalog(member *nodeMember, items []nodeExecut
 	if len(owners) > 1024 {
 		return false, errors.New("executor catalog owner history limit exceeded")
 	}
-	for _, item := range items {
-		expected := firstString(owners, item.Ref)
-		if item.OwnerProfileID != expected {
-			return false, fmt.Errorf("executor catalog owner mapping differs for %s", item.Ref)
-		}
-	}
+	items = s.withholdForeignChildren(member.Name, items, owners)
 	next := nodeExecutorCatalogMaps(items)
 	oldJSON, _ := json.Marshal(parent.Meta["mcp_agents"])
 	newJSON, _ := json.Marshal(next)
