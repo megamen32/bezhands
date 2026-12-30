@@ -91,7 +91,9 @@ The first poll with signed decisions saves `connection-home.pub` only if absent.
 An unreadable or damaged file stops queue polling. The executor reports the
 failure by heartbeat so `discover` shows `problem` even on a queue-only client.
 Older Hubs cannot enroll a
-client. Check `connection_rights` in `discover` before switching to a spare.
+client. Check `executor_checks_signed_rights` in `discover` with `detail=full`
+before switching to a spare; the brief card shows only the caller's own
+`commands_allowed`, never the executor's check.
 
 When changing `OAUTH_CLIENT_SECRET`, set `OAUTH_CLIENT_SECRET_PREVIOUS` to the
 old value on every potential leader. Each can sign the new public key. Only

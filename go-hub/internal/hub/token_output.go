@@ -485,7 +485,7 @@ func (s *Server) presentTokenOutput(r *http.Request, name string, args map[strin
 	}
 	switch name {
 	case "discover", "list_mcp_servers", "listMcpServers":
-		out = discoveryView(payload, args, r != nil && r.URL.Path == "/mcp-relay/servers")
+		out = discoveryView(payload, args, r != nil && r.URL.Path == "/mcp-relay/servers", r)
 	case "schema", "list_mcp_tools", "listMcpTools":
 		out = compactSchema(payload, args)
 	default:
@@ -850,7 +850,7 @@ func shortChildDiscovery(out map[string]any) {
 	}
 }
 
-func discoveryView(raw, args map[string]any, relayREST bool) map[string]any {
+func discoveryView(raw, args map[string]any, relayREST bool, r *http.Request) map[string]any {
 	servers := make([]map[string]any, 0)
 	query := strings.ToLower(firstString(args, "query"))
 	status := firstString(args, "status")
@@ -867,7 +867,7 @@ func discoveryView(raw, args map[string]any, relayREST bool) map[string]any {
 		if !discoveryRowMatchesQuery(server, query) {
 			continue
 		}
-		entry := machineCardFromRow(server, firstString(server, "match"))
+		entry := machineCardFromRow(server, firstString(server, "match"), callerCommandsAllowed(r, firstString(server, "server_id")))
 		if entry == nil {
 			continue
 		}

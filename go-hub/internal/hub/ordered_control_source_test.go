@@ -325,7 +325,7 @@ func TestLongRefusalShowsOnTheClientCard(t *testing.T) {
 		}
 	}
 	card := machineCardFromRow(map[string]any{"server_id": "shell:m", "name": "m", "status": "online",
-		"meta": map[string]any{"connection_problem": "for 12 min: why"}}, "")
+		"meta": map[string]any{"connection_problem": "for 12 min: why"}}, "", true)
 	if card["problem"] != "for 12 min: why" {
 		t.Fatalf("the card hides the problem: %v", card)
 	}

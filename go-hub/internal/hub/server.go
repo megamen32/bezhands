@@ -4054,12 +4054,12 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 		mode = "long_poll"
 	}
 	meta := map[string]any{
-		"mode":                  mode,
-		"transport_role":        firstNonEmpty(r.URL.Query().Get("transport_role"), "shellmcp_transport_layer"),
-		"backend":               firstNonEmpty(r.URL.Query().Get("backend"), "local"),
-		"poll_heartbeat":        true,
-		"connection_rights":     checksConnectionRights(r),
-		"heartbeat_best_effort": true,
+		"mode":                          mode,
+		"transport_role":                firstNonEmpty(r.URL.Query().Get("transport_role"), "shellmcp_transport_layer"),
+		"backend":                       firstNonEmpty(r.URL.Query().Get("backend"), "local"),
+		"poll_heartbeat":                true,
+		"executor_checks_signed_rights": checksConnectionRights(r),
+		"heartbeat_best_effort":         true,
 	}
 	for _, key := range []string{"server_id", "public_key", "fingerprint", "hostname", "base_url", "os", "arch", "git_commit", "default_user", "default_home", "default_cwd", "self_repair_state", "physical_machine_id"} {
 		if v := strings.TrimSpace(r.URL.Query().Get(key)); v != "" {
@@ -4134,6 +4134,9 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 		for k, v := range meta {
 			a.Meta[k] = v
 		}
+		// The old meta key sat in a machine card where its false value read as
+		// "the caller has no rights"; it names an executor capability only.
+		delete(a.Meta, "connection_rights")
 		if recordedIdentity != nil {
 			syncShellIdentityRecord(a.Meta, recordedIdentity)
 		}
@@ -4905,7 +4908,7 @@ func agentAsServer(a Agent) map[string]any {
 		"status":       a.Status,
 		"last_seen":    a.LastSeen,
 		"capabilities": a.Capabilities,
-		"meta":         redactPublicMetadata(a.Meta),
+		"meta":         executorRightsMeta(redactPublicMetadata(a.Meta)),
 	}
 	if a.Label != "" {
 		server["label"] = a.Label
@@ -4915,6 +4918,23 @@ func agentAsServer(a Agent) map[string]any {
 		server["paired"] = true
 	}
 	return server
+}
+
+// executorRightsMeta renames a registry's legacy connection_rights entry to
+// the executor-capability name in every detailed discovery answer, so the old
+// key can no longer sit beside the caller's own access fields.
+func executorRightsMeta(value any) any {
+	meta, ok := value.(map[string]any)
+	if !ok {
+		return value
+	}
+	if legacy, found := meta["connection_rights"]; found {
+		if _, kept := meta["executor_checks_signed_rights"]; !kept {
+			meta["executor_checks_signed_rights"] = legacy
+		}
+		delete(meta, "connection_rights")
+	}
+	return meta
 }
 
 // redactPublicMetadata removes credentials from agent metadata before it is

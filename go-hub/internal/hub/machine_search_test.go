@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func machineSearchFixtureAgents(s *Server) {
@@ -190,5 +191,69 @@ func TestRegistrationLabelIsFirstClassAndRenameKeepsIdentity(t *testing.T) {
 	}
 	if firstString(agent.Meta, "fingerprint") != "fp-1" || agent.AgentID != "shell:airlockrun-vps-c653c860" {
 		t.Fatalf("identity changed on rename: %+v", agent)
+	}
+}
+
+// Acceptance 6: on a machine whose executor does not check signed rights, the
+// card reports the caller's own reach — the same args-aware gate that admits a
+// shell_exec. The owner sees commands_allowed true and the call is admitted;
+// a narrowed read-only connection sees false and the call refuses. The brief
+// card never carries a connection_rights flag again, and the detailed answer
+// keeps the executor's own check under a name that cannot read as a denial.
+func TestMachineCardReportsCallerCommandsNotExecutorRights(t *testing.T) {
+	s := machineSearchFixture(t)
+	s.mu.Lock()
+	s.agents["shell:spare"] = &Agent{AgentID: "shell:spare", Name: "spare", Kind: "shell", Status: "online", LastSeen: 1700000004,
+		Meta: map[string]any{"executor_checks_signed_rights": false}}
+	s.mu.Unlock()
+	owner := requestWithAuthClaims(httptest.NewRequest(http.MethodGet, "/mcp-relay/servers?query=spare", nil),
+		map[string]any{"sub": "owner", "client_id": "owner", "scope": "gptadmin.read gptadmin.exec", "access_mode": accessModeFull})
+	w := httptest.NewRecorder()
+	s.mcpRelayServers(w, owner)
+	var out map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatalf("bad JSON: %s", w.Body.String())
+	}
+	row := machineCardByName(t, machineCardRows(t, out, "servers"), "spare")
+	if _, legacy := row["connection_rights"]; legacy {
+		t.Fatalf("brief card still names the executor check: %v", row)
+	}
+	if row["commands_allowed"] != true {
+		t.Fatalf("owner is not shown command access: %v", row)
+	}
+	limited := requestWithAccessProfile(httptest.NewRequest(http.MethodGet, "/mcp-relay/servers?query=spare", nil),
+		AccessProfile{ID: "limited", Version: 1, AccessMode: accessModeReadonly, ApprovalMode: approvalModeReadOnly, AllowedTargets: []string{"hub", "shell:spare"}, AllowedTools: []string{"*"}})
+	w = httptest.NewRecorder()
+	s.mcpRelayServers(w, limited)
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	row = machineCardByName(t, machineCardRows(t, out, "servers"), "spare")
+	if row["commands_allowed"] != false {
+		t.Fatalf("narrowed caller is not shown the refusal: %v", row)
+	}
+	if _, legacy := row["connection_rights"]; legacy {
+		t.Fatalf("brief card still names the executor check: %v", row)
+	}
+	refused, status := s.executeMCPTool(limited, "shell:spare", "shell_exec", map[string]any{"cmd": "echo no"}, true, time.Second, "limited-once")
+	if status != http.StatusForbidden || firstString(refused, "status") != "failed" {
+		t.Fatalf("narrowed call was not refused: %d %v", status, refused)
+	}
+	admitted, ok := s.executeMCPTool(owner, "shell:spare", "shell_exec", map[string]any{"cmd": "echo yes"}, true, time.Second, "owner-once")
+	if ok != http.StatusOK || firstString(admitted, "job_id") == "" {
+		t.Fatalf("owner call was not admitted: %d %v", ok, admitted)
+	}
+	if job := s.shellJobs[firstString(admitted, "job_id")]; job == nil || job.Status != "queued" {
+		t.Fatalf("owner command never reached the executor queue: %v", s.shellJobs)
+	}
+	w = httptest.NewRecorder()
+	s.mcpRelayServers(w, requestWithAuthClaims(httptest.NewRequest(http.MethodGet, "/mcp-relay/servers?query=spare&detail=full", nil),
+		map[string]any{"sub": "owner", "client_id": "owner", "scope": "gptadmin.read gptadmin.exec", "access_mode": accessModeFull}))
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	row = machineCardByName(t, machineCardRows(t, out, "servers"), "spare")
+	meta := mapValue(row["meta"])
+	if meta["executor_checks_signed_rights"] != false {
+		t.Fatalf("detailed answer lost the executor check: %v", meta)
+	}
+	if _, legacy := meta["connection_rights"]; legacy {
+		t.Fatalf("old field name still sits beside the new one: %v", meta)
 	}
 }
