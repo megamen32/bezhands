@@ -53,8 +53,18 @@ type pendingShellInput struct {
 	FilesystemACL    *filesystemACLPolicy `json:"filesystem_acl,omitempty"`
 }
 
+// Only the combined Node needs a restart-safe spool for deliveries that its
+// embedded executor cannot take. A standalone Hub remains a relay under
+// ADR 0005, and the embedded executor keeps its own durable drain handoff.
+func (s *Server) nodePendingShellLocked(job *shellJob) bool {
+	_, canStage := s.nodeRuntime.(localDrainExecutor)
+	embedded := canStage && s.localShellIdentityLocked("shell:"+job.Server) != nil
+	return s.nodeRuntime != nil && (job.Revision > 0 || !embedded) && pendingExecutorShell(job)
+}
+
 func (s *Server) sealPendingShellInput(job *shellJob) (json.RawMessage, error) {
-	if s.cfg.ConfigDir == "" || job == nil || job.Status != "queued" || job.StartedAt != 0 || job.ClientOperation && !pendingExecutorShell(job) {
+	if s.cfg.ConfigDir == "" || job == nil || job.Status != "queued" || job.StartedAt != 0 ||
+		job.ClientOperation && !s.nodePendingShellLocked(job) {
 		return nil, nil
 	}
 	if !operationwire.OriginalCommandSizeAllowed(job.originalCommand) {
@@ -126,6 +136,9 @@ func (s *Server) recoverPendingShellLocked(ctx context.Context, name string) err
 	})
 	recovered := false
 	for _, p := range tasks {
+		if s.nodeRuntime == nil && strings.HasSuffix(p.ID, historySuffix(p.Server)) {
+			continue // A standalone Hub must not deliver the Node's spool.
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}

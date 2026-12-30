@@ -8,6 +8,7 @@ import (
 
 func TestTasksListShowsOnlyOwnedReceiptsWithoutReplay(t *testing.T) {
 	s, r := taskBridgeFixture(t)
+	s.SetNodeRuntimeCounters(runtimeCountersStub{})
 	id := startBridgeTask(t, s, r)
 	foreign := requestWithAuthClaims(r, map[string]any{"sub": "foreign", "client_id": "foreign", "jti": "foreign-key", "scope": "gptadmin.read gptadmin.exec", "access_mode": accessModeFull})
 

@@ -7286,6 +7286,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	}
 	if question != nil {
 		job.Status = taskAwaitingRoot
+		job.awaited = false
 	}
 	change := s.beginTaskMutationLocked(job.ID)
 	s.shellJobs[job.ID] = job
@@ -7337,7 +7338,10 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	deadline := time.Now().Add(timeout)
 	stream, seen := progressStreamOf(r), 0
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		job.awaited = false
+		s.mu.Unlock()
+	}()
 	for {
 		if err := s.refreshTaskRecordsLocked(job.ID); err != nil {
 			return taskPersistenceFailure(err)

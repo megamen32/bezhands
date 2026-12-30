@@ -167,7 +167,7 @@ func (s *Server) saveTaskStateLocked(taskIDs ...string) error {
 		if j == nil {
 			continue
 		}
-		if executorHistoryShell(j) && !pendingExecutorShell(j) {
+		if executorHistoryShell(j) && !s.nodePendingShellLocked(j) {
 			if j.Revision > 0 {
 				delivered = append(delivered, j)
 			}
