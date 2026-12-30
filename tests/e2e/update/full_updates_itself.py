@@ -55,6 +55,16 @@ class Systemd:
         return not os.geteuid() and not self.config.exists() and not Path('/opt/gptadmin-node').exists()
 
     def install(self, unpacked, package, certificate):
+        # Start with a new, root-owned installation directory. Hosted runners
+        # can apply a default ACL from /opt even when the child has a safe umask.
+        root = Path('/opt/gptadmin-node')
+        root.mkdir(mode=0o755)
+        default_acl = 'system.posix_acl_default'
+        inherited_acl = default_acl in os.listxattr(root)
+        if inherited_acl:
+            os.removexattr(root, default_acl)
+        print(f'Full test root: mode={root.stat().st_mode & 0o777:o}, inherited default ACL={inherited_acl}',
+              flush=True)
         drop = self.units / (self.service + '.d')
         drop.mkdir(parents=True)
         (drop / 'stand-in.conf').write_text(f'[Service]\nEnvironment=SSL_CERT_FILE={certificate}\nPrivateTmp=no\n')
