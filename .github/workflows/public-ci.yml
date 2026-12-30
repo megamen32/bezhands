@@ -610,7 +610,7 @@ jobs:
       if: matrix.suite == 'restart-upgrade'
       timeout-minutes: 2
       run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 -B tests/e2e/node/autoupdate_release_history.py --hosted
-    - name: Gate publication on rolling upgrade from the previous published Node
+    - name: Gate systemd rollback after late publisher verification on rolling upgrade
       if: matrix.suite == 'restart-upgrade'
       timeout-minutes: 15
       env:
@@ -638,7 +638,10 @@ jobs:
         candidate="$(jq -er '.git_commit | select(test("^[0-9a-f]{40}$"))' "$fixture/manifest.json")"
         candidate_version="$(jq -er '.build_version | tostring | select(test("^[0-9]+$"))' "$fixture/manifest.json")"
         # The previous executable owns the live input until the successor is
-        # prepared. Exercise both listener modes, original MCP reads and rollback.
+        # prepared. The updater test first makes package verification hit its
+        # deadline, then makes the installed candidate's systemd start hit its
+        # deadline. It proves the old service still answers and the next update
+        # completes without operator intervention.
         python3 -B tests/e2e/node/planned_replacement_controller.py \
           "$old/bin/gptadmin-node" "$fixture/bin/gptadmin-node" "$candidate" \
           --previous-version "${tag##*v}" --candidate-version "$candidate_version"
