@@ -835,7 +835,9 @@ func shortChildDiscovery(out map[string]any) {
 	common["hint"] = "Use server_id for schema and exec. For the endpoint use discover(query=server_id, detail=full)."
 	out["child_defaults"] = common
 	for _, row := range children {
-		for _, key := range []string{"last_seen", "public_mcp_endpoint", "next_action"} {
+		// A child connector is not a shell executor; keep command access
+		// on the host card instead of repeating it on every child.
+		for _, key := range []string{"last_seen", "public_mcp_endpoint", "next_action", "commands_allowed"} {
 			delete(row, key)
 		}
 		if row["ref"] == row["name"] {

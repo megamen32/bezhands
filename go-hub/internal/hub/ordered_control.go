@@ -253,6 +253,9 @@ func (s *Server) orderedNodeID() string {
 }
 
 func (s *Server) startOrdered(ctx context.Context) error {
+	if s.cfg.MeshMode == "raft" {
+		return errors.New("GPTADMIN_MESH_MODE=raft is unsupported: migrate on 1.2.7.8 with GPTADMIN_MESH_MODE=ordered, then update")
+	}
 	if s.cfg.MeshMode != "ordered" {
 		return nil
 	}

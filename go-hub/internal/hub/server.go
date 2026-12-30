@@ -8933,11 +8933,21 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 		status = http.StatusInternalServerError
 		b = []byte(`{"error":"json encode failed"}`)
 	}
-	// The line break goes separately: appending it would copy a large answer.
+	// Small responses are a single write. For large ones avoid reallocating
+	// the marshaled body just to add the trailing newline.
+	const singleWriteLimit = 32 << 10
+	split := len(b) >= singleWriteLimit && len(b) == cap(b)
+	if !split {
+		b = append(b, '\n')
+	}
+	length := len(b)
+	if split {
+		length++
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(b)+1))
+	w.Header().Set("Content-Length", strconv.Itoa(length))
 	w.WriteHeader(status)
-	if _, err := w.Write(b); err == nil {
+	if _, err := w.Write(b); err == nil && split {
 		_, _ = w.Write([]byte{'\n'})
 	}
 }

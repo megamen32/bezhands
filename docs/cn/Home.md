@@ -36,4 +36,4 @@
 - **想要了解设计吗？** 阅读 [Architecture](./ARCHITECTURE.md)。
 - **连接特定 AI？** 跳转至 [Adapters](./ADAPTERS.md)。
 - **进入生产？** 请参阅 [Security](./SECURITY_DOCS.md) 和 [Tunnels](./TUNNELS_DOCS.md)。
-- **规划弹性？** 在 [Tunnels](./TUNNELS_DOCS.md) 之后阅读 [有序网格](./ORDERED_MESH.md)。
+- **规划弹性？** 在 [Tunnels](./TUNNELS_DOCS.md) 之后阅读 [有序网格](../ORDERED_MESH.md)。

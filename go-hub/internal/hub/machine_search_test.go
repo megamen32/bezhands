@@ -203,8 +203,8 @@ func TestRegistrationLabelIsFirstClassAndRenameKeepsIdentity(t *testing.T) {
 func TestMachineCardReportsCallerCommandsNotExecutorRights(t *testing.T) {
 	s := machineSearchFixture(t)
 	s.mu.Lock()
-	s.agents["shell:spare"] = &Agent{AgentID: "shell:spare", Name: "spare", Kind: "shell", Status: "online", LastSeen: 1700000004,
-		Meta: map[string]any{"executor_checks_signed_rights": false}}
+	s.agents["shell:spare"] = &Agent{AgentID: "shell:spare", Name: "spare", Kind: "virtual_shell", Status: "online", LastSeen: nowFloat(),
+		Meta: map[string]any{"approved": true, "executor_checks_signed_rights": false}}
 	s.mu.Unlock()
 	owner := requestWithAuthClaims(httptest.NewRequest(http.MethodGet, "/mcp-relay/servers?query=spare", nil),
 		map[string]any{"sub": "owner", "client_id": "owner", "scope": "gptadmin.read gptadmin.exec", "access_mode": accessModeFull})

@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// A writer of 1278 refuses a heartbeat whose executor_meta holds a key it does
+// A writer of 1279 refuses a heartbeat whose executor_meta holds a key it does
 // not know, and a rolling update has such a writer for a while.
 func TestNodeHeartbeatFitsThePreviousWriter(t *testing.T) {
 	var heartbeat map[string]any
@@ -22,21 +22,30 @@ func TestNodeHeartbeatFitsThePreviousWriter(t *testing.T) {
 	}))
 	defer previous.Close()
 	member, _, _ := membershipMemberNode(t, "peer", previous.URL, "")
+	member.membershipMu.Lock()
+	member.membershipView = &nodeMembershipView{WriterID: "previous-writer", Nodes: []*nodeMember{
+		{NodeID: "previous-writer", HubBuildVersion: 1279},
+	}}
+	member.membershipMu.Unlock()
 	member.mu.Lock()
 	member.agents["shell:peer"].Meta["file_transfer_version"] = float64(2)
 	member.agents["shell:peer"].Meta[rootDoorMeta] = float64(1)
+	member.agents["shell:peer"].Meta["self_repair_state"] = "ready"
+	member.agents["shell:peer"].Meta["self_repair_problem"] = "fixture"
+	member.agents["shell:peer"].Meta[updateCheckedAt] = "2026-01-01T00:00:00Z"
 	member.mu.Unlock()
 	member.membershipMemberTick(&http.Client{Timeout: 5 * time.Second}, true)
 
-	known := []string{"build_version", "file_transfer_version", "file_stream_version", "filesystem_acl_version", "cores", "mem_mb",
-		"git_commit", "os", "hostname", "backend", "mode", "default_user", "default_home", "default_cwd"}
+	known := []string{"build_version", "file_transfer_version", "file_stream_version", "filesystem_acl_version", "cores", "mem_mb", rootDoorMeta,
+		"git_commit", "os", "hostname", "backend", "mode", "default_user", "default_home", "default_cwd",
+		"physical_machine_id", rootRunsAsMeta, rootChildrenMeta}
 	meta := mapValue(heartbeat["executor_meta"])
-	if intFromAny(meta["file_transfer_version"]) != 2 {
+	if intFromAny(meta["file_transfer_version"]) != 2 || intFromAny(meta[rootDoorMeta]) != 1 {
 		t.Fatalf("heartbeat lost the executor facts: %v", heartbeat)
 	}
 	for key := range meta {
 		if !slices.Contains(known, key) {
-			t.Fatalf("1278 refuses %q", key)
+			t.Fatalf("1279 refuses %q", key)
 		}
 	}
 }

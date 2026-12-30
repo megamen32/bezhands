@@ -127,7 +127,7 @@ func TestChildMissingExecutablePublicSchema(t *testing.T) {
 
 func TestRepeatedChildSchemaFailuresKeepRequestIDs(t *testing.T) {
 	s, _, calls := directSchemaFixture(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusTooManyRequests)
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"detail": "owner busy"})
 	})
 	var logOutput bytes.Buffer
 	previous := log.Writer()

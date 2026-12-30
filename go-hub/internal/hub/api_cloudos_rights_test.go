@@ -105,11 +105,9 @@ func TestCloudOSAdmitsOwnerCookieControlTokenAndAdminConnection(t *testing.T) {
 	if code := cloudOSCall(s, http.MethodGet, "/api/v1/cloud-os/computers", full); code != http.StatusForbidden {
 		t.Fatalf("client-role connection = %d, want 403", code)
 	}
-	s.mu.Lock()
-	rec := s.managedMCP[id]
-	rec.Role = "admin"
-	s.managedMCP[id] = rec
-	s.mu.Unlock()
+	if w := accessProfileTestRequest(t, s, http.MethodPut, "/admin/api/client-roles/"+id, map[string]any{"role": "admin"}, nil); w.Code != http.StatusOK {
+		t.Fatalf("promote: %d %s", w.Code, w.Body.String())
+	}
 	if code := cloudOSCall(s, http.MethodGet, "/api/v1/cloud-os/computers", full); code != http.StatusOK {
 		t.Fatalf("admin full connection = %d, want 200", code)
 	}

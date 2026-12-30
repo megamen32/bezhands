@@ -349,7 +349,7 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
     assert total == 13
     assert total + 1 <= 20
     assert jobs["go-unit-tests-linux"]["needs"] == "macos-release-packages"
-    assert jobs["macos-build"]["needs"] == "macos-release-packages"
+    assert jobs["macos-build"]["needs"] == ["macos-release-packages", "node-artifact"]
     assert jobs["release-platform-android"]["needs"] == "node-artifact"
     assert jobs["windows-shellmcp"]["needs"] == ["node-artifact"]
     assert jobs["release-platform"]["needs"] == "release-platform-critical"
