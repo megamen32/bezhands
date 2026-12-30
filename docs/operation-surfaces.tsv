@@ -144,7 +144,7 @@ HTTP	go-hub/internal/hub	* /artifacts/shellmcp.json	s.requireArtifact(s.shellmcp
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp.tar.gz	s.requireArtifact(s.shellmcpArtifactDownload))	server.go:shellmcpArtifactDownload	0b98d042245e7416	alias: executor download
 HTTP	go-hub/internal/hub	* /cloudos	s.cloudOSUI)	server.go:cloudOSUI	ca78e234203b68d8	no verified counterpart
 HTTP	go-hub/internal/hub	* /cloudos/	s.cloudOSUI)	server.go:cloudOSUI	ca78e234203b68d8	no verified counterpart
-HTTP	go-hub/internal/hub	* /healthz	s.healthz)	server.go:healthz	ffa3d906c1fe6ff8	no verified counterpart
+HTTP	go-hub/internal/hub	* /healthz	s.healthz)	server.go:healthz	d0c8e7438f8ef83d	no verified counterpart
 HTTP	go-hub/internal/hub	* /livez	s.livez)	server.go:livez	e5c12542303c58eb	no verified counterpart
 HTTP	go-hub/internal/hub	* /mcp-relay/agents	s.requireCtl(s.mcpRelayAgents))	server.go:mcpRelayAgents	fde98b5b3c55d3e1	related: relay agents
 HTTP	go-hub/internal/hub	* /mcp-relay/get_mcp_job/	s.requireCtl(s.mcpRelayJob))	server.go:mcpRelayJob	d7c47d5785261bf8	related: job receipt

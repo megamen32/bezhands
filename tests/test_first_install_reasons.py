@@ -22,7 +22,7 @@ def _fake_command(directory: Path, name: str, body: str) -> Path:
     return path
 
 
-def test_first_system_install_rejects_missing_systemd_before_download(tmp_path):
+def test_first_install_rejects_missing_systemd_before_download(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     systemd_calls = tmp_path / "systemd-calls"
@@ -43,18 +43,7 @@ def test_first_system_install_rejects_missing_systemd_before_download(tmp_path):
         "NO_COLOR": "1",
     }
     result = subprocess.run(
-        [
-            sys.executable,
-            str(CLI),
-            "--user",
-            "setup",
-            "--silent",
-            "--hub",
-            "--tunnel",
-            "none",
-            "--pkg-hub",
-            "https://example.invalid/bezhands-hub.tgz",
-        ],
+        ["bash", str(ROOT / "deploy/install.sh")],
         cwd=ROOT,
         env=env,
         text=True,

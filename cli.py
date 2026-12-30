@@ -327,24 +327,6 @@ def need_root():
         die('run as root (sudo), or use --user / GPTADMIN_INSTALL_MODE=user')
 
 
-SYSTEMD_INSTALL_MESSAGE = (
-    'systemd is required to install BezHands services; enable or start systemd and retry.'
-)
-
-
-def _require_working_systemd():
-    if IS_MACOS or IS_WINDOWS:
-        return
-    command = ['systemctl'] + (['--user'] if IS_USER_INSTALL else []) + ['is-system-running']
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=5, check=False)
-    except (OSError, subprocess.SubprocessError):
-        die(SYSTEMD_INSTALL_MESSAGE)
-    state = (result.stdout or '').strip().lower()
-    if result.returncode != 0 or state not in {'running', 'degraded'}:
-        die(SYSTEMD_INSTALL_MESSAGE)
-
-
 def have(cmd: str) -> bool:
     return shutil.which(cmd) is not None
 
@@ -3422,8 +3404,6 @@ def setup_interactive(args):
     for c in REQUIRED_CMDS:
         if not have(c):
             die(f'required: {c}')
-    _require_working_systemd()
-
     silent = bool(getattr(args, 'silent', False) or getattr(args, 'yes', False))
     # A person at a terminal; silent and machine installs keep their output.
     plain = not silent and not getattr(args, 'json', False)
