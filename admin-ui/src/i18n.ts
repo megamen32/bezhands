@@ -20,7 +20,7 @@ export function chooseLanguage(saved: string | undefined, preferred: readonly st
 }
 
 export function translate(language: Language, key: MessageKey, values: Values = {}): string {
-  const pattern = dictionaries[language][key] || en[key];
+  const pattern = dictionaries[language][key] || en[key] || key;
   return pattern.replace(/\{(\w+)\}/g, (original, name: string) => {
     const value = values[name];
     return typeof value === "number" ? formatNumber(value, language) : value ?? original;

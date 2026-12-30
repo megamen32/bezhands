@@ -14,36 +14,49 @@ COPY = {
                connections="Connections", new="Add connection", attach="Add MCP",
                bootstrap="External agents", consent="OAuth consent", wrong_password="Incorrect password.",
                by_url="By URL", connect_mcp="Connect MCP", hub_error="The hub request failed.",
-               offline="Could not reach the hub.", retry="Retry"),
+               offline="Could not reach the hub.", retry="Retry",
+               name="Connection name", issue="Issue token", issued="Connection created"),
     "ru": dict(password="Пароль администратора", sign_in="Войти", language="Язык",
                nav="Основная навигация", overview="Обзор", machines="Машины и MCP",
                connections="Подключения", new="Добавить подключение", attach="Добавить MCP",
                bootstrap="Внешние агенты", consent="Согласие OAuth", wrong_password="неверный пароль",
                by_url="По адресу", connect_mcp="Подключить MCP", hub_error="Не удалось выполнить запрос к хабу.",
-               offline="Не удалось связаться с хабом.", retry="Повторить"),
+               offline="Не удалось связаться с хабом.", retry="Повторить",
+               name="Название подключения", issue="Выдать токен", issued="Подключение создано"),
 }
 
 
 def assert_copy(page, language):
     # Names, acronyms, commands, URLs and IDs are not translated.
     visible = page.locator("body").inner_text()
+    for payload in page.locator("textarea:visible, code:visible").evaluate_all(
+        "(fields) => fields.map((field) => field.value ?? field.innerText)"
+    ):
+        if payload and len(payload) > 3:
+            visible = visible.replace(payload, "")
     if language == "en":
         assert not re.search(r"[\u0400-\u052f]", visible), visible
     else:
-        assert not re.search(r"(?m)^[^\n]*\b[A-Z][a-z]+(?: [a-z]+){2,}[.!?](?:\s|$)", visible), visible
-        for english in ("Sign in", "Administrator password", "Overview", "Add connection", "Add MCP"):
-            assert english not in visible, visible
+        english = re.compile(r"(?<![\w./-])[A-Za-z][a-z]+(?:[ \t]+[A-Za-z][a-z]+){2,}(?![\w./-])")
+        assert not english.search(visible), visible
+        for key in ("sign_in", "password", "overview", "new", "attach", "issue", "bootstrap"):
+            assert COPY["en"][key] not in visible, visible
 
 
 def walk(browser, origin, language):
     copy = COPY[language]
     context = browser.new_context(locale=f"{language}-{'US' if language == 'en' else 'RU'}", ignore_https_errors=True)
+    other = "ru" if language == "en" else "en"
     try:
         page = context.new_page()
         page.goto(origin + "/admin/")
         expect(page.get_by_label(copy["password"], exact=True)).to_be_visible(timeout=5000)
         expect(page.locator("html")).to_have_attribute("lang", language)
         assert_copy(page, language)
+        page.get_by_label(copy["language"], exact=True).select_option(other)
+        expect(page.get_by_label(COPY[other]["password"], exact=True)).to_be_visible()
+        assert_copy(page, other)
+        page.get_by_label(COPY[other]["language"], exact=True).select_option(language)
         # Exercise login errors and then authenticate as the fixture administrator.
         page.get_by_label(copy["password"], exact=True).fill("not-the-fixture-password")
         page.get_by_role("button", name=copy["sign_in"], exact=True).click()
@@ -68,7 +81,21 @@ def walk(browser, origin, language):
         page.keyboard.press("Escape")
         nav.get_by_role("link", name=copy["connections"], exact=True).click()
         page.get_by_role("button", name=re.compile(r"^(?:\+ )?" + re.escape(copy["new"]) + "$")).click()
-        expect(page.get_by_role("dialog")).to_be_visible()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_label(copy["name"], exact=True).fill(f"panel-language-{language}")
+        ttl = dialog.locator('input[name="ttl-days"]')
+        hint = dialog.locator("#new-connection-ttl-hint")
+        ttl.fill("3651")
+        expect(hint).to_contain_text(re.compile(r"3,650" if language == "en" else r"3[\u00a0\u202f ]650"))
+        ttl.fill("30")
+        expected_date = page.evaluate(
+            '() => new Intl.DateTimeFormat(document.documentElement.lang, '
+            '{ day: "numeric", month: "long", year: "numeric" }).format(Date.now() + 30 * 86400000)'
+        )
+        expect(hint).to_contain_text(expected_date)
+        assert_copy(page, language)
+        dialog.get_by_role("button", name=copy["issue"], exact=True).click()
+        expect(dialog.get_by_role("heading", name=copy["issued"], exact=True)).to_be_visible()
         assert_copy(page, language)
         page.keyboard.press("Escape")
         page.goto(origin + "/admin/#bootstrap")
@@ -93,12 +120,13 @@ def walk(browser, origin, language):
         expect(page.get_by_role("heading", name=copy["consent"], exact=True)).to_be_visible()
         assert_copy(page, language)
         page.goto(origin + "/admin/#bootstrap")
-        other = "ru" if language == "en" else "en"
         page.get_by_label(copy["language"], exact=True).select_option(other)
         expect(page.locator("html")).to_have_attribute("lang", other)
         page.reload()
         expect(page.locator("html")).to_have_attribute("lang", other)
         expect(page.get_by_role("navigation", name=COPY[other]["nav"])).to_be_visible()
+        page.goto(origin + "/admin/logout")
+        expect(page.get_by_label(COPY[other]["password"], exact=True)).to_be_visible()
     finally:
         context.close()
 

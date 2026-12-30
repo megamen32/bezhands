@@ -16,6 +16,7 @@ export type NewConnectionSheetProps = {
   onUnknown?: () => void;
 };
 
+const maximumTTLDays = 3650;
 const lastDay = (at: number) => new Intl.DateTimeFormat(locale(), { day: "numeric", month: "long", year: "numeric" }).format(at);
 
 export default function NewConnectionSheet({ profiles, knownTargets, onClose, onIssued, onUnknown }: NewConnectionSheetProps) {
@@ -34,7 +35,7 @@ export default function NewConnectionSheet({ profiles, knownTargets, onClose, on
   const unknownSubmission = useRef(false);
   const customProfiles = profiles.filter((profile) => !isBuiltinProfile(profile));
   const requestedDays = Number(ttlDays);
-  const validTTL = ttlDays.trim() !== "" && Number.isInteger(requestedDays) && requestedDays >= 1 && requestedDays <= 3650;
+  const validTTL = ttlDays.trim() !== "" && Number.isInteger(requestedDays) && requestedDays >= 1 && requestedDays <= maximumTTLDays;
   const validProfile = level !== "custom" || customProfiles.some((profile) => profile.id === customProfileId);
   const canIssue = Boolean(clientId.trim()) && validTTL && validProfile && !issuing && !issued && !outcomeUnknown;
   const mcpUrl = issued?.token.mcp_url?.trim() || `${window.location.origin}/mcp`;
@@ -125,7 +126,7 @@ export default function NewConnectionSheet({ profiles, knownTargets, onClose, on
             <p className="new-connection-hint">{t("newConnection.for-desktop-tools-such-as") + " "}<code>{mcpUrl}</code>.</p>
             <div className="new-connection-fields">
               <label>{t("newConnection.connection-name")}<input name="client-id" value={clientId} onChange={(event) => setClientId(event.target.value)} placeholder={t("newConnection.for-example-claude-code-laptop")} autoComplete="off" required disabled={issuing || outcomeUnknown} /></label>
-              <div className="new-connection-field"><label>{t("newConnection.expires-after-days")}<input name="ttl-days" type="number" min="1" max="3650" step="1" value={ttlDays} onChange={(event) => setTtlDays(event.target.value)} aria-invalid={!validTTL} aria-describedby="new-connection-ttl-hint" required disabled={issuing || outcomeUnknown} /></label><small id="new-connection-ttl-hint">{validTTL ? t("newConnection.valid-until", { v0: lastDay(Date.now() + requestedDays * 86400000) }) : t("newConnection.between-1-and-3650-days")}</small></div>
+              <div className="new-connection-field"><label>{t("newConnection.expires-after-days")}<input name="ttl-days" type="number" min="1" max={maximumTTLDays} step="1" value={ttlDays} onChange={(event) => setTtlDays(event.target.value)} aria-invalid={!validTTL} aria-describedby="new-connection-ttl-hint" required disabled={issuing || outcomeUnknown} /></label><small id="new-connection-ttl-hint">{validTTL ? t("newConnection.valid-until", { v0: lastDay(Date.now() + requestedDays * 86400000) }) : t("newConnection.ttl-range", { max: maximumTTLDays })}</small></div>
             </div>
             <div className="new-connection-levels"><h3>{t("newConnection.access-level")}</h3><AccessLevelPicker value={level} onChange={setLevel} disabled={issuing || outcomeUnknown} idPrefix="new-connection-level" /></div>
             {level === "custom" && <label>{t("newConnection.custom-profile")}<select value={customProfileId} onChange={(event) => setCustomProfileId(event.target.value)} disabled={issuing || outcomeUnknown} required><option value="">{t("newConnection.select-a-profile")}</option>{customProfiles.map((profile) => <option value={profile.id} key={profile.id}>{profile.name || profile.id}</option>)}</select>{customProfiles.length === 0 && <small>{t("newConnection.no-custom-profiles-yet")}</small>}</label>}

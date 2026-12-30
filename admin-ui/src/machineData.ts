@@ -25,8 +25,8 @@ function buildNumber(value: unknown): number | undefined {
 export function reportedBuildLabel(component: string, value: unknown, current: boolean, target?: number): string {
   const build = buildNumber(value);
   if (!build) return t("machineData.version-unknown", { v0: component });
-  if (!current) return t("machineData.when-last-seen", { v0: component, v1: build });
-  return `${component} ${build}` + (target && build < target ? t("machineData.update-to", { v0: target }) : "");
+  if (!current) return t("machineData.when-last-seen", { v0: component, v1: String(build) });
+  return `${component} ${build}` + (target && build < target ? t("machineData.update-to", { v0: String(target) }) : "");
 }
 
 export function parseRuntimeOverview(body: Record<string, unknown>) {

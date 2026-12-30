@@ -1135,7 +1135,7 @@ function parseBootstrapURL(value: unknown): string {
   if (typeof value !== "string") throw new ApiError(502, t("api.the-server-did-not-return-5"));
   try {
     const url = new URL(value);
-    if (url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && url.origin === window.location.origin))) throw new Error("invalid scheme");
+    if (url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && url.origin === window.location.origin))) throw new ApiError(502, t("api.the-server-returned-an-invalid-37"));
     return value;
   } catch {
     throw new ApiError(502, t("api.the-server-returned-an-invalid-37"));

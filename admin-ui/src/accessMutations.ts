@@ -159,7 +159,7 @@ export async function ensureAccessLevelProfile(input: EnsureAccessLevelInput, ap
 }
 function checkedChange(connection: ClientInventoryItem, result: ClientAccessOperation): AccessChangeResult {
   if (!result.profile) throw new ApiError(502, t("accessMutation.the-server-did-not-return-4"));
-  if (result.current_access.binding_revision !== result.access.binding_revision) throw new AccessMutationError(t("accessMutation.the-operation-completed-then-access"), new ApiError(409, "connection changed"));
+  if (result.current_access.binding_revision !== result.access.binding_revision) throw new AccessMutationError(t("accessMutation.the-operation-completed-then-access"), new ApiError(409, t("accessMutation.the-connection-has-changed-refresh")));
   return { connection: accessResultConnection(connection, result), profile: result.profile, undo: undoSnapshot(result) };
 }
 export async function changeAccessLevel(input: ChangeAccessLevelInput, api: AccessMutationApi = defaultApi): Promise<AccessChangeResult> {
@@ -185,7 +185,7 @@ export async function changeAccessScope(connection: ClientInventoryItem, profile
 export async function restoreAccess(snapshot: AccessSnapshot, currentConnection: ClientInventoryItem, api: AccessMutationApi = defaultApi): Promise<ClientInventoryItem> {
   if (snapshot.clientId !== currentConnection.id || !snapshot.operationId) throw new Error(t("accessMutation.there-is-no-confirmed-operation"));
   if (pendingAccessChange(currentConnection.id)) throw new Error(t("accessMutation.check-the-saved-operation-first"));
-  if (snapshot.appliedRevision !== currentConnection.binding_revision) throw new AccessMutationError(t("accessMutation.access-changed-again-after-the"), new ApiError(412, "connection changed"));
+  if (snapshot.appliedRevision !== currentConnection.binding_revision) throw new AccessMutationError(t("accessMutation.access-changed-again-after-the"), new ApiError(412, t("accessMutation.the-connection-has-changed-refresh")));
   const request: ClientAccessRequest = { undo_of: snapshot.operationId, binding_revision: snapshot.appliedRevision, request_key: crypto.randomUUID(), confirm: true };
   const result = await submitPending({ clientId: currentConnection.id, action: "change", request }, api);
   return accessResultConnection(currentConnection, result);

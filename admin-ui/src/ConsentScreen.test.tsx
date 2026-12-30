@@ -29,6 +29,25 @@ function renderConsent(changes: Partial<ConsentScreenProps> = {}) {
 }
 
 describe("ConsentScreen", () => {
+  it("switches the consent copy without authorizing or changing the selected level", async () => {
+    const { props } = renderConsent({ viewerRole: "client" });
+    expect(screen.getByRole("heading", { name: "ChatGPT подключается" })).toBeVisible();
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Язык" }), "en");
+    expect(screen.getByRole("heading", { name: "ChatGPT is connecting" })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Read-only" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Owner" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Allow: Read-only" })).toBeEnabled();
+    expect(screen.getByRole("main").textContent).not.toMatch(/\p{Script=Cyrillic}/u);
+    expect(props.onAuthorize).not.toHaveBeenCalled();
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Language" }), "ru");
+    expect(screen.getByRole("radio", { name: "Только чтение" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Разрешить: Только чтение" })).toBeEnabled();
+    expect(screen.getByRole("main").textContent).not.toMatch(/Allow:|Choose access|is connecting/u);
+    expect(props.onAuthorize).not.toHaveBeenCalled();
+  });
+
   it("defaults a first connection to owner only for a trusted owner session", async () => {
     const { props } = renderConsent();
     expect(screen.getByRole("radio", { name: "Владелец" })).toBeChecked();
