@@ -79,3 +79,26 @@ func TestMembershipMirrorsTheRootDoor(t *testing.T) {
 		}
 	}
 }
+
+// A node of 1279 sends what 1278 did not know beside executor_meta.
+// REMOVE_AFTER(1280): no such node is left then.
+func TestWriterReadsTheRootFactsOfThePreviousNode(t *testing.T) {
+	writer := membershipWriterNode(t, "writer")
+	_, nodeID, key := membershipMemberNode(t, "peer", "https://writer.example", "")
+	join, _ := json.Marshal(nodeJoinRequest{NodeID: nodeID, NodeKey: key, Name: "shell:peer", Endpoints: []string{"https://peer.example"}, Build: nodeJoinBuild{GitCommit: "test"}, LocalID: "peer-identity"})
+	if joined := membershipHTTP(writer, http.MethodPost, "/admin/api/nodes/join", membershipIssueGrant(t, writer, "shell:peer"), join); joined.Code != http.StatusOK {
+		t.Fatalf("join: %d %s", joined.Code, joined.Body)
+	}
+	beat, _ := json.Marshal(map[string]any{"state": "joining", "build": "test", "hub_build_version": 1279, "local_name": "shell:peer", "local_id": "peer-identity",
+		"executor_meta":      map[string]any{"build_version": 1279},
+		"executor_meta_1279": map[string]any{rootDoorMeta: 1, rootRunsAsMeta: "root"}})
+	if w := membershipHTTP(writer, http.MethodPost, "/admin/api/nodes/heartbeat", key, beat); w.Code != http.StatusOK {
+		t.Fatalf("heartbeat: %d %s", w.Code, w.Body)
+	}
+	writer.membershipMu.Lock()
+	stored := writer.membership.Nodes[nodeID].ExecutorMeta
+	writer.membershipMu.Unlock()
+	if intFromAny(stored["build_version"]) != 1279 || intFromAny(stored[rootDoorMeta]) != 1 || stored[rootRunsAsMeta] != "root" {
+		t.Fatalf("the writer keeps %v", stored)
+	}
+}

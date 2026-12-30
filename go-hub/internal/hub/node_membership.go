@@ -1157,6 +1157,7 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		LocalName             string          `json:"local_name,omitempty"`
 		LocalFingerprint      string          `json:"local_fingerprint,omitempty"`
 		ExecutorMeta          map[string]any  `json:"executor_meta,omitempty"`
+		ExecutorMeta1279      map[string]any  `json:"executor_meta_1279,omitempty"`
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &request) != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "heartbeat body must be JSON"})
@@ -1174,6 +1175,10 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 	if catalogErr != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": catalogErr.Error()})
 		return
+	}
+	if request.ExecutorMeta != nil {
+		// REMOVE_AFTER(1280): a node of 1279 sends its root facts apart, for 1278.
+		maps.Copy(request.ExecutorMeta, request.ExecutorMeta1279)
 	}
 	executorMeta, metaErr := validateNodeExecutorMeta(request.ExecutorMeta)
 	if metaErr != nil {
