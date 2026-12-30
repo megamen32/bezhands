@@ -1884,6 +1884,20 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
                     raise RuntimeError('manager cleanup unverified; no further automatic update') from None
                 (STATE/'site-upgrade-last-private.log').write_bytes(result.stdout+result.stderr)
                 if result.returncode:
+                    blockers = drain_blockers(result)
+                    if blockers and safely_deferred_for_busy_node(result):
+                        receipt = {'complete':False, 'deferred':True, 'source':source,
+                                   'reason':'busy_drain_cancelled_retry_on_next_timer', **blockers}
+                        # No writer-fenced step means the very first drain
+                        # failed before any reader or writer was replaced.
+                        rows = result.stdout.splitlines()
+                        if len(rows) == 1 and site_upgrade_decision(rows[0], 0) == ('guarded', readers):
+                            receipt = persist_safe_deferral({**receipt, 'updated':False}, source)
+                            restore_helpers(source)
+                            clear_hold()
+                            print(json.dumps(receipt));return
+                        record(STATE/'last-deferred.json', {**receipt, 'retryable':False,
+                               'reason':'busy_drain_site_recovery_required'})
                     write_hold({'complete':False,'source':source,'tag':release['tag_name'],'verified_instances':[],
                         'reason':'manager_update_failed_review_required','instance':','.join(readers)})
                     if settle_failed_update(manager,names,source,release['tag_name']):

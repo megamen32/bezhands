@@ -194,7 +194,7 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
                               '--package',dry[5],'--target-revision',NEW_SOURCE])
         self.assertEqual(guarded,['python3',dry[1],'site-upgrade',
                                   '--package',dry[5],'--target-revision',NEW_SOURCE,
-                                  '--wait-secs','130','--operation-deadline-secs','180'])
+                                  '--operation-deadline-secs','180'])
         self.assertTrue(all(call[2:3]!=['update'] for call in self.hub_calls))
         receipt=json.loads((self.state/'last-update.json').read_text())
         self.assertTrue(receipt['updated'] and receipt['complete'])
@@ -215,11 +215,30 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
         self.assertEqual(dry[2:5],['site-upgrade','--dry-run','--package'])
         self.assertEqual(per_instance,['python3',dry[1],'update','--name','writer-a',
                                        '--package',dry[5],'--expected-revision',OLD_SOURCE,
-                                       '--wait-secs','130','--require-drain',
+                                       '--require-drain',
                                        '--operation-deadline-secs','180'])
         receipt=json.loads((self.state/'last-update.json').read_text())
         self.assertTrue(receipt['updated'])
         self.assertFalse((self.state/'hold.json').exists())
+
+    def test_busy_drain_deferral_keeps_only_blocker_metadata(self):
+        rows = [release_row(TAG_NEW, NEW_SHORT), release_row(TAG_OLD, OLD_SHORT)]
+        machines = {'shell:fixture-executor': 1}
+        counts = {'active_submissions': 0, 'active_callbacks': 0,
+                  'unfinished_executions': 1, 'outbox_pending': 0}
+        diagnostics = json.dumps({'event':'node_drain_deferred', 'counters':counts,
+                                  'blocking_machines':machines}, sort_keys=True).encode()
+        self.run_main(['writer-a'], rows, [
+            subprocess.CompletedProcess([], 0, plan_line([]), b''),
+            subprocess.CompletedProcess([], 4, b'',
+                b'unrelated log canary\n' + diagnostics + b'\ndrain did not reach ready_to_stop within 13s'),
+        ])
+        self.assertFalse((self.state/'hold.json').exists())
+        raw = (self.state/'last-deferred.json').read_text()
+        self.assertNotIn('unrelated log canary', raw)
+        receipt = json.loads(raw)
+        self.assertEqual(receipt['reason'], 'busy_drain_cancelled_retry_on_next_timer')
+        self.assertEqual(receipt['drain'], {'counters':counts, 'blocking_machines':machines})
 
     def test_safe_retry_is_persisted_and_backed_off_between_timer_runs(self):
         rows = [release_row(TAG_NEW, NEW_SHORT), release_row(TAG_OLD, OLD_SHORT)]

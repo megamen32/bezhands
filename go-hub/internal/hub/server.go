@@ -890,6 +890,7 @@ type Server struct {
 	nodeDrainReady       bool
 	nodeDrainTimedOut    bool
 	nodeDrainTimer       *time.Timer
+	nodeDrainBlockers    NodeDrainStatus
 	nodeDrainReason      string
 	nodeDrainSince       time.Time
 	nodeDrainSubmissions int

@@ -32,6 +32,7 @@ def main(old, candidate, shell):
         root = Path(directory)
         hub = Hub(stack, root, "fixture-writer", old)
         hub.start()
+        original_revision = hub.api("/version")["git_commit"]
         worker = hub.worker(root, "fixture-executor", shell)
         worker.stop()
         effect = worker.path / "effect"
@@ -48,6 +49,7 @@ def main(old, candidate, shell):
         hub.stop()
         hub.binary = candidate
         hub.start()
+        assert hub.api("/version")["git_commit"] != original_revision, "candidate revision was not activated"
 
         assert time.monotonic() - started <= 15, "update left submission admission closed >15s"
         assert not hub.api(DRAIN)["draining"]

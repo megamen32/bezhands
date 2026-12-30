@@ -98,6 +98,7 @@ func (s *Server) EnableNodeDrain(reason string) {
 	if !s.nodeDrainActive {
 		s.nodeDrainActive = true
 		s.nodeDrainReady, s.nodeDrainTimedOut = false, false
+		s.nodeDrainBlockers = NodeDrainStatus{}
 		s.nodeDrainSince = time.Now()
 		since := s.nodeDrainSince
 		s.nodeDrainTimer = time.AfterFunc(nodeDrainWaitLimit, func() {
@@ -167,6 +168,10 @@ func (s *Server) NodeDrainStatus() NodeDrainStatus {
 	hook := s.nodeRuntime
 	s.mu.Unlock()
 	counters.ActiveCallbacks, counters.OutboxPending = s.nodeRuntimeCounterValues()
+	if s.nodeDrainActive && !counters.allZero() {
+		s.nodeDrainReady = false
+		s.nodeDrainBlockers = NodeDrainStatus{Counters: counters, BlockingMachines: machines}
+	}
 	s.expireNodeDrainLocked(time.Now())
 	draining := s.nodeDrainActive
 	ready := draining && counters.allZero()
@@ -175,6 +180,9 @@ func (s *Server) NodeDrainStatus() NodeDrainStatus {
 	}
 	if gate, ok := hook.(interface{ SetQueueDrainPending(bool) }); ok {
 		gate.SetQueueDrainPending(draining && (submissions > 0 || count > 0))
+	}
+	if held := s.nodeDrainBlockers; s.nodeDrainTimedOut && !held.Counters.allZero() {
+		counters, machines = held.Counters, held.BlockingMachines
 	}
 	_, localGate := hook.(interface{ SetQueueDraining(bool) })
 	return NodeDrainStatus{LocalExecutorGate: localGate, Draining: draining, Reason: s.nodeDrainReason,
