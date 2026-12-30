@@ -384,6 +384,9 @@ func (s *Server) startOrdered(ctx context.Context) error {
 		}
 		s.serveOrderedMesh(ctx, cfg.ServiceSocket)
 		go s.maintainOrderedRoster(ctx)
+		if s.ordered.mesh != nil {
+			go vouchForNode(ctx, s.ordered.mesh)
+		}
 		return nil
 	}
 	if err := s.seedOrderedFromLocal(); err != nil {

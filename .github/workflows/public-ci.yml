@@ -630,6 +630,17 @@ jobs:
         # No call may run twice, and a new one must work as soon as some Hub leads,
         # also after all three were killed at once.
         sudo unshare -n python3 -B tests/e2e/node/floating_mesh.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+    - name: Gate publication on a Hub that hangs as a whole
+      if: matrix.suite == 'restart-upgrade'
+      timeout-minutes: 5
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        # It loses the role to a neighbour, a restart of 3 s does not, and it is restarted once an hour at most.
+        for mode in "" --cooldown; do
+          sudo unshare -n python3 -B tests/e2e/node/ordered_hung_node.py "$fixture/bin/gptadmin-node" "$fixture/bin" $mode
+        done
     - name: Gate installed updater history selection through isolated HTTPS and package verification
       if: matrix.suite == 'restart-upgrade'
       timeout-minutes: 2
