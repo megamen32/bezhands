@@ -12,11 +12,11 @@ COPY = {
     "en": dict(password="Administrator password", sign_in="Sign in", language="Language",
                nav="Main navigation", overview="Overview", machines="Machines and MCP",
                connections="Connections", new="Add connection", attach="Add MCP",
-               bootstrap="External agents"),
+               bootstrap="External agents", consent="OAuth consent", wrong_password="Incorrect password."),
     "ru": dict(password="Пароль администратора", sign_in="Войти", language="Язык",
                nav="Основная навигация", overview="Обзор", machines="Машины и MCP",
                connections="Подключения", new="Добавить подключение", attach="Добавить MCP",
-               bootstrap="Внешние агенты"),
+               bootstrap="Внешние агенты", consent="Согласие OAuth", wrong_password="неверный пароль"),
 }
 
 
@@ -40,6 +40,11 @@ def walk(browser, origin, language):
         expect(page.get_by_label(copy["password"], exact=True)).to_be_visible(timeout=5000)
         expect(page.locator("html")).to_have_attribute("lang", language)
         assert_copy(page, language)
+        # Exercise login errors and then authenticate as the fixture administrator.
+        page.get_by_label(copy["password"], exact=True).fill("not-the-fixture-password")
+        page.get_by_role("button", name=copy["sign_in"], exact=True).click()
+        expect(page.get_by_text(copy["wrong_password"], exact=True)).to_be_visible()
+        assert_copy(page, language)
         page.get_by_label(copy["password"], exact=True).fill(PASSWORD)
         page.get_by_role("button", name=copy["sign_in"], exact=True).click()
         nav = page.get_by_role("navigation", name=copy["nav"])
@@ -55,13 +60,19 @@ def walk(browser, origin, language):
         assert_copy(page, language)
         page.keyboard.press("Escape")
         nav.get_by_role("link", name=copy["connections"], exact=True).click()
-        page.get_by_role("button", name=copy["new"], exact=True).click()
+        page.get_by_role("button", name=re.compile(r"^(?:\+ )?" + re.escape(copy["new"]) + "$")).click()
         expect(page.get_by_role("dialog")).to_be_visible()
         assert_copy(page, language)
         page.keyboard.press("Escape")
         page.goto(origin + "/admin/#bootstrap")
         expect(page.get_by_role("heading", name=copy["bootstrap"], exact=True).first).to_be_visible()
         assert_copy(page, language)
+        # This route has no OAuth transaction; it must explain that in the selected
+        # language, rather than inventing consent or changing server grants.
+        page.goto(origin + "/admin/#consent")
+        expect(page.get_by_role("heading", name=copy["consent"], exact=True)).to_be_visible()
+        assert_copy(page, language)
+        page.goto(origin + "/admin/#bootstrap")
         other = "ru" if language == "en" else "en"
         page.get_by_label(copy["language"], exact=True).select_option(other)
         expect(page.locator("html")).to_have_attribute("lang", other)
@@ -78,7 +89,7 @@ def main():
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="panel-language-") as root, \
-            stand(args.node, args.client, args.dist, Path(root)) as origin, sync_playwright() as pw:
+            stand(args.node, args.client, args.dist, Path(root), neutral_names=True) as origin, sync_playwright() as pw:
         browser = pw.chromium.launch()
         for language in ("en", "ru"):
             walk(browser, origin, language)
