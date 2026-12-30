@@ -5,7 +5,7 @@ import re
 import socket
 import subprocess
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import Request, install_opener, urlopen
 
 from gptadmin_node_manage import perform_join
 from topology_fixture import Hub, Service, wait
@@ -80,11 +80,14 @@ http {{
     wait('isolated TLS nginx', listening)
     previous_cert = os.environ.get('SSL_CERT_FILE')
     os.environ['SSL_CERT_FILE'] = str(cert)
+    # Since Python 3.12 the first urlopen() reads the trusted certificates for all later ones.
+    install_opener(None)
     def restore_cert():
         if previous_cert is None:
             os.environ.pop('SSL_CERT_FILE', None)
         else:
             os.environ['SSL_CERT_FILE'] = previous_cert
+        install_opener(None)
     stack.callback(restore_cert)
     remote = Hub(stack, root, 'remote', binary)
     remote.owner = hub.owner
