@@ -11,6 +11,7 @@ sudo unshare -n python3 ordered_hung_node.py NODE MESH_BIN_DIR [--restart]
 import argparse
 from contextlib import ExitStack, suppress
 import os
+import secrets
 from pathlib import Path
 import signal
 import subprocess as sp
@@ -20,7 +21,7 @@ import time
 from urllib.error import URLError
 from urllib.request import urlopen
 
-from ordered_ingress import start_ingress
+from ordered_ingress import routed, start_ingress
 from ordered_mesh import main, stop, wait
 from ordered_slow_commit import daemon, entry_requests, status_of, stop_disk, CLIENT
 
@@ -53,17 +54,28 @@ def role_leaves_hung_hub(root, stack, namespaces, nodes, processes, configs, tok
 
     begin = time.monotonic()
     processes[0][1].send_signal(signal.SIGSTOP)
+    stack.callback(processes[0][1].send_signal, signal.SIGCONT)
     wait('the role leaves the hung Hub', lambda: owners() == {second})
     moved = time.monotonic() - begin
+    assert moved <= 15, f"role took {moved:.1f} s to leave the hung Hub"
     wait('the successor serves', lambda: call() == 200)
-    print(f'a hung Hub lost the role after {moved:.0f} s, commands run again after {time.monotonic() - begin:.0f} s', flush=True)
-    assert moved < 20
+    print(f'a hung Hub lost the role after {moved:.0f} s, entry answers again after {time.monotonic() - begin:.0f} s', flush=True)
     time.sleep(5)
     processes[0][1].send_signal(signal.SIGCONT)
+    runs = directories[2] / 'hung-hub-runs'
+    key = secrets.token_hex(16)
+    command = dict(target='shell:c', tool='shell_exec', idempotency_key=key,
+                   arguments=dict(argv=['/bin/sh', '-c', 'echo ran >> "$1"', 'sh', str(runs)],
+                                  run_as_user='root', timeout=5))
+    status, receipt = routed('/mcp-relay/call', token, command)
+    assert status in (200, 202), (status, receipt)
     for _ in range(20):
         assert owners() == {second}, 'the role returned at once'
         assert call() == 200
         time.sleep(1)
+    assert runs.exists() and runs.read_text().splitlines() == ['ran'], (
+        'the entry command must execute exactly once', receipt)
+    print('one coordinator after SIGCONT; entry command executed once', flush=True)
     # Five minutes pass here: the process stayed well, so the role may return.
     daemon(directories[0], 'POST', '/v1/withdraw', dict(for_ms=0))
     wait('the role returns', lambda: owners() == {first})

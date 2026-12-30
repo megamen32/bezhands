@@ -379,6 +379,9 @@ func (s *Server) startOrdered(ctx context.Context) error {
 		}
 		s.serveOrderedMesh(ctx, cfg.ServiceSocket)
 		go s.maintainOrderedRoster(ctx)
+		if meshClient != nil {
+			go vouchForNode(ctx, meshClient)
+		}
 		return nil
 	}
 	if err := s.seedOrderedFromLocal(); err != nil {

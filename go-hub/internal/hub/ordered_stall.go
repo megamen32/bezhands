@@ -49,10 +49,10 @@ func (w *lockWatch) watch(ctx context.Context, interval time.Duration, take func
 		started := time.Now()
 		w.since.Store(&started)
 		alarm := time.AfterFunc(orderedStatePatience, w.reportStall)
-		deadlock := time.AfterFunc(orderedHangRestart, w.endDeadlock)
+		deadlock := time.AfterFunc(orderedHangRestart, func() { w.endDeadlock(ctx, &started) })
 		take()
-		deadlock.Stop()
 		w.since.Store(nil)
+		deadlock.Stop()
 		if !alarm.Stop() {
 			log.Printf("ordered state is usable again after %s", time.Since(started).Round(time.Second))
 		}
@@ -83,13 +83,16 @@ func allStacks() string {
 // endDeadlock restarts a node whose requests wait for each other. While a file
 // operation is under way the disk is to blame, and a restart would only add to
 // its load.
-func (w *lockWatch) endDeadlock() {
-	if w.waited(time.Now()) < orderedHangRestart {
+func (w *lockWatch) endDeadlock(ctx context.Context, started *time.Time) {
+	if ctx.Err() != nil || w.since.Load() != started {
 		return
 	}
 	stacks := allStacks()
-	if waitsForFile(stacks) {
-		time.AfterFunc(time.Minute, w.endDeadlock)
+	if ctx.Err() != nil || w.since.Load() != started {
+		return
+	}
+	if len(diskWaiters(stacks)) > 0 || waitsForFile(stacks) {
+		time.AfterFunc(time.Minute, func() { w.endDeadlock(ctx, started) })
 		return
 	}
 	if w.end != nil {

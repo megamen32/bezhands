@@ -113,11 +113,12 @@ runs a MeshD without this call, the role stays where it is.
 A process that hangs as a whole can ask for nothing. So a node, whether it may
 lead or not, tells its MeshD every 2 seconds that it runs (`POST /v1/ready`),
 from a loop that waits for no lock and no disk. After 10 seconds of silence the
-MeshD withdraws the node by itself, until it hears from it again. After 5 minutes
-it ends the process: SIGABRT first, which leaves the stacks of a process that
+MeshD withdraws the node by itself, until it hears from it again. On Linux, if the node started its own MeshD, after 5 minutes
+the daemon ends that parent process: SIGABRT first, which leaves the stacks of a process that
 still runs in the journal, SIGKILL 10 seconds later. The service manager then
-starts the node again. A start and an orderly stop are not watched, and a slow or
-stopped disk never leads here. If the process runs, but its state locks stay
+starts the node again. A fully stopped process cannot print a stack; in that
+case the daemon logs the watchdog action. No restart is armed until the first
+readiness call. A slow or stopped disk does not interrupt readiness. If the process runs, but its state locks stay
 taken for 5 minutes while no call for a file is under way, its requests wait for
 each other: it writes its stacks and ends itself.
 
