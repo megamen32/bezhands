@@ -5,10 +5,13 @@ runners build Linux amd64 and arm64; publication runs after the full product gat
 The job uses only the ephemeral built-in github.token with contents:write. No
 private checkout, PAT, SSH key, fleet credential or custom GitHub secret is read.
 The sanitized source publisher excludes private/planning/task data and scans the
-committed public closure before pushing. Node tags do not replace legacy latest.
+committed public closure before pushing. A Full release does not move the GitHub Latest pointer.
 
-The channel is node-v<build>-<source-prefix>. Both architectures must bind the
-same clean full source SHA. Exact archive closure, internal payload hashes,
+Linux and macOS Full select the next published final release by its `v<build>`
+tag. No channel setting is needed: `stable` is the default, and `fleet` is a
+compatible name for the same releases. On Linux, `dev` additionally follows
+published development prereleases. The release matrix binds both architectures
+to the same clean full source SHA. Exact archive closure, internal payload hashes,
 external checksum and GitHub asset size/digest are checked. The lightweight tag
 is created and verified before draft assets are uploaded; drafts are inspected by
 release ID, not the published-only tag endpoint. Existing tags/assets are never
@@ -61,15 +64,37 @@ public 1145 CLI/manager and public 1147 archive, followed by rollback and anothe
 update using the refreshed helper. This does not establish socket-primary or a
 network timer migration; verify the relevant installed entry and timer locally.
 
+## Install Full from an exact public release
+
+For a fresh Linux system install, choose the Full edition explicitly:
+
+```sh
+tag=v1280
+curl -fsSL "https://raw.githubusercontent.com/megamen32/bezhands/$tag/deploy/install.sh" |
+  sudo env GPTADMIN_INSTALL_ROLE=full RELEASES_URL="https://github.com/megamen32/bezhands/releases/download/$tag" bash -s -- --yes
+```
+
+On macOS, run as the logged-in user:
+
+```sh
+tag=v1280
+curl -fsSL "https://raw.githubusercontent.com/megamen32/bezhands/$tag/deploy/install.sh" |
+  env GPTADMIN_INSTALL_ROLE=full RELEASES_URL="https://github.com/megamen32/bezhands/releases/download/$tag" bash
+```
+
+The installer verifies the release matrix, package checksum and installed build. Both start with automatic updates enabled if
+there is no stored preference; neither overwrites an explicit disable.
+
 ## Managed Linux Node updater
 
-The updater and its manager are part of each public Node package. It is an explicit
-per-host opt-in: run `gptadmin node autoupdate enable`; inspect with
-`gptadmin node autoupdate status`, run a one-shot with `gptadmin node autoupdate run`,
-or disable with `gptadmin node autoupdate disable`. Enable enrolls every active
-Node instance on that host in `/etc/gptadmin-node/autoupdate.json`; the updater
-refuses to run if the live instance set differs from enrollment. The config is
-root-owned and explicitly stores `enabled: true` only after opt-in.
+The updater and its manager are part of each public Node package. A fresh
+single-instance install enrolls itself. For an existing host, use
+`gptadmin node autoupdate enable` to enroll all active instances or turn updates
+back on. Inspect with `gptadmin node autoupdate status`, run a one-shot with
+`gptadmin node autoupdate run`, or turn off updates with
+`gptadmin node autoupdate disable`. The updater refuses to run if the live
+instance set differs from its enrollment in the root-owned
+`/etc/gptadmin-node/autoupdate.json`.
 On Linux, status also reports `last_observed_admission` when the latest
 service-origin journal record from this boot is an explicit native admission
 deferral. A protected hold on either voter can cause this result on both
@@ -158,11 +183,10 @@ fixed HTTPS public GitHub hosts, no credentials/cookies, bounded redirects,
 20s socket timeout, bounded bytes and remaining wall. Native Node service budgets
 are separate and preserved. Measure host/UID reserve before runtime installation.
 The running Node starts a check 30 s after its own start and then every ten
-minutes. The primary plus each active
-managed Node instance must be explicitly enrolled; the fleet audit receipt records
-which hosts are enabled. Offline or non-Node roles are never reported as updated.
+minutes. Every active instance must be enrolled before the shared package
+can change; the fleet audit receipt records which hosts are enabled. Offline or non-Node roles are never reported as updated.
 
-This channel covers the unified Linux Node runtime. It does not update HAOS add-on
+On Linux this channel covers the unified Node runtime. It does not update HAOS add-on
 images or retired VPN-only hosts. Public channel publication is not fleet update
 acceptance; record installed source and genuine MCP execution for every active
 Node host.
@@ -383,9 +407,9 @@ to the approved publisher and deny force/deletion/other writers. Keep
 the existing `gptadmin-public-full-release` group and
 `cancel-in-progress: false` on both official workflows.
 
-In the automatic workflow insert a stable pending fence before the Node
-publisher only when the policy publishes separate Node artifacts; insert
-a fleet fence before Full. In the manual Full workflow fence only fleet.
+The staging publisher's two pointer lanes are a rehearsal, not the installed
+`stable`/`fleet` alias. Before activating a pointer reader, it must represent the
+same final Full history for both settings.
 Keep exact attempt, sanitized source, artifact and current-main guards.
 After each stable publication the existing tag and complete asset checks
 must succeed before confirming its pointer. A rejected or unknown pending
@@ -406,8 +430,9 @@ For the local publication rehearsal, the two real publisher commands
 accept an explicit `--channel-store /absolute/authority/channel.git`.
 It must name an existing bare repository with already reconciled
 confirmed history for the selected lane, owned by the publisher and
-not writable by other users. A Node publish advances only `stable`;
-a Full publish advances only `fleet`. Pending is written before the
+not writable by other users. In the rehearsal a separate Node publication advances `stable`, and a Full
+publication advances `fleet`; this mapping is not used by installed updaters.
+Pending is written before the
 first GitHub mutation. Only a verified tag with the exact asset set
 confirms the generation. An unknown result keeps the head pending and
 requires read-only reconciliation rather than retrying the publish.

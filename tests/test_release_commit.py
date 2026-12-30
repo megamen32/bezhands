@@ -40,8 +40,7 @@ def run(repo, *args):
                           "GIT_COMMITTER_EMAIL": "qa@example.invalid"})
 
 
-def test_release_commit_is_accepted_by_installed_nodes_and_the_publisher(repo):
-    import gptadmin_node_autoupdate as updater
+def test_release_commit_is_accepted_by_the_publisher(repo):
     import publish_node_release as publisher
     main, head = git(repo, "rev-parse", "main"), git(repo, "rev-parse", "release/1277")
     result = run(repo)
@@ -49,19 +48,8 @@ def test_release_commit_is_accepted_by_installed_nodes_and_the_publisher(repo):
     sha = re.search(r"^[0-9a-f]{40}$", result.stdout, re.M)[0]
     assert git(repo, "rev-list", "--parents", "-n1", sha).split() == [sha, main, head]
     assert git(repo, "rev-parse", sha + "^{tree}") == git(repo, "rev-parse", "release/1277^{tree}")
-    patch = git(repo, "show", "--format=From %H Mon Sep 17 00:00:00 2001%nSubject: %B", "-s", sha)
-    assert updater._validate_public_mirror_message(patch.encode(), sha, sha[:12]) == sha
     assert publisher.verify_public_commit_response(sha, sha, {"sha": sha, "message": git(repo, "show", "-s", "--format=%B", sha)}) == sha
     assert git(repo, "rev-parse", "main") == main, "the tool never moves a branch"
-
-
-def test_ordinary_merge_is_refused_by_installed_nodes(repo):
-    import gptadmin_node_autoupdate as updater
-    git(repo, "checkout", "-q", "main")
-    git(repo, "merge", "-q", "--no-ff", "-m", "Merge pull request #6", "release/1277")
-    sha = git(repo, "rev-parse", "HEAD")
-    with pytest.raises(ValueError):
-        updater._validate_public_mirror_message(f"From {sha} Mon\nSubject: Merge pull request #6\n".encode(), sha, sha[:12])
 
 
 def test_branch_that_misses_main_is_refused(repo):

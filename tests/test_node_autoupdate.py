@@ -19,9 +19,6 @@ from scripts import gptadmin_node_autoupdate as update
 from scripts import gptadmin_node_manage as manager
 from tools import build_node as node_builder
 
-TAG='node-v123-'+'1'*12
-
-
 def build_fixture_package(root, commit, version):
     for name in (*node_builder.LINUX_PAYLOAD, node_builder.PROXY_ROUTE_UNIT_SOURCE, node_builder.SECRET_INPUT_PAGE,
                  'public/custom-gpt-instructions.md', 'go-hub/internal/hub/custom_gpt_instructions.md'):
@@ -68,14 +65,6 @@ def build_fixture_package(root, commit, version):
 def package(root):
     archive, _ = build_fixture_package(Path(root), '1' * 40, 123)
     return archive
-
-
-def index(**changes):
-    name='bezhands-full-linux-amd64.tar.gz'
-    value={'tag_name':TAG,'published_at':'2026-10-12T00:00:00Z','draft':False,'prerelease':False,
-           'assets':[{'name':name,'size':100,'digest':'sha256:'+'1'*64,
-                      'browser_download_url':'https://github.com/'+update.REPOSITORY+'/releases/download/'+TAG+'/'+name}]}
-    value.update(changes);return value
 
 
 class NodeAutoupdateTests(unittest.TestCase):
@@ -800,60 +789,6 @@ class NodeAutoupdateTests(unittest.TestCase):
             with patch.object(update,'STATE',Path(d)):update.clear_hold()
             self.assertFalse(path.exists())
 
-    def test_selects_node_channel_without_consuming_legacy_latest_or_drafts(self):
-        release,asset,source=update.select_release([index(tag_name='v999'),index(),index(tag_name='node-v124-'+'2'*12,draft=True)],'amd64')
-        self.assertEqual(release['tag_name'],TAG);self.assertEqual(source,'1'*12)
-
-    def test_public_node_release_index_accepts_at_most_256_entries(self):
-        rows=[index() for _ in range(update.MAX_PUBLIC_NODE_RELEASES)]
-        release,asset,source=update.select_release(rows,'amd64')
-        self.assertEqual(release['tag_name'],TAG)
-        self.assertEqual(source,'1'*12)
-        with self.assertRaisesRegex(ValueError,'invalid public Node release index'):
-            update.select_release(rows+[index()],'amd64')
-
-    def test_stale_rest_node_candidate_rechecks_immutable_refs_before_refusing(self):
-        stale_tag='node-v1177-'+'a'*12
-        fresh_tag='node-v1178-'+'b'*12
-        stale=index()
-        stale['tag_name']=stale_tag
-        stale['assets'][0]['browser_download_url']=(
-            'https://github.com/'+update.REPOSITORY+'/releases/download/'+stale_tag+'/'
-            +'bezhands-full-linux-amd64.tar.gz')
-        checksum=('c'*64+'  bezhands-full-linux-amd64.tar.gz').encode()
-        with (
-            patch.object(update,'get_release_index',return_value=json.dumps([stale]).encode()),
-            patch.object(update,'latest_public_tag_from_refs',
-                         return_value=(fresh_tag,'b'*40,1178)),
-            patch.object(update,'get',return_value=checksum),
-            patch.object(update,'resolve_tag') as resolve,
-        ):
-            release,asset,source,used=update.select_release_with_fallback(
-                'amd64',time.monotonic()+5,minimum_version=1178)
-        resolve.assert_not_called()
-        self.assertTrue(used)
-        self.assertEqual(release['tag_name'],fresh_tag)
-        self.assertEqual(release['build_version'],1178)
-        self.assertEqual(source,'b'*40)
-
-    def test_stale_rest_node_candidate_stays_fail_closed_when_refs_are_stale(self):
-        stale_tag='node-v1177-'+'a'*12
-        stale=index()
-        stale['tag_name']=stale_tag
-        stale['assets'][0]['browser_download_url']=(
-            'https://github.com/'+update.REPOSITORY+'/releases/download/'+stale_tag+'/'
-            +'bezhands-full-linux-amd64.tar.gz')
-        with (
-            patch.object(update,'get_release_index',return_value=json.dumps([stale]).encode()),
-            patch.object(update,'latest_public_tag_from_refs',
-                         return_value=(stale_tag,'a'*40,1177)),
-            patch.object(update,'resolve_tag') as resolve,
-        ):
-            with self.assertRaisesRegex(ValueError,'older than an active Node'):
-                update.select_release_with_fallback(
-                    'amd64',time.monotonic()+5,minimum_version=1178)
-        resolve.assert_not_called()
-
     def test_latest_node_release_cannot_regress_live_build_or_reuse_build_for_other_source(self):
         with self.assertRaisesRegex(ValueError,'older than an active Node'):
             update.validate_release_freshness(1023,'2'*40,1024,['1'*40],time.monotonic()+5)
@@ -897,13 +832,6 @@ class NodeAutoupdateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'same build version has a different source'):
             update.validate_release_freshness(1028,'9'*40,minimum,sources)
 
-    def test_missing_architecture_wrong_url_digest_or_asset_size_refuses(self):
-        for field,value in [('name','bezhands-full-linux-arm64.tar.gz'),('size',129*1024**2),
-                            ('browser_download_url','https://github.com/other/repo/release'),('digest','sha256:no')]:
-            with self.subTest(field=field):
-                row=index();row['assets'][0][field]=value
-                with self.assertRaises(ValueError):update.select_release([row],'amd64')
-
     def test_public_downloads_never_redirect_to_plaintext_or_credentialed_hosts(self):
         for url in ['http://github.com/x','https://github.com:444/x','https://user:secret@github.com/x',
                     'https://untrusted.test/x','https://github.com/x#fragment']:
@@ -919,223 +847,6 @@ class NodeAutoupdateTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):update.validate_config(value)
         self.assertEqual(update.validate_config({'enabled':True,'names':['one','two']}),['one','two'])
-
-    def test_tag_resolution_returns_public_mirror_commit_and_accepts_private_provenance(self):
-        mirror='1'*12+'4'*28
-        private_source='5'*40
-        api=json.dumps({'object':{'sha':mirror,'type':'commit'}}).encode()
-        patch_bytes=(f'From {mirror} Mon Sep 17 00:00:00 2001\nSubject: [PATCH] mirror\n\n'
-                     f'Source-Commit: {private_source}\n---\n').encode()
-        with patch.object(update,'get',side_effect=[api,patch_bytes]):
-            self.assertEqual(update.resolve_tag(TAG,time.monotonic()+5),mirror)
-
-    def test_tag_resolution_rejects_public_mirror_with_a_different_tag_prefix(self):
-        mirror='2'*12+'4'*28
-        api=json.dumps({'object':{'sha':mirror,'type':'commit'}}).encode()
-        patch_bytes=(f'From {mirror} Mon Sep 17 00:00:00 2001\nSubject: [PATCH] mirror\n\n'
-                     f'Source-Commit: {"5"*40}\n---\n').encode()
-        with patch.object(update,'get',side_effect=[api,patch_bytes]):
-            with self.assertRaisesRegex(ValueError,'release tag prefix'):
-                update.resolve_tag(TAG,time.monotonic()+5)
-
-    def test_rate_limited_api_falls_back_to_immutable_public_feed_tag_and_checksum(self):
-        from io import BytesIO
-        latest='node-v124-'+'2'*12
-        source='2'*12+'3'*28
-        api_error=urllib.error.HTTPError(update.API,403,'rate limit exceeded',{},BytesIO(b'API rate limit exceeded'))
-        checksum=b'a'*64+b'  bezhands-full-linux-amd64.tar.gz\n'
-        with patch.object(update,'get',side_effect=[api_error,checksum]) as get, \
-             patch.object(update,'latest_public_tag',return_value=(latest,source,124)):
-            release,asset,got_source,fallback=update.select_release_with_fallback('amd64',time.monotonic()+30)
-        self.assertTrue(fallback);self.assertEqual(got_source,source)
-        self.assertEqual(release['tag_name'],latest)
-        self.assertEqual(asset['digest'],'sha256:'+'a'*64)
-        self.assertIsNone(asset['size'])
-        self.assertTrue(get.call_args_list[1].args[0].endswith('/bezhands-full-linux-amd64.tar.gz.sha256'))
-
-    def test_atom_without_node_entries_falls_back_to_bounded_tag_refs(self):
-        latest = 'node-v125-' + '3' * 12
-        private_source = '5' * 40
-        mirror = '3' * 12 + '4' * 28
-        ns = 'http://www.w3.org/2005/Atom'
-        feed = (
-            f'<feed xmlns="{ns}"><entry><id>tag:github.com,2008:Repository/1/v1172</id>'
-            '<updated>2026-11-27T00:00:00Z</updated></entry></feed>'
-        ).encode()
-        patch_bytes = (f'From {mirror} Mon Sep 17 00:00:00 2001\n'
-                       'Subject: [PATCH] mirror snapshot\n\n'
-                       f'Source-Commit: {private_source}\n---\n').encode()
-        refs = SimpleNamespace(
-            returncode=0,
-            stdout=(f'{"1" * 40}\trefs/tags/{latest}\n'
-                    f'{mirror}\trefs/tags/{latest}^{{}}\n').encode(),
-            stderr=b'',
-        )
-        with patch.object(update, 'get', side_effect=[feed, patch_bytes]) as get, \
-             patch.object(update.subprocess, 'run', return_value=refs) as run:
-            self.assertEqual(update.latest_public_tag(time.monotonic() + 30),
-                             (latest, mirror, 125))
-        self.assertEqual(run.call_args.args[0][-2:],
-                         ['refs/tags/node-v*', 'refs/tags/node-v*^{}'])
-        self.assertTrue(get.call_args_list[1].args[0].endswith('/commit/' + mirror + '.patch'))
-
-    def test_atom_without_node_entries_rejects_unbounded_or_malformed_tag_refs(self):
-        latest = 'node-v125-' + '3' * 12
-        ns = 'http://www.w3.org/2005/Atom'
-        feed = (
-            f'<feed xmlns="{ns}"><entry><id>unrelated</id>'
-            '<updated>2026-11-27T00:00:00Z</updated></entry></feed>'
-        ).encode()
-        invalid_refs = SimpleNamespace(
-            returncode=0,
-            stdout=f'not-a-sha\trefs/tags/{latest}\n'.encode(),
-            stderr=b'',
-        )
-        with patch.object(update, 'get', return_value=feed), \
-             patch.object(update.subprocess, 'run', return_value=invalid_refs):
-            with self.assertRaisesRegex(ValueError, 'refs'):
-                update.latest_public_tag(time.monotonic() + 30)
-
-    def test_stale_atom_feed_reconciles_to_newer_immutable_node_ref(self):
-        stale = 'node-v117-' + '1' * 12
-        latest = 'node-v118-' + '2' * 12
-        mirrors = {stale: '1' * 12 + '3' * 28, latest: '2' * 12 + '4' * 28}
-        feed = (
-            '<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>'
-            f'tag:github.com,2008:Repository/1/{stale}</id>'
-            '<updated>2026-11-27T00:00:00Z</updated></entry></feed>'
-        ).encode()
-
-        def read_public(url, *args, **kwargs):
-            if url == update.ATOM:
-                return feed
-            for mirror in mirrors.values():
-                if url.endswith('/commit/' + mirror + '.patch'):
-                    return (f'From {mirror} Mon Sep 17 00:00:00 2001\n'
-                            'Subject: [PATCH] mirror snapshot\n\n'
-                            f'Source-Commit: {"5" * 40}\n---\n').encode()
-            self.fail('unexpected public URL: ' + url)
-
-        def list_refs(argv, **kwargs):
-            if argv[-2:] == ['refs/tags/node-v*', 'refs/tags/node-v*^{}']:
-                tags = [stale, latest]
-            else:
-                tags = [tag for tag in mirrors
-                        if argv[-2:] == ['refs/tags/' + tag, 'refs/tags/' + tag + '^{}']]
-                self.assertEqual(len(tags), 1)
-            rows = ''.join(f'{"6" * 40}\trefs/tags/{tag}\n'
-                           f'{mirrors[tag]}\trefs/tags/{tag}^{{}}\n' for tag in tags)
-            return SimpleNamespace(returncode=0, stdout=rows.encode(), stderr=b'')
-
-        with patch.object(update, 'get', side_effect=read_public), \
-             patch.object(update.subprocess, 'run', side_effect=list_refs):
-            self.assertEqual(update.latest_public_tag(time.monotonic() + 30),
-                             (latest, mirrors[latest], 118))
-
-    def test_public_feed_binds_sanitized_tag_to_exact_source_commit_trailer(self):
-        latest='node-v124-'+'2'*12
-        private_source='5'*40
-        mirror='2'*12+'4'*28
-        ns='http://www.w3.org/2005/Atom'
-        feed=f'''<feed xmlns="{ns}">
-          <entry><id>tag:github.com,2008:Repository/1/node-v123-{'1'*12}</id><updated>2026-10-01T00:00:00Z</updated></entry>
-          <entry><id>tag:github.com,2008:Repository/1/{latest}</id><updated>2026-10-02T00:00:00Z</updated></entry>
-        </feed>'''.encode()
-        patch_bytes=(f'From {mirror} Mon Sep 17 00:00:00 2001\n'
-            'From: mirror bot <bot@example.invalid>\n'
-            'Date: Thu, 22 Oct 2026 12:00:00 +0000\n'
-            'Subject: [PATCH] sanitized source snapshot\n\n'
-            f'Source-Commit: {private_source}\n---\n').encode()
-        result=SimpleNamespace(returncode=0,stdout=f'{mirror}\trefs/tags/{latest}\n'.encode(),stderr=b'')
-        with patch.object(update,'get',side_effect=[feed,patch_bytes]) as get, \
-             patch.object(update.subprocess,'run',return_value=result) as run:
-            self.assertEqual(update.latest_public_tag(time.monotonic()+30),(latest,mirror,124))
-        self.assertEqual(run.call_args.args[0][0:3],['git','-c','credential.helper='])
-        self.assertTrue(get.call_args_list[1].args[0].endswith('/commit/'+mirror+'.patch'))
-
-    def test_public_feed_uses_exact_peeled_commit_for_annotated_tag(self):
-        latest='node-v124-'+'2'*12
-        source='5'*40
-        tag_object='5'*40
-        peeled='2'*12+'4'*28
-        ns='http://www.w3.org/2005/Atom'
-        feed=f'<feed xmlns="{ns}"><entry><id>tag:github.com,2008:Repository/1/{latest}</id>' \
-             '<updated>2026-10-02T00:00:00Z</updated></entry></feed>'.encode()
-        patch_bytes=(f'From {peeled} Mon Sep 17 00:00:00 2001\nSubject: [PATCH] mirror\n\n'
-                     f'Source-Commit: {source}\n---\n').encode()
-        refs=SimpleNamespace(returncode=0,stdout=(f'{tag_object}\trefs/tags/{latest}\n'
-             f'{peeled}\trefs/tags/{latest}^{{}}\n').encode(),stderr=b'')
-        with patch.object(update,'get',side_effect=[feed,patch_bytes]) as get, \
-             patch.object(update.subprocess,'run',return_value=refs) as run:
-            self.assertEqual(update.latest_public_tag(time.monotonic()+30),(latest,peeled,124))
-        self.assertEqual(run.call_args.args[0][-2:],['refs/tags/'+latest,'refs/tags/'+latest+'^{}'])
-        self.assertTrue(get.call_args_list[1].args[0].endswith('/commit/'+peeled+'.patch'))
-
-    def test_public_feed_rejects_missing_base_and_ambiguous_peeled_refs(self):
-        latest='node-v124-'+'2'*12
-        ns='http://www.w3.org/2005/Atom'
-        feed=f'<feed xmlns="{ns}"><entry><id>tag:github.com,2008:Repository/1/{latest}</id>' \
-             '<updated>2026-10-02T00:00:00Z</updated></entry></feed>'.encode()
-        bad_refs=[
-            f'{"4"*40}\trefs/tags/{latest}^{{}}\n',
-            f'{"4"*40}\trefs/tags/{latest}\n{"5"*40}\trefs/tags/{latest}^{{}}\n'
-            f'{"6"*40}\trefs/tags/{latest}^{{}}\n',
-            f'{"4"*40}\trefs/tags/{latest}\n{"5"*40}\trefs/tags/unexpected\n',
-        ]
-        for text in bad_refs:
-            refs=SimpleNamespace(returncode=0,stdout=text.encode(),stderr=b'')
-            with self.subTest(text=text), patch.object(update,'get',return_value=feed), \
-                 patch.object(update.subprocess,'run',return_value=refs):
-                with self.assertRaisesRegex(ValueError,'refs|invalid|ambiguous|missing'):
-                    update.latest_public_tag(time.monotonic()+30)
-
-    def test_public_feed_refuses_missing_duplicate_or_malformed_source_trailers(self):
-        latest='node-v124-'+'2'*12
-        source='5'*40
-        mirror='2'*12+'4'*28
-        ns='http://www.w3.org/2005/Atom'
-        feed=f'<feed xmlns="{ns}"><entry><id>tag:github.com,2008:Repository/1/{latest}</id>' \
-             '<updated>2026-10-02T00:00:00Z</updated></entry></feed>'.encode()
-        prefix=f'From {mirror} Mon Sep 17 00:00:00 2001\nSubject: [PATCH] mirror snapshot\n\n'
-        cases={
-            'missing':prefix+'No provenance trailer\n---\n',
-            'duplicate':prefix+f'Source-Commit: {source}\nSource-Commit: {source}\n---\n',
-            'malformed':prefix+'Source-Commit: not-a-full-commit\n---\n',
-        }
-        result=SimpleNamespace(returncode=0,stdout=f'{mirror}\trefs/tags/{latest}\n'.encode(),stderr=b'')
-        for label,patch_bytes in cases.items():
-            with self.subTest(label=label), \
-                 patch.object(update,'get',side_effect=[feed,patch_bytes.encode()]), \
-                 patch.object(update.subprocess,'run',return_value=result):
-                with self.assertRaisesRegex(ValueError,'source|trailer|provenance'):
-                    update.latest_public_tag(time.monotonic()+30)
-
-    def test_public_feed_refuses_ambiguous_tag_ref_mapping(self):
-        latest='node-v124-'+'2'*12
-        ns='http://www.w3.org/2005/Atom'
-        feed=f'<feed xmlns="{ns}"><entry><id>tag:github.com,2008:Repository/1/{latest}</id>' \
-             '<updated>2026-10-02T00:00:00Z</updated></entry></feed>'.encode()
-        refs=SimpleNamespace(returncode=0,stdout=(f'{"3"*40}\trefs/tags/{latest}\n'
-            f'{"4"*40}\trefs/tags/{latest}\n').encode(),stderr=b'')
-        with patch.object(update,'get',return_value=feed),patch.object(update.subprocess,'run',return_value=refs):
-            with self.assertRaisesRegex(ValueError,'ambiguous'):
-                update.latest_public_tag(time.monotonic()+30)
-
-    def test_public_feed_refuses_invalid_source_provenance_and_xml_entity_declarations(self):
-        latest='node-v124-'+'2'*12
-        mirror='2'*12+'4'*28
-        ns='http://www.w3.org/2005/Atom'
-        feed=f'<feed xmlns="{ns}"><entry><id>tag:github.com,2008:Repository/1/{latest}</id><updated>2026-10-02T00:00:00Z</updated></entry></feed>'.encode()
-        patch_bytes=(f'From {mirror} Mon Sep 17 00:00:00 2001\n'
-            'Subject: [PATCH] mirror snapshot\n\n'
-            'Source-Commit: invalid\n---\n').encode()
-        result=SimpleNamespace(returncode=0,stdout=f'{mirror}\trefs/tags/{latest}\n'.encode(),stderr=b'')
-        with patch.object(update,'get',side_effect=[feed,patch_bytes]),patch.object(update.subprocess,'run',return_value=result):
-            with self.assertRaisesRegex(ValueError,'source|trailer|provenance'):
-                update.latest_public_tag(time.monotonic()+30)
-        with patch.object(update,'get',return_value=b'<!DOCTYPE feed [<!ENTITY x "boom">]><feed/>'):
-            with self.assertRaisesRegex(ValueError,'forbidden declaration'):
-                update.latest_public_tag(time.monotonic()+30)
 
     def test_only_verified_drain_timeout_is_retryable_without_manual_hold(self):
         busy=SimpleNamespace(returncode=4,stdout=b'',stderr=b'drain did not reach ready_to_stop')
@@ -1308,14 +1019,6 @@ class NodeAutoupdateTests(unittest.TestCase):
                 env=manager.read_installed_env(layout,'primary')
             self.assertEqual(env['CTL_TOKEN'],'unit-only')
             self.assertEqual(env['GPTADMIN_HUB_PORT'],'9001')
-
-    def test_annotated_tag_chain_is_bounded_and_non_commit_refuses(self):
-        row={'object':{'sha':'2'*40,'type':'tag'}}
-        with patch.object(update,'get',return_value=json.dumps(row).encode()) as get:
-            with self.assertRaises(ValueError):update.resolve_tag(TAG,time.monotonic()+5)
-            self.assertEqual(get.call_count,5)
-        with patch.object(update,'get',return_value=json.dumps({'object':{'sha':'2'*40,'type':'blob'}}).encode()):
-            with self.assertRaises(ValueError):update.resolve_tag(TAG,time.monotonic()+5)
 
     def test_expired_read_budget_never_opens_network(self):
         with patch.object(update.urllib.request,'build_opener') as opener:
@@ -1678,47 +1381,6 @@ class NodeAutoupdateTests(unittest.TestCase):
         import subprocess
         runner=SimpleNamespace(run=unittest.mock.Mock(side_effect=subprocess.TimeoutExpired('systemctl',45)))
         with self.assertRaises(manager.RuntimeFailure):manager.systemctl(runner,'restart','unit-only')
-
-    def test_public_source_fallback_uses_git_when_patch_endpoint_is_forbidden(self):
-        commit = "a" * 40
-        error = urllib.error.HTTPError("https://github.invalid/commit.patch", 403,
-                                        "forbidden", {}, None)
-        with patch.object(update, "get", side_effect=error), \
-             patch.object(update, "_source_from_public_mirror_git",
-                          return_value=commit) as git_fallback:
-            self.assertEqual(
-                update.source_from_public_mirror(commit, commit[:12], time.monotonic() + 30),
-                commit,
-            )
-        git_fallback.assert_called_once_with(commit, commit[:12], unittest.mock.ANY)
-
-    def test_public_ref_fallback_allows_256_bounded_tags(self):
-        lines = []
-        for version in range(1, 106):
-            tag = f"node-v{version}-{version:012x}"
-            base = f"{version:040x}"
-            peeled = f"{version + 1000:040x}"
-            lines.extend([
-                f"{base}\trefs/tags/{tag}",
-                f"{peeled}\trefs/tags/{tag}^{{}}",
-            ])
-        response = SimpleNamespace(returncode=0, stdout=("\n".join(lines) + "\n").encode())
-        with patch.object(update.subprocess, "run", return_value=response), \
-             patch.object(update, "source_from_public_mirror", return_value="f" * 40):
-            tag, source, version = update.latest_public_tag_from_refs(time.monotonic() + 30)
-        self.assertEqual(tag, "node-v105-000000000069")
-        self.assertEqual(source, "f" * 40)
-        self.assertEqual(version, 105)
-
-    def test_public_ref_fallback_rejects_more_than_256_tags(self):
-        lines = []
-        for version in range(1, 258):
-            tag = f"node-v{version}-{version:012x}"
-            lines.append(f"{version:040x}\trefs/tags/{tag}")
-        response = SimpleNamespace(returncode=0, stdout=("\n".join(lines) + "\n").encode())
-        with patch.object(update.subprocess, "run", return_value=response), \
-             self.assertRaisesRegex(ValueError, "missing or unbounded"):
-            update.latest_public_tag_from_refs(time.monotonic() + 30)
 
     def test_active_node_discovery_timeout_is_typed_and_bounded(self):
         import subprocess

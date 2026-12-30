@@ -1,6 +1,4 @@
-"""From 1248 the enrolled Node timer must upgrade a writer+readers site through one
-guarded site-upgrade run, and must stay idle on full-release metadata (v1248) that
-only binds an installed node-v1247 copy as already current."""
+"""Exercise verified public Full updates through guarded site and instance paths."""
 import json
 import os
 import pathlib
@@ -14,10 +12,7 @@ from scripts import gptadmin_node_autoupdate as update
 
 REAL_EUID=os.geteuid()
 OLD_SOURCE,NEW_SOURCE='1'*40,'2'*40
-OLD_SHORT,NEW_SHORT='1'*12,'2'*12
-TAG_OLD='node-v1247-'+OLD_SHORT
-TAG_NEW='node-v1248-'+NEW_SHORT
-FULL_TAG='v1248'
+TAG_OLD,TAG_NEW='v1247','v1248'
 NAMES=['writer-a','reader-b']
 READERS=['reader-b']
 WRITERS=['writer-a']
@@ -67,16 +62,11 @@ def fake_manager(candidate_source=NEW_SOURCE, candidate_version=1248):
     return module
 
 
-def release_row(tag,short,published='2026-12-10T00:00:00Z'):
+def release_row(tag,published='2026-12-10T00:00:00Z'):
     return {'tag_name':tag,'published_at':published,'draft':False,'prerelease':False,
             'assets':[{'name':ASSET,'size':100,'digest':'sha256:'+DIGEST,
                        'browser_download_url':'https://github.com/'+update.REPOSITORY+
                        '/releases/download/'+tag+'/'+ASSET}]}
-
-
-def full_release_row():
-    """The v1248 full release: node artifacts, but no node-v<N>-<sha12> tag."""
-    return release_row(FULL_TAG,NEW_SHORT,published='2026-12-15T00:00:00Z')
 
 
 def plan_line(readers):
@@ -143,7 +133,8 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
                  patch('importlib.util.spec_from_file_location',
                        lambda name,path:_FakeSpec(fake_manager(resolve,candidate_version))), \
                  patch.object(update,'get_release_index',return_value=json.dumps(rows).encode()), \
-                 patch.object(update,'resolve_tag',return_value=resolve), \
+                 patch.object(update,'adjacent_fleet_release',return_value=None), \
+                 patch.object(update,'full_release_identity',return_value=(resolve,DIGEST,100)), \
                  patch.object(update,'get',side_effect=fake_get), \
                  patch.object(update,'live_matches',return_value=live), \
                  patch.object(update,'confirm_live_matches',return_value=True), \
@@ -157,7 +148,7 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
             os.umask(previous_umask)
 
     def test_admitted_single_voter_uses_exact_revision_and_drain(self):
-        rows=[release_row(TAG_NEW,NEW_SHORT),release_row(TAG_OLD,OLD_SHORT)]
+        rows=[release_row(TAG_NEW),release_row(TAG_OLD)]
         self.run_main(['node-100'], rows, [subprocess.CompletedProcess([],0,update_receipt('node-100'),b'')],
                       admitted_voter=('node-100', OLD_SOURCE))
         call, = self.hub_calls
@@ -171,19 +162,8 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
                 self.run_main(names, [], [], admitted_voter=('node-100',rev))
         self.assertEqual(self.hub_calls, [])
 
-    def test_v1248_full_release_with_node_artifacts_keeps_timer_idle(self):
-        self.run_main(NAMES,[full_release_row(),release_row(TAG_OLD,OLD_SHORT)],
-                      [],resolve=OLD_SOURCE,live=True)
-        self.assertEqual(self.downloads,[])
-        self.assertEqual(self.hub_calls,[])
-        receipt=json.loads((self.state/'last-update.json').read_text())
-        self.assertEqual(receipt,{'updated':False,'complete':True,'reason':'already_current',
-                                  'tag':TAG_OLD,'source':OLD_SOURCE,'instances':NAMES})
-        self.assertFalse((self.state/'hold.json').exists())
-        self.assertFalse((self.state/'partial-update.json').exists())
-
     def test_guarded_site_upgrade_replaces_per_instance_update_when_readers_exist(self):
-        rows=[release_row(TAG_NEW,NEW_SHORT),release_row(TAG_OLD,OLD_SHORT)]
+        rows=[release_row(TAG_NEW),release_row(TAG_OLD)]
         self.run_main(NAMES,rows,[subprocess.CompletedProcess([],0,plan_line(READERS),b''),
                                   subprocess.CompletedProcess([],0,ok_line(),b'')])
         self.assertEqual(self.downloads,[PACKAGE_URL])
@@ -207,7 +187,7 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
         self.assertFalse((self.state/'partial-update.json').exists())
 
     def test_no_reader_plan_keeps_per_instance_updates_unchanged(self):
-        rows=[release_row(TAG_NEW,NEW_SHORT),release_row(TAG_OLD,OLD_SHORT)]
+        rows=[release_row(TAG_NEW),release_row(TAG_OLD)]
         self.run_main(['writer-a'],rows,[subprocess.CompletedProcess([],0,plan_line([]),b''),
                                          subprocess.CompletedProcess([],0,update_receipt('writer-a'),b'')])
         self.assertEqual(len(self.hub_calls),2)
@@ -222,7 +202,7 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
         self.assertFalse((self.state/'hold.json').exists())
 
     def test_safe_retry_is_persisted_and_backed_off_between_timer_runs(self):
-        rows = [release_row(TAG_NEW, NEW_SHORT), release_row(TAG_OLD, OLD_SHORT)]
+        rows = [release_row(TAG_NEW), release_row(TAG_OLD)]
         now = [1_800_000_000.0]
         names = ['writer-a']
         def refusal():
@@ -247,7 +227,7 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
             self.assertFalse((self.state / 'hold.json').exists())
 
     def test_unknown_hold_is_not_reclassified_even_with_new_release(self):
-        rows = [release_row(TAG_NEW, NEW_SHORT), release_row(TAG_OLD, OLD_SHORT)]
+        rows = [release_row(TAG_NEW), release_row(TAG_OLD)]
         self.state.mkdir(mode=0o700)
         hold = self.state / 'hold.json'
         hold.write_text(json.dumps({'complete': False, 'reason': 'unknown',
@@ -261,21 +241,21 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
         self.assertEqual(self.downloads, [])
 
     def test_new_release_ignores_previous_release_cooldown(self):
-        rows = [release_row(TAG_NEW, NEW_SHORT), release_row(TAG_OLD, OLD_SHORT)]
+        rows = [release_row(TAG_NEW), release_row(TAG_OLD)]
         now = 1_800_000_000.0
         refusal = lambda: subprocess.CompletedProcess([], 1, b'', b'not ready')
         newer = '3' * 40
-        newer_tag = 'node-v1249-' + newer[:12]
+        newer_tag = 'v1249'
         with patch.object(update.time, 'time', return_value=now):
             self.run_main(['writer-a'], rows, [refusal()])
-            self.run_main(['writer-a'], [release_row(newer_tag,newer[:12]), release_row(TAG_OLD,OLD_SHORT)],
+            self.run_main(['writer-a'], [release_row(newer_tag), release_row(TAG_OLD)],
                           [refusal()], resolve=newer, candidate_version=1249)
         self.assertEqual(len(self.hub_calls), 2)
         receipt = json.loads((self.state / 'last-deferred.json').read_text())
         self.assertEqual((receipt['source'], receipt['attempt']), (newer, 1))
 
     def test_confirmed_deadline_rollback_retries_only_with_fresh_previous_proof(self):
-        rows = [release_row(TAG_NEW, NEW_SHORT), release_row(TAG_OLD, OLD_SHORT)]
+        rows = [release_row(TAG_NEW), release_row(TAG_OLD)]
         proof = json.dumps({'ok': False, 'command': 'update', 'name': 'node-100',
                             'reason': 'verified_deadline_rollback', 'target_commit': NEW_SOURCE,
                             'restored_commit': OLD_SOURCE, 'version_dir': 'old-slot',
@@ -291,7 +271,7 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
         self.assertEqual(len(self.hub_calls),1)
 
     def test_unverified_deadline_rollback_keeps_hold(self):
-        rows = [release_row(TAG_NEW, NEW_SHORT), release_row(TAG_OLD, OLD_SHORT)]
+        rows = [release_row(TAG_NEW), release_row(TAG_OLD)]
         proof = json.dumps({'ok': False, 'command': 'update', 'name': 'node-100',
                             'reason': 'verified_deadline_rollback', 'target_commit': NEW_SOURCE,
                             'restored_commit': OLD_SOURCE, 'version_dir': 'old-slot',
@@ -306,7 +286,7 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
 
     def test_retry_state_survives_fresh_process_and_delay_is_capped(self):
         import sys
-        rows=[release_row(TAG_NEW,NEW_SHORT),release_row(TAG_OLD,OLD_SHORT)]
+        rows=[release_row(TAG_NEW),release_row(TAG_OLD)]
         now=1000
         with patch.object(update.time,'time',return_value=now):
             self.run_main(['writer-a'],rows,[subprocess.CompletedProcess([],1,b'',b'not ready')])
@@ -325,7 +305,7 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
         self.assertTrue(update.retry_is_due(old,NEW_SOURCE,now))
 
     def test_corrupt_retry_state_does_not_run_manager_or_clear_hold(self):
-        rows=[release_row(TAG_NEW,NEW_SHORT),release_row(TAG_OLD,OLD_SHORT)]
+        rows=[release_row(TAG_NEW),release_row(TAG_OLD)]
         self.state.mkdir(mode=0o700)
         p=self.state/'retry.json'
         p.write_text('{"unknown":"disposition"}')
@@ -338,7 +318,7 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
         self.assertEqual(self.downloads,[])
 
     def test_retry_state_rejects_symlink_and_group_readable_file(self):
-        rows=[release_row(TAG_NEW,NEW_SHORT),release_row(TAG_OLD,OLD_SHORT)]
+        rows=[release_row(TAG_NEW),release_row(TAG_OLD)]
         self.state.mkdir(mode=0o700)
         p=self.state/'retry.json'
         other=self.root/'foreign-retry.json'
@@ -380,13 +360,13 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
         p.write_text(json.dumps(update.retry_state_after_deferral(None,OLD_SOURCE,'site_upgrade_plan_refused',1000)))
         p.chmod(0o600)
         with patch.object(update.time,'time',return_value=1001):
-            self.run_main(['writer-a'],[release_row(TAG_OLD,OLD_SHORT)],[],resolve=OLD_SOURCE,live=True)
+            self.run_main(['writer-a'],[release_row(TAG_OLD)],[],resolve=OLD_SOURCE,live=True)
         self.assertFalse(p.exists())
         self.assertEqual(json.loads((self.state/'last-update.json').read_text())['reason'],'already_current')
         self.assertEqual(self.hub_calls,[])
 
     def test_next_timer_recovers_after_read_only_plan_deferral(self):
-        rows = [release_row(TAG_NEW, NEW_SHORT), release_row(TAG_OLD, OLD_SHORT)]
+        rows = [release_row(TAG_NEW), release_row(TAG_OLD)]
         clock = [1000.0]
         names = ['writer-a']
         with patch.object(update.time, 'monotonic', side_effect=lambda: clock[0]), \
@@ -428,7 +408,7 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
             return subprocess.CompletedProcess([],1,b'',
                 b'Traceback (most recent call last):\ngptadmin_node_manage.PreflightError: '
                 b'writer drain status is unreachable; refusing to upgrade without a verified fence')
-        rows=[release_row(TAG_NEW,NEW_SHORT),release_row(TAG_OLD,OLD_SHORT)]
+        rows=[release_row(TAG_NEW),release_row(TAG_OLD)]
         with patch.object(update.time,'time',return_value=1000):
             self.run_main(NAMES,rows,[refusal()])
         self.assertEqual(len(self.hub_calls),1)
@@ -452,7 +432,7 @@ class NodeAutoupdateGuardedTests(unittest.TestCase):
         self.assertEqual(self.downloads,[PACKAGE_URL,PACKAGE_URL])
 
     def test_unparsable_plan_records_retryable_deferral_without_update(self):
-        rows=[release_row(TAG_NEW,NEW_SHORT),release_row(TAG_OLD,OLD_SHORT)]
+        rows=[release_row(TAG_NEW),release_row(TAG_OLD)]
         with patch.object(update.time,'time',return_value=1000):
             self.run_main(NAMES,rows,[subprocess.CompletedProcess([],0,b'not-json\n',b'')])
         self.assertEqual(len(self.hub_calls),1)
