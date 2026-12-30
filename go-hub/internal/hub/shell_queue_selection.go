@@ -6,9 +6,9 @@ var errReceiptRedactionCapability = errors.New("worker lacks receipt redaction c
 var errOriginalPushReserved = errors.New("original reserved for direct delivery")
 var errDurableAcceptanceCapability = errors.New("worker lacks recoverable acceptance capability")
 
-// A pinned transfer remains ineligible on a changed physical route. This is
+// A pinned delivery remains ineligible on a changed physical route. This is
 // the only identity rejection that is deferred rather than blocking the poll.
-var errShellQueueMachineChanged = errors.New("queued file transfer belongs to a different physical machine")
+var errShellQueueMachineChanged = errors.New("queued delivery belongs to a different physical machine")
 
 // shellQueueChoice changes no job, native lease, permission or argument.
 // Queue keeps incompatible jobs in their original relative order.

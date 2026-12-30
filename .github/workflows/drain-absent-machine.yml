@@ -1,7 +1,18 @@
 name: Node drain with absent executor
 on:
   push:
-    branches: ['work/bh-114-drain-absent-machines']
+    branches: [main, 'release/**', 'work/bh-114-drain-absent-machines']
+    paths: &paths
+      - .github/workflows/drain-absent-machine.yml
+      - go-hub/**
+      - go-shellmcp/**
+      - scripts/gptadmin_node_manage.py
+      - scripts/gptadmin_node_autoupdate.py
+      - tests/e2e/node/**
+      - tests/test_node_autoupdate_guarded.py
+  pull_request:
+    branches: [main, 'release/**']
+    paths: *paths
 permissions:
   contents: read
 jobs:
@@ -10,18 +21,17 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          fetch-depth: 0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: 1.27.2
           cache-dependency-path: |
             go-hub/go.sum
             go-shellmcp/go.sum
-      - name: Build unmodified 287b88d6
+      - name: Node and standalone executor
         run: |
-          git worktree add --detach "$RUNNER_TEMP/old" 287b88d6
-          go -C "$RUNNER_TEMP/old/go-hub" build -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node
-          go -C "$RUNNER_TEMP/old/go-shellmcp" build -o "$RUNNER_TEMP/shell" ./cmd/shellmcp-go
-      - name: Offline queue survives restart
+          go -C go-hub build -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node
+          go -C go-shellmcp build -o "$RUNNER_TEMP/shell" ./cmd/shellmcp-go
+      - name: Offline queue survives restart and busy drain reopens
         run: python3 -B tests/e2e/node/drain_absent_machine.py "$RUNNER_TEMP/node" "$RUNNER_TEMP/node" "$RUNNER_TEMP/shell"
+      - name: Existing drain and pending queue contracts
+        run: go -C go-hub test ./internal/hub -run '^(TestNodeDrain|TestDrain|TestLocalPending|Test.*Root.*Restart)' -count=1

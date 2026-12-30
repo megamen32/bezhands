@@ -208,7 +208,11 @@ func (s *Server) compactRoutes(requestedID string) map[string]compactTaskMetadat
 					status = "cancel_requested"
 				}
 			}
-			rows[id] = compactTaskMetadata{ID: id, Kind: "shell", Target: target, Tool: j.ToolName, Status: status, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, CompletedAt: j.DoneAt, Caller: j.Caller, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID, TraceID: j.TraceID, Revision: shellCancelRevision(j), Source: "active_route", QueueExpiresAt: s.compactTaskQueueExpiryLocked(status, j.waitingSince(), j.OwnerID)}
+			expiry := s.compactTaskQueueExpiryLocked(status, j.waitingSince(), j.OwnerID)
+			if id == requestedID && j.pendingUnmaterialized && !s.taskOwnedElsewhereLocked(j.OwnerID) {
+				expiry = compactTaskQueueExpiry(status, j.waitingSince(), s.requestTTLSecondsLocked(), true)
+			}
+			rows[id] = compactTaskMetadata{ID: id, Kind: "shell", Target: target, Tool: j.ToolName, Status: status, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, CompletedAt: j.DoneAt, Caller: j.Caller, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID, TraceID: j.TraceID, Revision: shellCancelRevision(j), Source: "active_route", QueueExpiresAt: expiry}
 		}
 	}
 	return rows

@@ -1,6 +1,7 @@
 """A disconnected executor must not prevent a planned Node restart."""
 from contextlib import ExitStack
 from pathlib import Path
+import json
 import sys
 import tempfile
 import time
@@ -57,7 +58,40 @@ def main(old, candidate, shell):
              lambda: hub.api("/mcp-relay/job/" + job)["status"] == "completed")
         execute(hub, hub, worker)  # A later call also passes through the same executor queue.
         assert effect.read_text() == "once\n", "queued command must execute exactly once"
-        print("PASS offline queue: drain ready, successor accepting within 15s, same TaskID and expiry, one effect", flush=True)
+        print("PASS offline queue: drain ready, successor accepting within 15s, same TaskID and expiry, one effect",
+              flush=True)
+
+        # A real, started command that survives in the standalone executor
+        # must still defer the restart, and loss of the manager cannot leave
+        # admission closed. Keep it running until after we prove reopening.
+        started_file = worker.path / "started"
+        release = worker.path / "release"
+        canary = "fixture-command-private-canary"
+        blocker = enqueue(hub, worker.target,
+                          f"printf {canary} > started; while [ ! -e release ]; do sleep .1; done")
+        try:
+            wait("executor started the blocking command", started_file.exists)
+            started = time.monotonic()
+            draining = hub.api(DRAIN, dict(action="begin", reason="fixture busy update"))
+            assert draining["draining"] and not draining["ready_to_stop"]
+            assert draining["counters"]["unfinished_executions"] == 1
+            assert draining["blocking_machines"] == {worker.target: 1}
+            assert canary not in json.dumps(draining)
+            probe = dict(target=worker.target, tool="system_inspect", background=True, arguments={})
+            status, rejection = hub.request(CALL, probe)
+            assert status == 503 and rejection["executed"] is False
+            time.sleep(max(0, 15 - (time.monotonic() - started)))
+            status, admission = hub.request(CALL, probe)
+            assert status == 200 and admission.get("job_id"), "still refusing work at the 15s deadline"
+            deferred = hub.api(DRAIN)
+            assert deferred["timed_out"] and not deferred["ready_to_stop"] and not deferred["draining"]
+            assert deferred["blocking_machines"] == {worker.target: 1}
+            assert canary not in json.dumps(deferred)
+        finally:
+            release.touch()
+        wait("blocking command finishes on original service",
+             lambda: hub.api("/mcp-relay/job/" + blocker)["status"] == "completed")
+        print("PASS busy drain: 503 during wait, admission reopened at 15s, counter and machine only", flush=True)
 
 
 if __name__ == "__main__":

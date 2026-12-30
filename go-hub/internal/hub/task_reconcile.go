@@ -43,7 +43,9 @@ func (s *Server) refreshTaskRecordsLocked(ids ...string) error {
 						j.pendingSealed = append([]byte(nil), p.SealedPending...)
 						j.pendingUnmaterialized = p.Status == "queued" && p.StartedAt == 0 && len(p.SealedPending) > 0
 					}
-					j.RequestKey = p.RequestKey
+					if !ownedHere || !executorHistoryShell(j) {
+						j.RequestKey = p.RequestKey
+					}
 					j.sequenceAdmissionSelector = p.SequenceAdmissionSelector
 					j.nativeReceiptSealed = p.NativeReceiptSealed
 					j.ID = p.ID
@@ -61,7 +63,7 @@ func (s *Server) refreshTaskRecordsLocked(ids ...string) error {
 					j.TraceParent = p.TraceParent
 					j.ToolName = p.ToolName
 					j.Timeout = p.Timeout
-					j.CreatedAt = p.CreatedAt
+					j.CreatedAt, j.releasedAt = p.CreatedAt, p.ReleasedAt
 					j.StartedAt = p.StartedAt
 					j.DoneAt = p.DoneAt
 					j.Status = p.Status
@@ -73,7 +75,7 @@ func (s *Server) refreshTaskRecordsLocked(ids ...string) error {
 						s.addTaskCancelControlLocked(j)
 					}
 				}
-			} else if j := s.shellJobs[id]; j != nil && j.Revision > 0 && taskTerminal(j.Status) {
+			} else if j := s.shellJobs[id]; j != nil && j.Revision > 0 && (taskTerminal(j.Status) || j.pendingUnmaterialized && executorHistoryShell(j)) {
 				// A per-ID SQLite read is authoritative for persisted receipts. A
 				// terminal cache entry missing from it was pruned or acknowledged
 				// elsewhere and must not be served from this Hub's stale memory.

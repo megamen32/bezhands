@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
 )
@@ -22,7 +23,24 @@ const pendingShellNamespace = "queued-shell-input"
 const pendingShellRecoveryIndex = "INDEXED BY task_records_status"
 const pendingShellRecoveryWhere = "kind IN ('shell','relay') AND kind='shell' AND json_extract(payload,'$.server')=? AND json_extract(payload,'$.status')='queued' AND COALESCE(json_extract(payload,'$.started_at'),0)=0 AND json_type(payload,'$.sealed_pending')='object' AND COALESCE(json_extract(payload,'$.owner_id'),'')<>? ORDER BY json_extract(payload,'$.created_at'),key LIMIT 100"
 
+// Executor-owned history is never written here. This is only the retryable
+// local delivery queue, removed at the dispatch or cancellation boundary.
+func executorHistoryShell(j *shellJob) bool {
+	return strings.HasSuffix(j.ID, historySuffix(j.Server))
+}
+
+func pendingExecutorShell(j *shellJob) bool {
+	return j.ToolName == "shell_exec" && j.Status == "queued" && j.StartedAt == 0 && j.DoneAt == 0 && j.drainOperation == ""
+}
+
 type pendingShellInput struct {
+	ClientOperation  bool                 `json:"client_operation,omitempty"`
+	ClientKey        string               `json:"client_key,omitempty"`
+	RequestKey       string               `json:"request_key,omitempty"`
+	RootAllowed      bool                 `json:"root_allowed,omitempty"`
+	RootOnce         bool                 `json:"root_once,omitempty"`
+	RootActor        string               `json:"root_actor,omitempty"`
+	RootChat         string               `json:"root_chat,omitempty"`
 	OriginalPush     bool                 `json:"original_push,omitempty"`
 	OriginalCommand  []byte               `json:"original_command,omitempty"`
 	Arguments        map[string]any       `json:"arguments,omitempty"`
@@ -36,7 +54,7 @@ type pendingShellInput struct {
 }
 
 func (s *Server) sealPendingShellInput(job *shellJob) (json.RawMessage, error) {
-	if s.cfg.ConfigDir == "" || job == nil || job.ClientOperation || job.Status != "queued" || job.StartedAt != 0 {
+	if s.cfg.ConfigDir == "" || job == nil || job.Status != "queued" || job.StartedAt != 0 || job.ClientOperation && !pendingExecutorShell(job) {
 		return nil, nil
 	}
 	if !operationwire.OriginalCommandSizeAllowed(job.originalCommand) {
@@ -54,6 +72,10 @@ func (s *Server) sealPendingShellInput(job *shellJob) (json.RawMessage, error) {
 
 	payload := pendingShellInput{OriginalCommand: bytes.Clone(job.originalCommand), Arguments: job.Arguments, Cmd: job.Cmd, DisplayCmd: job.DisplayCmd, DisplayArguments: job.DisplayArguments, Cwd: job.Cwd, Env: job.Env, SecretValues: job.SecretValues, FilesystemACL: job.FilesystemACL}
 	payload.OriginalPush = job.originalPush
+	payload.RootAllowed, payload.RootOnce, payload.RootActor, payload.RootChat = job.RootAllowed, job.rootOnce, job.rootActor, job.rootChat
+	if executorHistoryShell(job) {
+		payload.ClientOperation, payload.ClientKey, payload.RequestKey = job.ClientOperation, job.ClientKey, job.RequestKey
+	}
 	plain, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -143,6 +165,10 @@ func (s *Server) recoverPendingShellLocked(ctx context.Context, name string) err
 		job.OwnerID = owner
 		job.sequenceAdmissionSelector = p.SequenceAdmissionSelector
 		job.originalPush = input.OriginalPush
+		job.RootAllowed, job.rootOnce, job.rootActor, job.rootChat = input.RootAllowed, input.RootOnce, input.RootActor, input.RootChat
+		if executorHistoryShell(job) {
+			job.ClientOperation, job.ClientKey, job.RequestKey = input.ClientOperation, input.ClientKey, input.RequestKey
+		}
 		job.originalCommand = bytes.Clone(input.OriginalCommand)
 		if len(job.originalCommand) != 0 {
 			job.originalCommandStored = sha256.Sum256(job.originalCommand)

@@ -86,7 +86,9 @@ func (s *Server) encodeShellQueueJobLocked(job *shellJob, r *http.Request) ([]by
 		job.originalCommandStored != sha256.Sum256(job.originalCommand)) {
 		return nil, errDurableAcceptanceCapability
 	}
-	if !fileTransferMachineMatches(job.ToolName, job.MachineID, s.taskMachineIdentityLocked("shell:"+job.Server)) {
+	machine := s.taskMachineIdentityLocked("shell:" + job.Server)
+	if !fileTransferMachineMatches(job.ToolName, job.MachineID, machine) ||
+		pendingShellSnapshot(job) && executorHistoryShell(job) && job.MachineID != "" && job.MachineID != machine {
 		return nil, errShellQueueMachineChanged
 	}
 

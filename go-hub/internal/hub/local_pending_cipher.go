@@ -40,6 +40,12 @@ func (s *Server) openPendingValue(namespace, id string, sealed json.RawMessage) 
 	return a.Open(nil, e.Nonce, e.Ciphertext, []byte("gptadmin/local-pending/v1/"+namespace+"/"+id))
 }
 
+// Use the same candidate predicate to park durable work at the poll gate.
+func pendingShellSnapshot(j *shellJob) bool {
+	return j.Status == "queued" && j.StartedAt == 0 && j.DoneAt == 0 &&
+		j.Revision > 0 && len(j.pendingSealed) > 0
+}
+
 func (s *Server) durablePendingShellLocked(j *shellJob) bool {
 	if j.drainOperation != "" && j.Status == "queued" && j.StartedAt == 0 && j.DoneAt == 0 {
 		return true
