@@ -65,7 +65,9 @@ class Systemd:
         env.touch(0o600)
         env.write_text('GPTADMIN_AUTH_MODE=writer\n')
         manager = unpacked / 'scripts/gptadmin_node_manage.py'
-        run('python3', manager, 'install', '--package', package, '--name', self.name, '--yes')
+        # The installed versions root must not inherit a group-writable runner umask.
+        run('python3', manager, 'install', '--package', package, '--name', self.name, '--yes',
+            umask=0o022)
         run('python3', manager, 'autoupdate', 'enable', '--channel', 'fleet')
 
     def token(self):
