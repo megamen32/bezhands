@@ -155,6 +155,11 @@ jobs:
         # The ordinary user of the test starts this program too.
         go test -c -o /tmp/bezhands-shell.test ./internal/shell
         sudo env BEZHANDS_TEST_AS_ROOT=1 /tmp/bezhands-shell.test -test.v -test.run '^TestSudoDoor'
+        go test -c -o /tmp/bezhands-rootservice.test ./internal/rootservice
+        sudo env BEZHANDS_TEST_AS_ROOT=1 /tmp/bezhands-rootservice.test -test.v
+        # The real service manager starts the real program for each command.
+        go build -o "$RUNNER_TEMP/shellmcp-root" ./cmd/shellmcp-go
+        BEZHANDS_TEST_ROOT_SERVICE="$RUNNER_TEMP/shellmcp-root" /tmp/bezhands-shell.test -test.v -test.run '^TestLiveRootService'
     - name: Parse Python CLI on Mac
       if: runner.os == 'macOS' && matrix.shard == 0
       run: python3 -c "import ast; ast.parse(open('cli.py').read())"
@@ -281,6 +286,11 @@ jobs:
         # The ordinary user of the test starts this program too.
         go test -c -o /tmp/bezhands-shell.test ./internal/shell
         sudo env BEZHANDS_TEST_AS_ROOT=1 /tmp/bezhands-shell.test -test.v -test.run '^TestSudoDoor'
+        go test -c -o /tmp/bezhands-rootservice.test ./internal/rootservice
+        sudo env BEZHANDS_TEST_AS_ROOT=1 /tmp/bezhands-rootservice.test -test.v
+        # The real service manager starts the real program for each command.
+        go build -o "$RUNNER_TEMP/shellmcp-root" ./cmd/shellmcp-go
+        BEZHANDS_TEST_ROOT_SERVICE="$RUNNER_TEMP/shellmcp-root" /tmp/bezhands-shell.test -test.v -test.run '^TestLiveRootService'
     - name: Parse Python CLI on Mac
       if: runner.os == 'macOS' && matrix.shard == 0
       run: python3 -c "import ast; ast.parse(open('cli.py').read())"

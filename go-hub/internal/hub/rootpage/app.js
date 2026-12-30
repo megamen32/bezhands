@@ -111,7 +111,7 @@ function grantRow(grant) {
 
 function machineRow(machine) {
   const choice = el('select', { ariaLabel: `Режим для ${machine.name}` });
-  for (const [value, label] of Object.entries(MODES)) choice.append(el('option', { value, textContent: label, selected: value === machine.mode }));
+  for (const [value, label] of Object.entries(MODES)) choice.append(el('option', { value, textContent: value === 'open' && machine.closed ? 'Root закрыт' : label, selected: value === machine.mode }));
   choice.onchange = () => act(() => confirm({ op: 'mode', machine: machine.name, mode: choice.value }));
   return el('div', { className: 'row' }, el('strong', { textContent: machine.name }), choice,
     machine.mode === 'window' ? button('Открыть всем на 6 часов', '', '', () => confirm({ op: 'open', machine: machine.name })) : null,

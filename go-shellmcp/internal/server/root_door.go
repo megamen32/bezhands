@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/osuser"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/rootservice"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/shell"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/sudodoor"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/supervisor"
@@ -242,9 +243,23 @@ func (s *Server) copiesHome() string {
 	return filepath.Join(home, dir)
 }
 
-// SudoMain handles a start under the name sudo. Every program that embeds this
+// SudoMain handles a start under the name sudo or as the root service. Every program that embeds this
 // client calls it first.
-func SudoMain() bool { return sudodoor.Main() }
+func SudoMain() bool { return sudodoor.Main() || rootservice.Main() }
+
+// throughRootService: this client is an ordinary program, and the owner gave
+// the machine a root service. Files are out of reach of root by themselves.
+func (s *Server) throughRootService() bool {
+	return !s.root.privileged && !s.usesSSH() && rootservice.Present()
+}
+
+// ordinaryUser is who runs a command that names nobody.
+func (s *Server) ordinaryUser() string {
+	if s.cfg.DefaultUser == "" && s.throughRootService() {
+		return runsAs()
+	}
+	return s.cfg.DefaultUser
+}
 
 // sudoRule is for the word sudo inside a command.
 func (s *Server) sudoRule(allowed bool) shell.SudoRule {
@@ -262,7 +277,7 @@ func (s *Server) sudoRule(allowed bool) shell.SudoRule {
 // directRootError answers a command that did not come through the queue.
 func (s *Server) directRootError(req shell.Request) error {
 	target, _ := shell.TargetRunUser(req)
-	if s.root.asks.Load() && (target != s.cfg.DefaultUser || target == "root") {
+	if s.root.asks.Load() && (target != s.ordinaryUser() || target == "root") {
 		return errRootNeedsOwner
 	}
 	return nil
@@ -287,7 +302,7 @@ func (s *Server) childNeedsOwner(ctx context.Context, agent supervisor.Agent) er
 	if owner == "" {
 		owner = runsAs()
 	}
-	if owner == s.cfg.DefaultUser && owner != "root" {
+	if owner == s.ordinaryUser() && owner != "root" {
 		return s.guardKeys()
 	}
 	return errChildNeedsOwner
@@ -304,7 +319,10 @@ func fileTool(name string) bool {
 
 // rootFacts is what the Hub shows the owner before they rely on being asked.
 func (s *Server) rootFacts() (door int, owner, children string) {
-	if s.rootDoorReady() && s.keysReady() {
+	switch {
+	case s.throughRootService():
+		door = 2
+	case s.rootDoorReady() && s.keysReady():
 		door = 1
 	}
 	owner = runsAs()
