@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { adminMcpAttachRequest as manage, type McpAttachMachine } from "./api";
 import { McpToolList, type McpTool } from "./McpTools";
@@ -18,7 +19,7 @@ const reservedName = /^(mcp-|proxy-|sec-|x-forwarded-)|^(accept|accept-encoding|
 const sensitive = (header: Header) => header.sensitive || protectedName.test(header.name);
 const machineName = (machine: McpAttachMachine) => friendlyServerName(machine.target, machine.name);
 const byteLength = (value: string) => new TextEncoder().encode(value).length;
-const healthLabel: Record<string, string> = { ready: "отвечает", failed: "не ответил на проверку", auth_required: "просит войти" };
+const healthLabel: Record<string, string> = { get ready() { return t("attach.responding"); }, get failed() { return t("attach.did-not-respond-to-the"); }, get auth_required() { return t("attach.requires-sign-in"); } };
 
 function invalidHeaderValue(value: string) {
   return byteLength(value) > 2048 || [...value].some((character) => {
@@ -39,8 +40,8 @@ async function oauthState(row: Outcome): Promise<Outcome> {
   const { response } = await manage<{ response: { state: string } }>({ action: "oauth_state", target: row.target, ref: row.ref });
   switch (response.state) {
     case "pending": return { ...row, state: "waiting", note: undefined };
-    case "authorized": return { ...row, state: "applied", link: undefined, note: "OAuth: авторизован" };
-    default: return { ...row, state: "failed", link: undefined, note: "OAuth: авторизация не завершена" };
+    case "authorized": return { ...row, state: "applied", link: undefined, note: t("attach.oauth-authorized") };
+    default: return { ...row, state: "failed", link: undefined, note: t("attach.oauth-authorization-did-not-finish") };
   }
 }
 
@@ -78,7 +79,7 @@ export default function AttachMcpPanel({ current, initialSource = "url", onBusyC
       setMachineError("");
       return machines;
     } catch {
-      if (!signal?.aborted) setMachineError("Не удалось получить список одобренных машин.");
+      if (!signal?.aborted) setMachineError(t("attach.could-not-load-approved-machines"));
       return [];
     } finally {
       if (!signal?.aborted) setLoading(false);
@@ -125,21 +126,21 @@ export default function AttachMcpPanel({ current, initialSource = "url", onBusyC
   };
 
   function validate() {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(ref) || byteLength(name) > 128) return "Имя для агентов: до 64 латинских букв, цифр, точек, дефисов или подчёркиваний.";
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(ref) || byteLength(name) > 128) return t("attach.use-up-to-64-characters");
     if (source === "stdio") {
-      if (!command || command.trim() !== command || byteLength(command) > 512 || args.some(({ value }) => byteLength(value) > 2048)) return "Укажите программу, а её параметры добавьте отдельно, каждый своей строкой.";
+      if (!command || command.trim() !== command || byteLength(command) > 512 || args.some(({ value }) => byteLength(value) > 2048)) return t("attach.enter-the-program-then-add");
       return "";
     }
     try {
       const endpoint = new URL(url);
-      if (!/^https?:\/\//.test(url) || /[\s#]/.test(url) || byteLength(url) > 2048 || endpoint.username || endpoint.password || [...endpoint.searchParams.keys()].some((key) => protectedName.test(key))) return "Введите HTTP(S) URL без учётных данных и фрагмента.";
-    } catch { return "Введите действительный URL."; }
-    if (auth === "bearer" && (!/^[a-zA-Z0-9._~+/-]+=*$/.test(bearer) || bearer.length > 4096)) return "Введите действительный Bearer-токен.";
+      if (!/^https?:\/\//.test(url) || /[\s#]/.test(url) || byteLength(url) > 2048 || endpoint.username || endpoint.password || [...endpoint.searchParams.keys()].some((key) => protectedName.test(key))) return t("attach.enter-an-http-s-url");
+    } catch { return t("attach.enter-a-valid-url"); }
+    if (auth === "bearer" && (!/^[a-zA-Z0-9._~+/-]+=*$/.test(bearer) || bearer.length > 4096)) return t("attach.enter-a-valid-bearer-token");
     const names = new Set<string>();
     for (const header of headers) {
       const key = header.name.toLowerCase();
-      if (!/^[!#$%&'*+.^_`|~0-9a-z-]{1,64}$/i.test(key) || names.has(key) || reservedName.test(key) || key === "authorization" && auth !== "none") return "Проверьте заголовки: без повторов и служебных имён. Не совмещайте Authorization с Bearer или OAuth2.";
-      if (invalidHeaderValue(header.value) || sensitive(header) && !header.value.trim()) return "Проверьте значения заголовков: без переносов строк; секретное значение обязательно.";
+      if (!/^[!#$%&'*+.^_`|~0-9a-z-]{1,64}$/i.test(key) || names.has(key) || reservedName.test(key) || key === "authorization" && auth !== "none") return t("attach.use-unique-non-reserved-headers");
+      if (invalidHeaderValue(header.value) || sensitive(header) && !header.value.trim()) return t("attach.header-values-must-not-contain");
       names.add(key);
     }
     return "";
@@ -166,24 +167,24 @@ export default function AttachMcpPanel({ current, initialSource = "url", onBusyC
       try {
         if (!row.saved) {
           const { response } = await manage<{ response: { ref: string; protocol_health: string; warning?: string; tools?: McpTool[] } }>({ action: "upsert", target: row.target, ...config });
-          if (response.ref !== row.ref) throw new Error("unexpected ref");
+          if (response.ref !== row.ref) throw new Error(t("attach.the-connection-was-not-confirmed"));
           row = { ...row, saved: true, health: response.protocol_health, warning: response.warning, tools: response.tools };
         }
         if (row.auth === "oauth") {
           const { response } = await manage<{ response: { authorization_url?: string } }>({ action: "oauth_start", target: row.target, ref: row.ref });
           const link = safeOAuthLink(response.authorization_url);
-          if (!link) throw new Error("invalid authorization link");
+          if (!link) throw new Error(t("attach.settings-saved-but-oauth-authorization"));
           row = { ...row, state: "waiting", link, note: undefined };
           try { row = await oauthState(row); } catch { /* refresh polls existing state */ }
         } else {
-          row = { ...row, state: "applied", note: row.health === "failed" ? "Сохранено, но MCP не ответил на проверку протокола." : undefined };
+          row = { ...row, state: "applied", note: row.health === "failed" ? t("attach.saved-but-the-mcp-service") : undefined };
         }
       } catch (caught) {
         const status = (caught as Error)?.message;
-        row = { ...row, state: "failed", note: row.saved ? "Настройка сохранена. Запустить авторизацию OAuth не удалось."
-          : status === "400" ? "Сервер отклонил параметры. Проверьте URL, HTTPS и поля формы."
-          : status === "403" || status === "404" || status === "409" ? "Машина недоступна для подключения."
-          : "Подключение не подтверждено. Проверьте состояние на машине." };
+        row = { ...row, state: "failed", note: row.saved ? t("attach.settings-saved-but-oauth-authorization")
+          : status === "400" ? t("attach.the-server-rejected-the-settings")
+          : status === "403" || status === "404" || status === "409" ? t("attach.this-machine-is-unavailable-for")
+          : t("attach.the-connection-was-not-confirmed") };
       }
       setResults((rows) => [...rows.filter(({ target }) => target !== row.target), row]);
     }));
@@ -199,77 +200,77 @@ export default function AttachMcpPanel({ current, initialSource = "url", onBusyC
         const saved = response.servers.find(({ ref }) => ref === row.ref);
         const health = saved?.health?.protocol?.state;
         const checked = { ...row, health: health && health !== "unknown" ? health : row.health };
-        if (row.saved && !saved) return { ...checked, state: "failed" as const, saved: false, note: "Сервер больше не найден на машине." };
+        if (row.saved && !saved) return { ...checked, state: "failed" as const, saved: false, note: t("attach.the-server-was-not-found") };
       if (row.saved && row.auth === "oauth" && (row.link || row.state === "applied")) return await oauthState(checked);
         return checked;
-      } catch { return { ...row, note: "Не удалось прочитать состояние на машине." }; }
+      } catch { return { ...row, note: t("attach.could-not-read-the-status") }; }
     }));
     setResults(updated);
     setBusy(false);
   }
 
   return <section id="attach-mcp" className="card tool-native-card connect-agent-panel attach-mcp-panel" aria-labelledby="attach-mcp-title">
-    <h2 id="attach-mcp-title">{done ? "Готово" : "Подключить MCP"}</h2>
+    <h2 id="attach-mcp-title">{done ? t("attach.done") : t("attach.connect-mcp")}</h2>
     {machineError && <p role="alert" className="warning-text">{machineError}</p>}
     {review ? <div>
-      <p>Подключить «{name}» к: {confirmation.map(machineName).join(", ")}.</p>
-      <p className="muted-help">{source === "stdio" ? <>Клиент запустит на машине программу <code>{command}</code>{args.length > 0 ? " с вашими параметрами" : ""}.</> : <>Адрес: <code>{url}</code></>}</p>
-      {/^(http:)/.test(url) && source === "url" && <p className="warning-text">HTTP не шифрует соединение.</p>}
-      <button type="button" className="button primary" onClick={() => void apply()}>Подтвердить</button>{" "}
-      <button type="button" className="button secondary" onClick={() => setReview(false)}>Назад</button>
+      <p>{t("attach.connect-to-machines", { name, machines: confirmation.map(machineName).join(", ") })}</p>
+      <p className="muted-help">{source === "stdio" ? <>{t("attach.the-client-will-run") + " "}<code>{command}</code>{args.length > 0 ? t("attach.on-the-machine-with-the") : ""}.</> : <>{t("attach.url") + " "}<code>{url}</code></>}</p>
+      {/^(http:)/.test(url) && source === "url" && <p className="warning-text">{t("attach.http-does-not-encrypt-this")}</p>}
+      <button type="button" className="button primary" onClick={() => void apply()}>{t("attach.confirm")}</button>{" "}
+      <button type="button" className="button secondary" onClick={() => setReview(false)}>{t("attach.back")}</button>
     </div> : done ? null : <form onSubmit={prepare} autoComplete="off">
       <fieldset className="workspace-fieldset" disabled={busy || submitted}>
-        <legend>Машины</legend>
-        {loading && <p role="status">Проверяем машины…</p>}
-        {!loading && machines.length === 0 && <p className="muted-help">Нет одобренных машин.</p>}
+        <legend>{t("attach.machines")}</legend>
+        {loading && <p role="status">{t("attach.checking-machines")}</p>}
+        {!loading && machines.length === 0 && <p className="muted-help">{t("attach.no-approved-machines")}</p>}
         <div className="mcp-checks">{machines.map((machine) => <label key={machine.target}><input type="checkbox" disabled={!machine.reachable} checked={targets.includes(machine.target) && machine.reachable}
-          onChange={({ target }) => setTargets((ids) => target.checked ? [...ids, machine.target] : ids.filter((id) => id !== machine.target))} /> {machineName(machine)} · {machine.reachable ? "Доступна" : serverStatusLabel(machine.state)}</label>)}</div>
+          onChange={({ target }) => setTargets((ids) => target.checked ? [...ids, machine.target] : ids.filter((id) => id !== machine.target))} /> {machineName(machine)} · {machine.reachable ? t("attach.available") : serverStatusLabel(machine.state)}</label>)}</div>
       </fieldset>
       {canEdit && <fieldset className="workspace-fieldset" disabled={busy}>
-        <legend>Что подключаем</legend>
+        <legend>{t("attach.service-details")}</legend>
         <div className="form-grid">
-          <label>Название<input value={name} onChange={(event) => setName(event.target.value)} maxLength={128} placeholder="Например, Погода" required /></label>
-          <div><label>Имя для агентов<input value={ref} disabled={submitted} onChange={(event) => setRef(event.target.value)} maxLength={64} aria-describedby="mcp-ref-help" required /></label><small id="mcp-ref-help" className="muted-help">По нему MCP вызывают агенты. Латиницей, можно оставить как есть.</small></div>
-          <label>Источник<select value={source} disabled={submitted} onChange={(event) => { setSource(event.target.value as typeof source); clearSecrets(); }}><option value="url">По адресу</option><option value="stdio">Программа на машине</option></select></label>
+          <label>{t("attach.name")}<input value={name} onChange={(event) => setName(event.target.value)} maxLength={128} placeholder={t("attach.for-example-weather")} required /></label>
+          <div><label>{t("attach.name-for-agents")}<input value={ref} disabled={submitted} onChange={(event) => setRef(event.target.value)} maxLength={64} aria-describedby="mcp-ref-help" required /></label><small id="mcp-ref-help" className="muted-help">{t("attach.agents-use-this-name-to")}</small></div>
+          <label>{t("attach.source")}<select value={source} disabled={submitted} onChange={(event) => { setSource(event.target.value as typeof source); clearSecrets(); }}><option value="url">{t("attach.by-url")}</option><option value="stdio">{t("attach.program-on-a-machine")}</option></select></label>
           {source === "url" ? <>
             <label>URL<input value={url} onChange={(event) => setUrl(event.target.value)} maxLength={2048} required /></label>
-            <label>Вход<select value={auth} disabled={submitted} onChange={(event) => { setAuth(event.target.value as Auth); setBearer(""); setVisible(false); }}><option value="none">Не нужен</option><option value="oauth">Через вход на сайте (OAuth)</option><option value="bearer">По ключу или токену</option></select></label>
-            {auth === "bearer" && <div><label htmlFor="attach-mcp-bearer">Bearer-токен</label><div className="connect-actions"><input id="attach-mcp-bearer" type={visible ? "text" : "password"} value={bearer} autoComplete="new-password" spellCheck={false} onChange={(event) => setBearer(event.target.value)} maxLength={4096} />
-              <button type="button" className="button secondary" aria-label="Показывать Bearer-токен" aria-pressed={visible} aria-controls="attach-mcp-bearer" onClick={() => setVisible(!visible)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>{visible && <path d="m3 3 18 18"/>}</svg></button></div></div>}
-          </> : <label>Программа<input placeholder="Команда или путь к файлу" value={command} onChange={(event) => setCommand(event.target.value)} maxLength={512} required /></label>}
+            <label>{t("attach.authentication")}<select value={auth} disabled={submitted} onChange={(event) => { setAuth(event.target.value as Auth); setBearer(""); setVisible(false); }}><option value="none">{t("attach.none")}</option><option value="oauth">{t("attach.sign-in-on-the-website")}</option><option value="bearer">{t("attach.key-or-token")}</option></select></label>
+            {auth === "bearer" && <div><label htmlFor="attach-mcp-bearer">{t("attach.bearer-token")}</label><div className="connect-actions"><input id="attach-mcp-bearer" type={visible ? "text" : "password"} value={bearer} autoComplete="new-password" spellCheck={false} onChange={(event) => setBearer(event.target.value)} maxLength={4096} />
+              <button type="button" className="button secondary" aria-label={t("attach.show-bearer-token")} aria-pressed={visible} aria-controls="attach-mcp-bearer" onClick={() => setVisible(!visible)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>{visible && <path d="m3 3 18 18"/>}</svg></button></div></div>}
+          </> : <label>{t("attach.program")}<input placeholder={t("attach.command-or-file-path")} value={command} onChange={(event) => setCommand(event.target.value)} maxLength={512} required /></label>}
         </div>
         {source === "stdio" ? <>
-          <p className="muted-help">Если дали готовый файл, укажите путь к нему, параметры не нужны. Если дали команду, разбейте её на части: в «npx -y weather-mcp» программа npx, а параметров два, -y и weather-mcp.</p>
-          {args.map((arg, index) => <div key={arg.id} className="connect-actions"><label>Параметр {index + 1}<input value={arg.value} maxLength={2048} onChange={(event) => setArgs(args.map((row) => row.id === arg.id ? { ...row, value: event.target.value } : row))} /></label><button type="button" className="button secondary" aria-label={`Удалить параметр ${index + 1}`} onClick={() => setArgs(args.filter((row) => row.id !== arg.id))}>Удалить</button></div>)}
-          <button type="button" className="text-button" disabled={args.length >= 64} onClick={() => setArgs([...args, { id: ++rowId.current, value: "" }])}>Добавить параметр</button>
+          <p className="muted-help">{t("attach.if-you-were-given-a")}</p>
+          {args.map((arg, index) => <div key={arg.id} className="connect-actions"><label>{t("attach.argument") + " "}{index + 1}<input value={arg.value} maxLength={2048} onChange={(event) => setArgs(args.map((row) => row.id === arg.id ? { ...row, value: event.target.value } : row))} /></label><button type="button" className="button secondary" aria-label={t("attach.remove-argument", { v0: index + 1 })} onClick={() => setArgs(args.filter((row) => row.id !== arg.id))}>{t("attach.remove")}</button></div>)}
+          <button type="button" className="text-button" disabled={args.length >= 64} onClick={() => setArgs([...args, { id: ++rowId.current, value: "" }])}>{t("attach.add-argument")}</button>
         </> : <>
-          {url.startsWith("http:") && <p className="warning-text">HTTP не шифрует соединение. Для публичного URL с учётными данными нужен HTTPS.</p>}
-          <p className="muted-help">Дополнительные HTTP-заголовки — необязательно. Ключи, токены и отмеченные секреты сохраняются отдельно и больше не показываются.</p>
+          {url.startsWith("http:") && <p className="warning-text">{t("attach.http-does-not-encrypt-the")}</p>}
+          <p className="muted-help">{t("attach.extra-http-headers-are-optional")}</p>
           {headers.map((header, index) => <div key={header.id} className="form-grid">
-            <label>Имя заголовка {index + 1}<input maxLength={64} value={header.name} onChange={(event) => setHeaders(headers.map((row) => row.id === header.id ? { ...row, name: event.target.value, sensitive: sensitive(row) } : row))} /></label>
-            <label>Значение заголовка {index + 1}<input type={sensitive(header) ? "password" : "text"} maxLength={2048} autoComplete={sensitive(header) ? "new-password" : "off"} value={header.value} onChange={(event) => setHeaders(headers.map((row) => row.id === header.id ? { ...row, value: event.target.value } : row))} /></label>
-            <label><input type="checkbox" checked={sensitive(header)} disabled={protectedName.test(header.name)} onChange={(event) => setHeaders(headers.map((row) => row.id === header.id ? { ...row, sensitive: event.target.checked, value: event.target.checked ? row.value : "" } : row))} /> Секретное значение {index + 1}</label>
-            <button type="button" className="button secondary" aria-label={`Удалить заголовок ${index + 1}`} onClick={() => setHeaders(headers.filter((row) => row.id !== header.id))}>Удалить</button>
+            <label>{t("attach.header-name") + " "}{index + 1}<input maxLength={64} value={header.name} onChange={(event) => setHeaders(headers.map((row) => row.id === header.id ? { ...row, name: event.target.value, sensitive: sensitive(row) } : row))} /></label>
+            <label>{t("attach.header-value") + " "}{index + 1}<input type={sensitive(header) ? "password" : "text"} maxLength={2048} autoComplete={sensitive(header) ? "new-password" : "off"} value={header.value} onChange={(event) => setHeaders(headers.map((row) => row.id === header.id ? { ...row, value: event.target.value } : row))} /></label>
+            <label><input type="checkbox" checked={sensitive(header)} disabled={protectedName.test(header.name)} onChange={(event) => setHeaders(headers.map((row) => row.id === header.id ? { ...row, sensitive: event.target.checked, value: event.target.checked ? row.value : "" } : row))} />{" " + t("attach.secret-value") + " "}{index + 1}</label>
+            <button type="button" className="button secondary" aria-label={t("attach.remove-header", { v0: index + 1 })} onClick={() => setHeaders(headers.filter((row) => row.id !== header.id))}>{t("attach.remove")}</button>
           </div>)}
-          <button type="button" className="text-button" disabled={headers.length >= 12} onClick={() => setHeaders([...headers, { id: ++rowId.current, name: "", value: "", sensitive: false }])}>Добавить заголовок</button>
-          <details className="technical-details"><summary>Дополнительно</summary><label><input type="checkbox" checked={sse} onChange={(event) => setSse(event.target.checked)} /> Старый транспорт SSE</label></details>
+          <button type="button" className="text-button" disabled={headers.length >= 12} onClick={() => setHeaders([...headers, { id: ++rowId.current, name: "", value: "", sensitive: false }])}>{t("attach.add-header")}</button>
+          <details className="technical-details"><summary>{t("attach.advanced")}</summary><label><input type="checkbox" checked={sse} onChange={(event) => setSse(event.target.checked)} />{" " + t("attach.legacy-sse-transport")}</label></details>
         </>}
       </fieldset>}
       {error && <p role="alert" className="warning-text">{error}</p>}
       <div className="connect-actions">
-        {!submitted || failed.length > 0 ? <button className="button primary" type="submit" disabled={busy || loading || confirmation.length === 0}>{submitted ? "Повторить только ошибки" : "Проверить и подключить"}</button> : null}
-        <button type="button" className="button secondary" disabled={busy || loading} onClick={() => void refresh()}>Обновить состояние</button>
+        {!submitted || failed.length > 0 ? <button className="button primary" type="submit" disabled={busy || loading || confirmation.length === 0}>{submitted ? t("attach.retry-failed-connections-only") : t("attach.check-and-connect")}</button> : null}
+        <button type="button" className="button secondary" disabled={busy || loading} onClick={() => void refresh()}>{t("attach.refresh-status")}</button>
       </div>
     </form>}
-    {busy && <p role="status">Обрабатываем запросы…</p>}
-    {results.length > 0 && <ul aria-label="Результаты подключения" aria-live="polite">{results.map((row) => {
+    {busy && <p role="status">{t("attach.processing-requests")}</p>}
+    {results.length > 0 && <ul aria-label={t("attach.connection-results")} aria-live="polite">{results.map((row) => {
       const machine = machines.find(({ target }) => target === row.target);
-      return <li key={row.target}><strong>{machine ? machineName(machine) : row.target}</strong> · {row.ref} · {row.state === "applied" ? "Подключён" : row.state === "waiting" ? "Ждёт входа" : "Ошибка"}
-        {` · ${healthLabel[row.health] ?? "ещё не проверен"}`}
-        {row.warning === "unencrypted_http" && <span> · HTTP без шифрования</span>}
+      return <li key={row.target}><strong>{machine ? machineName(machine) : row.target}</strong> · {row.ref} · {row.state === "applied" ? t("attach.connected") : row.state === "waiting" ? t("attach.waiting-for-sign-in") : t("attach.error")}
+        {` · ${healthLabel[row.health] ?? t("attach.not-checked-yet")}`}
+        {row.warning === "unencrypted_http" && <span>{" " + t("attach.unencrypted-http")}</span>}
         {row.note && <span> · {row.note}</span>}
-        {row.tools && row.tools.length > 0 && <><p>Теперь агенты могут:</p><McpToolList tools={row.tools} /></>}
-        {row.link && <> · <a href={row.link} target="_blank" rel="noopener noreferrer">Авторизовать OAuth</a></>}
+        {row.tools && row.tools.length > 0 && <><p>{t("attach.agents-can-now")}</p><McpToolList tools={row.tools} /></>}
+        {row.link && <> · <a href={row.link} target="_blank" rel="noopener noreferrer">{t("attach.authorize-with-oauth")}</a></>}
       </li>;
     })}</ul>}
   </section>;

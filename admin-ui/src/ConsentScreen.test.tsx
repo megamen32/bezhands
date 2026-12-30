@@ -28,6 +28,26 @@ function renderConsent(changes: Partial<ConsentScreenProps> = {}) {
 }
 
 describe("ConsentScreen", () => {
+  it("switches the consent copy without changing the selected access", async () => {
+    const { props } = renderConsent({ previousConnection: connection() });
+    const main = screen.getByRole("main");
+    try {
+      await userEvent.selectOptions(screen.getByLabelText("Язык"), "en");
+      expect(main).not.toHaveTextContent(/[А-Яа-яЁё]/);
+      expect(screen.getByRole("radio", { name: "Read-only" })).toBeChecked();
+      expect(screen.getByRole("button", { name: "Allow: Read-only" })).toBeInTheDocument();
+      expect(props.onAuthorize).not.toHaveBeenCalled();
+      await userEvent.selectOptions(screen.getByLabelText("Language"), "ru");
+      expect(main).not.toHaveTextContent(/Allow: Read-only|Choose access/);
+      expect(screen.getByRole("radio", { name: "Только чтение" })).toBeChecked();
+      await userEvent.click(screen.getByRole("button", { name: "Разрешить: Только чтение" }));
+      expect(props.onAuthorize).toHaveBeenCalledExactlyOnceWith("readonly", undefined);
+    } finally {
+      const language = screen.queryByLabelText("Language");
+      if (language) await userEvent.selectOptions(language, "ru");
+    }
+  });
+
   it("defaults a first connection to owner only for a trusted owner session", async () => {
     const { props } = renderConsent();
     expect(screen.getByRole("radio", { name: "Владелец" })).toBeChecked();

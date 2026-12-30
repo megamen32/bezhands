@@ -1,3 +1,4 @@
+import { displayError, locale, t } from "./i18n";
 import { useState, type FormEvent } from "react";
 import { putMachineDisplay, type MachineDisplayAction } from "./api";
 import { machineStatusLabel, type Machine } from "./machineData";
@@ -6,12 +7,12 @@ import { ago, exactTime } from "./when";
 import { plural } from "./ui/format";
 
 /** "full" is a hub with a client in one program; everything else on a machine is a client alone. */
-const roleOf = (machine: Machine) => machine.nodeCount ? "хаб с клиентом" : "отдельный клиент";
+const roleOf = (machine: Machine) => machine.nodeCount ? t("machineSummary.full") : t("machineSummary.standalone-client");
 
 function advice(machine: Machine): string {
   if (machine.status === "online") return "";
-  if (machine.status === "awaiting_approval") return "Клиент просит подключить его. Одобрите его в «Безопасности», если это ваша машина.";
-  if (["offline", "stale"].includes(machine.status)) return "Машина перестала выходить на связь: выключена, уснула, потеряла интернет или на ней остановлен клиент. Причину хаб не знает, в журнале её тоже нет: проверить можно только на самой машине. Когда клиент снова выйдет на связь, она вернётся сама.";
+  if (machine.status === "awaiting_approval") return t("machineSummary.the-client-is-requesting-a");
+  if (["offline", "stale"].includes(machine.status)) return t("machineSummary.the-machine-stopped-responding-it");
   return "";
 }
 
@@ -31,44 +32,44 @@ export default function MachineSummary({ machine, group, machines, revision, ver
   async function save(action: MachineDisplayAction, done: string) {
     setBusy(true); setError(""); setNotice("");
     try { await putMachineDisplay(revision!, machine.id, action); setDraft(null); setPeer(""); setNotice(done); onSaved(); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : "Не сохранилось. Попробуйте ещё раз."); }
+    catch (reason) { setError(displayError(reason, t("machineSummary.not-saved-try-again"))); }
     finally { setBusy(false); }
   }
-  const join = (item: Machine) => void save({ action: "associate", peer_machine_id: item.id, confirmed: true }, "Теперь это одна машина.");
+  const join = (item: Machine) => void save({ action: "associate", peer_machine_id: item.id, confirmed: true }, t("machineSummary.these-entries-now-appear-as"));
 
-  return <section className="v2-card v2-machine-summary" aria-label="О машине">
+  return <section className="v2-card v2-machine-summary" aria-label={t("machineSummary.about-this-machine")}>
     <div className="v2-machine-title">
       <div><h2>{group.name}</h2>
-        <p className={machine.status === "online" ? "is-online" : "v2-muted"}><span className={`v2-machine-dot is-${machine.status === "online" ? "online" : "offline"}`} aria-hidden="true" /> {machineStatusLabel(machine.status)}{machine.status !== "online" && machine.lastSeen ? <>, последний раз отвечала <time title={exactTime(machine.lastSeen * 1000)}>{ago(machine.lastSeen * 1000)}, {exactTime(machine.lastSeen * 1000)}</time></> : null}</p></div>
-      {editable && draft === null && <button type="button" className="v2-button" disabled={busy} onClick={() => { setNotice(""); setDraft(machine.displayAlias ?? ""); }}>Переименовать</button>}
+        <p className={machine.status === "online" ? "is-online" : "v2-muted"}><span className={`v2-machine-dot is-${machine.status === "online" ? "online" : "offline"}`} aria-hidden="true" /> {machineStatusLabel(machine.status)}{machine.status !== "online" && machine.lastSeen ? <>{t("machineSummary.last-responded") + " "}<time title={exactTime(machine.lastSeen * 1000)}>{ago(machine.lastSeen * 1000)}, {exactTime(machine.lastSeen * 1000)}</time></> : null}</p></div>
+      {editable && draft === null && <button type="button" className="v2-button" disabled={busy} onClick={() => { setNotice(""); setDraft(machine.displayAlias ?? ""); }}>{t("machineSummary.rename")}</button>}
     </div>
-    {draft !== null && <form className="v2-inline-form" onSubmit={(event: FormEvent) => { event.preventDefault(); void save({ action: "rename", alias: draft.trim() }, "Название сохранено."); }}>
-      <label>Название машины<input autoFocus maxLength={80} value={draft} placeholder={machine.reportedName} onChange={(event) => setDraft(event.target.value)} disabled={busy} /></label>
-      <button type="submit" className="v2-button v2-primary" disabled={busy || draft.trim() === (machine.displayAlias ?? "")}>Сохранить</button>
-      <button type="button" className="v2-button" disabled={busy} onClick={() => setDraft(null)}>Отмена</button>
-      <p className="v2-muted">Название видите только вы. Агенты находят машину по прежнему имени. Пустое поле вернёт его.</p>
+    {draft !== null && <form className="v2-inline-form" onSubmit={(event: FormEvent) => { event.preventDefault(); void save({ action: "rename", alias: draft.trim() }, t("machineSummary.name-saved")); }}>
+      <label>{t("machineSummary.machine-name")}<input autoFocus maxLength={80} value={draft} placeholder={machine.reportedName} onChange={(event) => setDraft(event.target.value)} disabled={busy} /></label>
+      <button type="submit" className="v2-button v2-primary" disabled={busy || draft.trim() === (machine.displayAlias ?? "")}>{t("machineSummary.save")}</button>
+      <button type="button" className="v2-button" disabled={busy} onClick={() => setDraft(null)}>{t("machineSummary.cancel")}</button>
+      <p className="v2-muted">{t("machineSummary.only-you-see-this-name")}</p>
     </form>}
     {notice && <p className="v2-success" role="status">{notice}</p>}
     {error && <p className="v2-error" role="alert">{error}</p>}
     {machine.status !== "online" && (advice(machine) || machine.statusReason) && <p className="v2-notice">{advice(machine) || machine.statusReason}</p>}
-    {machine.primaryAvailable === false && <p className="v2-notice">Старая запись. Под этим именем теперь работает другая машина, поэтому действия здесь закрыты.</p>}
-    {group.instances.length > 1 && <div className="v2-machine-clients"><h3>На этом компьютере {plural(group.instances.length, "программа", "программы", "программ")} BezHands</h3>
-      <p className="v2-muted">У каждой свои права и свои MCP. Выберите, какую показать.</p>
-      <div>{group.instances.map((item) => <button key={item.id} type="button" aria-pressed={item.id === machine.id} onClick={() => onSelect(item.id)}><strong>{item.reportedName ?? item.name}</strong><small>{roleOf(item)} · {machineStatusLabel(item.status).toLocaleLowerCase("ru-RU")}</small></button>)}</div></div>}
-    {editable && alike.map((item) => <p className="v2-notice" key={item.id}>На этом же компьютере стоит ещё одна программа BezHands: «{item.name}», {roleOf(item)}. А эта запись: {roleOf(machine)}. <button className="v2-text-button" type="button" disabled={busy} onClick={() => join(item)}>Показывать как одну машину</button></p>)}
-    <details className="v2-machine-technical"><summary>Технические данные</summary>
+    {machine.primaryAvailable === false && <p className="v2-notice">{t("machineSummary.this-is-an-old-entry")}</p>}
+    {group.instances.length > 1 && <div className="v2-machine-clients"><h3>{t("machineSummary.on-this-computer") + " "}{plural(group.instances.length, t("machineSummary.application"), t("machineSummary.applications"), t("machineSummary.applications-2"))} BezHands</h3>
+      <p className="v2-muted">{t("machineSummary.each-has-its-own-access")}</p>
+      <div>{group.instances.map((item) => <button key={item.id} type="button" aria-pressed={item.id === machine.id} onClick={() => onSelect(item.id)}><strong>{item.reportedName ?? item.name}</strong><small>{roleOf(item)} · {machineStatusLabel(item.status).toLocaleLowerCase(locale())}</small></button>)}</div></div>}
+    {editable && alike.map((item) => <p className="v2-notice" key={item.id}>{t("machineSummary.matching-machine", { name: item.name, other: roleOf(item), current: roleOf(machine) })} <button className="v2-text-button" type="button" disabled={busy} onClick={() => join(item)}>{t("machineSummary.show-as-one-machine")}</button></p>)}
+    <details className="v2-machine-technical"><summary>{t("machineSummary.technical-data")}</summary>
       <dl className="v2-facts">
-        <div><dt>Имя для агентов</dt><dd><code>{machine.primaryTarget ?? machine.id}</code></dd></div>
-        {machine.hostname && <div><dt>Имя компьютера</dt><dd><code>{machine.hostname}</code></dd></div>}
-        <div><dt>Что установлено</dt><dd>{roleOf(machine)}</dd></div>
-        <div><dt>Версии</dt><dd>{[machine.nodeCount ? versions.hub : "", versions.shell].filter(Boolean).join(", ")}</dd></div>
-        <div><dt>Ключ</dt><dd>{machine.identityVerified ? "проверен" : "не проверен, запись может быть устаревшей"}</dd></div>
-        {(machine.aliases?.length ?? 0) > 1 && <div><dt>Прежние имена</dt><dd>{machine.aliases!.filter((name) => name !== machine.primaryTarget).map((name) => <code key={name}>{name} </code>)}</dd></div>}
+        <div><dt>{t("machineSummary.name-for-agents")}</dt><dd><code>{machine.primaryTarget ?? machine.id}</code></dd></div>
+        {machine.hostname && <div><dt>{t("machineSummary.computer-name")}</dt><dd><code>{machine.hostname}</code></dd></div>}
+        <div><dt>{t("machineSummary.installed-components")}</dt><dd>{roleOf(machine)}</dd></div>
+        <div><dt>{t("machineSummary.versions")}</dt><dd>{[machine.nodeCount ? versions.hub : "", versions.shell].filter(Boolean).join(", ")}</dd></div>
+        <div><dt>{t("machineSummary.key")}</dt><dd>{machine.identityVerified ? t("machineSummary.verified") : t("machineSummary.not-verified-this-entry-may")}</dd></div>
+        {(machine.aliases?.length ?? 0) > 1 && <div><dt>{t("machineSummary.previous-names")}</dt><dd>{machine.aliases!.filter((name) => name !== machine.primaryTarget).map((name) => <code key={name}>{name} </code>)}</dd></div>}
       </dl>
-      {editable && others.length > 0 && <div className="v2-inline-form"><label>Это тот же компьютер, что и<select value={peer} disabled={busy} onChange={(event) => setPeer(event.target.value)}><option value="">не выбрано</option>{others.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <button type="button" className="v2-button" disabled={busy || !peer} onClick={() => join(others.find((item) => item.id === peer)!)}>Показывать вместе</button>
-        <p className="v2-muted">Меняется только вид списка. Права, задачи и программы останутся как есть.</p></div>}
-      {editable && machine.physicalSource === "owner_confirmed" && <button type="button" className="v2-text-button" disabled={busy} onClick={() => void save({ action: "disassociate", confirmed: true }, "Записи снова показаны отдельно.")}>Показывать записи отдельно</button>}
+      {editable && others.length > 0 && <div className="v2-inline-form"><label>{t("machineSummary.this-is-the-same-computer")}<select value={peer} disabled={busy} onChange={(event) => setPeer(event.target.value)}><option value="">{t("machineSummary.not-selected")}</option>{others.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <button type="button" className="v2-button" disabled={busy || !peer} onClick={() => join(others.find((item) => item.id === peer)!)}>{t("machineSummary.show-together")}</button>
+        <p className="v2-muted">{t("machineSummary.this-only-changes-how-the")}</p></div>}
+      {editable && machine.physicalSource === "owner_confirmed" && <button type="button" className="v2-text-button" disabled={busy} onClick={() => void save({ action: "disassociate", confirmed: true }, t("machineSummary.the-entries-now-appear-separately"))}>{t("machineSummary.show-entries-separately")}</button>}
     </details>
   </section>;
 }

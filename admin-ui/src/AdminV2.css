@@ -188,3 +188,7 @@ body { background: #F5F5F7; }
 .v2-choice small { display: block; margin-top: 2px; color: #6E6E73; font-size: 12px; }
 .v2-choice-list { display: grid; gap: 8px; padding-left: 14px; }
 .v2-form details summary { cursor: pointer; margin-bottom: 8px; color: #0066CC; font-size: 13px; }
+
+.v2-language-picker { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; font-size: .85rem; }
+.v2-language-picker select { max-width: 100%; font: inherit; }
+.consent-card .v2-language-picker { justify-content: flex-end; margin-bottom: .75rem; }

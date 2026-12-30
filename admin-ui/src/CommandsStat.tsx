@@ -1,3 +1,4 @@
+import { number, t } from "./i18n";
 import { useEffect, useState } from "react";
 import { readCalls } from "./calls";
 
@@ -16,10 +17,10 @@ export default function CommandsStat({ duration, caption }: { duration: number; 
     const timer = window.setInterval(() => void load(), 60_000);
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [duration]);
-  return <article className="ov3-stat" aria-label="Команды">
-    <span className="ov3-stat-label">Команды <span className="ov3-stat-period">{caption}</span></span>
-    <strong className={`ov3-stat-number ${stat ? "" : "is-empty"}`}>{stat ? `${stat.count}${stat.more ? "+" : ""}` : failed ? "нет данных" : "считаю…"}</strong>
-    {stat && <span className="ov3-stat-context">{stat.failed > 0 ? <a href="#calls?failed=1">С ошибкой: {stat.failed}{stat.more ? " из последних " + page : ""}</a> : stat.count ? "Без ошибок" : "Никто ничего не запускал"}</span>}
-    <a className="ov3-stat-context" href="#calls">Открыть журнал</a>
+  return <article className="ov3-stat" aria-label={t("commandsStat.commands")}>
+    <span className="ov3-stat-label">{t("commandsStat.commands") + " "}<span className="ov3-stat-period">{caption}</span></span>
+    <strong className={`ov3-stat-number ${stat ? "" : "is-empty"}`}>{stat ? `${number(stat.count)}${stat.more ? "+" : ""}` : failed ? t("commandsStat.no-data") : t("commandsStat.counting")}</strong>
+    {stat && <span className="ov3-stat-context">{stat.failed > 0 ? <a href="#calls?failed=1">{t("commandsStat.failed") + " "}{number(stat.failed)}{stat.more ? " " + t("commandsStat.from-the-most-recent") + " " + number(page) : ""}</a> : stat.count ? t("commandsStat.no-errors") : t("commandsStat.no-commands-have-run")}</span>}
+    <a className="ov3-stat-context" href="#calls">{t("commandsStat.open-log")}</a>
   </article>;
 }

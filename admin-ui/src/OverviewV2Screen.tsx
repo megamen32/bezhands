@@ -1,3 +1,4 @@
+import { displayError, locale, number, t, type MessageKey } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import {
   ApiError, getAccessAudit, getAccessProfiles, getClients, getMachinesOverview, getOverviewJobs,
@@ -16,9 +17,9 @@ import CommandsStat from "./CommandsStat";
 import "./OverviewV2Screen.css";
 
 const periods = [
-  { id: "1h", label: "Час", caption: "за час", duration: 3_600_000 },
-  { id: "24h", label: "Сутки", caption: "за сутки", duration: 86_400_000 },
-  { id: "7d", label: "Неделя", caption: "за неделю", duration: 604_800_000 },
+  { id: "1h", get label() { return t("overview.hour"); }, get caption() { return t("overview.in-the-last-hour"); }, duration: 3_600_000 },
+  { id: "24h", get label() { return t("overview.24-hours"); }, get caption() { return t("overview.in-the-last-24-hours"); }, duration: 86_400_000 },
+  { id: "7d", get label() { return t("overview.week"); }, get caption() { return t("overview.in-the-last-week"); }, duration: 604_800_000 },
 ] as const;
 type PeriodId = typeof periods[number]["id"];
 
@@ -30,7 +31,7 @@ type Snapshot = {
   clients: ClientInventoryItem[] | null;
   profiles: AccessProfile[] | null;
   audit: OverviewAudit | null;
-  failed: string[];
+  failed: MessageKey[];
 };
 
 type AccessAction = {
@@ -69,13 +70,12 @@ function updatedClients(records: ClientInventoryItem[], connection: ClientInvent
     : record);
 }
 
-const number = (value: number) => value.toLocaleString("ru-RU");
 function metricValue(metric: OverviewMetric): string {
-  return metric.count === null ? "нет данных" : `${metric.partial && metric.count ? "≥ " : ""}${number(metric.count)}`;
+  return metric.count === null ? t("overview.no-data") : `${metric.partial && metric.count ? "≥ " : ""}${number(metric.count)}`;
 }
 
 function Series({ values, label, bars = false }: { values: number[] | null; label: string; bars?: boolean }) {
-  if (!values?.length) return <div className="ov3-chart-empty">Нет данных за весь период</div>;
+  if (!values?.length) return <div className="ov3-chart-empty">{t("overview.no-data-for-this-period")}</div>;
   const maximum = Math.max(1, ...values);
   const points = values.map((value, index) => `${values.length === 1 ? 100 : index * 200 / (values.length - 1)},${40 - value / maximum * 36}`);
   const path = `M${points.join(" L")}`;
@@ -87,12 +87,12 @@ function Series({ values, label, bars = false }: { values: number[] | null; labe
 }
 
 function elapsed(milliseconds: number | null): string {
-  if (milliseconds === null) return "нет данных";
+  if (milliseconds === null) return t("overview.no-data");
   const seconds = Math.floor(milliseconds / 1000);
-  if (seconds < 1) return "< 1 с";
-  if (seconds < 60) return `${seconds} с`;
+  if (seconds < 1) return t("overview.1-s");
+  if (seconds < 60) return t("overview.s", { v0: seconds });
   if (seconds < 3600) return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  return `${Math.floor(seconds / 3600)} ч ${String(Math.floor(seconds / 60) % 60).padStart(2, "0")} м`;
+  return t("overview.h-min", { v0: Math.floor(seconds / 3600), v1: String(Math.floor(seconds / 60) % 60).padStart(2, "0") });
 }
 
 export default function OverviewV2Screen() {
@@ -111,7 +111,7 @@ export default function OverviewV2Screen() {
   const preflight = useRef<AbortController | null>(null);
   const selectedPeriod = periods.find((item) => item.id === period)!;
   /** Before the first answer nothing is known to be missing yet. */
-  const missing = snapshot ? "нет данных" : "загружаю…";
+  const missing = snapshot ? t("overview.no-data") : t("overview.loading");
 
   useEffect(() => {
     mounted.current = true;
@@ -149,12 +149,12 @@ export default function OverviewV2Screen() {
       ]);
       window.clearTimeout(requestTimeout);
       if (!active) return;
-      const failed: string[] = [];
-      if (overview.status === "rejected") failed.push("машины и MCP");
-      if (jobs.status === "rejected") failed.push("задачи");
-      if (clients.status === "rejected") failed.push("подключения");
-      if (profiles.status === "rejected") failed.push("профили");
-      if (audit.status === "rejected") failed.push("отказы");
+      const failed: MessageKey[] = [];
+      if (overview.status === "rejected") failed.push("overview.machines-and-mcp");
+      if (jobs.status === "rejected") failed.push("overview.tasks");
+      if (clients.status === "rejected") failed.push("overview.connections");
+      if (profiles.status === "rejected") failed.push("overview.profiles");
+      if (audit.status === "rejected") failed.push("overview.denials");
       const sameAccessVersion = version === accessVersion.current && !mutationLock.current;
       const reconciled = reconcile && sameAccessVersion && clients.status === "fulfilled" && profiles.status === "fulfilled";
       const preserveAccess = !sameAccessVersion;
@@ -185,15 +185,15 @@ export default function OverviewV2Screen() {
   const denialConnection = exactConnection(snapshot?.clients ?? null, denialClientId, accessAction);
   const canGrantOwner = denialConnection !== null && canManageConnection(denialConnection) && denialConnection.capabilities?.allowed_levels.includes("owner") && !pendingAccessChange(denialConnection.id)
     && ownerProfileExists(snapshot?.profiles ?? null) && accessLevelForConnection(denialConnection, snapshot?.profiles ?? []) !== "owner";
-  const denialSummary = accessAction?.summary ?? (denials.count === null ? "нет данных" : denials.count === 0 ? `Отказов ${selectedPeriod.caption} нет` : `${metricValue(denials)} ${selectedPeriod.caption}${denials.partial ? " · по последним записям журнала" : ""}`);
+  const denialSummary = accessAction?.summary ?? (denials.count === null ? t("overview.no-data") : denials.count === 0 ? t("overview.no-denials", { v0: selectedPeriod.caption }) : `${metricValue(denials)} ${selectedPeriod.caption}${denials.partial ? t("overview.from-recent-log-entries") : ""}`);
   const denialReasons = accessAction?.reasons ?? denials.reasons;
   const knownMachines = fleet !== null && fleet.unknown === 0;
   const pendingCount = fleet?.pendingMcpCount ?? null;
-  const pendingValue = pendingCount === null ? "нет данных" : `${fleet?.pendingMcpPartial ? "≥ " : ""}${number(pendingCount)}`;
+  const pendingValue = pendingCount === null ? t("overview.no-data") : `${fleet?.pendingMcpPartial ? "≥ " : ""}${number(pendingCount)}`;
   const showDenials = accessAction !== null || (denials.count ?? 0) > 0, showPending = (pendingCount ?? 0) > 0;
   const totalConnections = connections?.total ?? 0;
-  const date = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long" }).format(new Date());
-  const snapshotTime = snapshot ? new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(snapshot.at) : null;
+  const date = new Intl.DateTimeFormat(locale(), { weekday: "long", day: "numeric", month: "long" }).format(new Date());
+  const snapshotTime = snapshot ? new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(snapshot.at) : null;
 
   function publishAccess(clients: ClientInventoryItem[], profiles: AccessProfile[]): void {
     if (mounted.current) setSnapshot((previous) => previous ? { ...previous, clients, profiles } : previous);
@@ -201,7 +201,7 @@ export default function OverviewV2Screen() {
 
   function recordFailure(context: AccessAction, error: unknown): void {
     const uncertain = (error instanceof AccessMutationError && error.refreshRequired) || (error instanceof ApiError && [409, 412, 428].includes(error.status));
-    recordAction({ ...context, phase: context.undo ? "applied" : "ready", error: error instanceof Error ? error.message : "Не удалось изменить доступ.", requiresReload: context.requiresReload || uncertain });
+    recordAction({ ...context, phase: context.undo ? "applied" : "ready", error: displayError(error, t("overview.could-not-change-access")), requiresReload: context.requiresReload || uncertain });
   }
 
   async function grantOwner(): Promise<void> {
@@ -219,16 +219,16 @@ export default function OverviewV2Screen() {
       if (!mounted.current || controller.signal.aborted) return;
       publishAccess(clients, profiles);
       const fresh = exactConnection(clients, context.auditClientId, context);
-      if (!fresh || !canManageConnection(fresh)) throw new Error("Подключение больше недоступно для изменения. Доступ не изменён.");
-      if (!ownerProfileExists(profiles)) throw new Error("Готовый профиль «Владелец»: нет данных. Доступ не изменён.");
-      if (accessLevelForConnection(fresh, profiles) === "owner") throw new Error("Подключение уже использует уровень «Владелец». Доступ не изменён.");
-      if (fresh.binding_revision !== denialConnection.binding_revision || profiles.find((p) => p.id === "owner-superuser")?.version !== snapshot?.profiles?.find((p) => p.id === "owner-superuser")?.version) throw new ApiError(412, "Доступ изменился после загрузки. Обновите состояние и проверьте его.");
+      if (!fresh || !canManageConnection(fresh)) throw new Error(t("overview.this-connection-can-no-longer"));
+      if (!ownerProfileExists(profiles)) throw new Error(t("overview.the-built-in-owner-profile"));
+      if (accessLevelForConnection(fresh, profiles) === "owner") throw new Error(t("overview.the-connection-already-has-owner"));
+      if (fresh.binding_revision !== denialConnection.binding_revision || profiles.find((p) => p.id === "owner-superuser")?.version !== snapshot?.profiles?.find((p) => p.id === "owner-superuser")?.version) throw new ApiError(412, t("overview.access-changed-since-this-page"));
       const result = await changeAccessLevel({ connection: fresh, level: "owner", profiles });
       if (!mounted.current) return;
       publishAccess(updatedClients(clients, result.connection), profiles);
       recordAction({ ...context, phase: "applied", undo: result.undo,
         expected: { clientId: result.connection.id, profileId: result.connection.profile_id, role: result.connection.role!, appliedRevision: result.undo.appliedRevision, operationId: result.undo.operationId },
-        notice: "✓ Применено" });
+        notice: t("overview.applied") });
     } catch (error) { if (mounted.current && !controller.signal.aborted) recordFailure(context, error); }
     finally { accessVersion.current += 1; mutationLock.current = false; preflight.current = null; if (mounted.current) setMutating(false); }
   }
@@ -245,95 +245,95 @@ export default function OverviewV2Screen() {
       publishAccess(clients, profiles);
       const fresh = exactConnection(clients, context.auditClientId, context);
       if (!fresh || !canManageConnection(fresh) || fresh.profile_id !== context.expected.profileId || fresh.role !== context.expected.role) {
-        recordAction({ ...context, error: "Доступ подключения уже изменён. Обновите состояние перед следующим действием.", requiresReload: true });
+        recordAction({ ...context, error: t("overview.connection-access-has-already-changed"), requiresReload: true });
         return;
       }
       const restored = await restoreAccess(context.undo, fresh);
       if (!mounted.current) return;
       publishAccess(updatedClients(clients, restored), profiles);
-      recordAction({ ...context, phase: "ready", undo: null, expected: null, error: "", notice: "Изменение отменено" });
+      recordAction({ ...context, phase: "ready", undo: null, expected: null, error: "", notice: t("overview.change-undone") });
     } catch (error) { if (mounted.current && !controller.signal.aborted) recordFailure(context, error); }
     finally { accessVersion.current += 1; mutationLock.current = false; preflight.current = null; if (mounted.current) setMutating(false); }
   }
 
   return <div className="v2-page ov3-page">
     <header className="ov3-page-header">
-      <div><p className="ov3-date">{date}</p><h1>Обзор</h1></div>
+      <div><p className="ov3-date">{date}</p><h1>{t("overview.overview")}</h1></div>
       <div className="ov3-header-controls">
-        <div className="ov3-periods" role="group" aria-label="Период">{periods.map((item) => <button key={item.id} type="button" aria-pressed={period === item.id} onClick={() => setPeriod(item.id)}>{item.label}</button>)}</div>
-        <button className="v2-text-button ov3-refresh" type="button" disabled={refreshing || mutating} onClick={requestRefresh}>{refreshing ? "Обновляем…" : "Обновить"}</button>
-        <a className="v2-button v2-primary" href="#clients?new=1">+ Подключить программу</a>
+        <div className="ov3-periods" role="group" aria-label={t("overview.time-range")}>{periods.map((item) => <button key={item.id} type="button" aria-pressed={period === item.id} onClick={() => setPeriod(item.id)}>{item.label}</button>)}</div>
+        <button className="v2-text-button ov3-refresh" type="button" disabled={refreshing || mutating} onClick={requestRefresh}>{refreshing ? t("overview.refreshing") : t("overview.refresh")}</button>
+        <a className="v2-button v2-primary" href="#clients?new=1">{t("overview.connect-an-application")}</a>
       </div>
     </header>
-    <div className="ov3-snapshot-status" aria-live="polite">{snapshotTime ? `Обновлено в ${snapshotTime}` : "Загрузка данных…"}{snapshot?.failed.length ? <span className="ov3-source-error" role="alert">Нет данных: {snapshot.failed.join(", ")}</span> : null}</div>
+    <div className="ov3-snapshot-status" aria-live="polite">{snapshotTime ? t("overview.updated-at", { v0: snapshotTime }) : t("overview.loading-data")}{snapshot?.failed.length ? <span className="ov3-source-error" role="alert">{t("overview.no-data-2") + " "}{snapshot.failed.map((key) => t(key)).join(", ")}</span> : null}</div>
 
-    <section className="ov3-summary" aria-label="Главное">
+    <section className="ov3-summary" aria-label={t("overview.summary")}>
       <CommandsStat key={`${period}:${revision}`} duration={selectedPeriod.duration} caption={selectedPeriod.caption} />
-      <article className="ov3-stat" aria-label="Отказы в доступе">
-        <span className="ov3-stat-label">Отказы в доступе <span className="ov3-stat-period">{selectedPeriod.caption}</span></span>
+      <article className="ov3-stat" aria-label={t("overview.access-denials")}>
+        <span className="ov3-stat-label">{t("overview.access-denials") + " "}<span className="ov3-stat-period">{selectedPeriod.caption}</span></span>
         <strong className={`ov3-stat-number ${denials.count ? "is-denials" : ""} ${denials.count === null ? "is-empty" : ""}`}>{denials.count === null ? missing : metricValue(denials)}</strong>
-        {denials.partial && denials.count !== null && <span className="ov3-stat-context">по последним записям журнала</span>}
-        {snapshot && <Series values={denials.series} bars label={`Отказы по интервалам ${selectedPeriod.caption}`} />}
+        {denials.partial && denials.count !== null && <span className="ov3-stat-context">{t("overview.from-recent-log-entries-2")}</span>}
+        {snapshot && <Series values={denials.series} bars label={t("overview.denials-by-interval", { v0: selectedPeriod.caption })} />}
       </article>
-      <article className="ov3-stat ov3-fleet-stat" aria-label="Машины в сети">
-        <svg className="ov3-fleet-ring" width="76" height="76" viewBox="0 0 36 36" role="img" aria-label={fleet ? `${fleet.online} из ${fleet.total} машин в сети${fleet.unknown ? `, статус неизвестен у ${fleet.unknown}` : ""}` : "Машины в сети: нет данных"}>
+      <article className="ov3-stat ov3-fleet-stat" aria-label={t("overview.machines-online")}>
+        <svg className="ov3-fleet-ring" width="76" height="76" viewBox="0 0 36 36" role="img" aria-label={fleet ? t("overview.of-machines-online", { v0: fleet.online, v1: fleet.total, v2: fleet.unknown ? t("overview.with-unknown-status", { v0: fleet.unknown }) : "" }) : t("overview.machines-online-no-data")}>
           <circle cx="18" cy="18" r="15.9" fill="none" stroke="#E8E8ED" strokeWidth="3.6" />
           {fleet !== null && fleet.total > 0 && <circle cx="18" cy="18" r="15.9" fill="none" stroke="#34C759" strokeWidth="3.6" strokeDasharray={`${fleet.online / fleet.total * 100} 100`} strokeLinecap="round" transform="rotate(-90 18 18)" />}
         </svg>
-        <div><span className="ov3-stat-label">Машины в сети</span><strong className={`ov3-stat-number ${fleet === null ? "is-empty" : ""}`}>{fleet ? <>{number(fleet.online)}<span className="ov3-stat-total"> / {number(fleet.total)}</span></> : missing}</strong>{fleet && !knownMachines && <span className="ov3-stat-context">Статус: нет данных у {fleet.unknown}</span>}</div>
+        <div><span className="ov3-stat-label">{t("overview.machines-online")}</span><strong className={`ov3-stat-number ${fleet === null ? "is-empty" : ""}`}>{fleet ? <>{number(fleet.online)}<span className="ov3-stat-total"> / {number(fleet.total)}</span></> : missing}</strong>{fleet && !knownMachines && <span className="ov3-stat-context">{t("overview.unknown-status") + " "}{fleet.unknown}</span>}</div>
       </article>
-      <article className="ov3-stat ov3-connections-stat" aria-label="Подключения по уровню">
-        <span className="ov3-stat-label">Подключения по уровню</span>
-        {connections ? <><div className="ov3-level-bar" role="img" aria-label={connections.segments.map((segment) => `${segment.label}: ${segment.count}`).join(", ")}>{connections.segments.filter((segment) => segment.count > 0).map((segment) => <span key={segment.id} style={{ width: `${segment.count / Math.max(1, totalConnections) * 100}%`, backgroundColor: segment.color }} />)}</div>
+      <article className="ov3-stat ov3-connections-stat" aria-label={t("overview.connections-by-access-level")}>
+        <span className="ov3-stat-label">{t("overview.connections-by-access-level")}</span>
+        {connections ? <><div className="ov3-level-bar" role="img" aria-label={connections.segments.map((segment) => `${segment.label}: ${number(segment.count)}`).join(", ")}>{connections.segments.filter((segment) => segment.count > 0).map((segment) => <span key={segment.id} style={{ width: `${segment.count / Math.max(1, totalConnections) * 100}%`, backgroundColor: segment.color }} />)}</div>
           <div className="ov3-level-legend">{connections.segments.map((segment) => <span key={segment.id}><i style={{ backgroundColor: segment.color }} aria-hidden="true" />{segment.label} <strong>{number(segment.count)}</strong></span>)}</div>
-          {totalConnections === 0 && <span className="ov3-stat-context">Активных подключений нет</span>}</>
+          {totalConnections === 0 && <span className="ov3-stat-context">{t("overview.no-active-connections")}</span>}</>
           : <strong className="ov3-stat-number is-empty">{missing}</strong>}
       </article>
     </section>
 
     <section className="ov3-card ov3-attention" aria-labelledby="ov3-attention-title">
-      <h2 id="ov3-attention-title">Нужно ваше решение</h2>
-      {!showDenials && !showPending && <p className="ov3-empty">{snapshot ? "Сейчас ничего не ждёт вашего решения." : "Проверяю…"}</p>}
-      {showDenials && <div className="ov3-decision-row" role="group" aria-label="Отказы доступа">
+      <h2 id="ov3-attention-title">{t("overview.needs-your-attention")}</h2>
+      {!showDenials && !showPending && <p className="ov3-empty">{snapshot ? t("overview.nothing-needs-your-attention-right") : t("overview.checking")}</p>}
+      {showDenials && <div className="ov3-decision-row" role="group" aria-label={t("overview.access-denials-2")}>
         <span className={`ov3-decision-dot ${(denials.count ?? 0) > 0 ? "is-denial" : "is-unknown"}`} aria-hidden="true" />
-        <div className="ov3-decision-copy"><strong>Отказы в доступе</strong><span>{denialSummary}</span>
+        <div className="ov3-decision-copy"><strong>{t("overview.access-denials")}</strong><span>{denialSummary}</span>
           {denialClientId && <span>{accessAction?.label ?? denialConnection?.label ?? denialClientId}{(accessAction?.label ?? denialConnection?.label) !== denialClientId ? ` · ${denialClientId}` : ""}</span>}
           {denialReasons.length > 0 && <span className="ov3-denial-reason">{denialReasons.slice(0, 2).join(" · ")}</span>}
           {accessAction?.notice && <span className="ov3-access-notice" role="status">{accessAction.notice}</span>}
           {accessAction?.error && <span className="ov3-access-error" role="alert">{accessAction.error}</span>}
         </div>
-        {denialConnection && pendingAccessChange(denialConnection.id) ? <a className="v2-button v2-primary" href={"#clients?client=" + encodeURIComponent(denialConnection.id)}>Проверить операцию</a> : accessAction?.requiresReload ? <button key="access-reload" className="v2-button v2-primary" type="button" disabled={mutating} onClick={requestRefresh}>Обновить состояние</button>
-          : accessAction?.phase === "applied" && accessAction.undo ? <button key="access-undo" className="v2-button v2-primary" type="button" disabled={mutating} onClick={() => void undoOwner()}>Отменить</button>
-            : canGrantOwner ? <button key="access-grant" className="v2-button v2-primary" type="button" disabled={mutating} onClick={() => void grantOwner()}>{mutating ? "Применяем…" : "Дать уровень «Владелец»"}</button>
-              : <a key="access-open" className="v2-button v2-primary" href="#clients">Проверить доступ</a>}
+        {denialConnection && pendingAccessChange(denialConnection.id) ? <a className="v2-button v2-primary" href={"#clients?client=" + encodeURIComponent(denialConnection.id)}>{t("overview.check-operation")}</a> : accessAction?.requiresReload ? <button key="access-reload" className="v2-button v2-primary" type="button" disabled={mutating} onClick={requestRefresh}>{t("overview.refresh-status")}</button>
+          : accessAction?.phase === "applied" && accessAction.undo ? <button key="access-undo" className="v2-button v2-primary" type="button" disabled={mutating} onClick={() => void undoOwner()}>{t("overview.undo")}</button>
+            : canGrantOwner ? <button key="access-grant" className="v2-button v2-primary" type="button" disabled={mutating} onClick={() => void grantOwner()}>{mutating ? t("overview.applying") : t("overview.grant-owner-access")}</button>
+              : <a key="access-open" className="v2-button v2-primary" href="#clients">{t("overview.review-access")}</a>}
       </div>}
-      {showPending && <div className="ov3-decision-row" role="group" aria-label="MCP ждут одобрения">
+      {showPending && <div className="ov3-decision-row" role="group" aria-label={t("overview.mcp-services-awaiting-approval")}>
         <span className={`ov3-decision-dot ${(pendingCount ?? 0) > 0 ? "is-pending" : "is-unknown"}`} aria-hidden="true" />
-        <div className="ov3-decision-copy"><strong>MCP ждут одобрения</strong><span>{pendingValue}</span></div>
-        <a className="v2-button v2-primary" href="#agents">Открыть MCP</a>
+        <div className="ov3-decision-copy"><strong>{t("overview.mcp-services-awaiting-approval")}</strong><span>{pendingValue}</span></div>
+        <a className="v2-button v2-primary" href="#agents">{t("overview.open-mcp")}</a>
       </div>}
     </section>
 
     <div className="ov3-detail-grid">
       <section className="ov3-card ov3-machines" aria-labelledby="ov3-machines-title">
-        <div className="ov3-section-heading"><h2 id="ov3-machines-title">Машины</h2></div>
-        {fleet?.machines.length ? <div className="ov3-machine-grid">{fleet.machines.map((machine) => <a key={machine.id} href={`#agents?machine_id=${encodeURIComponent(machine.id)}`} className={`ov3-machine-card ${machine.status === "online" ? "" : "is-offline"}`} aria-label={`Машина ${machine.name}: ${machineStatusLabel(machine.status)}`}>
+        <div className="ov3-section-heading"><h2 id="ov3-machines-title">{t("overview.machines")}</h2></div>
+        {fleet?.machines.length ? <div className="ov3-machine-grid">{fleet.machines.map((machine) => <a key={machine.id} href={`#agents?machine_id=${encodeURIComponent(machine.id)}`} className={`ov3-machine-card ${machine.status === "online" ? "" : "is-offline"}`} aria-label={t("overview.machine", { v0: machine.name, v1: machineStatusLabel(machine.status) })}>
           <div className="ov3-machine-title"><span className={`ov3-machine-dot ${machine.status === "online" ? "is-online" : ""}`} aria-hidden="true" /><strong>{machine.name}</strong></div>
           <span className="ov3-machine-meta">{machineStatusLabel(machine.status)}{machine.mcpCount ? ` · MCP: ${number(machine.mcpCount)}` : ""}</span>
-        </a>)}</div> : <p className="ov3-empty">{fleet === null ? missing : "Машины пока не подключены"}</p>}
+        </a>)}</div> : <p className="ov3-empty">{fleet === null ? missing : t("overview.no-machines-connected-yet")}</p>}
       </section>
       <section className="ov3-card ov3-running" aria-labelledby="ov3-running-title">
-        <div className="ov3-section-heading"><h2 id="ov3-running-title">Сейчас выполняется</h2></div>
-        {runningClient !== null && <div className="ov3-running-filter"><span>{runningClient}</span><button className="v2-text-button" type="button" onClick={() => setRunningClient(null)}>Все клиенты</button></div>}
+        <div className="ov3-section-heading"><h2 id="ov3-running-title">{t("overview.running-now")}</h2></div>
+        {runningClient !== null && <div className="ov3-running-filter"><span>{runningClient}</span><button className="v2-text-button" type="button" onClick={() => setRunningClient(null)}>{t("overview.all-clients")}</button></div>}
         {shownRunning?.length ? <div className="ov3-running-list">{shownRunning.map((job) => {
           const href = job.target ? `#jobs?${new URLSearchParams({ server_id: job.target, job_id: job.id })}` : "#jobs";
           return <div className="ov3-running-row" key={job.id}>
-            {job.who ? <button type="button" className="ov3-running-mark" aria-label={`Показать задачи клиента ${job.who}`} aria-pressed={runningClient === job.who} onClick={() => setRunningClient((current) => current === job.who ? null : job.who)}>{job.who.slice(0, 1).toLocaleUpperCase("ru-RU")}</button>
+            {job.who ? <button type="button" className="ov3-running-mark" aria-label={t("overview.show-tasks-from", { v0: job.who })} aria-pressed={runningClient === job.who} onClick={() => setRunningClient((current) => current === job.who ? null : job.who)}>{job.who.slice(0, 1).toLocaleUpperCase(locale())}</button>
               : <span className="ov3-running-mark" aria-hidden="true">?</span>}
-            <a className="ov3-running-link" href={href} aria-label={`Задача ${job.tool}`}><span className="ov3-running-copy"><code title={job.tool}>{job.tool}</code><span>Кто: {job.who ?? "нет данных"}</span><span>Машина: {job.machineName ?? "нет данных"}</span></span>
-              <span className="ov3-running-time" aria-label={`Длительность: ${elapsed(job.durationMs)}`}>{elapsed(job.durationMs)}</span></a>
+            <a className="ov3-running-link" href={href} aria-label={t("overview.task", { v0: job.tool })}><span className="ov3-running-copy"><code title={job.tool}>{job.tool}</code><span>{t("overview.client") + " "}{job.who ?? t("overview.no-data")}</span><span>{t("overview.machine-2") + " "}{job.machineName ?? t("overview.no-data")}</span></span>
+              <span className="ov3-running-time" aria-label={t("overview.duration", { v0: elapsed(job.durationMs) })}>{elapsed(job.durationMs)}</span></a>
           </div>;
-        })}</div> : <p className="ov3-empty">{running === null ? missing : runningClient !== null ? "У этого подключения сейчас нет задач" : "Сейчас ничего не выполняется"}</p>}
+        })}</div> : <p className="ov3-empty">{running === null ? missing : runningClient !== null ? t("overview.this-connection-has-no-running") : t("overview.nothing-is-running-right-now")}</p>}
       </section>
     </div>
   </div>;

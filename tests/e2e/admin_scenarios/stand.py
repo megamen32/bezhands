@@ -143,15 +143,15 @@ class Chat:
         return status, answer
 
 
-def populate(hub, owner, workers):
+def populate(hub, owner, workers, *, neutral_names=False):
     """Ordinary days of an ordinary owner: two chats, three machines, a few errors."""
     everything = {"instruction_set_id": "default", "access_mode": "full", "approval_mode": "bounded_autonomous",
                   "allowed_targets": ["*"], "allowed_tools": ["*"]}
     hub.api("/admin/api/access-profiles/owner-superuser", dict(everything, name="Owner"), method="PUT", headers={"If-Match": "*"})
-    hub.api("/admin/api/access-profiles/full-work", dict(everything, name="Рабочие задачи"), method="PUT", headers={"If-Match": "*"})
+    hub.api("/admin/api/access-profiles/full-work", dict(everything, name="Work tasks" if neutral_names else "Рабочие задачи"), method="PUT", headers={"If-Match": "*"})
     claude = owner.connect("Claude", profile="full-work")
     chatgpt = owner.connect("ChatGPT", profile="full-work")
-    named = owner.connect("Claude", alias="Рабочий чат", profile="full-work")
+    named = owner.connect("Claude", alias="Work chat" if neutral_names else "Рабочий чат", profile="full-work")
     for _ in range(3):
         owner.connect("ChatGPT", profile="full-work")
     seen = []
@@ -177,7 +177,7 @@ def weather(root):
 
 
 @contextmanager
-def stand(node, client, dist, root):
+def stand(node, client, dist, root, *, neutral_names=False):
     with ExitStack() as stack:
         hub = Hub(stack, root, "home-server", node)
         public = root / "public"
@@ -205,7 +205,7 @@ def stand(node, client, dist, root):
             worker.env.update(SHELLMCP_HEARTBEAT="1", GPTADMIN_MACHINE_ID_FILE=str(computers[worker.target.split(":")[1]]))
             worker.start()
 
-        populate(hub, Owner(hub, site, certificate), workers)
+        populate(hub, Owner(hub, site, certificate), workers, neutral_names=neutral_names)
         workers[2].stop()
         yield site
 

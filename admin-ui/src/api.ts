@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { parseCompactTask, parseCompactTaskPage, type CompactTask, type CompactTaskFilters, type CompactTaskPage } from "./compactTasks";
 export const INSTRUCTION_LIMIT = 16 * 1024;
 
@@ -53,14 +54,14 @@ export type ProfileToolCatalog = {
 
 export async function getProfileToolCatalog(): Promise<ProfileToolCatalog> {
   const response = await request(`${accessProfilesEndpoint}?tool_tree=1`);
-  const body = asRecord(await responseJSON(response), "Некорректный каталог инструментов.");
-  if (!Array.isArray(body.sources) || typeof body.truncated !== "boolean") throw new ApiError(502, "Некорректный каталог инструментов.");
+  const body = asRecord(await responseJSON(response), t("api.invalid-tool-catalog"));
+  if (!Array.isArray(body.sources) || typeof body.truncated !== "boolean") throw new ApiError(502, t("api.invalid-tool-catalog"));
   const sources = body.sources.map((entry) => {
-    const source = asRecord(entry, "Некорректный источник инструментов.");
-    if (typeof source.target !== "string" || typeof source.name !== "string" || typeof source.status !== "string" || typeof source.cache_status !== "string" || !Array.isArray(source.tools)) throw new ApiError(502, "Некорректный источник инструментов.");
+    const source = asRecord(entry, t("api.invalid-tool-source"));
+    if (typeof source.target !== "string" || typeof source.name !== "string" || typeof source.status !== "string" || typeof source.cache_status !== "string" || !Array.isArray(source.tools)) throw new ApiError(502, t("api.invalid-tool-source"));
     const tools = source.tools.map((entry: unknown) => {
-      const tool = asRecord(entry, "Некорректный инструмент.");
-      if (typeof tool.name !== "string") throw new ApiError(502, "Некорректный инструмент.");
+      const tool = asRecord(entry, t("api.invalid-tool"));
+      if (typeof tool.name !== "string") throw new ApiError(502, t("api.invalid-tool"));
       return { name: tool.name };
     });
     return { target: source.target, name: source.name, status: source.status, cache_status: source.cache_status, tools };
@@ -70,7 +71,7 @@ export async function getProfileToolCatalog(): Promise<ProfileToolCatalog> {
 
 export async function getRuntimeOverview(signal: AbortSignal): Promise<Record<string, unknown>> {
   const response = await request("/admin/api/overview?limit=1", { signal, cache: "no-store" });
-  return asRecord(await responseJSON(response), "Нет данных о версиях.");
+  return asRecord(await responseJSON(response), t("api.version-information-is-unavailable"));
 }
 
 /** Canonical read-only machine projection; old nodes retain their legacy view. */
@@ -81,13 +82,13 @@ export async function getMachinesOverview(signal?: AbortSignal): Promise<Record<
     if (!(error instanceof ApiError) || ![404, 405].includes(error.status)) throw error;
     response = await request("/admin/api/overview?limit=160", { signal, cache: "no-store" });
   }
-  return asRecord(await responseJSON(response), "Некорректное состояние машин.");
+  return asRecord(await responseJSON(response), t("api.invalid-machine-status"));
 }
 
 /** Existing activity/jobs inventory; started_at is distinct from created_at. */
 export async function getOverviewJobs(signal?: AbortSignal): Promise<Record<string, unknown>> {
   const response = await request("/admin/api/jobs?view=compact&bucket=active&limit=200", { signal, cache: "no-store" });
-  return asRecord(await responseJSON(response), "Некорректный список задач.");
+  return asRecord(await responseJSON(response), t("api.invalid-task-list"));
 }
 
 export type ResourceState = "available" | "partial" | "unavailable";
@@ -265,10 +266,17 @@ export type ClientMutationResponse = {
 export class ApiError extends Error {
   readonly status: number;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, private readonly fromResponse = false) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+  }
+
+  get uiMessage(): string {
+    if (!this.fromResponse) return this.message;
+    if (this.status === 401) return t("api.sign-in");
+    if (this.status === 403) return t("api.forbidden");
+    return this.message;
   }
 }
 
@@ -280,7 +288,7 @@ function asRecord(body: unknown, message: string): Record<string, unknown> {
 }
 
 function parseInstruction(body: unknown): InstructionSet {
-  const value = asRecord(body, "Сервер вернул некорректный профиль инструкций.");
+  const value = asRecord(body, t("api.the-server-returned-an-invalid"));
 
   if (
     typeof value.id !== "string" ||
@@ -288,7 +296,7 @@ function parseInstruction(body: unknown): InstructionSet {
     typeof value.version !== "string" ||
     (typeof value.updated_at !== "string" && value.updated_at !== null && value.updated_at !== undefined)
   ) {
-    throw new ApiError(502, "Сервер вернул неполный профиль инструкций.");
+    throw new ApiError(502, t("api.the-server-returned-an-incomplete"));
   }
 
   return {
@@ -302,7 +310,7 @@ function parseInstruction(body: unknown): InstructionSet {
 function parseStringList(value: unknown, field: string): string[] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
-    throw new ApiError(502, `Сервер вернул некорректное поле ${field}.`);
+    throw new ApiError(502, t("api.invalid-value-for-v0", { v0: field }));
   }
   return value;
 }
@@ -310,14 +318,14 @@ function parseStringList(value: unknown, field: string): string[] {
 function parseOptionalStringList(value: unknown, field: string): string[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
-    throw new ApiError(502, `Сервер вернул некорректное поле ${field}.`);
+    throw new ApiError(502, t("api.invalid-value-for-v0", { v0: field }));
   }
   return value;
 }
 
 function parseResourceState(value: unknown, field: string): ResourceState {
   if (value !== "available" && value !== "partial" && value !== "unavailable") {
-    throw new ApiError(502, `Сервер вернул некорректное поле ${field}.`);
+    throw new ApiError(502, t("api.invalid-value-for-v0", { v0: field }));
   }
   return value;
 }
@@ -326,16 +334,16 @@ function optionalNumber(value: Record<string, unknown>, field: string): number |
   const item = value[field];
   if (item === undefined) return undefined;
   if (typeof item !== "number" || !Number.isFinite(item)) {
-    throw new ApiError(502, `Сервер вернул некорректное поле ${field}.`);
+    throw new ApiError(502, t("api.invalid-value-for-v0", { v0: field }));
   }
   return item;
 }
 
 function parseResourceComponent(value: unknown, name: string): Record<string, unknown> & ResourceComponent {
-  const record = asRecord(value, `Сервер вернул некорректный блок ${name}.`);
+  const record = asRecord(value, t("api.invalid-v0-object", { v0: name }));
   const status = parseResourceState(record.status, `${name}.status`);
   if (record.error !== undefined && typeof record.error !== "string") {
-    throw new ApiError(502, `Сервер вернул некорректное поле ${name}.error.`);
+    throw new ApiError(502, t("api.invalid-value-for-v0-error", { v0: name }));
   }
   return { ...record, status, ...(typeof record.error === "string" ? { error: record.error } : {}) };
 }
@@ -350,23 +358,23 @@ function findResourcePayload(body: unknown, expectedServerId: string): ResourceS
     const record = current as Record<string, unknown>;
     if (["pending", "queued", "queued_offline", "running", "dispatching"].includes(String(record.status)) && typeof record.job_id === "string" && record.job_id) {
       const serverId = typeof record.server_id === "string" ? record.server_id : expectedServerId;
-      if (serverId !== expectedServerId) throw new ApiError(502, "Hub вернул задачу метрик для другого узла.");
+      if (serverId !== expectedServerId) throw new ApiError(502, t("api.the-hub-returned-a-metrics"));
       return { server_id: serverId, status: "pending", job_id: record.job_id };
     }
     if (record.cpu !== undefined && record.memory !== undefined && record.root_filesystem !== undefined) {
       const serverId = typeof record.server_id === "string" ? record.server_id : expectedServerId;
-      if (serverId !== expectedServerId) throw new ApiError(502, "Hub вернул метрики для другого узла.");
+      if (serverId !== expectedServerId) throw new ApiError(502, t("api.the-hub-returned-metrics-for"));
       if (record.sampled_at !== null && typeof record.sampled_at !== "string") {
-        throw new ApiError(502, "Сервер вернул некорректное время измерения ресурсов.");
+        throw new ApiError(502, t("api.invalid-resource-measurement-time"));
       }
       if (record.node_status !== undefined && typeof record.node_status !== "string") {
-        throw new ApiError(502, "Сервер вернул некорректный статус узла.");
+        throw new ApiError(502, t("api.invalid-node-status"));
       }
       if (record.last_seen !== undefined && record.last_seen !== null && typeof record.last_seen !== "string" && typeof record.last_seen !== "number") {
-        throw new ApiError(502, "Сервер вернул некорректное время последнего ответа узла.");
+        throw new ApiError(502, t("api.invalid-time-for-the-node-s-last"));
       }
       if (record.error !== undefined && typeof record.error !== "string") {
-        throw new ApiError(502, "Сервер вернул некорректную ошибку измерения ресурсов.");
+        throw new ApiError(502, t("api.invalid-resource-measurement-error"));
       }
       const cpu = parseResourceComponent(record.cpu, "cpu");
       const memory = parseResourceComponent(record.memory, "memory");
@@ -413,16 +421,16 @@ function findResourcePayload(body: unknown, expectedServerId: string): ResourceS
       }
     }
   }
-  throw new ApiError(502, "Hub не вернул данные измерения ресурсов.");
+  throw new ApiError(502, t("api.the-hub-did-not-return"));
 }
 
 function parseHistoricalJobs(body: unknown, expectedServerId: string): HistoricalJobSummary | null {
-  const value = asRecord(body, "Сервер вернул некорректную историю задач.");
-  if (!Array.isArray(value.recent)) throw new ApiError(502, "Сервер вернул неполную историю задач.");
+  const value = asRecord(body, t("api.invalid-task-history"));
+  if (!Array.isArray(value.recent)) throw new ApiError(502, t("api.incomplete-task-history"));
   if (value.recent.length === 0) return null;
-  const job = asRecord(value.recent[0], "Сервер вернул некорректную задачу.");
+  const job = asRecord(value.recent[0], t("api.invalid-task"));
   if (typeof job.job_id !== "string" || typeof job.server_id !== "string" || job.server_id !== expectedServerId) {
-    throw new ApiError(502, "Hub вернул последнюю задачу для другого узла.");
+    throw new ApiError(502, t("api.the-hub-returned-the-latest"));
   }
   return {
     job_id: job.job_id,
@@ -440,9 +448,9 @@ function parseHistoricalJobs(body: unknown, expectedServerId: string): Historica
 }
 
 function parseProxyRouteState(body: unknown): ProxyRouteState {
-  const value = asRecord(body, "Hub вернул некорректное состояние proxy-маршрута.");
-  const profile = asRecord(value.profile, "Hub вернул некорректный профиль proxy-маршрута.");
-  const listener = asRecord(profile.listener, "Hub вернул некорректный listener proxy-маршрута.");
+  const value = asRecord(body, t("api.the-hub-returned-an-invalid"));
+  const profile = asRecord(value.profile, t("api.invalid-proxy-route-profile"));
+  const listener = asRecord(profile.listener, t("api.invalid-proxy-route-listener"));
   if (
     profile.schema !== "gptadmin.proxy-route/v1" ||
     profile.id !== "relay02-server44-de-http" ||
@@ -453,19 +461,19 @@ function parseProxyRouteState(body: unknown): ProxyRouteState {
     profile.ssh_identity_ref !== "ssh-config:relay02" ||
     (profile.desired_state !== "enabled" && profile.desired_state !== "disabled")
   ) {
-    throw new ApiError(502, "Hub вернул proxy profile вне разрешённой конфигурации.");
+    throw new ApiError(502, t("api.the-hub-returned-a-proxy"));
   }
-  const runtime = asRecord(value.runtime, "Hub вернул неполное состояние proxy-маршрута.");
+  const runtime = asRecord(value.runtime, t("api.the-hub-returned-an-incomplete"));
   if (
     typeof runtime.profile_saved !== "boolean" ||
     !["active", "inactive", "failed", "unknown"].includes(String(runtime.service_state)) ||
     !["listening", "closed", "unknown"].includes(String(runtime.listener_state))
   ) {
-    throw new ApiError(502, "Hub вернул некорректный статус proxy-маршрута.");
+    throw new ApiError(502, t("api.invalid-proxy-route-status"));
   }
   let lastProbe: ProxyRouteState["runtime"]["last_probe"] = null;
   if (runtime.last_probe !== null && runtime.last_probe !== undefined) {
-    const probe = asRecord(runtime.last_probe, "Hub вернул некорректный результат proxy-проверки.");
+    const probe = asRecord(runtime.last_probe, t("api.invalid-proxy-check-result"));
     if (
       typeof probe.state !== "string" ||
       (probe.checked_at !== null && typeof probe.checked_at !== "string") ||
@@ -474,7 +482,7 @@ function parseProxyRouteState(body: unknown): ProxyRouteState {
       (probe.server44_path_verified !== null && typeof probe.server44_path_verified !== "boolean") ||
       (probe.server44_path_reason !== undefined && probe.server44_path_reason !== null && typeof probe.server44_path_reason !== "string")
     ) {
-      throw new ApiError(502, "Hub вернул некорректные поля proxy-проверки.");
+      throw new ApiError(502, t("api.the-hub-returned-invalid-proxy"));
     }
     lastProbe = {
       state: probe.state,
@@ -507,17 +515,17 @@ function parseProxyRouteState(body: unknown): ProxyRouteState {
 function parseExternalWorkspaceRefs(value: unknown): ExternalWorkspaceRef[] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) {
-    throw new ApiError(502, "Сервер вернул некорректные ссылки рабочих пространств.");
+    throw new ApiError(502, t("api.the-server-returned-invalid-workspace"));
   }
   return value.map((item) => {
-    const ref = asRecord(item, "Сервер вернул некорректную ссылку рабочего пространства.");
+    const ref = asRecord(item, t("api.invalid-workspace-link"));
     if (
       typeof ref.machine_id !== "string" ||
       typeof ref.workspace_path !== "string" ||
       typeof ref.startup_document !== "string" ||
       typeof ref.shell_target !== "string"
     ) {
-      throw new ApiError(502, "Сервер вернул неполную ссылку рабочего пространства.");
+      throw new ApiError(502, t("api.incomplete-workspace-link"));
     }
     return {
       machine_id: ref.machine_id,
@@ -529,12 +537,12 @@ function parseExternalWorkspaceRefs(value: unknown): ExternalWorkspaceRef[] {
 }
 
 function parseAccessProfile(body: unknown): AccessProfile {
-  const value = asRecord(body, "Сервер вернул некорректный профиль доступа.");
+  const value = asRecord(body, t("api.invalid-access-profile"));
   if (typeof value.id !== "string" || (value.access_mode !== "full" && value.access_mode !== "readonly")) {
-    throw new ApiError(502, "Сервер вернул неполный профиль доступа.");
+    throw new ApiError(502, t("api.incomplete-access-profile"));
   }
   if (value.version !== undefined && typeof value.version !== "number") {
-    throw new ApiError(502, "Сервер вернул некорректную версию профиля доступа.");
+    throw new ApiError(502, t("api.invalid-access-profile-version"));
   }
   return {
     id: value.id,
@@ -555,9 +563,9 @@ function parseAccessProfile(body: unknown): AccessProfile {
 }
 
 function parseProfileEnvelope(body: unknown): AccessProfile[] {
-  const value = asRecord(body, "Сервер вернул некорректный список профилей доступа.");
+  const value = asRecord(body, t("api.invalid-list-of-access-profiles"));
   if (!Array.isArray(value.profiles)) {
-    throw new ApiError(502, "Сервер вернул неполный список профилей доступа.");
+    throw new ApiError(502, t("api.incomplete-list-of-access-profiles"));
   }
   return value.profiles.map(parseAccessProfile);
 }
@@ -575,17 +583,17 @@ export function parseConnectionNames(body: unknown): Record<string, ConnectionNa
 }
 
 function parseClient(body: unknown): ClientInventoryItem {
-  const value = asRecord(body, "Сервер вернул некорректную запись клиента.");
+  const value = asRecord(body, t("api.invalid-client-record"));
   if ("access_token" in value || "client_secret" in value) {
-    throw new ApiError(502, "Сервер вернул секрет в инвентаре клиентов.");
+    throw new ApiError(502, t("api.the-server-included-a-secret"));
   }
   if (typeof value.id !== "string" || typeof value.client_id !== "string") {
-    throw new ApiError(502, "Сервер вернул неполную запись клиента.");
+    throw new ApiError(502, t("api.incomplete-client-record"));
   }
   const tokenKind = value.token_kind === undefined
     ? value.id === "legacy-ctl" || value.client_id === "legacy-ctl" ? "legacy_ctl" : "managed_jwt"
     : value.token_kind;
-  if (typeof tokenKind !== "string") throw new ApiError(502, "Сервер вернул некорректный тип клиента.");
+  if (typeof tokenKind !== "string") throw new ApiError(502, t("api.invalid-client-type"));
   // OAuth registrations do not carry a Shell/MCP access policy. Older Hub
   // builds serialized that absence as an empty string; treat it like the
   // contract's null value so one legacy record cannot break the whole client
@@ -594,28 +602,28 @@ function parseClient(body: unknown): ClientInventoryItem {
     ? null
     : value.access_mode;
   if (accessMode !== null && accessMode !== "full" && accessMode !== "readonly") {
-    throw new ApiError(502, "Сервер вернул некорректный режим доступа клиента.");
+    throw new ApiError(502, t("api.invalid-client-access-mode"));
   }
   const numeric = (field: string): number | null => {
     const item = value[field];
     if (item === undefined || item === null) return null;
-    if (typeof item !== "number") throw new ApiError(502, `Сервер вернул некорректное поле ${field}.`);
+    if (typeof item !== "number") throw new ApiError(502, t("api.invalid-value-for-v0", { v0: field }));
     return item;
   };
   const optionalString = (field: string): string | null => {
     const item = value[field];
     if (item === undefined || item === null) return null;
-    if (typeof item !== "string") throw new ApiError(502, `Сервер вернул некорректное поле ${field}.`);
+    if (typeof item !== "string") throw new ApiError(502, t("api.invalid-value-for-v0", { v0: field }));
     return item;
   };
   const revokedAt = numeric("revoked_at");
   if (value.binding_revision !== undefined && (typeof value.binding_revision !== "number" || !Number.isSafeInteger(value.binding_revision) || value.binding_revision < 0)) {
-    throw new ApiError(502, "Сервер вернул некорректную версию привязки.");
+    throw new ApiError(502, t("api.invalid-binding-version"));
   }
   const status = value.status === undefined
     ? !(revokedAt && revokedAt > 0) ? tokenKind === "oauth" ? "registered" : tokenKind === "legacy_ctl" ? "legacy" : "active" : "revoked"
     : value.status;
-  if (typeof status !== "string") throw new ApiError(502, "Сервер вернул некорректный статус клиента.");
+  if (typeof status !== "string") throw new ApiError(502, t("api.invalid-client-status"));
   const display = parseConnectionName(value.display);
   return {
     ...(display ? { display } : {}),
@@ -645,9 +653,9 @@ function parseClient(body: unknown): ClientInventoryItem {
 }
 
 function parseClientEnvelope(body: unknown): ClientInventoryItem[] {
-  const value = asRecord(body, "Сервер вернул некорректный список клиентов.");
+  const value = asRecord(body, t("api.invalid-client-list"));
   if (!Array.isArray(value.clients)) {
-    throw new ApiError(502, "Сервер вернул неполный список клиентов.");
+    throw new ApiError(502, t("api.incomplete-client-list"));
   }
   const names = parseConnectionNames(value.names);
   // A registration whose every sign-in is a connection of its own is the same application a second time.
@@ -657,28 +665,28 @@ function parseClientEnvelope(body: unknown): ClientInventoryItem[] {
 }
 
 function parseVirtualMCPs(body: unknown): VirtualMCP[] {
-  const value = asRecord(body, "Сервер вернул некорректный список виртуальных MCP.");
-  if (!Array.isArray(value.virtual_mcps)) throw new ApiError(502, "Сервер вернул неполный список виртуальных MCP.");
+  const value = asRecord(body, t("api.invalid-list-of-virtual-mcp-services"));
+  if (!Array.isArray(value.virtual_mcps)) throw new ApiError(502, t("api.incomplete-list-of-virtual-mcp-services"));
   return value.virtual_mcps.map((item) => {
-    const mcp = asRecord(item, "Сервер вернул некорректный виртуальный MCP.");
+    const mcp = asRecord(item, t("api.invalid-virtual-mcp-entry"));
     if ((mcp.id !== "network-proxy" && mcp.id !== "webhooks") || typeof mcp.name !== "string" || typeof mcp.enabled !== "boolean" || typeof mcp.mcp_path !== "string" || typeof mcp.actions_path !== "string") {
-      throw new ApiError(502, "Сервер вернул неполный виртуальный MCP.");
+      throw new ApiError(502, t("api.incomplete-virtual-mcp-entry"));
     }
     return { id: mcp.id, name: mcp.name, enabled: mcp.enabled, mcp_path: mcp.mcp_path, actions_path: mcp.actions_path };
   });
 }
 
 function parseBinding(body: unknown): BindingResponse {
-  const value = asRecord(body, "Сервер вернул некорректную привязку клиента.");
+  const value = asRecord(body, t("api.invalid-client-binding"));
   if (typeof value.profile_id !== "string" || (value.client_id !== undefined && typeof value.client_id !== "string") || (value.token_id !== undefined && typeof value.token_id !== "string")) {
-    throw new ApiError(502, "Сервер вернул неполную привязку клиента.");
+    throw new ApiError(502, t("api.incomplete-client-binding"));
   }
   return { profile_id: value.profile_id, ...(typeof value.client_id === "string" ? { client_id: value.client_id } : {}), ...(typeof value.token_id === "string" ? { token_id: value.token_id } : {}) };
 }
 
 function parseClientMutation(body: unknown): ClientMutationResponse {
-  const value = asRecord(body, "Сервер вернул некорректный результат операции с клиентом.");
-  if (typeof value.ok !== "boolean") throw new ApiError(502, "Сервер вернул неполный результат операции с клиентом.");
+  const value = asRecord(body, t("api.invalid-client-operation-result"));
+  if (typeof value.ok !== "boolean") throw new ApiError(502, t("api.incomplete-client-operation-result"));
   return {
     ok: value.ok,
     revoked: typeof value.revoked === "boolean" ? value.revoked : undefined,
@@ -690,12 +698,12 @@ function parseClientMutation(body: unknown): ClientMutationResponse {
 }
 
 function parseToken(body: unknown): TokenResponse {
-  const value = asRecord(body, "Сервер вернул некорректный токен.");
+  const value = asRecord(body, t("api.invalid-token"));
   if (typeof value.token_id !== "string" || typeof value.access_token !== "string") {
-    throw new ApiError(502, "Сервер не вернул токен для одноразового отображения.");
+    throw new ApiError(502, t("api.the-server-did-not-return"));
   }
   if (value.access_mode !== undefined && value.access_mode !== "full" && value.access_mode !== "readonly") {
-    throw new ApiError(502, "Сервер вернул некорректный режим доступа токена.");
+    throw new ApiError(502, t("api.invalid-token-access-mode"));
   }
   return {
     token_id: value.token_id,
@@ -709,9 +717,9 @@ function parseToken(body: unknown): TokenResponse {
 }
 
 function parseOAuthRotation(body: unknown): OAuthRotationResponse {
-  const value = asRecord(body, "Сервер вернул некорректный результат ротации OAuth.");
+  const value = asRecord(body, t("api.invalid-oauth-rotation-result"));
   if (typeof value.ok !== "boolean" || typeof value.restart_required !== "boolean" || typeof value.message !== "string") {
-    throw new ApiError(502, "Сервер вернул неполный результат ротации OAuth.");
+    throw new ApiError(502, t("api.incomplete-oauth-rotation-result"));
   }
   return { ok: value.ok, restart_required: value.restart_required, message: value.message };
 }
@@ -723,7 +731,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     headers: { Accept: "application/json", ...init?.headers },
   });
   if (!response.ok) {
-    let message = "Запрос к Hub не выполнен.";
+    let message = t("api.http-status", { status: String(response.status) });
     try {
       const body: unknown = await response.clone().json();
       if (typeof body === "object" && body !== null && "detail" in body) {
@@ -733,7 +741,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     } catch {
       // Keep the generic message when the error body is absent or not JSON.
     }
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message, true);
   }
   return response;
 }
@@ -742,14 +750,14 @@ async function responseJSON(response: Response): Promise<unknown> {
   try {
     return await response.json();
   } catch {
-    throw new ApiError(502, "Сервер вернул некорректный JSON.");
+    throw new ApiError(502, t("api.the-server-returned-invalid-json"));
   }
 }
 
 function responseETag(response: Response): string {
   const etag = response.headers.get("ETag");
   if (!etag) {
-    throw new ApiError(502, "Сервер не вернул версию профиля.");
+    throw new ApiError(502, t("api.return-a-profile-version"));
   }
   return etag;
 }
@@ -759,20 +767,20 @@ export function validInstructionId(id: string): boolean {
 }
 
 export async function listInstructionIds(): Promise<string[]> {
-  const body = asRecord(await responseJSON(await request(instructionSetsEndpoint)), "Не удалось прочитать список наборов.");
-  if (!Array.isArray(body.instruction_sets)) throw new ApiError(502, "Нет списка наборов инструкций.");
+  const body = asRecord(await responseJSON(await request(instructionSetsEndpoint)), t("api.could-not-read-the-list"));
+  if (!Array.isArray(body.instruction_sets)) throw new ApiError(502, t("api.no-instruction-set-list-was"));
   return body.instruction_sets.map(item => parseInstruction(item).id);
 }
 
 export async function requestInstructionSet(id: string, edit?: { content: string; etag: string }) {
-  if (!validInstructionId(id)) throw new ApiError(400, "Недопустимое имя набора.");
+  if (!validInstructionId(id)) throw new ApiError(400, t("api.invalid-instruction-set-name"));
   const response = await request(`${instructionSetsEndpoint}/${encodeURIComponent(id)}`, edit && {
     method: "PUT",
     headers: { "Content-Type": "application/json", "If-Match": edit.etag },
     body: JSON.stringify({ content: edit.content }),
   });
   const value = parseInstruction(await responseJSON(response));
-  if (value.id !== id) throw new ApiError(502, "Сервер вернул другой набор инструкций.");
+  if (value.id !== id) throw new ApiError(502, t("api.the-server-returned-a-different"));
   return { value, etag: responseETag(response) };
 }
 
@@ -798,7 +806,7 @@ export async function getPairConfirmation(signal: AbortSignal): Promise<PairConf
   if (!pair || !label(pair.peer) || !label(pair.target) || !Array.isArray(pair.words) || pair.words.length !== 3 ||
       !pair.words.every(word => label(word) && !/\s/u.test(word)) || !Array.isArray(pair.tools) || !pair.tools.every(label) ||
       !Number.isSafeInteger(pair.now_ms) || !Number.isSafeInteger(pair.expires_ms) || !Number.isFinite(new Date(pair.expires_ms).valueOf())) {
-    throw new ApiError(502, "Некорректные данные сверки.");
+    throw new ApiError(502, t("api.invalid-reconciliation-data"));
   }
   return pair.expires_ms > pair.now_ms ? pair : null;
 }
@@ -918,10 +926,10 @@ export async function sampleServerResources(serverId: string, signal?: AbortSign
 /** Read the canonical MCP Tasks ledger via the authenticated admin session.
  * Browser cookies are never forwarded to /mcp or turned into a bearer token. */
 export async function getTaskReceipt(taskId: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
-  if (!/^[a-zA-Z0-9._-]{1,256}$/.test(taskId)) throw new ApiError(400, "Некорректный идентификатор задачи.");
+  if (!/^[a-zA-Z0-9._-]{1,256}$/.test(taskId)) throw new ApiError(400, t("api.invalid-task-id"));
   const response = await request(`/admin/api/tasks/${encodeURIComponent(taskId)}`, { signal });
-  const task = asRecord(await responseJSON(response), "Hub вернул некорректную задачу MCP.");
-  if (task.taskId !== taskId || task.resultType !== "complete") throw new ApiError(502, "Неверный ответ MCP Tasks.");
+  const task = asRecord(await responseJSON(response), t("api.invalid-mcp-task"));
+  if (task.taskId !== taskId || task.resultType !== "complete") throw new ApiError(502, t("api.invalid-mcp-tasks-response"));
   return task;
 }
 
@@ -930,7 +938,7 @@ export async function readServerResourceJob(jobId: string, serverId: string, sig
   if (task.status === "working" || task.status === "input_required") {
     return { server_id: serverId, status: "pending", job_id: jobId };
   }
-  if (task.status !== "completed") throw new ApiError(502, "Измерение ресурсов завершилось без результата.");
+  if (task.status !== "completed") throw new ApiError(502, t("api.the-resource-measurement-finished-without"));
   return findResourcePayload(task, serverId);
 }
 
@@ -968,8 +976,8 @@ export async function setVirtualMCP(id: VirtualMCP["id"], enabled: boolean): Pro
     method: "PUT",
     body: JSON.stringify({ enabled }),
   });
-  const value = asRecord(await responseJSON(response), "Сервер вернул некорректный ответ виртуального MCP.");
-  if (value.id !== id || value.enabled !== enabled) throw new ApiError(502, "Сервер не подтвердил изменение виртуального MCP.");
+  const value = asRecord(await responseJSON(response), t("api.invalid-virtual-mcp-response"));
+  if (value.id !== id || value.enabled !== enabled) throw new ApiError(502, t("api.the-server-did-not-confirm"));
   return { id, name: id, enabled, mcp_path: `/server/${id}/mcp`, actions_path: `/server/${id}/actions/openapi.yaml` };
 }
 
@@ -979,18 +987,18 @@ export type HubSettingsSchema = { version: number; settings: HubSettingDefinitio
 
 export async function getHubSettings(): Promise<{ settings: HubSettings; schema: HubSettingsSchema; revision: number }> {
   const response = await request("/admin/api/settings");
-  const value = asRecord(await responseJSON(response), "Сервер вернул некорректные настройки Hub.");
-  const settings = asRecord(value.settings, "Сервер вернул неполные настройки Hub.");
-  if (typeof settings.stale_mcp_retention_days !== "number") throw new ApiError(502, "Нет stale_mcp_retention_days.");
-  if (typeof value.revision !== "number" || !Number.isInteger(value.revision) || value.revision < 0) throw new ApiError(502, "Сервер не вернул revision Hub settings.");
-  const schema = asRecord(value.schema, "Сервер не вернул schema Hub settings.") as HubSettingsSchema;
+  const value = asRecord(await responseJSON(response), t("api.the-server-returned-invalid-hub"));
+  const settings = asRecord(value.settings, t("api.the-server-returned-incomplete-hub"));
+  if (typeof settings.stale_mcp_retention_days !== "number") throw new ApiError(502, t("api.stale-mcp-retention-days-is"));
+  if (typeof value.revision !== "number" || !Number.isInteger(value.revision) || value.revision < 0) throw new ApiError(502, t("api.return-a-hub-settings-revision"));
+  const schema = asRecord(value.schema, t("api.return-a-hub-settings-schema")) as HubSettingsSchema;
   return { settings: settings as HubSettings, schema, revision: value.revision };
 }
 
 function parseSettingsRevision(value: unknown): number {
-  const candidate = typeof value === "number" ? value : asRecord(value, "Сервер не вернул revision Hub settings.").revision;
+  const candidate = typeof value === "number" ? value : asRecord(value, t("api.return-a-hub-settings-revision")).revision;
   if (typeof candidate !== "number" || !Number.isInteger(candidate) || candidate < 0) {
-    throw new ApiError(502, "Сервер вернул некорректную revision Hub settings.");
+    throw new ApiError(502, t("api.invalid-hub-settings-revision"));
   }
   return candidate;
 }
@@ -1001,8 +1009,8 @@ export async function setHubSettings(settingsPatch: Record<string, unknown>, exp
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ settings: settingsPatch, expected_revision: expectedRevision }),
   });
-  const value = asRecord(await responseJSON(response), "Сервер не подтвердил настройки Hub.");
-  const settings = asRecord(value.settings, "Сервер вернул неполные настройки Hub.");
+  const value = asRecord(await responseJSON(response), t("api.confirm-the-hub-settings"));
+  const settings = asRecord(value.settings, t("api.the-server-returned-incomplete-hub"));
   return { settings: settings as HubSettings, revision: parseSettingsRevision(value.revision) };
 }
 
@@ -1013,7 +1021,7 @@ export type AgentTombstone = { agent_id: string; name: string; kind: string; las
 
 export async function getSettingsHistory(): Promise<{ revision: number; history: SettingsRevision[] }> {
   const response = await request("/admin/api/settings/history");
-  const value = asRecord(await responseJSON(response), "Сервер вернул некорректную историю Hub settings.");
+  const value = asRecord(await responseJSON(response), t("api.invalid-hub-settings-history"));
   return { revision: Number(value.revision || 0), history: Array.isArray(value.history) ? value.history as SettingsRevision[] : [] };
 }
 export async function rollbackHubSettings(revision: number, expectedRevision: number): Promise<HubSettings> {
@@ -1022,41 +1030,41 @@ export async function rollbackHubSettings(revision: number, expectedRevision: nu
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ revision, expected_revision: expectedRevision }),
   });
-  const value = asRecord(await responseJSON(response), "Сервер не подтвердил rollback Hub settings.");
-  return asRecord(value.settings, "Сервер вернул неполные настройки после rollback.") as HubSettings;
+  const value = asRecord(await responseJSON(response), t("api.confirm-the-hub-settings-rollback"));
+  return asRecord(value.settings, t("api.the-server-returned-incomplete-settings")) as HubSettings;
 }
 export async function getRegistryMaintenance(): Promise<{ candidates: CleanupCandidate[]; eligible_count: number; total_stale: number }> {
   const response = await request("/admin/api/registry-maintenance");
-  const value = asRecord(await responseJSON(response), "Сервер вернул некорректный cleanup preview.");
+  const value = asRecord(await responseJSON(response), t("api.invalid-cleanup-preview"));
   return { candidates: Array.isArray(value.candidates) ? value.candidates as CleanupCandidate[] : [], eligible_count: Number(value.eligible_count || 0), total_stale: Number(value.total_stale || 0) };
 }
 export async function runRegistryCleanup(): Promise<string[]> {
   const response = await request("/admin/api/registry-maintenance", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "cleanup" }) });
-  const value = asRecord(await responseJSON(response), "Сервер не подтвердил cleanup.");
+  const value = asRecord(await responseJSON(response), t("api.confirm-the-cleanup"));
   return Array.isArray(value.removed) ? value.removed as string[] : [];
 }
 export async function setAgentCleanupPolicy(agentId: string, policy: Partial<CleanupPolicy>): Promise<CleanupPolicy> {
   const response = await request("/admin/api/registry-maintenance", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "policy_set", agent_id: agentId, ...policy }) });
-  const value = asRecord(await responseJSON(response), "Сервер не подтвердил policy.");
-  return asRecord(value.policy, "Сервер вернул некорректную policy.") as CleanupPolicy;
+  const value = asRecord(await responseJSON(response), t("api.confirm-the-policy"));
+  return asRecord(value.policy, t("api.invalid-policy")) as CleanupPolicy;
 }
 export async function getAgentTombstones(): Promise<AgentTombstone[]> {
   const response = await request("/admin/api/registry-maintenance", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "tombstones" }) });
-  const value = asRecord(await responseJSON(response), "Сервер вернул некорректные tombstones.");
+  const value = asRecord(await responseJSON(response), t("api.the-server-returned-invalid-records"));
   return Array.isArray(value.tombstones) ? value.tombstones as AgentTombstone[] : [];
 }
 
 export async function getHubDiagnose(): Promise<Record<string, unknown>> {
   const response = await request("/admin/api/diagnose");
-  return asRecord(await responseJSON(response), "Сервер вернул некорректную диагностику Hub.");
+  return asRecord(await responseJSON(response), t("api.invalid-hub-diagnostics"));
 }
 export async function getHandoverStatus(): Promise<Record<string, unknown>> {
   const response = await request("/admin/api/handover");
-  return asRecord(await responseJSON(response), "Сервер вернул некорректный handover status.");
+  return asRecord(await responseJSON(response), t("api.invalid-handover-status"));
 }
 export async function startHubHandover(): Promise<Record<string, unknown>> {
   const response = await request("/admin/api/handover", { method: "POST" });
-  return asRecord(await responseJSON(response), "Сервер не подтвердил handover.");
+  return asRecord(await responseJSON(response), t("api.confirm-the-handover"));
 }
 
 export function byteLength(value: string): number {
@@ -1065,8 +1073,8 @@ export function byteLength(value: string): number {
 
 export async function getStoredMcpToken(id: string): Promise<TokenResponse> {
   const response = await request(`/admin/api/mcp/tokens/${encodeURIComponent(id)}/value`);
-  const value = asRecord(await responseJSON(response), "Не удалось получить токен.");
-  if (typeof value.token_id !== "string" || typeof value.access_token !== "string") throw new ApiError(502, "Сервер вернул неполный токен.");
+  const value = asRecord(await responseJSON(response), t("api.could-not-obtain-a-token"));
+  if (typeof value.token_id !== "string" || typeof value.access_token !== "string") throw new ApiError(502, t("api.incomplete-token"));
   return { token_id: value.token_id, access_token: value.access_token, client_id: typeof value.client_id === "string" ? value.client_id : undefined, mcp_url: typeof value.mcp_url === "string" ? value.mcp_url : undefined };
 }
 export async function setClientRole(id: string, role: string): Promise<void> {
@@ -1075,7 +1083,7 @@ export async function setClientRole(id: string, role: string): Promise<void> {
 
 export async function setClientTool(id: string, tool: string, enabled: boolean): Promise<string[]> {
   const response = await request(`/admin/api/client-tools/${encodeURIComponent(id)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tool, enabled }) });
-  return parseStringList(asRecord(await responseJSON(response), "Сервер вернул некорректный ответ.").disabled_tools, "disabled_tools");
+  return parseStringList(asRecord(await responseJSON(response), t("api.invalid-response")).disabled_tools, "disabled_tools");
 }
 
 export type BootstrapLink = {
@@ -1106,14 +1114,14 @@ export type CreatedBootstrapLink = {
 const bootstrapLinksEndpoint = "/admin/api/bootstrap-links";
 
 function parseBootstrapLink(body: unknown): BootstrapLink {
-  const value = asRecord(body, "Сервер вернул некорректную запись временной ссылки.");
+  const value = asRecord(body, t("api.invalid-temporary-link-record"));
   for (const key of ["id", "label", "profile_id", "client_id", "token_id"]) {
-    if (typeof value[key] !== "string" || !value[key]) throw new ApiError(502, "Сервер вернул неполную запись временной ссылки.");
+    if (typeof value[key] !== "string" || !value[key]) throw new ApiError(502, t("api.incomplete-temporary-link-record"));
   }
   for (const key of ["created_at", "expires_at", "revoked_at"]) {
-    if (typeof value[key] !== "number" || !Number.isFinite(value[key]) || value[key] < 0) throw new ApiError(502, "Сервер вернул некорректный срок временной ссылки.");
+    if (typeof value[key] !== "number" || !Number.isFinite(value[key]) || value[key] < 0) throw new ApiError(502, t("api.invalid-temporary-link-expiry"));
   }
-  if (!["active", "expired", "revoked"].includes(String(value.status))) throw new ApiError(502, "Сервер вернул неизвестное состояние временной ссылки.");
+  if (!["active", "expired", "revoked"].includes(String(value.status))) throw new ApiError(502, t("api.the-server-returned-an-unknown"));
   return {
     id: value.id as string,
     label: value.label as string,
@@ -1128,19 +1136,19 @@ function parseBootstrapLink(body: unknown): BootstrapLink {
 }
 
 function parseBootstrapURL(value: unknown): string {
-  if (typeof value !== "string") throw new ApiError(502, "Сервер не вернул ссылку подключения.");
+  if (typeof value !== "string") throw new ApiError(502, t("api.return-a-connection-link"));
   try {
     const url = new URL(value);
-    if (url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && url.origin === window.location.origin))) throw new Error("invalid scheme");
+    if (url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && url.origin === window.location.origin))) throw new ApiError(502, t("api.invalid-connection-link"));
     return value;
   } catch {
-    throw new ApiError(502, "Сервер вернул некорректную ссылку подключения.");
+    throw new ApiError(502, t("api.invalid-connection-link"));
   }
 }
 
 export async function getBootstrapLinks(): Promise<BootstrapLink[]> {
-  const body = asRecord(await responseJSON(await request(bootstrapLinksEndpoint, { cache: "no-store" })), "Сервер вернул некорректный список временных ссылок.");
-  if (!Array.isArray(body.items)) throw new ApiError(502, "Сервер вернул неполный список временных ссылок.");
+  const body = asRecord(await responseJSON(await request(bootstrapLinksEndpoint, { cache: "no-store" })), t("api.invalid-list-of-temporary-links"));
+  if (!Array.isArray(body.items)) throw new ApiError(502, t("api.incomplete-list-of-temporary-links"));
   return body.items.map(parseBootstrapLink);
 }
 
@@ -1150,8 +1158,8 @@ export async function createBootstrapLink(input: CreateBootstrapLinkRequest): Pr
     cache: "no-store",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
-  })), "Сервер вернул некорректное подключение.");
-  if (typeof body.prompt !== "string" || !body.prompt.trim()) throw new ApiError(502, "Сервер не вернул сообщение для агента.");
+  })), t("api.invalid-connection"));
+  if (typeof body.prompt !== "string" || !body.prompt.trim()) throw new ApiError(502, t("api.return-a-message-for-the-agent"));
   return {
     link: parseBootstrapLink(body.link),
     url: parseBootstrapURL(body.url),
@@ -1161,8 +1169,8 @@ export async function createBootstrapLink(input: CreateBootstrapLinkRequest): Pr
 }
 
 export async function revokeBootstrapLink(id: string): Promise<void> {
-  const body = asRecord(await responseJSON(await request(`${bootstrapLinksEndpoint}/${encodeURIComponent(id)}`, { method: "DELETE", cache: "no-store" })), "Сервер не подтвердил отзыв ссылки.");
-  if (body.ok !== true) throw new ApiError(502, "Сервер не подтвердил отзыв ссылки.");
+  const body = asRecord(await responseJSON(await request(`${bootstrapLinksEndpoint}/${encodeURIComponent(id)}`, { method: "DELETE", cache: "no-store" })), t("api.confirm-that-the-link-was-revoked"));
+  if (body.ok !== true) throw new ApiError(502, t("api.confirm-that-the-link-was-revoked"));
 }
 export type McpAttachMachine = { target: string; name: string; state: string; reachable: boolean; local: boolean };
 
@@ -1195,14 +1203,14 @@ export type AccessInventory = {
 export async function getAccessInventory(signal?: AbortSignal): Promise<AccessInventory> {
   try {
     const response = await request("/admin/api/machines", { signal, cache: "no-store" });
-    const body = asRecord(await responseJSON(response), "Нет данных о машинах.");
-    if (body.schema !== "gptadmin.machines/v1" || !Array.isArray(body.machines) || !Array.isArray(body.targets)) throw new ApiError(502, "Некорректный общий список машин.");
+    const body = asRecord(await responseJSON(response), t("api.no-machine-data"));
+    if (body.schema !== "gptadmin.machines/v1" || !Array.isArray(body.machines) || !Array.isArray(body.targets)) throw new ApiError(502, t("api.invalid-combined-machine-list"));
     const targets = body.targets.map((item): AccessInventoryTarget => {
-      const row = asRecord(item, "Некорректная цель доступа.");
-      if (typeof row.server_id !== "string" || !row.server_id.trim()) throw new ApiError(502, "У цели нет идентификатора.");
+      const row = asRecord(item, t("api.invalid-access-target"));
+      if (typeof row.server_id !== "string" || !row.server_id.trim()) throw new ApiError(502, t("api.the-target-has-no-id"));
       return { server_id: row.server_id, ...(typeof row.name === "string" ? { name: row.name } : {}), ...(typeof row.status === "string" ? { status: row.status } : {}), ...(typeof row.parent_server_id === "string" ? { parent_server_id: row.parent_server_id } : {}) };
     });
-    const coverage = asRecord(body.coverage, "Нет данных о полноте списка.");
+    const coverage = asRecord(body.coverage, t("api.no-indication-of-whether-the"));
     return { machines: [], targets, projection: body, complete: coverage.complete === true && coverage.target_catalog_complete === true };
   } catch (error) {
     if (!(error instanceof ApiError) || ![404, 405].includes(error.status)) throw error;
@@ -1211,23 +1219,23 @@ export async function getAccessInventory(signal?: AbortSignal): Promise<AccessIn
     adminMcpAttachRequest<unknown>({ action: "attach_targets" }, signal),
     adminMcpAttachRequest<unknown>({ target: "hub", action: "list" }, signal),
   ]);
-  const machines = asRecord(machineBody, "Нет данных о машинах.");
-  const envelope = asRecord(inventoryBody, "Нет данных о целях доступа.");
-  if (envelope.ok === false) throw new ApiError(502, "Не удалось получить цели доступа.");
-  const inventory = envelope.response === undefined ? envelope : asRecord(envelope.response, "Нет данных о целях доступа.");
+  const machines = asRecord(machineBody, t("api.no-machine-data"));
+  const envelope = asRecord(inventoryBody, t("api.no-access-target-data"));
+  if (envelope.ok === false) throw new ApiError(502, t("api.could-not-retrieve-access-targets"));
+  const inventory = envelope.response === undefined ? envelope : asRecord(envelope.response, t("api.no-access-target-data"));
   if (!Array.isArray(machines.machines) || !Array.isArray(inventory.servers)) {
-    throw new ApiError(502, "Сервер не вернул полный каталог доступа.");
+    throw new ApiError(502, t("api.return-the-full-access-catalog"));
   }
   const parsedMachines = machines.machines.map((item): McpAttachMachine => {
-    const row = asRecord(item, "Некорректная запись машины.");
+    const row = asRecord(item, t("api.invalid-machine-record"));
     if (typeof row.target !== "string" || !row.target.startsWith("shell:") || typeof row.name !== "string") {
-      throw new ApiError(502, "Некорректная запись машины.");
+      throw new ApiError(502, t("api.invalid-machine-record"));
     }
     return { target: row.target, name: row.name, state: typeof row.state === "string" ? row.state : "unknown", reachable: row.reachable === true, local: row.local === true };
   });
   let identifiable = true;
   const targets = inventory.servers.flatMap((item): AccessInventoryTarget[] => {
-    const row = asRecord(item, "Некорректная цель доступа.");
+    const row = asRecord(item, t("api.invalid-access-target"));
     if (typeof row.server_id !== "string" || !row.server_id.trim()) { identifiable = false; return []; }
     return [{ server_id: row.server_id, ...(typeof row.name === "string" ? { name: row.name } : {}), ...(typeof row.parent_server_id === "string" ? { parent_server_id: row.parent_server_id } : {}), ...(typeof row.status === "string" ? { status: row.status } : {}) }];
   });
@@ -1240,13 +1248,13 @@ export type AccessAuditPage = { events: AccessAuditEvent[]; total: number | null
 export async function getAccessAudit(since: number, offset = 0, signal?: AbortSignal): Promise<AccessAuditPage> {
   const query = new URLSearchParams({ limit: "500", offset: String(offset), recent: "1", since: String(since), name: "tool_policy_decision" });
   const response = await request(`/admin/api/audit?${query}`, { signal, cache: "no-store" });
-  const body = asRecord(await responseJSON(response), "Нет данных об отказах.");
-  if (!Array.isArray(body.events)) throw new ApiError(502, "Сервер не вернул журнал отказов.");
+  const body = asRecord(await responseJSON(response), t("api.no-access-denial-data"));
+  if (!Array.isArray(body.events)) throw new ApiError(502, t("api.return-an-access-denial-log"));
   const events = body.events.map((item): AccessAuditEvent => {
-    const event = asRecord(item, "Некорректная запись журнала.");
-    if (typeof event.time !== "string" || typeof event.name !== "string") throw new ApiError(502, "Некорректная запись журнала.");
-    if (Array.isArray(event.fields)) throw new ApiError(502, "Некорректные поля журнала.");
-    return { time: event.time, name: event.name, fields: event.fields === undefined ? {} : asRecord(event.fields, "Некорректные поля журнала.") };
+    const event = asRecord(item, t("api.invalid-log-entry"));
+    if (typeof event.time !== "string" || typeof event.name !== "string") throw new ApiError(502, t("api.invalid-log-entry"));
+    if (Array.isArray(event.fields)) throw new ApiError(502, t("api.invalid-log-fields"));
+    return { time: event.time, name: event.name, fields: event.fields === undefined ? {} : asRecord(event.fields, t("api.invalid-log-fields")) };
   });
   return { events, total: typeof body.total === "number" && Number.isFinite(body.total) && body.total >= 0 ? body.total : null, total_exact: body.total_exact === true && body.coverage !== null && typeof body.coverage === "object" && (body.coverage as Record<string, unknown>).complete === true };
 }
@@ -1301,17 +1309,17 @@ export type ConnectionPage = {
   clients: ClientInventoryItem[]; total: number; total_exact: true; snapshot: string; next_cursor: string | null;
 };
 function parseClientAccessCapabilities(body: unknown): ClientAccessCapabilities {
-  const value = asRecord(body, "Сервер не сообщил возможности подключения.");
-  if (typeof value.atomic_access !== "boolean" || typeof value.can_revoke_connection !== "boolean" || typeof value.requires_reconnect !== "boolean" || !Array.isArray(value.available_profiles)) throw new ApiError(502, "Неполные возможности подключения.");
-  const reasons = asRecord(value.unavailable_reasons, "Некорректные причины недоступности действий.");
-  if (Object.values(reasons).some((item) => typeof item !== "string")) throw new ApiError(502, "Некорректные причины недоступности действий.");
+  const value = asRecord(body, t("api.return-the-connection-s-capabilities"));
+  if (typeof value.atomic_access !== "boolean" || typeof value.can_revoke_connection !== "boolean" || typeof value.requires_reconnect !== "boolean" || !Array.isArray(value.available_profiles)) throw new ApiError(502, t("api.incomplete-connection-capabilities"));
+  const reasons = asRecord(value.unavailable_reasons, t("api.invalid-reasons-for-unavailable-actions"));
+  if (Object.values(reasons).some((item) => typeof item !== "string")) throw new ApiError(502, t("api.invalid-reasons-for-unavailable-actions"));
   return {
     atomic_access: value.atomic_access,
     allowed_levels: parseStringList(value.allowed_levels, "allowed_levels"),
     editable_constraints: parseStringList(value.editable_constraints, "editable_constraints"),
     available_profiles: value.available_profiles.map((item) => {
-      const row = asRecord(item, "Некорректный доступный профиль.");
-      if (typeof row.id !== "string" || !Number.isSafeInteger(row.version) || Number(row.version) < 1) throw new ApiError(502, "Некорректная версия доступного профиля.");
+      const row = asRecord(item, t("api.invalid-available-profile"));
+      if (typeof row.id !== "string" || !Number.isSafeInteger(row.version) || Number(row.version) < 1) throw new ApiError(502, t("api.invalid-version-for-an-available"));
       return { id: row.id, version: Number(row.version) };
     }),
     requires_reconnect: value.requires_reconnect,
@@ -1323,27 +1331,27 @@ function parseClientAccessCapabilities(body: unknown): ClientAccessCapabilities 
   };
 }
 function parseClientAccessState(body: unknown): ClientAccessState {
-  const value = asRecord(body, "Сервер не подтвердил сохранённый доступ.");
+  const value = asRecord(body, t("api.confirm-the-saved-access"));
   if (["client_id", "kind", "role", "profile_id", "state"].some((key) => typeof value[key] !== "string") ||
       !Number.isSafeInteger(value.binding_revision) || Number(value.binding_revision) < 0 ||
       !Number.isSafeInteger(value.profile_version) || Number(value.profile_version) < 0 ||
-      (value.access_mode !== "full" && value.access_mode !== "readonly")) throw new ApiError(502, "Некорректная ревизия сохранённого доступа.");
+      (value.access_mode !== "full" && value.access_mode !== "readonly")) throw new ApiError(502, t("api.invalid-saved-access-revision"));
   return value as ClientAccessState;
 }
 function parseClientAccessOperation(body: unknown): ClientAccessOperation {
-  const value = asRecord(body, "Сервер не подтвердил результат операции.");
-  if (value.ok !== true || value.outcome !== "applied" || typeof value.operation_id !== "string" || typeof value.request_key !== "string" || typeof value.client_id !== "string" || typeof value.applied_at !== "number" || typeof value.replayed !== "boolean") throw new ApiError(502, "Сервер вернул неполный результат операции.");
+  const value = asRecord(body, t("api.confirm-the-operation-result"));
+  if (value.ok !== true || value.outcome !== "applied" || typeof value.operation_id !== "string" || typeof value.request_key !== "string" || typeof value.client_id !== "string" || typeof value.applied_at !== "number" || typeof value.replayed !== "boolean") throw new ApiError(502, t("api.incomplete-operation-result"));
   const access = parseClientAccessState(value.access);
   const previous = parseClientAccessState(value.previous_access);
   const current = parseClientAccessState(value.current_access);
-  if ([access, previous, current].some((item) => item.client_id !== value.client_id)) throw new ApiError(502, "Результат относится к другому подключению.");
+  if ([access, previous, current].some((item) => item.client_id !== value.client_id)) throw new ApiError(502, t("api.the-result-is-for-a"));
   return { ...deliveryWarning(value), operation_id: value.operation_id, request_key: value.request_key, client_id: value.client_id, outcome: "applied", access, previous_access: previous, current_access: current, profile: value.profile == null ? null : parseAccessProfile(value.profile), applied_at: value.applied_at, replayed: value.replayed };
 }
 export async function getClientAccess(id: string): Promise<{ access: ClientAccessState; capabilities: ClientAccessCapabilities }> {
   const response = await request(`/admin/api/client-access/${encodeURIComponent(id)}`, { cache: "no-store" });
-  const body = asRecord(await responseJSON(response), "Сервер не сообщил доступ подключения.");
+  const body = asRecord(await responseJSON(response), t("api.return-the-connection-s-access"));
   const access = parseClientAccessState(body.access);
-  if (access.client_id !== id) throw new ApiError(502, "Сервер вернул другое подключение.");
+  if (access.client_id !== id) throw new ApiError(502, t("api.different-connection"));
   return { access, capabilities: parseClientAccessCapabilities(body.capabilities) };
 }
 export async function putClientAccess(id: string, input: ClientAccessRequest): Promise<ClientAccessOperation> {
@@ -1387,8 +1395,8 @@ export async function getAllConnections(state: "active" | "all", signal?: AbortS
   }
 }
 function parseConnectionPage(value: unknown): ConnectionPage {
-  const body = asRecord(value, "Некорректная страница подключений.");
-  if (!Array.isArray(body.clients) || !Number.isSafeInteger(body.total) || Number(body.total) < 0 || body.total_exact !== true || typeof body.snapshot !== "string" || (body.next_cursor !== undefined && typeof body.next_cursor !== "string")) throw new ApiError(502, "Сервер не подтвердил полноту страницы подключений.");
+  const body = asRecord(value, t("api.invalid-connections-page"));
+  if (!Array.isArray(body.clients) || !Number.isSafeInteger(body.total) || Number(body.total) < 0 || body.total_exact !== true || typeof body.snapshot !== "string" || (body.next_cursor !== undefined && typeof body.next_cursor !== "string")) throw new ApiError(502, t("api.the-server-did-not-indicate"));
   return { ...deliveryWarning(body), clients: body.clients.map(parseClient), total: Number(body.total), total_exact: true, snapshot: body.snapshot, next_cursor: typeof body.next_cursor === "string" ? body.next_cursor : null };
 }
 
@@ -1412,18 +1420,18 @@ export async function getCompactTasks(filters: CompactTaskFilters = {}, signal?:
   return parseCompactTaskPage(await responseJSON(await request(`/admin/api/jobs?${query}`, { signal, cache: "no-store" })));
 }
 export async function cancelCompactTask(taskId: string, revision: number): Promise<CompactTask> {
-  if (!/^[a-zA-Z0-9._-]{1,256}$/.test(taskId) || !Number.isInteger(revision) || revision < 1) throw new ApiError(400, "Нет актуальной версии задачи.");
+  if (!/^[a-zA-Z0-9._-]{1,256}$/.test(taskId) || !Number.isInteger(revision) || revision < 1) throw new ApiError(400, t("api.no-current-task-version-is"));
   const response = await request(`/admin/api/tasks/${encodeURIComponent(taskId)}/cancel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expected_revision: revision, confirm: true }) });
   const result = parseCompactTask(await responseJSON(response));
-  if (result.task_id !== taskId) throw new ApiError(502, "Не подтверждена остановка исходной задачи. Обновите её состояние.");
+  if (result.task_id !== taskId) throw new ApiError(502, t("api.the-original-task-was-not"));
   return result;
 }
 
 /** Deterministic owner workflow: the server derives the path from the original receipt. */
 export async function postTaskOutput(taskId: string, input: import("./taskOutput").TaskOutputInput, signal?: AbortSignal): Promise<Record<string, unknown>> {
-  if (!/^[a-zA-Z0-9._-]{1,256}$/.test(taskId)) throw new ApiError(400, "Некорректный идентификатор задачи.");
+  if (!/^[a-zA-Z0-9._-]{1,256}$/.test(taskId)) throw new ApiError(400, t("api.invalid-task-id"));
   const response = await request("/admin/api/tasks/" + encodeURIComponent(taskId) + "/output", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), signal, cache: "no-store",
   });
-  return asRecord(await responseJSON(response), "Нет подтверждённого результата чтения.");
+  return asRecord(await responseJSON(response), t("api.no-confirmed-result-was-returned"));
 }

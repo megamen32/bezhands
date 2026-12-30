@@ -1,4 +1,5 @@
-const queuePurposeLabels = { diagnostics: "диагностика", development: "разработка", maintenance: "обслуживание", backup: "резервное копирование", automation: "автоматизация" } as const;
+import { number, t } from "./i18n";
+const queuePurposeLabels = { get diagnostics() { return t("compactTasks.diagnostics"); }, get development() { return t("compactTasks.development"); }, get maintenance() { return t("compactTasks.maintenance"); }, get backup() { return t("compactTasks.backup"); }, get automation() { return t("compactTasks.automation"); } } as const;
 type QueuePurpose = keyof typeof queuePurposeLabels;
 export type QueueContext = {
   initiator_status: "authenticated_connection" | "unknown";
@@ -40,15 +41,15 @@ export function parseQueueContext(value: unknown): QueueContext {
 }
 export function queueContextView(task: Pick<CompactTask, "queue_context" | "caller">) {
   const context = parseQueueContext(task.queue_context);
-  return { initiator: context.initiator_status === "authenticated_connection" ? "Подключение подтверждено" : "Инициатор не подтверждён",
-    purpose: context.declared_purpose ? "заявлено инициатором: " + queuePurposeLabels[context.declared_purpose] : "не указано", operationClass: "неизвестен",
-    deadline: context.queue_expires_at ? new Date(context.queue_expires_at * 1000).toISOString() + " (по текущему TTL)" : "не записан",
-    session: task.caller.native_session_status === "not_supplied" ? "не передана" : task.caller.native_session_status === "client_declared" ? "заявлена, не подтверждена" : "не записана" };
+  return { initiator: context.initiator_status === "authenticated_connection" ? t("compactTasks.connection-verified") : t("compactTasks.initiator-not-verified"),
+    purpose: context.declared_purpose ? t("compactTasks.reported-by-initiator") + queuePurposeLabels[context.declared_purpose] : t("compactTasks.not-specified"), operationClass: t("compactTasks.unknown"),
+    deadline: context.queue_expires_at ? new Date(context.queue_expires_at * 1000).toISOString() + t("compactTasks.based-on-current-ttl") : t("compactTasks.not-recorded"),
+    session: task.caller.native_session_status === "not_supplied" ? t("compactTasks.not-supplied") : task.caller.native_session_status === "client_declared" ? t("compactTasks.reported-not-verified") : t("compactTasks.not-recorded-2") };
 }
 export function parseCompactTask(value: unknown): CompactTask {
   const row = record(value), caller = record(row?.caller), cancel = record(row?.cancel);
   const id = text(row?.task_id) || text(row?.job_id);
-  if (!row || !/^[a-zA-Z0-9._-]{1,256}$/.test(id) || !text(row.target) || !text(row.status) || !finite(row.revision) || !Number.isInteger(row.revision) || row.revision < 0 || !finite(row.created_at)) throw new Error("Некорректная запись задачи.");
+  if (!row || !/^[a-zA-Z0-9._-]{1,256}$/.test(id) || !text(row.target) || !text(row.status) || !finite(row.revision) || !Number.isInteger(row.revision) || row.revision < 0 || !finite(row.created_at)) throw new Error(t("compactTasks.invalid-task-record"));
   const times = Object.fromEntries(["queued_at", "started_at", "completed_at", "duration_ms", "observed_at"].flatMap((key) => finite(row[key]) && row[key] >= 0 ? [[key, row[key]]] : []));
   return { job_id: id, task_id: id, target: text(row.target), tool_name: text(row.tool_name), status: text(row.status), revision: row.revision, created_at: row.created_at, ...times,
     ...(text(row.machine_id) ? { machine_id: text(row.machine_id) } : {}), state_source: text(row.state_source),
@@ -60,23 +61,23 @@ export function parseCompactTask(value: unknown): CompactTask {
 }
 export function parseCompactTaskPage(value: unknown): CompactTaskPage {
   const body = record(value), coverage = record(body?.coverage);
-  if (body?.schema !== "gptadmin.jobs/v2" || !Array.isArray(body.tasks) || !coverage || !finite(body.total) || body.total < 0 || !Number.isInteger(body.total)) throw new Error("Нет достоверного списка задач.");
+  if (body?.schema !== "gptadmin.jobs/v2" || !Array.isArray(body.tasks) || !coverage || !finite(body.total) || body.total < 0 || !Number.isInteger(body.total)) throw new Error(t("compactTasks.no-reliable-task-list-is"));
   const count = (key: string) => { const bucket = record(coverage[key]); return bucket?.complete === true && finite(bucket.total) && bucket.total >= 0 ? bucket.total : null; };
   return { tasks: body.tasks.map(parseCompactTask), total: body.total, complete: body.complete === true, next_cursor: text(body.next_cursor) || null, ...(finite(body.observed_at) ? { observed_at: body.observed_at } : {}),
     coverage: { scope: text(coverage.scope), complete: coverage.complete === true, unknown_machine_total: finite(coverage.unknown_machine_total) ? coverage.unknown_machine_total : null, active: count("active"), queued: count("queued"), history: count("history") } };
 }
 export function compactTaskStatus(task: Pick<CompactTask, "status" | "cancel">): string {
-  if (task.cancel.state === "requested" || task.status === "cancel_requested") return "Остановка запрошена";
-  if (task.cancel.state === "cancelled_before_start") return "Отменена до запуска";
-  const labels: Record<string, string> = { running: "Выполняется", dispatching: "Передаётся исполнителю", queued: "В очереди", queued_offline: "Ждёт подключения", input_required: "Ждёт ввода", completed: "Завершена", failed: "Ошибка", cancelled: "Остановлена" };
-  return labels[task.status] || "Нет данных о состоянии";
+  if (task.cancel.state === "requested" || task.status === "cancel_requested") return t("compactTasks.stop-requested");
+  if (task.cancel.state === "cancelled_before_start") return t("compactTasks.canceled-before-starting");
+  const labels: Record<string, string> = { running: t("compactTasks.running"), dispatching: t("compactTasks.dispatching-to-the-executor"), queued: t("compactTasks.queued"), queued_offline: t("compactTasks.waiting-for-connection"), input_required: t("compactTasks.waiting-for-input"), completed: t("compactTasks.completed"), failed: t("compactTasks.error"), cancelled: t("compactTasks.stopped") };
+  return labels[task.status] || t("compactTasks.status-unavailable");
 }
 export function compactTaskDuration(task: CompactTask, now: number): string {
-  if (!task.started_at || task.started_at <= 0) return "ещё не запущена";
+  if (!task.started_at || task.started_at <= 0) return t("compactTasks.not-started-yet");
   const elapsed = task.duration_ms ?? (task.completed_at ? (task.completed_at - task.started_at) * 1000 : now - task.started_at * 1000);
-  if (!Number.isFinite(elapsed) || elapsed < 0) return "нет данных";
+  if (!Number.isFinite(elapsed) || elapsed < 0) return t("compactTasks.no-data");
   const seconds = Math.floor(elapsed / 1000);
-  return seconds < 60 ? seconds + " с" : Math.floor(seconds / 60) + " мин " + seconds % 60 + " с";
+  return seconds < 60 ? t("compactTasks.duration-seconds", { seconds }) : t("compactTasks.duration-minutes", { minutes: number(Math.floor(seconds / 60)), seconds: number(seconds % 60) });
 }
 export function taskReceiptText(value: unknown): string {
   const chunks: string[] = [];
