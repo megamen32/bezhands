@@ -1,6 +1,11 @@
 package hub
 
 import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,20 +16,41 @@ import (
 	"time"
 )
 
-func TestCloudOSUIServesInstalledDist(t *testing.T) {
-	dir := t.TempDir()
-	dist := filepath.Join(dir, "cloudos-ui")
-	if err := os.MkdirAll(filepath.Join(dist, "app-icons", "finder"), 0o755); err != nil {
+func writeCloudOSFixture(t *testing.T, dir string, entries map[string]string) {
+	t.Helper()
+	var payload bytes.Buffer
+	z := zip.NewWriter(&payload)
+	for name, text := range entries {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<!doctype html><title>CloudOS</title>"), 0o644); err != nil {
+	sum := sha256.Sum256(payload.Bytes())
+	header := fmt.Sprintf(`{"version":"v1","digest":"sha256:%x","size":%d}`+"\n", sum, payload.Len())
+	dst := filepath.Join(dir, "modules", "cloudos.bundle")
+	if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dist, "app-icons", "finder", "32.png"), []byte("png"), 0o644); err != nil {
+	if err := os.WriteFile(dst, append([]byte(header), payload.Bytes()...), 0600); err != nil {
 		t.Fatal(err)
 	}
+}
 
-	server := New(Config{PublicDir: dir})
+func TestCloudOSUIServesInstalledBundle(t *testing.T) {
+	dir := t.TempDir()
+	writeCloudOSFixture(t, dir, map[string]string{
+		"index.html":              "<!doctype html><title>CloudOS</title>",
+		"app-icons/finder/32.png": "png",
+	})
+	server := New(Config{ConfigDir: dir, PublicDir: t.TempDir()})
+	t.Cleanup(func() { server.Close() })
 
 	res := httptest.NewRecorder()
 	server.Handler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/cloudos/", nil))
@@ -35,8 +61,8 @@ func TestCloudOSUIServesInstalledDist(t *testing.T) {
 		t.Fatalf("unexpected index body: %q", body)
 	}
 	// The entry document must revalidate so rebuilt hashed assets are picked up.
-	if cc := res.Header().Get("Cache-Control"); cc != "no-cache" {
-		t.Fatalf("index cache-control = %q, want no-cache", cc)
+	if cc := res.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("index cache-control = %q, want no-store", cc)
 	}
 
 	res = httptest.NewRecorder()
@@ -53,7 +79,8 @@ func TestCloudOSUIServesInstalledDist(t *testing.T) {
 	}
 
 	// A missing installation fails closed instead of proxying anywhere.
-	empty := New(Config{PublicDir: t.TempDir()})
+	empty := New(Config{ConfigDir: t.TempDir()})
+	t.Cleanup(func() { empty.Close() })
 	res = httptest.NewRecorder()
 	empty.Handler().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/cloudos/", nil))
 	if res.Code != http.StatusServiceUnavailable {
@@ -62,16 +89,8 @@ func TestCloudOSUIServesInstalledDist(t *testing.T) {
 }
 
 func TestHubRootRedirectsToAdmin(t *testing.T) {
-	dir := t.TempDir()
-	dist := filepath.Join(dir, "cloudos-ui")
-	if err := os.MkdirAll(dist, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("ok"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	server := New(Config{PublicDir: dir})
+	server := New(Config{ConfigDir: t.TempDir()})
+	t.Cleanup(func() { server.Close() })
 
 	// The hub root is the lightweight admin console. CloudOS is an optional
 	// payload and must not be required for the primary entry point.
@@ -95,18 +114,11 @@ func TestHubRootRedirectsToAdmin(t *testing.T) {
 // on 2026-09-11).
 func TestCloudOSUIRequiresAdminSession(t *testing.T) {
 	dir := t.TempDir()
-	dist := filepath.Join(dir, "cloudos-ui")
-	if err := os.MkdirAll(filepath.Join(dist, "assets"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dist, "index.html"), []byte("<!doctype html><title>CloudOS</title>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dist, "assets", "app.js"), []byte("js"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	s := New(Config{PublicDir: dir, AdminPassword: "admin-pass"})
+	writeCloudOSFixture(t, dir, map[string]string{
+		"index.html":    "<!doctype html><title>CloudOS</title>",
+		"assets/app.js": "js",
+	})
+	s := New(Config{ConfigDir: dir, AdminPassword: "admin-pass"})
 	t.Cleanup(func() { s.Close() })
 	handler := s.Handler()
 

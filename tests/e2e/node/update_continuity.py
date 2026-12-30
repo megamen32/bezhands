@@ -21,6 +21,7 @@ import time
 from types import SimpleNamespace
 from urllib.request import Request, urlopen
 
+from cloudos_module_run import install_and_update, release_server, remove_module
 from topology_fixture import Hub
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
@@ -475,6 +476,10 @@ def run(package, previous=None, remote_ingress=False, alternate=False):
         hub = Hub(stack, root, name, blue / 'bin/gptadmin-node')
         socket_preflight(hub.path, Path('/proc/1/root') / str(hub.path).lstrip('/'))
         hub.env['GPTADMIN_MESH_MODE'] = 'ordered'
+        check_cloudos = previous is None and not remote_ingress
+        if check_cloudos:
+            releases, cloudos_env = release_server(stack, root)
+            hub.env.update(cloudos_env, ADMIN_PASSWORD=secrets.token_urlsafe(24))
         ingress_port = None
         if remote_ingress:
             hub.env['GPTADMIN_AUTH_MODE'] = 'writer'
@@ -496,6 +501,8 @@ def run(package, previous=None, remote_ingress=False, alternate=False):
             node.systemctl(runner, 'start', unit)
             node.wait_healthy(hub.origin, sha)
             pid = verify(hub, unit)
+            if check_cloudos:
+                cloudos_browser = install_and_update(hub, releases)
             target = 'shell:' + hub.name
             if remote_ingress:
                 from normal_ingress import start_remote_ingress
@@ -551,6 +558,9 @@ def run(package, previous=None, remote_ingress=False, alternate=False):
                         successor = verify(hub, unit)
                         assert successor != pid
                         pid = successor
+                        if check_cloudos:
+                            cloudos_browser.installed("v1.1.0")
+                            print(f"Cloud OS v1.1.0 served after Node {direction}", flush=True)
                         if background:
                             check_background(background, root / 'background')
                         for poll in polls:
@@ -582,6 +592,9 @@ def run(package, previous=None, remote_ingress=False, alternate=False):
                     assert record['path'].read_text() == record['content'], record['path']
                 if previous and direction == 'upgrade':
                     saturation(hub, pid, call, writes)
+            if check_cloudos:
+                remove_module(cloudos_browser, hub.env["GPTADMIN_CONFIG_DIR"])
+                print("Cloud OS removed: desktop unavailable and no module files remain", flush=True)
             if command:
                 finish_command(hub, root / 'command', command)
             node.remove_node_socket_activation(runner, name, hub.env)

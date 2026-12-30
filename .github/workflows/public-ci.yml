@@ -254,6 +254,9 @@ jobs:
       run: |
         go -C go-hub build -o "$RUNNER_TEMP/gptadmin-node" ./cmd/gptadmin-node
         python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --file-share --share-bytes 1073741824
+    - name: Install, update and remove Cloud OS over real Node HTTP
+      if: runner.os == 'Linux' && matrix.shard == 0
+      run: python3 -B tests/e2e/node/cloudos_module_run.py "$RUNNER_TEMP/gptadmin-node"
     - name: Run every test in its deterministic shard
       env:
         SHARD: ${{ matrix.shard }}
