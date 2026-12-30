@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
 )
 
 // CommandHerder is private to full. Never put command text into child job history.
