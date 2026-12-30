@@ -1,3 +1,4 @@
+import { locale } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 
 type Operation = { operation_id: string; actor: string; action: string; target: string; status: string; started_at: string; http_status?: number };
@@ -40,7 +41,7 @@ export default function AccessOperations() {
       {error && <p role="alert">{error}</p>}
       {loading && <p role="status">Загрузка истории…</p>}
       {!loading && !error && operations.length === 0 && <p>Изменений пока не было.</p>}
-      {operations.length > 0 && <section className="card" style={{ overflowX: "auto", padding: 20 }}><table><thead><tr><th>Когда</th><th>Действие</th><th>Объект</th><th>Кто</th><th>Результат</th></tr></thead><tbody>{operations.map((operation) => <tr key={operation.operation_id}><td>{new Date(operation.started_at).toLocaleString("ru-RU")}</td><td>{description(operation)}</td><td>{objectOf(operation) && <code>{objectOf(operation)}</code>}<details><summary>ID операции</summary><code>{operation.operation_id}</code></details></td><td>{operation.actor}</td><td>{operation.status === "completed" ? "Выполнено" : operation.status === "failed" ? `Ошибка ${operation.http_status ?? ""}` : "Не завершена: требуется проверка"}</td></tr>)}</tbody></table></section>}
+      {operations.length > 0 && <section className="card" style={{ overflowX: "auto", padding: 20 }}><table><thead><tr><th>Когда</th><th>Действие</th><th>Объект</th><th>Кто</th><th>Результат</th></tr></thead><tbody>{operations.map((operation) => <tr key={operation.operation_id}><td>{new Date(operation.started_at).toLocaleString(locale())}</td><td>{description(operation)}</td><td>{objectOf(operation) && <code>{objectOf(operation)}</code>}<details><summary>ID операции</summary><code>{operation.operation_id}</code></details></td><td>{operation.actor}</td><td>{operation.status === "completed" ? "Выполнено" : operation.status === "failed" ? `Ошибка ${operation.http_status ?? ""}` : "Не завершена: требуется проверка"}</td></tr>)}</tbody></table></section>}
       <div className="button-row" style={{ marginTop: 16 }}><button className="button secondary" disabled={offset === 0 || loading} onClick={() => setOffset(Math.max(0, offset - 50))}>Новее</button><span>Всего: {total}</span><button className="button secondary" disabled={offset + 50 >= total || loading} onClick={() => setOffset(offset + 50)}>Старее</button></div>
     </div></>;
 }

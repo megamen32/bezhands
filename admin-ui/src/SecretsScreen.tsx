@@ -1,3 +1,4 @@
+import { locale } from "./i18n";
 import { useCallback, useEffect, useState } from "react";
 import { getAccessProfiles, type AccessProfile } from "./api";
 import SecretForm, { type SecretFormMode } from "./SecretForm";
@@ -78,7 +79,7 @@ export default function SecretsScreen() {
           {(item.scope?.length || item.account) && <p>{[item.scope?.join(", "), item.account].filter(Boolean).join(" · ")}</p>}
           <p className="v2-muted">{audienceOf(item, sets, profiles)}</p>
           {item.sync_problem && <p className="v2-notice">Не обновляется из Bitwarden: {item.sync_problem}</p>}
-          <p className="v2-muted">Сохранён {new Date(item.created_at).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short" })}</p></div>
+          <p className="v2-muted">Сохранён {new Date(item.created_at).toLocaleString(locale(), { dateStyle: "long", timeStyle: "short" })}</p></div>
         <div className="secrets-actions">
           <button className="v2-button" type="button" disabled={busy} onClick={() => setRevealed(item)}>Показать значение</button>
           {item.visibility === "profile" && !profiles.some((profile) => profile.id === item.profile_id) ? <span className="v2-notice">Профиль удалён, доступ закрыт</span>
@@ -105,7 +106,7 @@ export default function SecretsScreen() {
 
 type Usage = { time: string; actor: string; method: string; destination: string; command: string; outcome: string };
 type History = { events: Usage[]; last_use: string; tracking_since: string; coverage: string };
-const when = (value: string) => new Date(value).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
+const when = (value: string) => new Date(value).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" });
 
 function SecretHistory({ reference }: { reference: string }) {
   const [history, setHistory] = useState<History | null>(null);

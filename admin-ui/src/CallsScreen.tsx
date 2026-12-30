@@ -1,3 +1,4 @@
+import { locale } from "./i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ErrorNotice, PageHeader } from "./ui/Primitives";
@@ -13,7 +14,7 @@ const problems: Record<string, string> = {
   journal_off: "журнал выключен",
 };
 
-const dateLabel = (value: number) => new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(value);
+const dateLabel = (value: number) => new Intl.DateTimeFormat(locale(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(value);
 function durationLabel(ms?: number): string {
   if (ms === undefined) return "";
   if (ms < 1000) return ms + " мс";

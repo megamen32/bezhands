@@ -1,3 +1,4 @@
+import { locale } from "./i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorNotice, PageHeader, StatusBadge } from "./ui/Primitives";
 import { getTaskReceipt, parseConnectionNames, type ConnectionName } from "./api";
@@ -74,10 +75,10 @@ function timestamp(value: unknown): number {
   return typeof value === "string" ? Date.parse(value) : NaN;
 }
 function timeLabel(value: number): string {
-  return Number.isFinite(value) ? new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(value) : "—";
+  return Number.isFinite(value) ? new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(value) : "—";
 }
 function dateLabel(value: number): string {
-  return Number.isFinite(value) ? new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "medium" }).format(value) : "—";
+  return Number.isFinite(value) ? new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "medium" }).format(value) : "—";
 }
 function durationLabel(ms: number): string {
   if (ms < 1000) return String(Math.max(0, Math.round(ms))) + " мс";
@@ -305,8 +306,8 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
       description={mode === "requests" ? "Каждое обращение к хабу: кто, что и куда." : "Когда и какие подключения обращались к хабу. Близкие по времени запросы собраны в группы."}
       actions={<><StatusBadge state={error ? "error" : "ready"}>{loading ? "Синхронизация…" : live ? "Авто · 15 с" : "Авто выключено"}</StatusBadge><button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>Обновить</button></>} />
     <div className="activity-stats" aria-label="Сводка">
-      <div><span>Всего запросов</span><strong>{total.toLocaleString("ru-RU")}</strong></div>
-      <div><span>Показано</span><strong>{operations.length.toLocaleString("ru-RU")}</strong></div>
+      <div><span>Всего запросов</span><strong>{total.toLocaleString(locale())}</strong></div>
+      <div><span>Показано</span><strong>{operations.length.toLocaleString(locale())}</strong></div>
       <div><span>Отказов и сбоев запроса</span><strong>{errorCount}</strong></div>
       <div><span>Подключений выбрано</span><strong>{enabledClients} / {clientChoices.length}</strong></div>
     </div>

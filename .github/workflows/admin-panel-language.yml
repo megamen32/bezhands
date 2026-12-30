@@ -43,7 +43,7 @@ jobs:
             BASE=$(git merge-base HEAD origin/release/1280)
           fi
           node admin-ui/check-i18n.mjs "$BASE"
-      - name: Prove that new component copy is rejected
+      - name: Prove that inline copy and missing translations are rejected
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -59,6 +59,16 @@ jobs:
             exit 1
           fi
           grep -F 'Move visible text to the panel dictionaries: "Deliberately untranslated text."' "$RUNNER_TEMP/panel-copy-check"
+          cp "$RUNNER_TEMP/language-picker.original" "$file"
+          dictionary=go-hub/internal/hub/panelcopy/ru.json
+          cp "$dictionary" "$RUNNER_TEMP/panel-ru.original"
+          trap 'cp "$RUNNER_TEMP/panel-ru.original" "$dictionary"' EXIT
+          sed -i '/"login.sign-in":/d' "$dictionary"
+          if node admin-ui/check-i18n.mjs "$BASE" > "$RUNNER_TEMP/panel-copy-check" 2>&1; then
+            echo "Missing translation was accepted" >&2
+            exit 1
+          fi
+          grep -Fx 'Missing ru translation for login.sign-in' "$RUNNER_TEMP/panel-copy-check"
       - name: Test language formatting and the consent form
         working-directory: admin-ui
         run: npm test -- src/i18n.test.ts src/ConsentScreen.test.tsx

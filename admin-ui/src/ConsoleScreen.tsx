@@ -1,3 +1,4 @@
+import { locale } from "./i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorNotice, PageHeader, StatusBadge } from "./ui/Primitives";
 import "./ConsoleScreen.css";
@@ -8,7 +9,7 @@ type LogLevel = "all" | ConsoleEntry["level"];
 
 function displayTime(time: string) {
   const date = new Date(time);
-  return !Number.isNaN(date.getTime()) ? date.toLocaleTimeString("ru-RU", { hour12: false }) : "—";
+  return !Number.isNaN(date.getTime()) ? date.toLocaleTimeString(locale(), { hour12: false }) : "—";
 }
 
 export default function ConsoleScreen() {
@@ -38,7 +39,7 @@ export default function ConsoleScreen() {
       setEntries(Array.isArray(data.entries) ? data.entries : []);
       if (typeof data.unit === "string") setUnit(data.unit + (data.namespace ? ` · ${data.namespace}` : ""));
       setPartial(data.status === "partial");
-      setUpdated(new Date().toLocaleTimeString("ru-RU", { hour12: false }));
+      setUpdated(new Date().toLocaleTimeString(locale(), { hour12: false }));
       setError(null);
     } catch (caught) {
       if (ticket === generation.current && !signal?.aborted && (caught as Error).name !== "AbortError") {

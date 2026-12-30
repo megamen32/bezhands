@@ -1,3 +1,4 @@
+/* global console, process */
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -8,9 +9,9 @@ const dictionaries = "go-hub/internal/hub/panelcopy";
 const exceptions = `${admin}/i18n-legacy.txt`;
 const adoptionBase = "03d9fef215cbf433d9cd84926f84baddd5247ea7";
 const source = `${admin}/src`;
-const sourceFile = /\.[cm]?tsx?$/;
+const sourceFile = /\.[cm]?[jt]sx?$/;
 const testFile = /(?:\.test\.|\.spec\.|\/test\/|\.d\.)/;
-const copyAttributes = new Set(["alt", "aria-description", "aria-label", "aria-roledescription", "aria-valuetext", "placeholder", "title"]);
+const copyAttributes = new Set(["label", "description", "hint", "alt", "aria-description", "aria-label", "aria-roledescription", "aria-valuetext", "placeholder", "title"]);
 const copyProperties = new Set(["description", "grants", "hint", "label", "message", "placeholder", "summary", "title"]);
 const neutral = /^(?:B|G|BezHands|CloudOS|ChatGPT|Claude|Claude Code|Codex|OpenCode|OAuth2?|MCP|SSE|URL|PID|HTTP|HTTPS|JSON|Bearer|CPU|RAM|SDK|API|ID|CLI|OAuth 2\.0|[?+×·—–.,:;()!|/<>≥%=\s\d-]+)$/u;
 
@@ -38,10 +39,20 @@ function flowsToCopy(node) {
   if (ts.isPropertyAssignment(parent)) return copyProperties.has(parent.name.getText());
   if (ts.isJsxExpression(parent)) return !ts.isJsxAttribute(parent.parent) || flowsToCopy(parent);
   if (ts.isParenthesizedExpression(parent)) return flowsToCopy(parent);
+  if (ts.isNewExpression(parent)) return parent.expression.getText() === "Error";
+  if (ts.isCallExpression(parent) && parent.expression.getText() === "alert") return true;
   if (ts.isConditionalExpression(parent)) return parent.condition !== node && flowsToCopy(parent);
   if (ts.isBinaryExpression(parent)) {
     return [ts.SyntaxKind.PlusToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken]
       .includes(parent.operatorToken.kind) && flowsToCopy(parent);
+  }
+  return false;
+}
+
+function technicalAttribute(node) {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (ts.isJsxAttribute(parent)) return !isCopyAttribute(parent.name.getText());
+    if (ts.isJsxElement(parent) || ts.isJsxSelfClosingElement(parent)) break;
   }
   return false;
 }
@@ -55,14 +66,12 @@ function visibleLiterals(file, code) {
     if (ts.isTemplateExpression(node)) literal = node.head.text + node.templateSpans.map(({ literal }) => "{}" + literal.text).join("");
     if (literal !== undefined) {
       literal = literal.replace(/\s+/gu, " ").trim();
-      // Braces mark interpolated values, never prose. Ignore CSS class and SVG path strings.
-      const attribute = ts.isJsxAttribute(node.parent) ? node.parent.name.getText() : "";
-      if (attribute && !isCopyAttribute(attribute)) return;
       if (ts.isStringLiteral(node) && ts.isPropertyAssignment(node.parent) && node.parent.name === node) return;
       const cyrillic = /\p{Script=Cyrillic}/u.test(literal);
       const englishProse = /\b[A-Za-z]{2,}\s+[A-Za-z]{2,}\b/u.test(literal);
       const visibleSlot = (ts.isJsxText(node) || flowsToCopy(node)) && /[A-Za-z]/u.test(literal);
-      if (literal && !neutral.test(literal) && (cyrillic || englishProse || visibleSlot)) {
+      const technical = /^(?:\/[^\s]+|(?:· )?(?:MCP: |PID |v)(?:\{\}| · |\s)+)$/u.test(literal);
+      if (literal && !neutral.test(literal) && (cyrillic || !technical && !technicalAttribute(node) && (englishProse || visibleSlot))) {
         const { line } = tree.getLineAndCharacterOfPosition(node.getStart(tree));
         items.push({ literal, line: line + 1 });
       }

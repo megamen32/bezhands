@@ -20,11 +20,15 @@ export function chooseLanguage(saved: string | undefined, preferred: readonly st
 }
 
 export function translate(language: Language, key: MessageKey, values: Values = {}): string {
-  const pattern = dictionaries[language][key] || en[key];
+  const pattern = messagePattern(en[key], dictionaries[language][key]);
   return pattern.replace(/\{(\w+)\}/g, (original, name: string) => {
     const value = values[name];
     return typeof value === "number" ? formatNumber(value, language) : value ?? original;
   });
+}
+
+export function messagePattern(english: string, localized?: string): string {
+  return localized?.trim() ? localized : english;
 }
 
 export function languageTag(language: Language): string {
@@ -46,7 +50,7 @@ function savedLanguage(): string | undefined {
 }
 
 // Browser adapter: one language per page, including imperative API feedback.
-let current = chooseLanguage(savedLanguage(), typeof navigator === "undefined" ? [] : navigator.languages);
+let current = chooseLanguage(savedLanguage(), typeof navigator === "undefined" ? [] : navigator.languages ?? [navigator.language]);
 const listeners = new Set<() => void>();
 
 export function getLanguage(): Language { return current; }

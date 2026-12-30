@@ -167,13 +167,13 @@ export default function AttachMcpPanel({ current, initialSource = "url", onBusyC
       try {
         if (!row.saved) {
           const { response } = await manage<{ response: { ref: string; protocol_health: string; warning?: string; tools?: McpTool[] } }>({ action: "upsert", target: row.target, ...config });
-          if (response.ref !== row.ref) throw new Error("unexpected ref");
+          if (response.ref !== row.ref) throw new Error(t("attach.the-connection-was-not-confirmed"));
           row = { ...row, saved: true, health: response.protocol_health, warning: response.warning, tools: response.tools };
         }
         if (row.auth === "oauth") {
           const { response } = await manage<{ response: { authorization_url?: string } }>({ action: "oauth_start", target: row.target, ref: row.ref });
           const link = safeOAuthLink(response.authorization_url);
-          if (!link) throw new Error("invalid authorization link");
+          if (!link) throw new Error(t("attach.settings-saved-but-oauth-authorization"));
           row = { ...row, state: "waiting", link, note: undefined };
           try { row = await oauthState(row); } catch { /* refresh polls existing state */ }
         } else {
@@ -213,7 +213,7 @@ export default function AttachMcpPanel({ current, initialSource = "url", onBusyC
     <h2 id="attach-mcp-title">{done ? t("attach.done") : t("attach.connect-mcp")}</h2>
     {machineError && <p role="alert" className="warning-text">{machineError}</p>}
     {review ? <div>
-      <p>{t("attach.connect")}{name}{t("attach.to") + " "}{confirmation.map(machineName).join(", ")}.</p>
+      <p>{t("attach.connect-on-machines", { name, machines: confirmation.map(machineName).join(", ") })}</p>
       <p className="muted-help">{source === "stdio" ? <>{t("attach.the-client-will-run") + " "}<code>{command}</code>{args.length > 0 ? t("attach.on-the-machine-with-the") : ""}.</> : <>{t("attach.url") + " "}<code>{url}</code></>}</p>
       {/^(http:)/.test(url) && source === "url" && <p className="warning-text">{t("attach.http-does-not-encrypt-this")}</p>}
       <button type="button" className="button primary" onClick={() => void apply()}>{t("attach.confirm")}</button>{" "}

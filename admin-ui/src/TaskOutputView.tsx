@@ -1,3 +1,4 @@
+import { locale } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, getTaskReceipt, postTaskOutput } from "./api";
 import { assertOutputSuccess, decodeOutputChunk, decodeOutputPage, outputPageContext, outputPendingTask, parseOutputSnapshot, type OutputSnapshot, type TaskOutputInput, type TaskOutputStream } from "./taskOutput";
@@ -158,7 +159,7 @@ export default function TaskOutputView({ taskId, stream }: { taskId: string; str
   return <section className="task-output-file" aria-label={"Полный вывод " + stream}>
     {!snapshot && <button className="button secondary" type="button" disabled={busy || !!pending || unknownBegin} onClick={() => void open()}>Открыть полный {stream}</button>}
     {snapshot && <>
-      <h4>{stream}: файл исполнителя · {snapshot.size.toLocaleString("ru-RU")} байт</h4>
+      <h4>{stream}: файл исполнителя · {snapshot.size.toLocaleString(locale())} байт</h4>
       <pre className="raw-native-box job-full-result">{text || (snapshot.size === 0 ? "Файл пуст." : "Читаем часть файла…")}</pre>
       <div className="task-receipt-pages">
         <button className="text-button" type="button" disabled={busy || !!pending || offset === 0} onClick={() => void run(part(snapshot, Math.max(0, offset - chunkBytes)))}>Предыдущая часть {stream}</button>
@@ -168,7 +169,7 @@ export default function TaskOutputView({ taskId, stream }: { taskId: string; str
       {snapshot.size <= downloadLimit ? <button className="button secondary" type="button" disabled={busy || !!pending} onClick={() => void download()}>Скачать полный {stream}</button> : <p className="muted-help">Этот файл доступен здесь постранично. Скачивание в браузере поддерживается до 64 МиБ.</p>}
       <button className="text-button" type="button" disabled={busy || !!pending} onClick={() => void run(signal => release(snapshot, signal))}>Закрыть снимок {stream}</button>
     </>}
-    {busy && <p role="status">{downloaded === null ? "Читаем вывод…" : "Скачано " + downloaded.toLocaleString("ru-RU") + " байт"}</p>}
+    {busy && <p role="status">{downloaded === null ? "Читаем вывод…" : "Скачано " + downloaded.toLocaleString(locale()) + " байт"}</p>}
     <ErrorNotice message={error} />
     {pending && <><button className="button secondary" type="button" disabled={busy} onClick={() => { if (retryAction.current) void run(retryAction.current, true); }}>Проверить исходное чтение {stream}</button>
       <a href={"#jobs?task_id=" + encodeURIComponent(pending)}>Открыть исходную задачу чтения</a></>}

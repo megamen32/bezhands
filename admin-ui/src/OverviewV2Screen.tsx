@@ -1,4 +1,4 @@
-import { locale, number, t } from "./i18n";
+import { locale, number, t, type MessageKey } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import {
   ApiError, getAccessAudit, getAccessProfiles, getClients, getMachinesOverview, getOverviewJobs,
@@ -31,7 +31,7 @@ type Snapshot = {
   clients: ClientInventoryItem[] | null;
   profiles: AccessProfile[] | null;
   audit: OverviewAudit | null;
-  failed: string[];
+  failed: MessageKey[];
 };
 
 type AccessAction = {
@@ -149,12 +149,12 @@ export default function OverviewV2Screen() {
       ]);
       window.clearTimeout(requestTimeout);
       if (!active) return;
-      const failed: string[] = [];
-      if (overview.status === "rejected") failed.push(t("overview.machines-and-mcp"));
-      if (jobs.status === "rejected") failed.push(t("overview.tasks"));
-      if (clients.status === "rejected") failed.push(t("overview.connections"));
-      if (profiles.status === "rejected") failed.push(t("overview.profiles"));
-      if (audit.status === "rejected") failed.push(t("overview.denials"));
+      const failed: MessageKey[] = [];
+      if (overview.status === "rejected") failed.push("overview.machines-and-mcp");
+      if (jobs.status === "rejected") failed.push("overview.tasks");
+      if (clients.status === "rejected") failed.push("overview.connections");
+      if (profiles.status === "rejected") failed.push("overview.profiles");
+      if (audit.status === "rejected") failed.push("overview.denials");
       const sameAccessVersion = version === accessVersion.current && !mutationLock.current;
       const reconciled = reconcile && sameAccessVersion && clients.status === "fulfilled" && profiles.status === "fulfilled";
       const preserveAccess = !sameAccessVersion;
@@ -265,7 +265,7 @@ export default function OverviewV2Screen() {
         <a className="v2-button v2-primary" href="#clients?new=1">{t("overview.connect-an-application")}</a>
       </div>
     </header>
-    <div className="ov3-snapshot-status" aria-live="polite">{snapshotTime ? t("overview.updated-at", { v0: snapshotTime }) : t("overview.loading-data")}{snapshot?.failed.length ? <span className="ov3-source-error" role="alert">{t("overview.no-data-2") + " "}{snapshot.failed.join(", ")}</span> : null}</div>
+    <div className="ov3-snapshot-status" aria-live="polite">{snapshotTime ? t("overview.updated-at", { v0: snapshotTime }) : t("overview.loading-data")}{snapshot?.failed.length ? <span className="ov3-source-error" role="alert">{t("overview.no-data-2") + " "}{snapshot.failed.map((key) => t(key)).join(", ")}</span> : null}</div>
 
     <section className="ov3-summary" aria-label={t("overview.summary")}>
       <CommandsStat key={`${period}:${revision}`} duration={selectedPeriod.duration} caption={selectedPeriod.caption} />

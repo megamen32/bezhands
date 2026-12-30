@@ -1,4 +1,4 @@
-import { t } from "./i18n";
+import { locale, t } from "./i18n";
 import { useEffect, useState } from "react";
 import { getPairConfirmation, type PairConfirmation } from "./api";
 
@@ -48,7 +48,7 @@ export default function PairConfirmationPanel({ revision }: { revision: number }
         <h2 dir="ltr">{state.words.map((word, index) => <span key={index}>{index > 0 && " · "}<bdi>{word}</bdi></span>)}</h2>
         <p>{t("pairConfirmation.requested-tools") + " "}{state.tools.length === 0 ? t("pairConfirmation.none") : state.tools.map((tool, index) =>
           <span key={index}>{index > 0 && ", "}<bdi>{tool}</bdi></span>)}</p>
-        <p>{t("pairConfirmation.expires") + " "}<time dateTime={new Date(state.expires_ms).toISOString()}>{new Date(state.expires_ms).toLocaleString("ru-RU")}</time></p>
+        <p>{t("pairConfirmation.expires") + " "}<time dateTime={new Date(state.expires_ms).toISOString()}>{new Date(state.expires_ms).toLocaleString(locale())}</time></p>
         <p className="v2-muted">{t("pairConfirmation.compare-the-words-in-order")}</p>
       </>}
     </div>

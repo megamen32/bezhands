@@ -1130,13 +1130,15 @@ function parseBootstrapLink(body: unknown): BootstrapLink {
 
 function parseBootstrapURL(value: unknown): string {
   if (typeof value !== "string") throw new ApiError(502, t("api.the-server-did-not-return-5"));
+  const invalidURL = () => new ApiError(502, t("api.the-server-returned-an-invalid-37"));
+  let url: URL;
   try {
-    const url = new URL(value);
-    if (url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && url.origin === window.location.origin))) throw new Error("invalid scheme");
-    return value;
+    url = new URL(value);
   } catch {
-    throw new ApiError(502, t("api.the-server-returned-an-invalid-37"));
+    throw invalidURL();
   }
+  if (url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && url.origin === window.location.origin))) throw invalidURL();
+  return value;
 }
 
 export async function getBootstrapLinks(): Promise<BootstrapLink[]> {

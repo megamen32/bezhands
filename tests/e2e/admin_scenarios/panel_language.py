@@ -18,7 +18,7 @@ COPY = {
                nav="Основная навигация", overview="Обзор", machines="Машины и MCP",
                connections="Подключения", new="Добавить подключение", attach="Добавить MCP",
                bootstrap="Внешние агенты", consent="Согласие OAuth", wrong_password="неверный пароль",
-               by_url="По адресу", connect_mcp="Подключить MCP", hub_error="Запрос к Hub не выполнен."),
+               by_url="По адресу", connect_mcp="Подключить MCP", hub_error="Не удалось выполнить запрос к хабу."),
 }
 
 
@@ -35,6 +35,7 @@ def assert_copy(page, language):
 
 def walk(browser, origin, language):
     copy = COPY[language]
+    other = "ru" if language == "en" else "en"
     context = browser.new_context(locale=f"{language}-{'US' if language == 'en' else 'RU'}", ignore_https_errors=True)
     try:
         page = context.new_page()
@@ -42,6 +43,12 @@ def walk(browser, origin, language):
         expect(page.get_by_label(copy["password"], exact=True)).to_be_visible(timeout=5000)
         expect(page.locator("html")).to_have_attribute("lang", language)
         assert_copy(page, language)
+        # The server-rendered picker must also remember an explicit choice.
+        page.get_by_label(copy["language"], exact=True).select_option(other)
+        expect(page.get_by_label(COPY[other]["password"], exact=True)).to_be_visible()
+        assert_copy(page, other)
+        page.get_by_label(COPY[other]["language"], exact=True).select_option(language)
+        expect(page.get_by_label(copy["password"], exact=True)).to_be_visible()
         # Exercise login errors and then authenticate as the fixture administrator.
         page.get_by_label(copy["password"], exact=True).fill("not-the-fixture-password")
         page.get_by_role("button", name=copy["sign_in"], exact=True).click()
@@ -52,6 +59,10 @@ def walk(browser, origin, language):
         nav = page.get_by_role("navigation", name=copy["nav"])
         expect(nav.get_by_role("link", name=copy["overview"], exact=True)).to_be_visible()
         expect(page.get_by_role("main").get_by_role("heading", name=copy["overview"], exact=True)).to_be_visible()
+        expected_date = page.evaluate("""locale => new Intl.DateTimeFormat(locale, {
+            weekday: "long", day: "numeric", month: "long",
+        }).format(new Date())""", "en-US" if language == "en" else "ru-RU")
+        expect(page.locator(".ov3-date")).to_have_text(expected_date)
         assert_copy(page, language)
         nav.get_by_role("link", name=copy["machines"], exact=True).click()
         page.get_by_role("tab", name=re.compile("build-server")).click()
@@ -85,7 +96,6 @@ def walk(browser, origin, language):
         expect(page.get_by_role("heading", name=copy["consent"], exact=True)).to_be_visible()
         assert_copy(page, language)
         page.goto(origin + "/admin/#bootstrap")
-        other = "ru" if language == "en" else "en"
         page.get_by_label(copy["language"], exact=True).select_option(other)
         expect(page.locator("html")).to_have_attribute("lang", other)
         page.reload()

@@ -1,3 +1,4 @@
+import { locale } from "./i18n";
 import { useCallback, useEffect, useState } from "react";
 import type { ProxyRouteAction, ProxyRouteProfile, ProxyRouteScreenProps, ProxyRouteState } from "./api";
 import { ErrorNotice, PageHeader, StatusBadge } from "./ui/Primitives";
@@ -28,7 +29,7 @@ function pathLabel(value: boolean | null): string {
 function formatTime(value: string | null): string {
   if (!value) return "Проверка ещё не выполнялась";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale());
 }
 
 export default function ProxyRouteScreen({ load, save, action }: ProxyRouteScreenProps) {

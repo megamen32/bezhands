@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chooseLanguage, formatNumber, translate } from "./i18n";
+import { chooseLanguage, formatNumber, messagePattern, translate } from "./i18n";
 
 describe("panel language", () => {
   it.each([
@@ -9,6 +9,10 @@ describe("panel language", () => {
     [undefined, ["de-DE"], "en"],
   ] as const)("chooses %s over or from %j", (saved, preferred, expected) => {
     expect(chooseLanguage(saved, preferred)).toBe(expected);
+  });
+
+  it.each([undefined, "", " "])("falls back to English for a missing message (%j)", (missing) => {
+    expect(messagePattern("Settings", missing)).toBe("Settings");
   });
 
   it("uses the chosen language for numbers and message arguments", () => {
