@@ -29,6 +29,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 STARTS_ITSELF = 1280  # The first Full that needs no system timer.
@@ -158,6 +159,7 @@ class Releases:
 
     def __init__(self, folder):
         self.files, self.rows, self.seen = {}, [], []
+        self.index = None
         self.certificate = folder / 'crt'
         run('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=stand-in',
             '-addext', 'subjectAltName=DNS:github.com,DNS:api.github.com',
@@ -196,8 +198,13 @@ class Releases:
         self.rows.insert(0, tag)
 
     def answer(self, host, path):
+        if host == 'api.github.com' and self.index is not None:
+            query = urllib.parse.urlsplit(path)
+            if query.path == '/repos' + REPOSITORY + '/releases':
+                page = urllib.parse.parse_qs(query.query).get('page')
+                return json.dumps(self.index if page == ['1'] else []).encode()
         if host != 'github.com':
-            return None  # An update must not need the API with its hourly limit.
+            return None  # The adjacent update must not need the API.
         if path == REPOSITORY + '/releases.atom':
             entries = ''.join(f'<entry><id>tag:github.com,2008:Repository/1/{tag}</id><title>Bez Hands {tag}</title>'
                               '<updated>2026-12-29T00:00:00Z</updated></entry>' for tag in self.rows)

@@ -1,0 +1,32 @@
+name: Full default update
+on:
+  push:
+    branches: ['work/bh-106-one-release-rule']
+  pull_request:
+    branches: ['release/**', main]
+    paths:
+      - '.github/workflows/full-default-update.yml'
+      - 'scripts/gptadmin_node*'
+      - 'tests/e2e/update/**'
+      - 'tests/e2e/node/autoupdate_release_history.py'
+      - 'deploy/install.sh'
+permissions:
+  contents: read
+jobs:
+  default-release:
+    name: Select next Full with no channel (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Linux installed updater package check
+        if: runner.os == 'Linux'
+        run: |
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 -B tests/e2e/node/autoupdate_release_history.py --hosted --default-channel
+      - name: macOS installed updater package selection
+        if: runner.os == 'macOS'
+        run: python3 -B tests/e2e/update/default_release_selection_macos.py

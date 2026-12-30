@@ -93,7 +93,7 @@ def proc_namespaces(pid):
     return tuple(os.readlink(f"/proc/{pid}/ns/{kind}") for kind in ("mnt", "net"))
 
 
-def run_fixture(work, updater, expect_red, hosted=False):
+def run_fixture(work, updater, expect_red, hosted=False, default_channel=False):
     # Hosted CI uses sudo+private mount/net namespaces because its kernel
     # refuses unprivileged uid_map writes. Check the actual parent and PID1
     # namespaces, not caller-supplied IDs, before touching any native paths.
@@ -125,7 +125,7 @@ def run_fixture(work, updater, expect_red, hosted=False):
     (work / "etc/hosts").write_text("127.0.0.1 localhost github.com api.github.com\n")
     (work / "etc/nsswitch.conf").write_text("hosts: files\n")
     (work / "etc/gptadmin-node/autoupdate.json").write_text(json.dumps(
-        dict(enabled=True, names=["history"], channel="fleet")))
+        dict(enabled=True, names=["history"], **({} if default_channel else {"channel": "fleet"}))))
     (work / "varlib/gptadmin-node/autoupdate").chmod(0o700)
     (work / "opt/gptadmin-node/current").symlink_to("versions/old")
     (work / "opt/gptadmin-node/versions/old/manifest.json").write_text(
@@ -226,6 +226,13 @@ def run_fixture(work, updater, expect_red, hosted=False):
         return result, pages, downloads
 
     try:
+        if default_channel:
+            result, _, _ = invoke(3)
+            assert result.returncode == 0, f"Full without a channel must verify v1275: {result.stderr}"
+            assert json.loads(result.stdout) == dict(verified=True, updated=False, tag="v1275",
+                                                     source=SOURCE, used_rate_limit_fallback=False)
+            print("PASS Linux: Full without a channel verified next release v1275", flush=True)
+            return
         result, pages, downloads = invoke(253)
         if expect_red:
             assert result.returncode and "incomplete within its page budget" in result.stderr, result.stderr
@@ -268,12 +275,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--updater", type=Path, default=ROOT / "scripts/gptadmin_node_autoupdate.py")
     parser.add_argument("--expect-red", action="store_true")
+    parser.add_argument("--default-channel", action="store_true")
     parser.add_argument("--hosted", action="store_true",
                         help="explicit disposable GitHub-hosted sudo launcher; no userns mapping")
     parser.add_argument("--inside", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.inside:
-        run_fixture(args.inside, args.updater.resolve(), args.expect_red, args.hosted)
+        run_fixture(args.inside, args.updater.resolve(), args.expect_red, args.hosted, args.default_channel)
         return
     if sys.platform != "linux" or manager.host_arch() != "amd64":
         raise SystemExit("Requires Linux amd64 and isolated namespaces")
@@ -293,6 +301,8 @@ def main():
             argv.append("--hosted")
         if args.expect_red:
             argv.append("--expect-red")
+        if args.default_channel:
+            argv.append("--default-channel")
         subprocess.run(argv, check=True)
 
 
