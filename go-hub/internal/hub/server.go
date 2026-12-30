@@ -59,6 +59,7 @@ const configuredMCPBearerTokenKind = "configured_opaque_migration"
 type Config struct {
 	OriginalRoutesFile            string
 	OperationSequenceExecutorPins map[string]string
+	CloudOSReleaseMirror          string
 
 	OperationSequenceV1 bool
 	BezHookEnabled      string
@@ -219,6 +220,7 @@ func FromEnv() Config {
 		MeshMode:                   env("GPTADMIN_MESH_MODE", "ordered"),
 		OrderedConfigFile:          env("GPTADMIN_ORDERED_CONFIG_FILE", filepath.Join(cfgDir, "ordered.json")),
 		PublicDir:                  env("GPTADMIN_PUBLIC_DIR", filepath.Join(root, "public")),
+		CloudOSReleaseMirror:       strings.TrimSpace(os.Getenv("GPTADMIN_CLOUDOS_RELEASE_MIRROR")),
 		ArtifactDir:                env("GPTADMIN_ARTIFACT_DIR", filepath.Join(root, "build")),
 		CtlToken:                   env("CTL_TOKEN", env("GPTADMIN_CTL_TOKEN", "")),
 		RelayAgentToken:            env("MCP_RELAY_AGENT_TOKEN", env("GPTADMIN_MCP_RELAY_AGENT_TOKEN", "")),
@@ -2253,6 +2255,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/admin/api/clients", s.requireCtl(s.adminClients))
 	mux.HandleFunc("/admin/api/direct-mcp/pair-confirmation", s.requireCtl(s.adminPairConfirmation))
 	mux.HandleFunc("/admin/api/plugins/grepmesh-browser", s.adminBrowserGrepMeshEnrollment)
+	mux.HandleFunc("/admin/api/modules/cloudos", s.adminCloudOSModule)
 	mux.HandleFunc("/admin/login", s.adminLogin)
 	mux.HandleFunc("/admin/logout", s.adminLogout)
 	mux.HandleFunc(exposeAuthPath, s.exposeAuthHTTP)
@@ -2277,38 +2280,6 @@ func (s *Server) Handler() http.Handler {
 	}
 	handler := withRequestTrace(withIngressAudit(withCORS(s.withCloudOSAuth(s.withMemberAdmission(s.authSnapshotGate(mux)))), operationalErrors))
 	return s.withLocalIngressReadiness(s.withExposeIngress(s.trackAnswers(s.standbyGate(handler))))
-}
-
-// cloudOSUI serves the locally installed CloudOS UI (cloudos-ui build output
-// below PublicDir) on the same Hub origin. Personal FRP hostnames already
-// route to this Hub, so this does not create a second public hostname or
-// authentication ceremony, and no separate UI service is required.
-// The desktop is the gateway to the user's files, so its entry documents and
-// assets require the same admin password session as the /api/v1/cloud-os/
-// API; anonymous browsers are sent to the login and returned afterwards.
-func (s *Server) cloudOSUI(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/cloudos" {
-		http.Redirect(w, r, "/cloudos/", http.StatusTemporaryRedirect)
-		return
-	}
-	if s.cfg.AdminPassword != "" && !s.adminSessionValid(r) {
-		http.Redirect(w, r, "/admin/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
-		return
-	}
-	root := filepath.Join(s.cfg.PublicDir, "cloudos-ui")
-	if info, err := os.Stat(root); err != nil || !info.IsDir() {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "CloudOS UI is not installed"})
-		return
-	}
-	// The entry document must always revalidate: asset names are
-	// content-hashed, so a stale cached index.html referencing chunks that a
-	// rebuild removed leaves the desktop on a blank screen.
-	if name := strings.TrimPrefix(r.URL.Path, "/cloudos/"); name == "" || name == "index.html" {
-		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeFile(w, r, filepath.Join(root, "index.html"))
-		return
-	}
-	http.StripPrefix("/cloudos/", http.FileServer(http.Dir(root))).ServeHTTP(w, r)
 }
 
 func (s *Server) httpServiceEndpoint(w http.ResponseWriter, r *http.Request) {

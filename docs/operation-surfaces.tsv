@@ -142,8 +142,6 @@ HTTP	go-hub/internal/hub	* /artifacts/shellmcp-android-arm64.bin	s.requireArtifa
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp-android-arm64.json	s.requireArtifact(s.androidShellmcpArtifactManifest))	server.go:androidShellmcpArtifactManifest	ce99ad2b1647d5ae	no verified counterpart
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp.json	s.requireArtifact(s.shellmcpArtifactManifest))	server.go:shellmcpArtifactManifest	d1940ba9e8963aba	alias: executor manifest
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp.tar.gz	s.requireArtifact(s.shellmcpArtifactDownload))	server.go:shellmcpArtifactDownload	0b98d042245e7416	alias: executor download
-HTTP	go-hub/internal/hub	* /cloudos	s.cloudOSUI)	server.go:cloudOSUI	ca78e234203b68d8	no verified counterpart
-HTTP	go-hub/internal/hub	* /cloudos/	s.cloudOSUI)	server.go:cloudOSUI	ca78e234203b68d8	no verified counterpart
 HTTP	go-hub/internal/hub	* /healthz	s.healthz)	server.go:healthz	ffa3d906c1fe6ff8	no verified counterpart
 HTTP	go-hub/internal/hub	* /livez	s.livez)	server.go:livez	e5c12542303c58eb	no verified counterpart
 HTTP	go-hub/internal/hub	* /mcp-relay/agents	s.requireCtl(s.mcpRelayAgents))	server.go:mcpRelayAgents	fde98b5b3c55d3e1	related: relay agents
@@ -157,6 +155,7 @@ HTTP	go-hub/internal/hub	DELETE /admin/api/bootstrap-links/	bootstrapNoStore(s.r
 HTTP	go-hub/internal/hub	DELETE /admin/api/client-bindings/	s.requireCtl(s.trackAccessOperation(s.adminClientBinding)))	access_profiles.go:adminClientBinding	7e7ce968ad6e316c	pair: unbind client
 HTTP	go-hub/internal/hub	DELETE /admin/api/clients/	s.requireCtl(s.adminClientDeleteDispatch))	client_access_inventory.go:adminClientDeleteDispatch	716a9f40ba559251	related: client revocation
 HTTP	go-hub/internal/hub	DELETE /admin/api/instruction-sets/	s.requireCtl(s.adminInstructionSet))	named_instruction_sets.go:adminInstructionSet	bf80ef0456bd38da	no verified counterpart
+HTTP	go-hub/internal/hub	DELETE /admin/api/modules/cloudos	s.adminCloudOSModule)	cloudos_module.go:adminCloudOSModule	49ce25b3a4bd64de	no verified counterpart
 HTTP	go-hub/internal/hub	DELETE /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	9a4a290e3641951d	no verified counterpart
 HTTP	go-hub/internal/hub	DELETE /webhook-routes/	s.requireCtl(s.webhookRoutesEndpoint))	webhook_routes.go:webhookRoutesEndpoint	0c513cd10fb12d0d	related: webhook delete; published: DELETE /webhook-routes/{route}
 HTTP	go-hub/internal/hub	GET /_file-share/	s.httpFileShare)	file_share.go:httpFileShare	804d556f762d3c26	related: file transfer
@@ -181,6 +180,7 @@ HTTP	go-hub/internal/hub	GET /admin/api/instruction-sets/default	s.requireCtl(s.
 HTTP	go-hub/internal/hub	GET /admin/api/machines	s.requireCtl(s.adminMachines))	admin_machines.go:adminMachines	22a458ea63b0a663	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/mcp/tokens/{id}/value	s.requireCtl(s.trackAccessOperation(s.adminMCPTokenAction)))	server.go:adminMCPTokenAction	e571443a4b3f0195	related: client token
 HTTP	go-hub/internal/hub	GET /admin/api/mesh-commands	s.requireCtl(s.meshCommandsHTTP))	mesh_commands.go:meshCommandsHTTP	5e3dee8226aaa345	pair: commands over meshd
+HTTP	go-hub/internal/hub	GET /admin/api/modules/cloudos	s.adminCloudOSModule)	cloudos_module.go:adminCloudOSModule	49ce25b3a4bd64de	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/node/drain	s.requireCtl(s.nodeDrainHTTP))	node_drain.go:nodeDrainHTTP	6c0b320aad30e56f	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/node/handoff	s.requireCtl(s.nodeHandoffHTTP))	node_handoff.go:nodeHandoffHTTP	320dd432b4bf28bd	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/nodes/executor/queue/{executor}	s.memberExecutorQueue)	member_executor_queue.go:memberExecutorQueue	bbcebdf082a4404a	no verified counterpart
@@ -209,6 +209,8 @@ HTTP	go-hub/internal/hub	GET /api/v1/cloud-os/browser/connectors	s.cloudOSBrowse
 HTTP	go-hub/internal/hub	GET /api/v1/cloud-os/shell/computers	s.cloudOSShellComputers)	cloudos_shell.go:cloudOSShellComputers	b3fedd2379414a4d	no verified counterpart
 HTTP	go-hub/internal/hub	GET /authorize	s.oauthAuthorize)	server.go:oauthAuthorize	a19fa349b4fd2b52	alias: authorization
 HTTP	go-hub/internal/hub	GET /bootstrap/	bootstrapNoStore(s.externalBootstrap))	external_bootstrap.go:externalBootstrap	294b9568bc754cbf	no verified counterpart
+HTTP	go-hub/internal/hub	GET /cloudos	s.cloudOSUI)	cloudos_module.go:cloudOSUI	a10cb80397b8ae83	no verified counterpart
+HTTP	go-hub/internal/hub	GET /cloudos/	s.cloudOSUI)	cloudos_module.go:cloudOSUI	a10cb80397b8ae83	no verified counterpart
 HTTP	go-hub/internal/hub	GET /connect	s.connectionPage)	connection_page.go:connectionPage	08c76834e5c5dd68	related: connection setup
 HTTP	go-hub/internal/hub	GET /connect.json	s.connectionPage)	connection_page.go:connectionPage	08c76834e5c5dd68	related: connection setup; published: GET /connect.json
 HTTP	go-hub/internal/hub	GET /connect/callback	s.browserOAuthCallback)	browser_oauth.go:browserOAuthCallback	e529d3001f031547	no verified counterpart
@@ -234,6 +236,8 @@ HTTP	go-hub/internal/hub	GET /webhook-routes/	s.requireCtl(s.webhookRoutesEndpoi
 HTTP	go-hub/internal/hub	HEAD /_file-share/	s.httpFileShare)	file_share.go:httpFileShare	804d556f762d3c26	no verified counterpart
 HTTP	go-hub/internal/hub	HEAD /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
 HTTP	go-hub/internal/hub	HEAD /bootstrap/	bootstrapNoStore(s.externalBootstrap))	external_bootstrap.go:externalBootstrap	294b9568bc754cbf	no verified counterpart
+HTTP	go-hub/internal/hub	HEAD /cloudos	s.cloudOSUI)	cloudos_module.go:cloudOSUI	a10cb80397b8ae83	no verified counterpart
+HTTP	go-hub/internal/hub	HEAD /cloudos/	s.cloudOSUI)	cloudos_module.go:cloudOSUI	a10cb80397b8ae83	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	9a4a290e3641951d	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	f4cad1bdaf3d1b4c	no verified counterpart
@@ -345,6 +349,7 @@ HTTP	go-hub/internal/hub	PUT /admin/api/client-tools/	s.requireCtl(s.trackAccess
 HTTP	go-hub/internal/hub	PUT /admin/api/instruction-sets/	s.requireCtl(s.adminInstructionSet))	named_instruction_sets.go:adminInstructionSet	bf80ef0456bd38da	partial: append vs replace; pair: named replacement
 HTTP	go-hub/internal/hub	PUT /admin/api/instruction-sets/default	s.requireCtl(s.adminDefaultInstructionSet))	instruction_sets.go:adminDefaultInstructionSet	dc798c1efb5641a8	related: default instructions; pair: default replacement
 HTTP	go-hub/internal/hub	PUT /admin/api/machine-display	s.requireCtl(s.adminMachineDisplay))	admin_machine_display.go:adminMachineDisplay	4529f9dc3b144cff	no verified counterpart
+HTTP	go-hub/internal/hub	PUT /admin/api/modules/cloudos	s.adminCloudOSModule)	cloudos_module.go:adminCloudOSModule	49ce25b3a4bd64de	no verified counterpart
 HTTP	go-hub/internal/hub	PUT /admin/api/proxy-route	s.requireCtl(s.adminProxyRoute))	admin_proxy_route.go:adminProxyRoute	a77636c5a827f0d9	related: proxy route
 HTTP	go-hub/internal/hub	PUT /admin/api/security/preset	s.requireCtl(s.adminSecurityPreset))	security_settings.go:adminSecurityPreset	c4a3f10da7e1042e	no verified counterpart
 HTTP	go-hub/internal/hub	PUT /admin/api/security/profile	s.requireCtl(s.adminSecurityProfile))	security_settings.go:adminSecurityProfile	5319c61f57628b03	related: security policy

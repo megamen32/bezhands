@@ -183,7 +183,7 @@ describe("Profiles / Instructions", () => {
     expect(screen.getByRole("link", { name: "Серверы: диагностика" })).toHaveAttribute("href", "#agents-legacy");
     expect(screen.getByRole("link", { name: "Версии и обновление" })).toHaveAttribute("href", "#system");
     await userEvent.click(screen.getByText("Дополнительно", { exact: true }));
-    expect(screen.getByRole("link", { name: "CloudOS (дополнительно)" })).toHaveAttribute("href", "/cloudos/");
+    expect(screen.getByRole("link", { name: "Cloud OS (дополнительно)" })).toHaveAttribute("href", "#cloudos");
     await userEvent.click(screen.getByRole("link", { name: "Перейти к содержимому" }));
     expect(window.location.hash).toBe("#instructions");
     expect(screen.getByRole("main")).toHaveFocus();

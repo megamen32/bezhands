@@ -481,14 +481,12 @@ copy_admin_static_payloads() {
   rm -rf "$ART_DIR/public"
   mkdir -p "$ART_DIR/public"
   cp -a public/. "$ART_DIR/public/"
-
-  # CloudOS is an optional add-on.  Keep a locally installed/staged desktop
-  # out of every normal hub and platform package.
+  # Do not bundle stray copies left by older manual add-on installs.
   rm -rf "$ART_DIR/public/cloudos-ui"
   rm -rf "$ART_DIR/public/admin" "$ART_DIR/public/admin-legacy"
   cp -a public/admin "$ART_DIR/public/admin-legacy"
   cp -a admin-ui/dist "$ART_DIR/public/admin"
-  echo "packaged lightweight admin at $ART_DIR/public/admin; CloudOS is a separate add-on"
+  echo "packaged lightweight admin at $ART_DIR/public/admin"
 }
 
 archive_component_cli() { build_cli; }
