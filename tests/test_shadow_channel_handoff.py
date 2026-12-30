@@ -54,12 +54,21 @@ def test_publisher_pointer_and_shadow_use_exact_ordered_assets(tmp_path, channel
     assert reads == ['head.json']
     reference.assert_not_called()
     reads.clear()
-    assert shadow(1251)['status'] == 'match'
-    assert reads == ['head.json', 'ordered-1.json', 'ordered-2.json', 'ordered-3.json']
-    reference.assert_called_once()
+    result = shadow(1251)
+    if channel == 'stable':
+        # The historical publisher still rehearses this scope with Node-only tags.
+        # Such a pointer must not select a successor for the current Full updater.
+        assert (result['status'], result['reason'], result['installed']) == (
+            'deferred', 'successor_unavailable', False)
+        assert reads == ['head.json', 'ordered-1.json']
+        reference.assert_not_called()
+    else:
+        assert result['status'] == 'match'
+        assert reads == ['head.json', 'ordered-1.json', 'ordered-2.json', 'ordered-3.json']
+        reference.assert_called_once()
+        reference.return_value = native[1253]
+        assert shadow(1251)['reason'] == 'selector_mismatch'
     assert shadow(1253, 130)['reason'] == 'head_unverified'
-    reference.return_value = native[1253]
-    assert shadow(1251)['reason'] == 'selector_mismatch'
     opposite = 'fleet' if channel == 'stable' else 'stable'
     assert store.probe_head(project, opposite, 100) is None
     limited = Mock(side_effect=updater.ReleaseIndexDeferred('20'))

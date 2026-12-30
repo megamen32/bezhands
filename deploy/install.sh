@@ -12,7 +12,8 @@ RELEASES_URL=${RELEASES_URL:-$_default_releases_url}
 _custom_cli=${CLI_URL:-}
 CLI_URL=${CLI_URL:-https://raw.githubusercontent.com/megamen32/bezhands/main/cli.py}
 
-case "${GPTADMIN_INSTALL_ROLE:-}" in
+_native_full="${GPTADMIN_INSTALL_ROLE:-}"
+case "$_native_full" in
   full) export GPTADMIN_INSTALL_ROLE=node ;;
   client) export GPTADMIN_INSTALL_ROLE=executor ;;
   ""|node|executor) ;;
@@ -187,11 +188,25 @@ PY
 # A managed unified Node host (versioned slots under /opt/gptadmin-node) has no
 # split-copy markers: never install a second, split copy here — route to the
 # supported guarded upgrade instead.
+_managed_upgrade=0
+_fresh_full=0
 if [ ! -f "$ENV_FILE" ] && [ -x "${GPTADMIN_NODE_BIN:-/opt/gptadmin-node/current/bin/gptadmin-node}" ]; then
+  _managed_upgrade=1
+elif [ "$_native_full" = full ] && [ "$EXISTING_INSTALL" = 0 ] \
+    && [ "${GPTADMIN_INSTALL_ACTION:-setup}" = setup ]; then
+  _fresh_full=1
+fi
+if [ "$_managed_upgrade" = 1 ] || [ "$_fresh_full" = 1 ]; then
   if [ -e "$CONFIG_DIR" ] || [ -e "$INSTALL_DIR" ] || [ -e "$CLI_PATH" ]; then
     err "mixed layout: split BezHands and a managed Full on one host; coordinated upgrade required"
   fi
-  [ "$(id -u)" -eq 0 ] || err "managed Full upgrade requires root"
+  _node_os=linux
+  if [ "$_fresh_full" = 1 ] && [ "$_os" = darwin ]; then
+    _node_os=darwin
+    [ "$(id -u)" -ne 0 ] || err "install Full on macOS as the logged-in user, without sudo"
+  else
+    [ "$_os" = linux ] && [ "$(id -u)" -eq 0 ] || err "managed Full on Linux requires root"
+  fi
   TMP_DIR="$(mktemp -d)"
   trap 'if [ -z "${_keep_tmp:-}" ]; then rm -rf "$TMP_DIR"; fi' EXIT
   _node_machine="$(uname -m)"
@@ -214,12 +229,17 @@ PY
 )"
     resolve_default_full_release "$_installed_build"
   else
+    if [[ "$RELEASES_URL" =~ ^https://github\.com/megamen32/bezhands/releases/download/v([1-9][0-9]*)$ ]]; then
+      _resolved_full_version="${BASH_REMATCH[1]}"
+    elif [ "$_fresh_full" = 1 ]; then
+      err "use the public Full release URL ending in v<VERSION>"
+    fi
     download_file "$RELEASES_URL/bezhands-release-matrix.json" "$TMP_DIR/matrix.json" || err "download failed: $RELEASES_URL/bezhands-release-matrix.json"
   fi
-  _node_pkg_select="$(python3 - "$TMP_DIR/matrix.json" "$_node_arch" "$_resolved_full_version" <<'PY'
-import json, pathlib, sys
+  _node_pkg_select="$(python3 - "$TMP_DIR/matrix.json" "$_node_os" "$_node_arch" "$_resolved_full_version" <<'PY'
+import json, pathlib, re, sys
 matrix = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
-arch, resolved_version = sys.argv[2:]
+platform, arch, resolved_version = sys.argv[2:]
 if resolved_version and (matrix.get('schema') != 'gptadmin.release-matrix/v2'
                          or type(matrix.get('build_version')) is not int
                          or matrix['build_version'] != int(resolved_version)):
@@ -228,16 +248,18 @@ artifacts = matrix.get('node_artifacts')
 if not isinstance(artifacts, list):
     sys.exit('release matrix has no node_artifacts list')
 entries = [item for item in artifacts
-           if isinstance(item, dict) and item.get('platform') == 'linux' and item.get('arch') == arch
+           if isinstance(item, dict) and item.get('platform') == platform and item.get('arch') == arch
            and isinstance(item.get('file'), str) and item.get('file')]
-if not entries:
-    sys.exit(f'release lists no node package for linux/{arch}')
+if len(entries) != 1:
+    sys.exit(f'release must list exactly one Full package for {platform}/{arch}')
 name, digest = entries[0]['file'], entries[0].get('sha256')
-if not isinstance(digest, str) or len(digest) != 64:
+if name != f'bezhands-full-{platform}-{arch}.tar.gz':
+    sys.exit('release matrix did not name the expected Full package')
+if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
     sys.exit(f'release matrix sha256 for {name} is missing')
 print(name + ' ' + digest.lower())
 PY
-)" || err "release matrix lists no usable node_artifacts entry (need file + sha256 for linux/$_node_arch)"
+)" || err "release matrix lists no usable node_artifacts entry (need file + sha256 for $_node_os/$_node_arch)"
   _node_pkg_name=${_node_pkg_select%% *}
   _matrix_sum=${_node_pkg_select#* }
   PKG=${GPTADMIN_NODE_PACKAGE_URL:-$RELEASES_URL/$_node_pkg_name}
@@ -246,7 +268,11 @@ PY
   download_file "$PKG.sha256" "$_node_pkg_file.sha256" || err "download failed: $PKG.sha256"
   _expected_sum=""
   read -r _expected_sum _rest < "$_node_pkg_file.sha256" || true
-  _actual_sum="$(sha256sum "$_node_pkg_file")"
+  if [ "$_node_os" = darwin ]; then
+    _actual_sum="$(shasum -a 256 "$_node_pkg_file")"
+  else
+    _actual_sum="$(sha256sum "$_node_pkg_file")"
+  fi
   _actual_sum=${_actual_sum%% *}
   [ "$_matrix_sum" = "$_expected_sum" ] || err "sha256 mismatch: release matrix sha256 for $_node_pkg_name differs from its sidecar (matrix $_matrix_sum, sidecar $_expected_sum)"
   [ "$_matrix_sum" = "$_actual_sum" ] || err "sha256 mismatch for $PKG (matrix $_matrix_sum, got $_actual_sum)"
@@ -259,23 +285,36 @@ for name in open(sys.argv[1], encoding='utf-8', errors='replace').read().splitli
         sys.exit(f'unsafe member path in Full package: {name}')
 PY
   mkdir -p "$TMP_DIR/node"
-  tar -xzf "$_node_pkg_file" -C "$TMP_DIR/node" manifest.json scripts/gptadmin_node_manage.py scripts/gptadmin_node_probe.py scripts/gptadmin_node_autoupdate.py scripts/gptadmin_dns_sweb.py cli.py
-  COMMIT="$(python3 - "$TMP_DIR/node/manifest.json" "$TMP_DIR/matrix.json" <<'PY'
+  _manager=gptadmin_node_manage.py
+  if [ "$_node_os" = darwin ]; then
+    _manager=gptadmin_node_macos_manage.py
+  fi
+  if [ "$_node_os" = darwin ]; then
+    tar -xzf "$_node_pkg_file" -C "$TMP_DIR/node" manifest.json "scripts/$_manager"
+  else
+    tar -xzf "$_node_pkg_file" -C "$TMP_DIR/node" manifest.json "scripts/$_manager" scripts/gptadmin_node_probe.py scripts/gptadmin_node_autoupdate.py scripts/gptadmin_dns_sweb.py cli.py
+  fi
+  COMMIT="$(python3 - "$TMP_DIR/node/manifest.json" "$TMP_DIR/matrix.json" "$_resolved_full_version" <<'PY'
 import json, pathlib, re, sys
-def read_commit(path):
-    value = json.loads(pathlib.Path(path).read_bytes()).get('git_commit', '')
-    if not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{40}', value):
-        sys.exit(f'invalid git_commit in {path}')
-    return value
-manifest_commit = read_commit(sys.argv[1])
-matrix_commit = read_commit(sys.argv[2])
-if manifest_commit != matrix_commit:
-    sys.exit(f'manifest git_commit {manifest_commit} does not match release matrix git_commit {matrix_commit}')
-print(manifest_commit)
+manifest, matrix = (json.loads(pathlib.Path(path).read_bytes()) for path in sys.argv[1:3])
+commit = manifest.get('git_commit', '')
+if not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit) or matrix.get('git_commit') != commit:
+    sys.exit('manifest git_commit does not match release matrix git_commit')
+if sys.argv[3] and manifest.get('build_version') != int(sys.argv[3]):
+    sys.exit('Full package manifest does not match the selected release version')
+print(commit)
 PY
 )"
+  if [ "$_fresh_full" = 1 ]; then
+    if [ "$_node_os" = darwin ]; then
+      python3 -u "$TMP_DIR/node/scripts/$_manager" install --package "$_node_pkg_file" "$@"
+    else
+      python3 -u "$TMP_DIR/node/scripts/$_manager" install --package "$_node_pkg_file" --name full --standalone "$@"
+    fi
+    exit 0
+  fi
   _keep_tmp=1
-  exec python3 -u "$TMP_DIR/node/scripts/gptadmin_node_manage.py" site-upgrade --package "$_node_pkg_file" --target-revision "$COMMIT" "$@"
+  exec python3 -u "$TMP_DIR/node/scripts/$_manager" site-upgrade --package "$_node_pkg_file" --target-revision "$COMMIT" "$@"
 fi
 
 # When installed via: curl -fsSL .../install.sh | sudo bash

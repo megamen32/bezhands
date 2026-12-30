@@ -186,9 +186,7 @@ class OtherReadersTests(unittest.TestCase):
         rows = [dev(1277, 1, A)]
         with self.assertRaisesRegex(RuntimeError, 'no accepted public full release'):
             update.select_full_release(rows, 'amd64')
-        with self.assertRaisesRegex(RuntimeError, 'no accepted public Node release'):
-            update.select_release(rows, 'amd64')
-        self.assertEqual(update.one_published_release([full(1276), *rows], 1276, True), [full(1276)])
+        self.assertEqual(update.one_published_release([full(1276), *rows], 1276), [full(1276)])
 
 
 if __name__ == '__main__':

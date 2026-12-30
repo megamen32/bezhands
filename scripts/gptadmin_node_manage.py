@@ -434,15 +434,23 @@ def systemctl(runner: Runner, *args: str, check: bool = True, timeout: float = 4
     return result
 
 
-def atomic_write(path: Path, contents: str | bytes, mode: int) -> None:
-    """Write file contents atomically with the requested permission bits."""
+def atomic_write(path: Path, contents: str | bytes, mode: int, *, replace: bool = True) -> None:
+    """Publish complete file contents; optionally keep a concurrently saved preference."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f'{path.name}.new-{os.getpid()}')
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     with os.fdopen(fd, 'wb') as handle:
         handle.write(contents.encode('utf-8') if isinstance(contents, str) else contents)
     os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    if replace:
+        os.replace(tmp, path)
+    else:
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            pass
+        finally:
+            tmp.unlink()
 
 
 def write_secret_file(path: Path, secret: str) -> None:
@@ -4101,6 +4109,11 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
     verify_elf_binary(staging / 'bin' / 'gptadmin-node')
 
     installed = read_installed_env(layout, args.name) if existing_env else None
+    prior_target = current_target(layout)
+    standalone = getattr(args, 'standalone', False)
+    if standalone and (installed or prior_target or args.join_url or args.seed_peers or args.name == 'primary'
+                       or primary_unified_node(runner)):
+        raise PreflightError('--standalone is only for a fresh local Full without a network to join')
     if installed:
         preflight_ordered_upgrade(staging, Path(installed.get('GPTADMIN_CONFIG_DIR') or layout.config(args.name)), installed)
     refresh_installed_helpers(staging)
@@ -4108,7 +4121,6 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
         shutil.rmtree(staging, ignore_errors=True)
         raise UsageError('install aborted; pass --yes for non-interactive installs')
 
-    prior_target = current_target(layout)
     final = next_version_dir(versions_root, manifest['git_commit'])
     os.rename(staging, final)
     unit = layout.unit_instance(args.name)
@@ -4145,8 +4157,10 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
             default_user=(du := resolve_default_user(os.environ)), default_home=user_home(du))
         if existing_env:
             values = merge_preserving(existing_env, values)
-        elif existing_env is None:
+        else:
             values['GPTADMIN_INSTRUCTION_EDITION'] = 'bezhands'
+            if standalone:
+                values['GPTADMIN_AUTH_MODE'] = 'writer'
         if args.node_public_url is not None:
             values['GPTADMIN_NODE_PUBLIC_URL'] = node_public_url
         write_env_file(env_path, values)
@@ -4213,6 +4227,14 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
         # A failed stop or restore can leave this release live. Reclaim only
         # through the next serialized reservation after a fresh reference scan.
         raise RuntimeFailure(f'install failed: {error}') from None
+
+    # Only the first successful native installation may default to enabled.
+    # Any saved preference (including a disable) belongs to the operator.
+    if (layout == DEFAULT_LAYOUT and prior_target is None and existing_env is None
+            and not os.path.lexists(AUTOUPDATE_CONFIG) and active_node_names(runner) == [args.name]):
+        write_autoupdate_service(layout, runner, [args.name])
+        config = autoupdate_config({}, [args.name], {args.name: manifest}, None)
+        atomic_write(AUTOUPDATE_CONFIG, json.dumps(config, sort_keys=True) + '\n', 0o600, replace=False)
 
     print(json.dumps({
         'ok': True, 'command': 'install', 'name': args.name, 'unit': unit,
@@ -6365,8 +6387,26 @@ def autoupdate_config(existing: dict, names: list, live_versions: dict, channel)
     }
 
 
+def write_autoupdate_service(layout, runner, names):
+    service = render_autoupdate_service(machine_mib())
+    for name in names:
+        validate_name(name)
+        installed = read_installed_env(layout, name)
+        config_dir = Path(installed.get('GPTADMIN_CONFIG_DIR') or layout.config(name))
+        if (installed.get('GPTADMIN_MESH_MODE', 'ordered') == 'ordered' and config_dir.is_absolute()
+                and re.fullmatch(r'/[A-Za-z0-9_./-]+', str(config_dir)) and '..' not in config_dir.parts):
+            service += f'ReadWritePaths=-{config_dir}/ordered-mesh\n'
+        if name != 'primary':
+            directory = layout.unit_path.parent / (layout.unit_instance(name) + '.d')
+            directory.mkdir(parents=True, exist_ok=True)
+            service += f'ReadWritePaths={directory}\n'
+    atomic_write(AUTOUPDATE_SERVICE_PATH, service, 0o644)
+    systemctl(runner, 'daemon-reload')
+    remove_former_timer(runner)
+
+
 def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
-    """Manage the explicit opt-in to the verified public Full release channel."""
+    """Manage enrollment and the saved preference for verified Full updates."""
     require_root()
     action = args.action
     if getattr(args, 'channel', None) and action != 'enable':
@@ -6445,21 +6485,7 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
                 atomic_write(destination, data, mode)
         raise PreflightError('public Full package verification failed; existing update state was preserved')
     prepare_primary_node(layout, runner)
-    service = render_autoupdate_service(machine_mib())
-    for name in names:
-        validate_name(name)
-        installed = read_installed_env(layout, name)
-        config_dir = Path(installed.get('GPTADMIN_CONFIG_DIR') or layout.config(name))
-        if (installed.get('GPTADMIN_MESH_MODE', 'ordered') == 'ordered' and config_dir.is_absolute()
-                and re.fullmatch(r'/[A-Za-z0-9_./-]+', str(config_dir)) and '..' not in config_dir.parts):
-            service += f'ReadWritePaths=-{config_dir}/ordered-mesh\n'
-        if name != 'primary':
-            directory = layout.unit_path.parent / (layout.unit_instance(name) + '.d')
-            directory.mkdir(parents=True, exist_ok=True)
-            service += f'ReadWritePaths={directory}\n'
-    atomic_write(AUTOUPDATE_SERVICE_PATH, service, 0o644)
-    systemctl(runner, 'daemon-reload')
-    remove_former_timer(runner)
+    write_autoupdate_service(layout, runner, names)
     # The running nodes start every later check.
     systemctl(runner, 'start', '--no-block', AUTOUPDATE_SERVICE)
     print(json.dumps({'enabled': True, 'names': names, 'service': AUTOUPDATE_SERVICE,
@@ -6514,6 +6540,7 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument('--join-grant', default=None, metavar='GRANT')
     install.add_argument('--join-grant-stdin', action='store_true',
                          help='read one-time join grant from stdin instead of process arguments')
+    install.add_argument('--standalone', action='store_true', help='start a fresh Full without joining a network')
     install.add_argument('--seed-peers', default=None, metavar='JSON')
     install.add_argument('--admin-password', default=None,
                          help='legacy local ADMIN_PASSWORD env line; omit by default')
@@ -6679,7 +6706,7 @@ def main(argv: list[str] | None = None) -> None:
         os.execv(sys.executable, [sys.executable, str(manager), *(argv if argv is not None else sys.argv[1:])])
     parser = build_parser()
     args = parser.parse_args(argv)
-    layout = Layout()
+    layout = DEFAULT_LAYOUT
     runner = Runner()
     try:
         args.func(args, layout, runner)

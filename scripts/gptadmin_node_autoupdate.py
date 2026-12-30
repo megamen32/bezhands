@@ -40,7 +40,6 @@ MAX_COMPLETE_RELEASE_PAGES = 32
 MAX_COMPLETE_RELEASE_INDEX_BYTES = 32 * 1024**2
 API = 'https://api.github.com/repos/' + REPOSITORY + '/releases?per_page=' + str(RELEASE_PAGE_SIZE)
 ATOM = 'https://github.com/' + REPOSITORY + '/releases.atom'
-GIT_REPOSITORY = 'https://github.com/' + REPOSITORY + '.git'
 MANAGER = Path('/usr/local/lib/gptadmin/gptadmin_node_manage.py')
 CONFIG = Path('/etc/gptadmin-node/autoupdate.json')
 STATE = Path('/var/lib/gptadmin-node/autoupdate')
@@ -65,21 +64,11 @@ SAFE_RETRY_REASONS = frozenset({
 # it gets one more attempt a day, and any newer build is tried at once.
 FAILED_BUILD_ATTEMPTS = 3
 FAILED_BUILD_RETRY_SECONDS = 86400
-# One update-channel table shipped with the build. It lives inside this
-# already-shipped script on purpose: the previously installed manager rejects
-# any new package file when verifying a package (manifest package closure), so
-# a separate JSON here would break the automatic update chain instead of
-# serving it. A channel is a name, a repository and a rule for choosing a
-# release: 'stable' is the historical Node-tag behaviour; 'fleet' is the
-# published stable full release, chosen by the same rule as the website
-# resolver and bound to its source through the release matrix the installer
-# already verifies. 'dev' adds the prereleases of the next version,
-# v<N>-dev.<k>-<source12>, to the releases 'fleet' reads.
-RELEASE_RULE_NODE_TAG = 'newest-node-tag'
+# The default and the installed fleet alias share the same final Full lane.
 RELEASE_RULE_STABLE_FULL_RELEASE = 'newest-stable-full-release'
 RELEASE_RULE_DEV_BUILD = 'newest-dev-or-full-release'
 CHANNELS = {
-    'stable': {'repository': REPOSITORY, 'rule': RELEASE_RULE_NODE_TAG},
+    'stable': {'repository': REPOSITORY, 'rule': RELEASE_RULE_STABLE_FULL_RELEASE},
     'fleet': {'repository': REPOSITORY, 'rule': RELEASE_RULE_STABLE_FULL_RELEASE},
     'dev': {'repository': REPOSITORY, 'rule': RELEASE_RULE_DEV_BUILD},
 }
@@ -324,26 +313,6 @@ def published_asset(asset, tag, name):
     return asset
 
 
-def select_release(releases, arch):
-    if arch not in ('amd64', 'arm64') or not isinstance(releases, list) or len(releases) > MAX_PUBLIC_NODE_RELEASES:
-        raise ValueError('invalid public Node release index')
-    candidates = []
-    for entry in releases:
-        if entry.get('draft') or entry.get('prerelease'):
-            continue
-        match = re.fullmatch(r'node-v([1-9][0-9]*)-([0-9a-f]{12})', entry.get('tag_name', ''))
-        if match:
-            candidates.append((int(match[1]), entry.get('published_at', ''), entry, match[2]))
-    if not candidates:
-        raise RuntimeError('no accepted public Node release exists')
-    _, _, release, short = max(candidates, key=lambda row: row[:2])
-    name = 'bezhands-full-linux-' + arch + '.tar.gz'
-    matching = [a for a in release.get('assets', []) if a.get('name') == name]
-    if len(matching) != 1:
-        raise ValueError('accepted Node release lacks exact architecture asset')
-    return release, published_asset(matching[0], release['tag_name'], name), short
-
-
 def full_package_name(platform, arch):
     return f'bezhands-full-{platform}-{arch}.tar.gz'
 
@@ -357,10 +326,7 @@ def full_package_asset(release, arch):
 
 
 def select_full_release(releases, arch):
-    """'fleet' rule: the newest published stable full release (tag v<N>, neither
-    draft nor prerelease) carrying this architecture's Node package under the
-    same asset checks as 'stable'. The title of a release is for people: the
-    tag names the version, and the package is checked by itself."""
+    """Select the newest final Full release and verify its architecture asset."""
     if (arch not in ('amd64', 'arm64') or not isinstance(releases, list)
             or len(releases) > MAX_PUBLIC_NODE_RELEASES):
         raise ValueError('invalid public Node release index')
@@ -497,228 +463,6 @@ def freshness_baseline(config, live_versions):
     sources.update(item['git_commit'] for item in live_versions.values()
                    if item['build_version'] == baseline_version)
     return baseline_version, sorted(sources)
-
-
-def resolve_tag(tag, deadline):
-    obj = json.loads(get('https://api.github.com/repos/'+REPOSITORY+'/git/ref/tags/'+tag,65536,deadline))['object']
-    for _ in range(4):
-        sha = obj.get('sha')
-        if not isinstance(sha,str) or not re.fullmatch('[0-9a-f]{40}',sha):
-            raise ValueError('invalid accepted Node tag')
-        if obj.get('type') == 'commit':
-            match = re.fullmatch(r'node-v[1-9][0-9]*-([0-9a-f]{12})', tag)
-            if not match:
-                raise ValueError('invalid accepted Node tag')
-            return source_from_public_mirror(sha, match[1], deadline)
-        if obj.get('type') != 'tag':raise ValueError('Node tag does not refer to a commit')
-        obj=json.loads(get('https://api.github.com/repos/'+REPOSITORY+'/git/tags/'+sha,65536,deadline))['object']
-    raise ValueError('unbounded Node tag chain')
-
-
-def _validate_public_mirror_message(message, mirror_commit, prefix):
-    try:
-        message_lines = message.decode('utf-8', 'strict').splitlines()
-    except UnicodeDecodeError:
-        raise ValueError('public Node commit message is not valid UTF-8') from None
-    nonempty = [line.strip() for line in message_lines if line.strip()]
-    source_lines = [line for line in nonempty if line.startswith('Source-Commit:')]
-    source_match = (re.fullmatch(r'Source-Commit: ([0-9a-f]{40})', source_lines[0])
-                    if len(source_lines) == 1 else None)
-    commit_header = (re.fullmatch(r'From ([0-9a-f]{40}) .+', message_lines[0])
-                     if message_lines else None)
-    if not mirror_commit.startswith(prefix):
-        raise ValueError('public Node mirror commit does not match the release tag prefix')
-    if (not commit_header or commit_header[1] != mirror_commit or not source_match
-            or nonempty[-1] != source_lines[0]):
-        raise ValueError('public Node mirror Source-Commit trailer does not bind the release tag')
-    return mirror_commit
-
-
-def _source_from_public_mirror_git(mirror_commit, prefix, deadline):
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise RuntimeError('Node automatic update deadline')
-    with tempfile.TemporaryDirectory(prefix='gptadmin-node-source-') as directory:
-        root = Path(directory)
-        env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
-                   GIT_TERMINAL_PROMPT='0', GIT_ALLOW_PROTOCOL='https')
-        init = subprocess.run(['git', 'init', '--quiet', str(root)],
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-                              timeout=min(20, remaining), check=False)
-        if init.returncode:
-            raise ValueError('public Node mirror git checkout could not initialize')
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise RuntimeError('Node automatic update deadline')
-        fetched = subprocess.run(
-            ['git', '-C', str(root), '-c', 'protocol.version=2', 'fetch',
-             '--depth=1', GIT_REPOSITORY, mirror_commit],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-            timeout=min(20, remaining), check=False)
-        if fetched.returncode or len(fetched.stderr) > 8192:
-            raise ValueError('public Node mirror git commit could not be fetched')
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise RuntimeError('Node automatic update deadline')
-        commit = subprocess.run(
-            ['git', '-C', str(root), 'cat-file', 'commit', mirror_commit],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-            timeout=min(20, remaining), check=False)
-        if commit.returncode or len(commit.stdout) > 128 * 1024:
-            raise ValueError('public Node mirror git commit is invalid')
-        _, separator, message = commit.stdout.partition(b'\n\n')
-        if not separator:
-            raise ValueError('public Node mirror git commit has no message boundary')
-        message = b'From ' + mirror_commit.encode('ascii') + b' ' + message
-        return _validate_public_mirror_message(message, mirror_commit, prefix)
-
-
-def source_from_public_mirror(mirror_commit, prefix, deadline):
-    patch_url = 'https://github.com/' + REPOSITORY + '/commit/' + mirror_commit + '.patch'
-    try:
-        patch = get(patch_url, 256 * 1024, deadline)
-    except PublicResponseTooLarge:
-        return _source_from_public_mirror_git(mirror_commit, prefix, deadline)
-    except urllib.error.HTTPError as error:
-        if error.code != 403:
-            raise
-        return _source_from_public_mirror_git(mirror_commit, prefix, deadline)
-    header, separator, _ = patch.partition(b'\n---\n')
-    if not separator:
-        raise ValueError('public Node commit patch has no bounded message boundary')
-    return _validate_public_mirror_message(header, mirror_commit, prefix)
-
-
-def _latest_public_tag_ref_metadata(deadline):
-    """Resolve the newest immutable Node tag without downloading its source."""
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise RuntimeError('Node automatic update deadline')
-    env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
-               GIT_TERMINAL_PROMPT='0', GIT_ALLOW_PROTOCOL='https')
-    try:
-        refs = subprocess.run(
-            ['git', '-c', 'credential.helper=', '-c', 'protocol.version=2',
-             'ls-remote', GIT_REPOSITORY,
-             'refs/tags/node-v*', 'refs/tags/node-v*^{}'],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-            timeout=min(20, remaining), check=False)
-    except (subprocess.TimeoutExpired, OSError):
-        raise RuntimeError('public Node release tag lookup failed') from None
-    if refs.returncode or len(refs.stdout) > 65536:
-        raise RuntimeError('public Node release tag lookup failed')
-    try:
-        lines = refs.stdout.decode('ascii', 'strict').splitlines()
-    except UnicodeDecodeError:
-        raise ValueError('public Node release tag response is invalid') from None
-    by_tag = {}
-    for line in lines:
-        match = re.fullmatch(
-            r'([0-9a-f]{40})\t(refs/tags/(node-v([1-9][0-9]*)-([0-9a-f]{12}))'
-            r'(\^\{\})?)', line)
-        if not match:
-            raise ValueError('public Node release tag refs are invalid')
-        sha, ref, tag, version, prefix, peeled = match.groups()
-        entry = by_tag.setdefault(tag, {'version': int(version), 'prefix': prefix})
-        kind = 'peeled' if peeled else 'base'
-        if kind in entry:
-            raise ValueError('public Node release tag refs are ambiguous')
-        entry[kind] = sha
-    if not by_tag or len(by_tag) > 256:
-        raise ValueError('public Node release tag refs are missing or unbounded')
-    candidates = []
-    for tag, entry in by_tag.items():
-        if 'base' not in entry:
-            raise ValueError('public Node release tag refs are missing base')
-        mirror = entry.get('peeled', entry['base'])
-        candidates.append((entry['version'], tag, entry['prefix'], mirror))
-    version, tag, prefix, mirror = max(candidates, key=lambda row: (row[0], row[1]))
-    return tag, prefix, mirror, version
-
-
-def latest_public_tag_from_refs(deadline):
-    """Fallback to immutable Node tag refs when GitHub's Atom feed omits Node entries."""
-    tag, prefix, mirror, version = _latest_public_tag_ref_metadata(deadline)
-    return tag, source_from_public_mirror(mirror, prefix, deadline), version
-
-
-def latest_public_tag(deadline):
-    """Resolve the newest published Node release without the rate-limited REST API."""
-    feed = get(ATOM, 2 * 1024**2, deadline)
-    if b'<!DOCTYPE' in feed.upper() or b'<!ENTITY' in feed.upper():
-        raise ValueError('public Node release feed contains a forbidden declaration')
-    try:
-        root = ET.fromstring(feed)
-    except ET.ParseError as error:
-        raise ValueError('invalid public Node release feed') from error
-    if root.tag != '{http://www.w3.org/2005/Atom}feed':
-        raise ValueError('invalid public Node release feed')
-    entries = []
-    for entry in root.findall('{http://www.w3.org/2005/Atom}entry'):
-        identity = entry.findtext('{http://www.w3.org/2005/Atom}id', '')
-        updated = entry.findtext('{http://www.w3.org/2005/Atom}updated', '')
-        match = re.fullmatch(r'tag:github\.com,[0-9]+:Repository/[0-9]+/(node-v([1-9][0-9]*)-([0-9a-f]{12}))', identity)
-        if not match:
-            continue
-        try:
-            published = datetime.fromisoformat(updated.replace('Z', '+00:00')).timestamp()
-        except (ValueError, OverflowError):
-            raise ValueError('public Node release timestamp is invalid') from None
-        entries.append((int(match[2]), published, match[1], match[3]))
-    if not entries:
-        return latest_public_tag_from_refs(deadline)
-    if len(entries) > MAX_PUBLIC_NODE_RELEASES:
-        raise ValueError('public Node release feed contains no bounded Node releases')
-    version, _, tag, prefix = max(entries, key=lambda row: (row[0], row[1]))
-    # A cached Atom feed can still contain Node entries after a newer tag is
-    # published. Prefer newer immutable refs, with the same provenance checks.
-    ref_tag, ref_prefix, ref_mirror, ref_version = _latest_public_tag_ref_metadata(deadline)
-    if ref_version > version:
-        return ref_tag, source_from_public_mirror(ref_mirror, ref_prefix, deadline), ref_version
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise RuntimeError('Node automatic update deadline')
-    env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
-               GIT_TERMINAL_PROMPT='0', GIT_ALLOW_PROTOCOL='https')
-    try:
-        refs = subprocess.run(['git', '-c', 'credential.helper=', '-c', 'protocol.version=2',
-                               'ls-remote', GIT_REPOSITORY, 'refs/tags/' + tag,
-                               'refs/tags/' + tag + '^{}'],
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-                              timeout=min(20, remaining), check=False)
-    except (subprocess.TimeoutExpired, OSError):
-        raise RuntimeError('public Node release tag lookup failed') from None
-    if refs.returncode or len(refs.stdout) > 65536:
-        raise RuntimeError('public Node release tag lookup failed')
-    try:
-        lines = refs.stdout.decode('ascii', 'strict').splitlines()
-    except UnicodeDecodeError:
-        raise ValueError('public Node release tag response is invalid') from None
-    refs_by_name = {}
-    for line in lines:
-        ref = re.fullmatch(r'([0-9a-f]{40})\t(refs/tags/' + re.escape(tag) + r'(?:\^\{\})?)', line)
-        if not ref or ref[2] in refs_by_name:
-            raise ValueError('public Node release tag refs are invalid or ambiguous')
-        refs_by_name[ref[2]] = ref[1]
-    base_ref = 'refs/tags/' + tag
-    peeled_ref = base_ref + '^{}'
-    if base_ref not in refs_by_name or len(refs_by_name) not in (1, 2):
-        raise ValueError('public Node release tag refs are missing or ambiguous')
-    mirror_commit = refs_by_name.get(peeled_ref, refs_by_name[base_ref])
-    return tag, source_from_public_mirror(mirror_commit, prefix, deadline), version
-
-
-def checksum_from_asset(raw, filename):
-    if not isinstance(raw, bytes) or len(raw) > 256:
-        raise ValueError('invalid public Node checksum asset')
-    try:
-        text = raw.decode('ascii').strip()
-    except UnicodeDecodeError:
-        raise ValueError('invalid public Node checksum asset') from None
-    match = re.fullmatch(r'([0-9a-f]{64})  ' + re.escape(filename), text)
-    if not match:
-        raise ValueError('public Node checksum asset does not match the package name')
-    return match[1]
 
 
 def full_release_identity(tag, version, arch, deadline, *, platform='linux'):
@@ -861,31 +605,15 @@ def validate_complete_release_rows(releases):
         raise ValueError('published Node release index contains invalid or repeated tags')
 
 
-def release_from_immutable_tag(tag, source, version, arch, deadline):
-    if (not isinstance(tag, str)
-            or not re.fullmatch(r'node-v[1-9][0-9]*-[0-9a-f]{12}', tag)
-            or type(version) is not int or version < 1
-            or not re.fullmatch(r'[0-9a-f]{40}', str(source))):
-        raise ValueError('invalid immutable Node release fallback')
-    name = 'bezhands-full-linux-' + arch + '.tar.gz'
-    url = 'https://github.com/' + REPOSITORY + '/releases/download/' + tag + '/' + name
-    checksum_url = url + '.sha256'
-    checksum = checksum_from_asset(get(checksum_url, 256, deadline), name)
-    return ({'tag_name': tag, 'build_version': version},
-            {'name': name, 'browser_download_url': url,
-             'digest': 'sha256:' + checksum, 'size': None}, source, True)
-
-
-def one_published_release(releases, installed_version, fleet):
+def one_published_release(releases, installed_version):
     """Choose one published step before checking any architecture assets."""
     if type(installed_version) is not int or installed_version < 1:
         raise ValueError('installed Node release identity is unavailable')
     candidates = {}
-    pattern = r'v([1-9][0-9]*)' if fleet else r'node-v([1-9][0-9]*)-[0-9a-f]{12}'
     for row in releases:
         if row.get('draft') or row.get('prerelease'):
             continue
-        match = re.fullmatch(pattern, row['tag_name'])
+        match = re.fullmatch(r'v([1-9][0-9]*)', row['tag_name'])
         if not match:
             continue
         if row.get('draft') is not False or row.get('prerelease') is not False or not row.get('published_at'):
@@ -938,8 +666,7 @@ def _ordered_channel_identity(channel, row):
             or not re.fullmatch(r'[0-9a-f]{40}', row['source'])):
         raise ValueError('malformed ordered channel release identity')
     version, source = row['version'], row['source']
-    tag = f'v{version}' if channel == 'fleet' else f'node-v{version}-{source[:12]}'
-    return version, source, tag
+    return version, source, f'v{version}'
 
 
 def select_ordered_channel_successor(channel, installed, *, head_version, snapshot,
@@ -1079,8 +806,7 @@ def shadow_update_selection(*, channel, installed, arch, now, probe, read_page, 
         row = select_ordered_channel_successor(
             channel, installed, head_version=head['version'], snapshot=head['snapshot'],
             order_verified=head.get('order_verified'), pages=pages())
-        select = select_full_release if channel == 'fleet' else select_release
-        release, asset, _ = select([row['release']], arch)
+        release, asset, _ = select_full_release([row['release']], arch)
         if release['tag_name'] != row['tag']:
             raise ValueError('ordered channel asset tag differs from successor')
         proposed = _shadow_package_identity(release, asset, row['source'])
@@ -1210,7 +936,7 @@ def adjacent_fleet_release(arch, deadline, installed_version, installed_source, 
         return None
     anchor = full_release_identity(f'v{installed_version}', installed_version, arch, deadline, platform=platform)
     if anchor[0] != installed_source:
-        raise ValueError('installed fleet build differs from published source')
+        raise ValueError('installed Full build differs from published source')
     source, sha, size = anchor if version == installed_version else full_release_identity(
         tag, version, arch, deadline, platform=platform)
     name = full_package_name(platform, arch)
@@ -1219,14 +945,15 @@ def adjacent_fleet_release(arch, deadline, installed_version, installed_source, 
     return {'tag_name':tag, 'build_version':version, 'assets':[asset]}, asset, source, False
 
 
-def select_release_with_fallback(arch, deadline, minimum_version=None, channel=None, *, installed_version=None, installed_source=None):
+def select_release_with_fallback(arch, deadline, channel=None, *, installed_version=None, installed_source=None):
     if isinstance(channel, str):
         if channel not in CHANNELS:
             raise ValueError('unknown Node update channel')
         channel = CHANNELS[channel]
     rule = (channel or CHANNELS['stable']).get('rule')
-    fleet = rule == RELEASE_RULE_STABLE_FULL_RELEASE
-    if fleet and installed_source is not None:
+    if rule != RELEASE_RULE_STABLE_FULL_RELEASE:
+        raise ValueError('unknown update channel release rule')
+    if installed_source is not None:
         adjacent = adjacent_fleet_release(arch, deadline, installed_version, installed_source, 'linux')
         if adjacent:
             return adjacent
@@ -1234,33 +961,12 @@ def select_release_with_fallback(arch, deadline, minimum_version=None, channel=N
         releases = json.loads(get_release_index(deadline, require_complete=True)
                               if installed_version is not None else get_release_index(deadline))
         if installed_version is not None:
-            releases = one_published_release(releases, installed_version, fleet)
-        if fleet:
-            release, asset, version = select_full_release(releases, arch)
-            source, sha, size = full_release_identity(release['tag_name'], version, arch, deadline)
-            if asset['digest'] != 'sha256:' + sha or size is not None and asset['size'] != size:
-                raise ValueError('release index and release matrix disagree')
-            return ({'tag_name': release['tag_name'], 'build_version': version},
-                    asset, source, False)
-        if rule != RELEASE_RULE_NODE_TAG:
-            raise ValueError('unknown update channel release rule')
-        release, asset, short = select_release(releases, arch)
-        tag_match = re.fullmatch(r'node-v([1-9][0-9]*)-([0-9a-f]{12})',
-                                 release['tag_name'])
-        version = int(tag_match[1])
-        # REST release indexes and Atom are eventually consistent. If their
-        # newest candidate is older than a live node, consult immutable refs
-        # before refusing the update. The refs path is bounded and verifies the
-        # public mirror provenance just like the normal path.
-        if installed_version is None and minimum_version is not None and version < minimum_version:
-            tag, source, version = latest_public_tag_from_refs(deadline)
-            if version < minimum_version:
-                raise ValueError('public Node release is older than an active Node')
-            return release_from_immutable_tag(tag, source, version, arch, deadline)
-        source = resolve_tag(release['tag_name'], deadline)
-        if not source.startswith(short):
-            raise ValueError('accepted Node tag differs from manifest source prefix')
-        return release, asset, source, False
+            releases = one_published_release(releases, installed_version)
+        release, asset, version = select_full_release(releases, arch)
+        source, sha, size = full_release_identity(release['tag_name'], version, arch, deadline)
+        if asset['digest'] != 'sha256:' + sha or size is not None and asset['size'] != size:
+            raise ValueError('release index and release matrix disagree')
+        return {'tag_name': release['tag_name'], 'build_version': version}, asset, source, False
     except urllib.error.HTTPError as error:
         try:
             body = error.read(4096).lower()
@@ -1270,17 +976,13 @@ def select_release_with_fallback(arch, deadline, minimum_version=None, channel=N
             raise
         if installed_version is not None:
             raise ReleaseIndexDeferred(error.headers.get('Retry-After') if error.headers else None) from error
-    if fleet:
-        tag, version = latest_public_full_release_from_atom(deadline)
-        source, sha, size = full_release_identity(tag, version, arch, deadline)
-        name = full_package_name('linux', arch)
-        return ({'tag_name': tag, 'build_version': version},
-                {'name': name, 'size': size, 'digest': 'sha256:' + sha,
-                 'browser_download_url': 'https://github.com/' + REPOSITORY
-                                         + '/releases/download/' + tag + '/' + name},
-                source, True)
-    tag, source, version = latest_public_tag(deadline)
-    return release_from_immutable_tag(tag, source, version, arch, deadline)
+    tag, version = latest_public_full_release_from_atom(deadline)
+    source, sha, size = full_release_identity(tag, version, arch, deadline)
+    name = full_package_name('linux', arch)
+    return ({'tag_name': tag, 'build_version': version},
+            {'name': name, 'size': size, 'digest': 'sha256:' + sha,
+             'browser_download_url': f'https://github.com/{REPOSITORY}/releases/download/{tag}/{name}'},
+            source, True)
 
 
 def last_update_tag():
@@ -1318,7 +1020,7 @@ def releases_from_atom(deadline):
 
 
 def dev_channel_release(arch, deadline, channel, version, source, remembered_tag):
-    """(installed dev tag, selected release or None). 'fleet' reaches this only
+    """(installed dev tag, selected release or None). Final channels reach this only
     to leave dev, and then waits for a final release."""
     # The newest releases are enough: dev builds are pruned after publication,
     # and the node remembers the tag of a build that was pruned meanwhile.
@@ -1752,7 +1454,7 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
             raise ValueError('cluster admission does not match enrolled voter and revision')
         channel = config.get('channel', 'stable')
         remembered_tag = installed_dev_tag([last_update_tag()], installed_version, installed_source)
-        dev_lane = channel == 'dev' or channel == 'fleet' and remembered_tag is not None
+        dev_lane = channel == 'dev' or remembered_tag is not None
         try:
             if dev_lane:
                 tag, selected = dev_channel_release(arch, deadline, channel, installed_version,
@@ -1764,8 +1466,7 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
                     print(json.dumps(receipt));return
             else:
                 selected = select_release_with_fallback(
-                    arch, deadline, minimum_version=baseline_version,
-                    channel=channel, installed_version=installed_version,
+                    arch, deadline, channel=channel, installed_version=installed_version,
                     installed_source=installed_source)
             release, asset, source, used_fallback = selected
         except ReleaseIndexDeferred as error:

@@ -95,7 +95,7 @@ class FleetChannelTableTests(unittest.TestCase):
         for channel in update.CHANNELS.values():
             self.assertEqual(channel['repository'], update.REPOSITORY)
             self.assertTrue(channel.get('rule'))
-        self.assertNotEqual(update.CHANNELS['stable']['rule'],
+        self.assertEqual(update.CHANNELS['stable']['rule'],
                             update.CHANNELS['fleet']['rule'])
 
     def test_node_setting_names_the_channel_and_defaults_to_stable(self):
@@ -127,7 +127,7 @@ class FleetSelectionRuleTests(unittest.TestCase):
         for title in ('Bez Hands v1280', 'BezHands v1280'):
             rows = [full_release(1280, title), full_release(1279)]
             self.assertEqual(update.select_full_release(rows, 'amd64')[2], 1280)
-            self.assertEqual(update.one_published_release(rows, 1279, True), rows[:1])
+            self.assertEqual(update.one_published_release(rows, 1279), rows[:1])
 
     def test_fleet_channel_ignores_drafts_prereleases_and_foreign_tags(self):
         rows = [full_release(1249, draft=True),
@@ -365,18 +365,16 @@ class InstalledNextReleaseTests(unittest.TestCase):
                     update, 'get_release_index',
                     side_effect=urllib.error.HTTPError(update.API, 403, 'rate limited', {},
                                                        BytesIO(b'rate limit exceeded'))), \
-                 patch.object(update, 'latest_public_tag') as latest_node, \
                  patch.object(update, 'latest_public_full_release_from_atom') as latest_fleet:
                 with self.assertRaisesRegex(ValueError, 'latest-only fallback'):
                     update.select_release_with_fallback('amd64', time.monotonic() + 30,
                                                         channel=channel, installed_version=1249)
-                latest_node.assert_not_called()
                 latest_fleet.assert_not_called()
 
     def test_installed_successor_requires_complete_long_unordered_history(self):
         for channel in ('fleet', 'stable'):
             with self.subTest(channel=channel):
-                row = full_release if channel == 'fleet' else lambda v: node_release(f"node-v{v}-{'2' * 12}")
+                row = full_release
                 # Anchor and a later candidate are encountered early; the
                 # actual lower successor is published on a much later page.
                 rows = [row(1276), row(1273)] + [row(v) for v in range(1, 251)] + [row(1275)]
@@ -392,8 +390,7 @@ class InstalledNextReleaseTests(unittest.TestCase):
                     return json.dumps(rows[(page - 1) * size:page * size]).encode()
 
                 with patch.object(update, 'get', side_effect=read), \
-                     patch.object(update, 'full_release_identity', return_value=('f' * 40, '1' * 64, None)), \
-                     patch.object(update, 'resolve_tag', return_value='2' * 40):
+                     patch.object(update, 'full_release_identity', return_value=('f' * 40, '1' * 64, None)):
                     release, _, _, _ = update.select_release_with_fallback(
                         'amd64', deadline, channel=channel, installed_version=1273)
                     self.assertEqual(release['tag_name'], row(1275)['tag_name'])
@@ -424,17 +421,6 @@ class InstalledNextReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'exceeds byte budget'):
                 update.get_release_index(time.monotonic() + 30, require_complete=True)
         self.assertEqual(get.call_count, 1)
-
-    def test_stable_node_tag_rule_keeps_order_and_requires_published_anchor(self):
-        rows = [node_release(f"node-v{v}-{'2' * 12}") for v in (1253, 1249, 1251)]
-        with patch.object(update, 'get_release_index', return_value=json.dumps(rows).encode()), \
-             patch.object(update, 'resolve_tag', return_value='2' * 40):
-            release, _, _, _ = update.select_release_with_fallback('amd64', time.monotonic() + 30,
-                                                                    installed_version=1249)
-            self.assertTrue(release['tag_name'].startswith('node-v1251-'))
-            with self.assertRaisesRegex(ValueError, 'absent from the complete published channel'):
-                update.select_release_with_fallback('amd64', time.monotonic() + 30, installed_version=1250)
-
 
 if __name__ == '__main__':
     unittest.main()

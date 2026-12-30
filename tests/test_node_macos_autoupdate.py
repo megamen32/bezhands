@@ -68,51 +68,21 @@ class MacNodeUpdaterTests(unittest.TestCase):
                     updater.update()
         self.assertEqual(identity.call_args.kwargs, {'platform': 'darwin'})
 
-    def test_installed_mac_updater_never_jumps_a_published_successor(self):
-        class PackageSelected(Exception):
-            pass
-
-        def release(version, package=True):
-            tag = f"node-v{version}-" + 'a' * 12
-            name = 'bezhands-full-darwin-amd64.tar.gz'
-            return {'tag_name': tag, 'draft': False, 'prerelease': False, 'published_at': '2026-12-18T21:15:00Z',
-                    'assets': [{'name': name, 'digest': 'sha256:' + 'f' * 64,
-                                'browser_download_url': f'https://github.com/{updater.REPO}/releases/download/{tag}/{name}'}] if package else []}
-
-        for package in (True, False):
-            with self.subTest(package=package), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                (root / 'state.json').write_text(json.dumps({'build_version': 1249, 'git_commit': 'a' * 40}))
-                (root / 'autoupdate.json').write_text('{"enabled":true}')
-
-                def fetch(url, limit):
-                    if url.startswith(updater.API + '&page='):
-                        return json.dumps([release(1251), release(1249), release(1250, package)]).encode()
-                    raise PackageSelected(url)
-
-                with patch.object(updater, 'ROOT', root), patch.object(updater, 'arch', return_value='amd64'), \
-                     patch.object(updater, 'ensure_service', return_value=False), patch.object(updater, 'fetch', side_effect=fetch):
-                    if package:
-                        with self.assertRaisesRegex(PackageSelected, '/releases/download/node-v1250-'):
-                            updater.update()
-                    else:
-                        with self.assertRaisesRegex(ValueError, 'Darwin asset missing'):
-                            updater.update()
-
-    def test_installed_mac_updater_refuses_rate_limited_latest_only_fallback(self):
+    def test_installed_mac_updater_refuses_rate_limited_history_without_a_verified_adjacent_edge(self):
         error = urllib.error.HTTPError(updater.API, 403, 'rate limited', {},
                                        BytesIO(b'rate limit exceeded'))
-        with patch.object(updater, 'fetch', side_effect=error) as fetch:
-            with self.assertRaisesRegex(ValueError, 'latest-only fallback'):
-                updater.select_public_release(installed_version=1249)
+        with patch.object(updater, 'fetch', side_effect=error) as fetch, \
+             patch.object(updater, 'full_release_identity') as identity:
+            with self.assertRaises(urllib.error.HTTPError):
+                updater.next_fleet_release(1249)
         self.assertEqual(fetch.call_count, 1)
-        self.assertNotEqual(fetch.call_args.args[0], updater.ATOM)
+        identity.assert_not_called()
 
     def test_installed_mac_updater_refuses_incomplete_index(self):
         rows = [{'tag_name': f'v{n}'} for n in range(updater.RELEASE_PAGE_SIZE)]
         with patch.object(updater, 'fetch', return_value=json.dumps(rows).encode()) as fetch:
             with self.assertRaisesRegex(ValueError, 'incomplete within its page budget'):
-                updater.select_public_release(installed_version=1249)
+                updater.next_fleet_release(1249)
         self.assertEqual(fetch.call_count, updater.MAX_COMPLETE_RELEASE_PAGES)
 
     def test_bootstrap_race_never_boots_out_a_now_running_service(self):
@@ -244,87 +214,23 @@ class MacNodeUpdaterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'aggregate'):
                 updater.release_index()
 
-    def test_newest_version_conflict_on_later_page_is_not_hidden(self):
-        first = [{'tag_name': 'node-v1084-aaaaaaaaaaaa', 'draft': False, 'prerelease': False}]
-        first.extend({'tag_name': f'v{n}'} for n in range(19))
-        second = [{'tag_name': 'node-v1084-bbbbbbbbbbbb', 'draft': False, 'prerelease': False}]
-        with patch.object(updater, 'fetch', side_effect=[
-                json.dumps(first).encode(), json.dumps(second).encode()]):
-            with self.assertRaisesRegex(ValueError, 'ambiguous'):
-                updater.select_public_release()
+    def test_repeated_full_tag_on_later_page_is_not_hidden(self):
+        first = [{'tag_name': f'v{n}'} for n in range(1, 21)]
+        with patch.object(updater, 'fetch', side_effect=[json.dumps(first).encode(), b'[{"tag_name":"v20"}]']):
+            with self.assertRaisesRegex(ValueError, 'invalid or repeated tags'):
+                updater.next_fleet_release(19)
 
-    def test_incomplete_release_index_is_retried_without_using_partial_data(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root/'state.json').write_text(json.dumps({'build_version':1083,'git_commit':'a'*40}))
-            (root/'autoupdate.json').write_text('{"enabled":true}')
-            complete = json.dumps([{'tag_name':'node-v1083-'+('a'*12),'draft':False,'prerelease':False,
-                                    'published_at':'2026-12-18T21:15:00Z'}]).encode()
-            with patch.object(updater, 'ROOT', root), patch.object(updater, 'fetch', side_effect=[http.client.IncompleteRead(b'partial'), complete]) as fetch:
-                updater.update()
-            self.assertEqual(fetch.call_count, 2)
-            self.assertEqual(fetch.call_args_list[0], fetch.call_args_list[1])
-
-    def test_incomplete_release_index_retry_is_bounded(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root/'state.json').write_text(json.dumps({'build_version':1083,'git_commit':'a'*40}))
-            (root/'autoupdate.json').write_text('{"enabled":true}')
-            with patch.object(updater, 'ROOT', root), patch.object(updater, 'fetch', side_effect=http.client.IncompleteRead(b'partial')) as fetch:
-                with self.assertRaises(http.client.IncompleteRead): updater.update()
-            self.assertEqual(fetch.call_count, 2)
-
-    def test_release_index_does_not_retry_authorization_refusal(self):
-        error = urllib.error.HTTPError(updater.API, 403, 'forbidden', {}, None)
-        with patch.object(updater, 'fetch', side_effect=error) as fetch:
-            with self.assertRaises(urllib.error.HTTPError): updater.release_index()
-        self.assertEqual(fetch.call_count, 1)
-
-    def test_rate_limited_api_selects_published_node_feed(self):
-        feed = b'''<feed xmlns="http://www.w3.org/2005/Atom">
-          <entry><id>tag:github.com,2008:Repository/1/node-v1083-aaaaaaaaaaaa</id><title>GPTAdmin Node 1083</title></entry>
-          <entry><id>tag:github.com,2008:Repository/1/node-v1084-bbbbbbbbbbbb</id><title>GPTAdmin Node 1084</title></entry>
-        </feed>'''
-        error = urllib.error.HTTPError(updater.API, 403, 'rate limited', {}, BytesIO(b'API rate limit exceeded'))
-        with patch.object(updater, 'fetch', side_effect=[error,feed]):
-            version, release, prefix, fallback = updater.select_public_release()
-        self.assertEqual((version, release['tag_name'], prefix, fallback), (1084, 'node-v1084-bbbbbbbbbbbb', 'bbbbbbbbbbbb', True))
-
-    def test_rate_limit_fallback_requires_exact_published_asset_checksum(self):
-        name = 'bezhands-full-darwin-amd64.tar.gz'
-        with patch.object(updater, 'fetch', return_value=(b'a'*64+b'  '+name.encode()+b'\n')):
-            self.assertEqual(updater.release_checksum('https://github.com/megamen32/bezhands/releases/download/node-v1084-bbbbbbbbbbbb/'+name, name), 'a'*64)
-        with patch.object(updater, 'fetch', return_value=b'a'*64+b'  other.tar.gz\n'):
-            with self.assertRaises(ValueError): updater.release_checksum('https://github.com/megamen32/bezhands/releases/download/node-v1084-bbbbbbbbbbbb/'+name, name)
-
-    def test_rate_limit_fallback_rejects_unsafe_feed(self):
-        error = urllib.error.HTTPError(updater.API, 403, 'rate limited', {}, BytesIO(b'API rate limit exceeded'))
-        with patch.object(updater, 'fetch', side_effect=[error,b'<!DOCTYPE feed><feed/>']):
-            with self.assertRaises(ValueError): updater.select_public_release()
-
-    def test_release_selection_does_not_fallback_for_other_403(self):
-        error = urllib.error.HTTPError(updater.API, 403, 'forbidden', {}, BytesIO(b'permission denied'))
-        with patch.object(updater, 'fetch', side_effect=error) as fetch:
-            with self.assertRaises(urllib.error.HTTPError): updater.select_public_release()
-        self.assertEqual(fetch.call_count, 1)
-
-    def test_rate_limit_fallback_rejects_ambiguous_newest_version(self):
-        feed = b'''<feed xmlns="http://www.w3.org/2005/Atom">
-          <entry><id>tag:github.com,2008:Repository/1/node-v1084-aaaaaaaaaaaa</id><title>GPTAdmin Node 1084</title></entry>
-          <entry><id>tag:github.com,2008:Repository/1/node-v1084-bbbbbbbbbbbb</id><title>GPTAdmin Node 1084</title></entry>
-        </feed>'''
-        error = urllib.error.HTTPError(updater.API, 403, 'rate limited', {}, BytesIO(b'API rate limit exceeded'))
-        with patch.object(updater, 'fetch', side_effect=[error,feed]):
-            with self.assertRaisesRegex(ValueError, 'ambiguous'): updater.select_public_release()
-
-    def test_rate_limit_fallback_checks_full_public_source(self):
-        commit = 'b'*12 + 'c'*28
-        raw = (f'From {commit} Mon Sep 17 00:00:00 2001\nSubject: [PATCH] release\n\n'
-               f'Source-Commit: {"d"*40}\n---\n').encode()
-        with patch.object(updater, 'fetch', return_value=raw):
-            self.assertEqual(updater.release_source('b'*12), commit)
-        with patch.object(updater, 'fetch', return_value=raw):
-            with self.assertRaises(ValueError): updater.release_source('a'*12)
+    def test_first_index_page_incomplete_read_retries_once(self):
+        partial = http.client.IncompleteRead(b'partial')
+        for response in (b'[]', partial):
+            with self.subTest(response=response), patch.object(updater, 'fetch', side_effect=[partial, response]) as fetch:
+                if isinstance(response, bytes):
+                    self.assertEqual(updater.release_index(), response)
+                else:
+                    with self.assertRaises(http.client.IncompleteRead):
+                        updater.release_index()
+                self.assertEqual(fetch.call_count, 2)
+                self.assertEqual(fetch.call_args_list[0], fetch.call_args_list[1])
 
     def test_install_reports_prior_node_restore_failure_with_version_readback_context(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -581,8 +487,8 @@ class MacNodeUpdaterTests(unittest.TestCase):
             (root / 'autoupdate.json').write_text('{"enabled":true}')
             report = StringIO()
             with patch.object(updater, 'ROOT', root), \
-                 patch.object(updater, 'select_public_release',
-                              return_value=(1083, {'tag_name':'node-v1083-aaaaaaaaaaaa'}, 'aaaaaaaaaaaa', False)), \
+                 patch.object(updater, 'adjacent_fleet_release',
+                              return_value=({'build_version':1083}, {}, 'a'*40, False)), \
                  patch.object(manager, 'roots', return_value=(root, plist)), \
                  patch.object(manager, 'loaded', return_value=False), \
                  patch.object(manager, 'bootstrap_if_unloaded', return_value=True), \
