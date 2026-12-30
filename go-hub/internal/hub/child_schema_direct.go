@@ -93,9 +93,6 @@ func (s *Server) directChildSchemaForRequest(r *http.Request, candidate Agent) m
 		}
 		payload, err := reader.DirectChildTools(ctx, childConnectionArguments(r, child, map[string]any{"ref": ref}))
 		if err != nil {
-			if _, closed := err.(interface{ CatalogScopeClosed() }); closed {
-				s.retirePersonalCatalogScope(r, child)
-			}
 			return fail("local child schema reader failed", "local_reader", childSchemaLocalReason(err), 0)
 		}
 		structured := mapValue(payload["structuredContent"])

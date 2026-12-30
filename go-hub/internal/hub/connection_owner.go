@@ -32,23 +32,8 @@ func (s *Server) personalChildRequest(r *http.Request, child Agent) *http.Reques
 	if err != nil {
 		return r
 	}
-	scope := connectionScope{Target: child.AgentID, Key: sess.Scope, Instance: sess.Instance}
+	scope := connectionScope{Target: child.AgentID, Key: sess.Scope, Instance: sess.Instance, Reopen: true}
 	return r.WithContext(context.WithValue(r.Context(), connectionContextKey{}, scope))
-}
-
-// Only the next authorized root request may create a replacement. A late
-// failure must never evict another principal or a newer connection.
-func (s *Server) retirePersonalCatalogScope(r *http.Request, child Agent) {
-	scope, ok := r.Context().Value(connectionContextKey{}).(connectionScope)
-	if !ok || scope.Key == "" || scope.Target != child.AgentID || firstString(child.Meta, "owner_profile_id") == "" {
-		return
-	}
-	id := modernConnectionID(child, connectionPrincipal(r))
-	s.connectionMu.Lock()
-	defer s.connectionMu.Unlock()
-	if sess := s.connectionSessions[id]; sess.Scope == scope.Key && !sess.Closing && sess.Instance == scope.Instance {
-		delete(s.connectionSessions, id)
-	}
 }
 
 func connectionOwnerRPCError() map[string]any {

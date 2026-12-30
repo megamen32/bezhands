@@ -161,7 +161,7 @@ HTTP	go-hub/internal/hub	DELETE /admin/api/bootstrap-links/	bootstrapNoStore(s.r
 HTTP	go-hub/internal/hub	DELETE /admin/api/client-bindings/	s.requireCtl(s.trackAccessOperation(s.adminClientBinding)))	access_profiles.go:adminClientBinding	7e7ce968ad6e316c	pair: unbind client
 HTTP	go-hub/internal/hub	DELETE /admin/api/clients/	s.requireCtl(s.adminClientDeleteDispatch))	client_access_inventory.go:adminClientDeleteDispatch	716a9f40ba559251	related: client revocation
 HTTP	go-hub/internal/hub	DELETE /admin/api/instruction-sets/	s.requireCtl(s.adminInstructionSet))	named_instruction_sets.go:adminInstructionSet	bf80ef0456bd38da	no verified counterpart
-HTTP	go-hub/internal/hub	DELETE /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	5f89a7050d9ca5f2	no verified counterpart
+HTTP	go-hub/internal/hub	DELETE /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	9a4a290e3641951d	no verified counterpart
 HTTP	go-hub/internal/hub	DELETE /webhook-routes/	s.requireCtl(s.webhookRoutesEndpoint))	webhook_routes.go:webhookRoutesEndpoint	0c513cd10fb12d0d	related: webhook delete; published: DELETE /webhook-routes/{route}
 HTTP	go-hub/internal/hub	GET /_file-share/	s.httpFileShare)	file_share.go:httpFileShare	804d556f762d3c26	related: file transfer
 HTTP	go-hub/internal/hub	GET /admin/api/access-profiles	s.requireCtl(s.adminAccessProfiles))	access_profiles.go:adminAccessProfiles	1f55c48601cdc32d	pair: profile list
@@ -242,7 +242,7 @@ HTTP	go-hub/internal/hub	HEAD /_file-share/	s.httpFileShare)	file_share.go:httpF
 HTTP	go-hub/internal/hub	HEAD /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
 HTTP	go-hub/internal/hub	HEAD /bootstrap/	bootstrapNoStore(s.externalBootstrap))	external_bootstrap.go:externalBootstrap	294b9568bc754cbf	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
-HTTP	go-hub/internal/hub	OPTIONS /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	5f89a7050d9ca5f2	no verified counterpart
+HTTP	go-hub/internal/hub	OPTIONS /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	9a4a290e3641951d	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	f4cad1bdaf3d1b4c	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /mcp-prompt/call	s.mcpPromptCall)	server.go:mcpPromptCall	6293a278485f0b44	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /mcp-prompt/prompt	s.mcpPrompt)	server.go:mcpPrompt	0ba46a151d2598db	no verified counterpart
@@ -310,7 +310,7 @@ HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/shell/read	s.cloudOSShellRead)	cl
 HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/shell/write	s.cloudOSShellWrite)	cloudos_shell.go:cloudOSShellWrite	d4c228784583bbd1	no verified counterpart
 HTTP	go-hub/internal/hub	POST /authorize	s.oauthAuthorize)	server.go:oauthAuthorize	a19fa349b4fd2b52	alias: authorization
 HTTP	go-hub/internal/hub	POST /bulk/exec	s.requireCtl(s.bulkExec))	server.go:bulkExec	10cb95b0fda59598	related: shell execution
-HTTP	go-hub/internal/hub	POST /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	5f89a7050d9ca5f2	no verified counterpart
+HTTP	go-hub/internal/hub	POST /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	9a4a290e3641951d	no verified counterpart
 HTTP	go-hub/internal/hub	POST /heartbeat	s.requireShell(s.heartbeat))	server.go:heartbeat	548803ab2ed3cd74	no verified counterpart
 HTTP	go-hub/internal/hub	POST /internal/ordered/sync	s.orderedSync)	ordered_control.go:orderedSync	4b5ee37fd6ad0546	no verified counterpart
 HTTP	go-hub/internal/hub	POST /internal/owner/read	s.ownerReadHTTP)	owner_lookup.go:ownerReadHTTP	4a2d0c517f0538a2	no verified counterpart
@@ -541,7 +541,7 @@ MCP	shell:local	file_transfer upload_chunk	target/profile/action filtered	action
 MCP	shell:local	file_transfer upload_commit	target/profile/action filtered	action!,data_base64{"maxLength": 1398104},expected_sha256,hash,max_bytes{"maximum": 1048576, "minimum": 1},offset{"minimum": 0},path!,pattern{"maxLength": 256},record_effect_receipt,sha256,size{"minimum": 0},transfer_id	6566e2b2a8e6668b	no verified counterpart
 MCP	shell:local	file_transfer upload_replace	target/profile/action filtered	action!,data_base64{"maxLength": 1398104},expected_sha256,hash,max_bytes{"maximum": 1048576, "minimum": 1},offset{"minimum": 0},path!,pattern{"maxLength": 256},record_effect_receipt,sha256,size{"minimum": 0},transfer_id	6566e2b2a8e6668b	no verified counterpart
 MCP	shell:local	file_transfer upload_status	target/profile/action filtered	action!,data_base64{"maxLength": 1398104},expected_sha256,hash,max_bytes{"maximum": 1048576, "minimum": 1},offset{"minimum": 0},path!,pattern{"maxLength": 256},record_effect_receipt,sha256,size{"minimum": 0},transfer_id	6566e2b2a8e6668b	no verified counterpart
-MCP	shell:local	mcp_call	target/profile/action filtered	_connection_expires_at,_connection_instance,_connection_scope,_mcp_apps_meta,arguments,name!,ref!	34f1e2e21d125115	related: routed call
+MCP	shell:local	mcp_call	target/profile/action filtered	_connection_expires_at,_connection_instance,_connection_reopen,_connection_scope,_mcp_apps_meta,arguments,name!,ref!	d8f92631caad9e6d	related: routed call
 MCP	shell:local	mcp_connection_close	target/profile/action filtered	_connection_instance!,_connection_scope!,ref!	4e694afba1334cb4	no verified counterpart
 MCP	shell:local	mcp_manage config	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	no verified counterpart
 MCP	shell:local	mcp_manage disable	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	no verified counterpart
@@ -554,8 +554,8 @@ MCP	shell:local	mcp_manage remove	target/profile/action filtered	action!,code,co
 MCP	shell:local	mcp_manage restart	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	no verified counterpart
 MCP	shell:local	mcp_manage status	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	no verified counterpart
 MCP	shell:local	mcp_manage upsert	target/profile/action filtered	action!,code,config,error,expected_revision,redirect_uri,ref,state	39f2fb67d1d6c0eb	related: child config
-MCP	shell:local	mcp_request	target/profile/action filtered	_connection_expires_at,_connection_instance,_connection_scope,method!{"enum": ["resources/list", "resources/read", "resources/templates/list", "prompts/list", "prompts/get", "completion/complete"]},params,ref!	c31e796784647789	no verified counterpart
-MCP	shell:local	mcp_tools	target/profile/action filtered	_connection_expires_at,_connection_instance,_connection_scope,_mcp_apps_meta,ref!	ad3ab0eddb7e74ef	related: local vs relay discovery
+MCP	shell:local	mcp_request	target/profile/action filtered	_connection_expires_at,_connection_instance,_connection_reopen,_connection_scope,method!{"enum": ["resources/list", "resources/read", "resources/templates/list", "prompts/list", "prompts/get", "completion/complete"]},params,ref!	93561bb020a4c619	no verified counterpart
+MCP	shell:local	mcp_tools	target/profile/action filtered	_connection_expires_at,_connection_instance,_connection_reopen,_connection_scope,_mcp_apps_meta,ref!	58fa8c7004469e6e	related: local vs relay discovery
 MCP	shell:local	shell_exec	target/profile/action filtered	argv{"maxItems": 256, "minItems": 1},background,cmd,cwd,env,run_as_user,stdin,timeout	cd9292ea2124a84b	related: shell execution
 MCP	shell:local	system_info	target/profile/action filtered		fdca8d9bd184204b	related: local vs remote status
 MCP	shell:local	system_inspect list_directory	target/profile/action filtered	action!,max_bytes{"maximum": 67108864, "minimum": 1},offset{"minimum": 0},path!	ab689698d7a081cf	no verified counterpart

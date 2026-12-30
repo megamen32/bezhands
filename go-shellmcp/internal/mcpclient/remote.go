@@ -248,7 +248,9 @@ func (c *Client) remoteSession(ctx context.Context, agent supervisor.Agent, meth
 		cleanupErr := closeSession()
 		c.mu.Lock()
 		if c.remote[agent.Ref] == session {
-			if cleanupErr == nil {
+			if cleanupErr == nil || !c.frozenHeaders {
+				// Nobody retries the close of a shared connection: keeping it
+				// would only fail the next call too.
 				delete(c.remote, agent.Ref)
 			}
 			delete(c.remoteClosing, agent.Ref)

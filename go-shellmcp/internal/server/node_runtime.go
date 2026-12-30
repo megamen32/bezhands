@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-shellmcp/internal/mcpclient"
 )
 
 // CommandHerder is private to full. Never put command text into child job history.
@@ -205,22 +204,8 @@ func (s *Server) followDetachedCallback(id string) func() {
 // connection; mcpChildTools still validates the child's generation/scope and
 // enforces its tool allowlist.
 func (s *Server) DirectChildTools(ctx context.Context, args map[string]any) (map[string]any, error) {
-	result, err := s.mcpChildTools(ctx, args)
-	if err != nil && mcpclient.FailedCatalogScope(err) {
-		ref, _ := args["ref"].(string)
-		if scope, e := childConnectionScope(args); e == nil && scope != "" && s.childMCP.CanRetryScopeClose(ref, scope) {
-			if s.childMCP.CloseScope(ref, scope) == nil {
-				return nil, closedCatalogError{err}
-			}
-		}
-	}
-	return result, err
+	return s.mcpChildTools(ctx, args)
 }
-
-type closedCatalogError struct{ error }
-
-func (e closedCatalogError) Unwrap() error     { return e.error }
-func (closedCatalogError) CatalogScopeClosed() {}
 
 // OutboxPending reports the undelivered outbox entries a drain still waits
 // for. A receipt stops counting once it has had outboxGiveUpAttempts failed
