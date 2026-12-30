@@ -457,6 +457,7 @@ var hubSettingRegistry = []hubSettingDefinition{
 	{Key: "mcp_offline_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Когда машина считается не на связи", Description: "Сколько секунд хаб ждёт сигнала от машины, прежде чем показать «Не в сети».", Default: 90, Minimum: intPtr(15), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 10},
 	{Key: "mcp_stale_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Когда связь считается давно потерянной", Description: "Через сколько секунд без сигнала машина считается давно пропавшей. Не меньше предыдущего срока.", Default: 3600, Minimum: intPtr(60), Maximum: intPtr(2592000), Unit: "seconds", RestartRequired: false, Order: 20},
 	{Key: "completed_job_retention_hours", Type: "integer", Category: "jobs", Title: "Хранение завершённых задач", Description: "Сколько часов хранить завершённые задачи.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 10},
+	{Key: childCallWaitSetting, Type: "integer", Category: "jobs", Title: "Сколько ждать ответа дочернего MCP", Description: "Сколько секунд вызов дочернего сервера по его прямому адресу ждёт окончательный ответ, прежде чем вернуть номер задачи. Ответ приходит целиком и клиенту с потоком, и клиенту без потока. Машина сама прерывает вызов дочернего сервера через EXEC_TIMEOUT, по умолчанию 300 секунд.", Default: 330, Minimum: intPtr(1), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 19},
 	{Key: "orphan_shell_job_min_age_seconds", Type: "integer", Category: "jobs", Title: "Когда потерянная команда считается сорвавшейся", Description: "Если машина перестала сообщать о команде, хаб отметит её ошибкой не раньше этого срока и не раньше её собственного срока плюс 5 минут.", Default: 900, Minimum: intPtr(300), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 20},
 	{Key: "audit_max_events", Type: "integer", Category: "audit", Title: "Audit events в памяти", Description: "Максимальное число последних audit events, удерживаемых Hub в памяти.", Default: 500, Minimum: intPtr(100), Maximum: intPtr(50000), Unit: "events", RestartRequired: false, Advanced: true, Order: 10},
 	{Key: "audit_security_events", Type: "integer", Category: "audit", Title: "События безопасности в журнале", Description: "Сколько последних входов, открытий секретов и изменений защиты просматривает журнал. Сам файл не обрезается.", Default: 5000, Minimum: intPtr(100), Maximum: intPtr(20000), Unit: "events", RestartRequired: false, Advanced: true, Order: 12},
@@ -8812,11 +8813,17 @@ func (s *Server) auditStatePath() string {
 }
 
 func readJSON(r *http.Request, dst any) error {
-	body, err := io.ReadAll(http.MaxBytesReader(nilWriter{}, r.Body, 64<<20))
-	if err != nil {
+	const limit = 64 << 20
+	// A declared length sizes the buffer once: a large receipt is not copied
+	// again and again while it grows.
+	var buffer bytes.Buffer
+	if r.ContentLength > 0 && r.ContentLength <= limit {
+		buffer.Grow(int(r.ContentLength) + bytes.MinRead)
+	}
+	if _, err := buffer.ReadFrom(http.MaxBytesReader(nilWriter{}, r.Body, limit)); err != nil {
 		return err
 	}
-	body = bytes.TrimSpace(body)
+	body := bytes.TrimSpace(buffer.Bytes())
 	if len(body) == 0 {
 		return errors.New("empty JSON body")
 	}
@@ -8843,11 +8850,13 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 		status = http.StatusInternalServerError
 		b = []byte(`{"error":"json encode failed"}`)
 	}
-	b = append(b, '\n')
+	// The line break goes separately: appending it would copy a large answer.
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(b)+1))
 	w.WriteHeader(status)
-	_, _ = w.Write(b)
+	if _, err := w.Write(b); err == nil {
+		_, _ = w.Write([]byte{'\n'})
+	}
 }
 
 func mcpToolResult(payload any) map[string]any {
@@ -11099,7 +11108,7 @@ func (s *Server) agentToolCall(r *http.Request, agent Agent, name string, args m
 			if scope, ok := r.Context().Value(connectionContextKey{}).(connectionScope); ok && scope.AppsMeta != nil {
 				childArgs["_mcp_apps_meta"] = scope.AppsMeta
 			}
-			raw = s.callShellToolWithReceiptTargetForRequest(r, parent, agent.AgentID, "mcp_call", childArgs, false, s.cfg.DefaultTimeout, requestTraceID(r), requestTraceParent(r), nil, nil)
+			raw = s.callShellToolWithReceiptTargetForRequest(r, parent, agent.AgentID, "mcp_call", childArgs, false, s.childCallWait(), requestTraceID(r), requestTraceParent(r), nil, nil)
 		}
 		if firstString(raw, "status") == "failed" || truthy(raw["background"]) {
 			return unwrapMCPUpstream(raw)
