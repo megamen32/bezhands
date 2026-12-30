@@ -202,3 +202,17 @@ func TestAdminCancelsAllWaitingCommandsOfOneMachine(t *testing.T) {
 		t.Errorf("without a credential: %d", w.Code)
 	}
 }
+
+// The task list promises the moment at which the command really leaves the queue.
+func TestTaskListShowsTheShorterWait(t *testing.T) {
+	s := New(Config{ConfigDir: t.TempDir()})
+	defer s.Close()
+	for timeout, wait := range map[int]float64{5: minCommandWait, 600: 600, 0: 10800} {
+		out := s.callShellTool("shell:mac", "shell_exec", map[string]any{"cmd": "true", "timeout": timeout}, false, time.Millisecond)
+		id := firstString(out, "job_id")
+		row := s.compactRoutes(id)[id]
+		if got := row.QueueExpiresAt - row.CreatedAt; row.QueueExpiresAt == 0 || got < wait-1 || got > wait+1 {
+			t.Errorf("timeout %d: the list says %.0f s, the command waits %.0f s", timeout, got, wait)
+		}
+	}
+}

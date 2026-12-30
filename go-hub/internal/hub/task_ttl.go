@@ -29,7 +29,15 @@ const minCommandWait = 60
 // (background) has no waitLimit and lives for request_ttl_seconds. A command
 // already handed to the machine may be running, so it is never judged here.
 func (j *shellJob) waitsTooLong() bool {
-	return j.waitLimit > 0 && j.notHandedOver() && nowFloat()-j.waitingSince() >= j.waitLimit
+	limit := j.queueLimit()
+	return limit > 0 && nowFloat()-j.waitingSince() >= limit
+}
+
+func (j *shellJob) queueLimit() float64 {
+	if j.notHandedOver() {
+		return j.waitLimit
+	}
+	return 0
 }
 
 // notHandedOver is certain: nobody can have started this command.
