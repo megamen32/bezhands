@@ -89,9 +89,7 @@ func TestAndroidNativeSelfRepairReexec(t *testing.T) {
 	http.DefaultTransport = successorTransport(func(r *http.Request) (*http.Response, error) {
 		var body io.Reader
 		switch r.URL.Path {
-		case "/repos/owner/repo/releases":
-			body = strings.NewReader(`[{"tag_name":"v1251","name":"Bez Hands v1251","draft":false,"prerelease":false,"published_at":"2026-12-18T19:00:00Z"},{"tag_name":"v1249","name":"Bez Hands v1249","draft":false,"prerelease":false,"published_at":"2026-12-18T19:00:00Z"},{"tag_name":"v1250","name":"Bez Hands v1250","draft":false,"prerelease":false,"published_at":"2026-12-18T19:00:00Z"}]`)
-		case "/owner/repo/releases/download/v1250/gptadmin-checksums.txt":
+		case "/owner/repo/releases/download/v1250/bezhands-checksums.txt":
 			body = strings.NewReader(checksum)
 		case "/owner/repo/releases/download/v1250/" + name:
 			body = bytes.NewReader(asset.Bytes())
