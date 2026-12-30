@@ -78,7 +78,7 @@ MAX_NODE_RELEASES = 5
 HEALTH_TIMEOUT_SECS = 30.0
 DRAIN_POLL_INTERVAL_SECS = 2.0
 HTTP_CALL_TIMEOUT_SECS = 5.0
-# After the switch, what worked from outside before must work again within this time.
+# After the switch, what worked from outside before must answer again within this time.
 OUTSIDE_CHECK_TIMEOUT_SECS = 30.0
 OUTSIDE_CHECK_INTERVAL_SECS = 5.0
 OUTSIDE_COMMAND_TIMEOUT_SECS = 15.0
@@ -455,7 +455,7 @@ def write_secret_file(path: Path, secret: str) -> None:
     atomic_write(path, secret + '\n', 0o600)
 
 
-def http_json(method: str, url: str, *, token: str | None = None, body=None,
+def http_json(method: str, url: str, *, token: str | None = None, body=None, form=None,
               timeout: float = HTTP_CALL_TIMEOUT_SECS, allow_redirects: bool = True):
     """One real HTTP request. Returns (status, parsed JSON or None). Connection errors raise."""
     headers = {'Accept': 'application/json'}
@@ -465,6 +465,10 @@ def http_json(method: str, url: str, *, token: str | None = None, body=None,
     if body is not None:
         data = json.dumps(body).encode()
         headers['Content-Type'] = 'application/json'
+    elif form is not None:
+        data = urllib.parse.urlencode(form).encode()
+        headers['Content-Type'] = 'application/x-www-form-urlencoded'
+    if data is not None:
         # urllib omits Content-Length on some proxies; nginx will not deliver the
         # body without it. Setting it explicitly keeps the request body intact.
         headers['Content-Length'] = str(len(data))
@@ -483,7 +487,7 @@ def http_json(method: str, url: str, *, token: str | None = None, body=None,
         status = error.code
         try:
             raw = error.read(4 * 1024 * 1024 + 1)
-        except Exception:
+        except (OSError, HTTPException, ValueError):
             raw = b''
     payload = None
     if raw:
@@ -3277,48 +3281,49 @@ def common_origin(env: dict, local: str) -> str:
     return (env.get('PUBLIC_ORIGIN') or local).strip().rstrip('/')
 
 
-def outside_login_works(origin: str, password: str) -> bool:
-    """One real owner login through the common address; every refusal reads as "did not work"."""
+def outside_answer(method: str, url: str, **request) -> tuple[int | None, object]:
+    """(status, body) of one request from outside; status None means nobody answered."""
+    try:
+        return http_json(method, url, allow_redirects=False, **request)
+    except (OSError, HTTPException, ValueError):
+        return None, None
+
+
+def outside_login(origin: str, password: str) -> tuple[int | None, bool]:
+    """One owner login: the Hub answers 302 only after it started the administrator session."""
     if not password:
-        return False  # No owner password is configured, so there is no login to lose.
-    class DenyRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *args, **kwargs):
-            return None
-    data = urllib.parse.urlencode({'password': password, 'next': '/admin/'}).encode()
-    request = urllib.request.Request(origin + LOGIN_ENDPOINT, data=data, method='POST',
-                                     headers={'Content-Type': 'application/x-www-form-urlencoded'})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), DenyRedirect())
-    try:
-        with opener.open(request, timeout=HTTP_CALL_TIMEOUT_SECS) as response:
-            return response.status == 302
-    except urllib.error.HTTPError as error:
-        return error.code == 302  # The Hub redirects only when it started the administrator session.
-    except (OSError, HTTPException, ValueError):
-        return False
+        return None, False  # No owner password is configured, so there is no login to lose.
+    status, _ = outside_answer('POST', origin + LOGIN_ENDPOINT, form={'password': password, 'next': '/admin/'})
+    return status, status == 302
 
 
-def outside_command_works(origin: str, target: str, token: str) -> bool:
-    """One harmless command to this machine's own client through the common address."""
+def outside_command(origin: str, target: str, token: str) -> tuple[int | None, bool]:
+    """One harmless command to this machine's own client; the marker proves this very command ran."""
     marker = 'outside-check-' + secrets.token_hex(8)
-    body = {'target': target, 'cmd': f'printf {marker}', 'timeout': 10, 'idempotency_key': marker}
-    try:
-        for _ in range(2):
-            status, payload = http_json('POST', origin + SHELL_EXEC_ENDPOINT, token=token, body=body,
-                                        timeout=OUTSIDE_COMMAND_TIMEOUT_SECS)
-            if status != 428 or not isinstance(payload, dict) or not payload.get('context'):
-                break
-            body['context'] = payload['context']  # The Hub wants its instructions read; the same call once more.
-        return (200 <= status < 300 and isinstance(payload, dict) and payload.get('status') == 'completed'
-                and marker in json.dumps(payload))
-    except (OSError, HTTPException, ValueError):
-        return False
+    body = {'target': target, 'cmd': f'printf {marker}', 'timeout': 10}
+    for _ in range(2):
+        status, payload = outside_answer('POST', origin + SHELL_EXEC_ENDPOINT, token=token, body=body,
+                                         timeout=OUTSIDE_COMMAND_TIMEOUT_SECS)
+        if status != 428 or not isinstance(payload, dict) or not payload.get('context'):
+            break
+        body['context'] = payload['context']  # The Hub wants its instructions read: the same call once more.
+    return status, bool(200 <= (status or 0) < 300 and isinstance(payload, dict)
+                        and payload.get('status') == 'completed' and marker in json.dumps(payload))
 
 
-def outside_state(env: dict, origin: str, name: str, token: str) -> dict:
-    """What works from outside right now: a login and a harmless command to this machine's own client."""
-    entry = common_origin(env, origin)
-    return {'login': outside_login_works(entry, env.get('ADMIN_PASSWORD') or ''),
-            'command': outside_command_works(entry, membership_target(env.get('SHELL_NAME') or name), token)}
+def outside_verdict(answer: tuple[int | None, bool]) -> str:
+    """Nobody answered or the entry itself failed, or it answered and did not do what was asked."""
+    status, passed = answer
+    if status is None or status >= 500:
+        return 'unreachable'
+    return 'ok' if passed else 'refused'
+
+
+def outside_state(env: dict, origin: str, name: str, token: str, probes=('login', 'command')) -> dict:
+    """One owner login and one harmless command to this machine's own client, asked at one address."""
+    asks = {'login': lambda: outside_login(origin, env.get('ADMIN_PASSWORD') or ''),
+            'command': lambda: outside_command(origin, membership_target(env.get('SHELL_NAME') or name), token)}
+    return {probe: outside_verdict(asks[probe]()) for probe in probes}
 
 
 def require_outside_works(before: dict, env: dict, origin: str, name: str, token: str) -> None:
@@ -3327,14 +3332,22 @@ def require_outside_works(before: dict, env: dict, origin: str, name: str, token
     Raising here takes the caller's existing rollback. What did not work before is
     never required: an entry or another node that is already down rolls nothing back.
     """
-    lost = [probe for probe, worked in before.items() if worked]
+    lost = [probe for probe, verdict in before.items() if verdict == 'ok']
     deadline = time.monotonic() + OUTSIDE_CHECK_TIMEOUT_SECS
-    while lost:
-        after = outside_state(env, origin, name, token)
-        lost = [probe for probe in lost if not after[probe]]
-        if not lost or time.monotonic() + OUTSIDE_CHECK_INTERVAL_SECS >= deadline:
-            break
-        time.sleep(OUTSIDE_CHECK_INTERVAL_SECS)
+    after = {}
+    while lost and time.monotonic() < deadline:
+        after = outside_state(env, common_origin(env, origin), name, token, lost)
+        lost = [probe for probe in lost if after[probe] != 'ok']
+        if lost and time.monotonic() + OUTSIDE_CHECK_INTERVAL_SECS < deadline:
+            time.sleep(OUTSIDE_CHECK_INTERVAL_SECS)
+    if lost and all(after.get(probe) == 'unreachable' for probe in lost):
+        # Nobody answers at the common address. When the new build answers this machine
+        # directly, the entry or another node is down and nothing is rolled back.
+        local = outside_state(env, origin, name, token, lost)
+        lost = [probe for probe in lost if local[probe] != 'ok']
+        if not lost:
+            print('warning: the common address does not answer after the switch; the new build '
+                  'answers this machine directly, nothing rolled back', file=sys.stderr)
     if lost:
         raise RuntimeFailure('outside check failed after the switch: ' + ', '.join(sorted(lost))
                              + ' worked before the update and not after it')
@@ -5287,7 +5300,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         raise
 
     # What works from outside before the switch must work again after it.
-    outside = outside_state(env, origin, name, token)
+    outside = outside_state(env, common_origin(env, origin), name, token)
     # Never fall back to a stop/start update if the configured listener is down.
     if socket_unit_path(name).is_file():
         if ordered_invitation and not ordered_settings(config, None, env)[0]:
