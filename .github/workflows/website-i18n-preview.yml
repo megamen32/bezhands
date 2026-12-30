@@ -1,0 +1,16 @@
+name: Website language preview
+
+on:
+  push:
+    branches: [feature/i18n-site]
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: node website/scripts/check-http.mjs https://became.bezrabotnyi.com
