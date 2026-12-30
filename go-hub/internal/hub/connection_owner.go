@@ -18,6 +18,9 @@ func personalProfile(r *http.Request) (AccessProfile, bool) {
 }
 
 func (s *Server) personalChildRequest(r *http.Request, child Agent) *http.Request {
+	if child.Kind == floatingKind {
+		return floatingOwnerRequest(r, child)
+	}
 	if r == nil || !isChildMCPAgent(child) || firstString(child.Meta, "owner_profile_id") == "" || !agentOwnerProfileAllowed(r, child) || !profileAllowsTarget(r, child.AgentID) {
 		return r
 	}

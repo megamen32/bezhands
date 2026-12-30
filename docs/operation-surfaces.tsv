@@ -320,7 +320,7 @@ HTTP	go-hub/internal/hub	POST /mcp-relay/call_mcp_tool	s.requireCtl(s.mcpRelayCa
 HTTP	go-hub/internal/hub	POST /mcp-relay/expand	s.requireCtl(s.mcpRelayExpand))	token_output.go:mcpRelayExpand	96305b351bb77678	related: expansion; published: POST /mcp-relay/expand
 HTTP	go-hub/internal/hub	POST /mcp-relay/list_mcp_tools	s.requireCtl(s.mcpRelayTools))	server.go:mcpRelayTools	5518ee2d66a23ce3	related: local vs relay discovery
 HTTP	go-hub/internal/hub	POST /mcp-relay/register	s.mcpRelayRegister)	server.go:mcpRelayRegister	d225819a82a8d051	no verified counterpart
-HTTP	go-hub/internal/hub	POST /mcp-relay/result/	s.mcpRelayResult)	server.go:mcpRelayResult	a0e0290221edeb58	no verified counterpart
+HTTP	go-hub/internal/hub	POST /mcp-relay/result/	s.mcpRelayResult)	server.go:mcpRelayResult	a91d572c0fb88ff7	no verified counterpart
 HTTP	go-hub/internal/hub	POST /mcp-relay/shell_exec	s.requireCtl(s.mcpRelayShellExec))	server.go:mcpRelayShellExec	2e707f51a5bffd71	related: shell execution
 HTTP	go-hub/internal/hub	POST /mcp-relay/tools	s.requireCtl(s.mcpRelayTools))	server.go:mcpRelayTools	5518ee2d66a23ce3	related: local vs relay discovery; published: POST /mcp-relay/tools
 HTTP	go-hub/internal/hub	POST /oauth/authorize	s.oauthAuthorize)	server.go:oauthAuthorize	a19fa349b4fd2b52	alias: authorization
@@ -402,6 +402,10 @@ Limit	child search	childSearchSchemaTTL	search projection only	5 * time.Minute	s
 Limit	child search	childSearchWarmLimit	search projection only	96	search_child_catalog.go	dynamic discovery
 MCP	control:hub	control_catalog	target/profile/action filtered	section	135ce5551bec824e	related: settings read
 MCP	control:hub	diagnose	target/profile/action filtered		fdca8d9bd184204b	related: diagnosis
+MCP	control:hub	floating_mcp list	target/profile/action filtered	action!,allowed_tools,from,headers,name,owner_profile_id,title,url	e8fa351bec6948f0	no verified counterpart
+MCP	control:hub	floating_mcp move	target/profile/action filtered	action!,allowed_tools,from,headers,name,owner_profile_id,title,url	e8fa351bec6948f0	no verified counterpart
+MCP	control:hub	floating_mcp remove	target/profile/action filtered	action!,allowed_tools,from,headers,name,owner_profile_id,title,url	e8fa351bec6948f0	no verified counterpart
+MCP	control:hub	floating_mcp set	target/profile/action filtered	action!,allowed_tools,from,headers,name,owner_profile_id,title,url	e8fa351bec6948f0	no verified counterpart
 MCP	control:hub	settings_get	target/profile/action filtered		fdca8d9bd184204b	related: settings read
 MCP	control:hub	settings_history	target/profile/action filtered		fdca8d9bd184204b	related: settings history
 MCP	control:hub	settings_rollback	target/profile/action filtered	expected_revision{"minimum": 0},revision!{"minimum": 1}	795931c164765d43	related: settings rollback
@@ -445,6 +449,10 @@ MCP	hub	file_share revoke	target/profile/action filtered	action!,context,hash,id
 MCP	hub	file_share upload_url	target/profile/action filtered	action!,context,hash,id,max_size{"minimum": 0},name,overwrite,path,single_use,target,ttl_seconds{"maximum": 86400, "minimum": 1}	8f9de31fa2363efc	related: file transfer
 MCP	hub	fleetExec	target/profile/action filtered	approval_ids,cmd!,context,cwd,idempotency_key{"maxLength": 200, "minLength": 1},servers,timeout	7f919a863db9e6f0	related: shell execution
 MCP	hub	fleet_transfer	target/profile/action filtered	context,destination!,destination_path!{"minLength": 1},resume_id,source!,source_path!{"minLength": 1}	d18e212a9f9cce45	related: file transfer
+MCP	hub	floating_mcp list	target/profile/action filtered	action!,allowed_tools,from,headers,name,owner_profile_id,title,url	e8fa351bec6948f0	no verified counterpart
+MCP	hub	floating_mcp move	target/profile/action filtered	action!,allowed_tools,from,headers,name,owner_profile_id,title,url	e8fa351bec6948f0	no verified counterpart
+MCP	hub	floating_mcp remove	target/profile/action filtered	action!,allowed_tools,from,headers,name,owner_profile_id,title,url	e8fa351bec6948f0	no verified counterpart
+MCP	hub	floating_mcp set	target/profile/action filtered	action!,allowed_tools,from,headers,name,owner_profile_id,title,url	e8fa351bec6948f0	no verified counterpart
 MCP	hub	instruction_sets get	target/profile/action filtered	action!,content,etag,id	ea7193cea6667fd0	verified: named non-default read; verified: default instruction read; pair: default read
 MCP	hub	instruction_sets list	target/profile/action filtered	action!,content,etag,id	ea7193cea6667fd0	verified: instruction list
 MCP	hub	instruction_sets update	target/profile/action filtered	action!,content,etag,id	ea7193cea6667fd0	partial: append vs replace; pair: default replacement; pair: named replacement

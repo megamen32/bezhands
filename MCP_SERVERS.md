@@ -6,6 +6,8 @@ second ShellMCP service. Standalone ShellMCP remains supported for executor-only
 installations. Both use the same child-management API.
 For connecting the AI client itself to GPTAdmin, see [Integrations](docs/INTEGRATIONS.md).
 
+An HTTP server that should not depend on one machine can belong to the whole network instead: [floating MCP servers](docs/FLOATING_MCP.md).
+
 ## Add from a terminal
 
 Run `gptadmin mcp add` for the interactive wizard, or use a complete command:

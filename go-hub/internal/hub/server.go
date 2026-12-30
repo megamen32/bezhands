@@ -766,6 +766,7 @@ type Server struct {
 	fleetTransferAllowlistErr error
 	meshCore                  *meshroute.Verifier
 	meshCoreErr               error
+	floating                  *floatingServers
 	ordered                   *orderedControl
 	peerTLS                   *peerTLS
 	nodePeerClient            *http.Client
@@ -4781,24 +4782,44 @@ func (s *Server) mcpRelayResult(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]any{"detail": "relay job already has a terminal result"})
 		return
 	}
+	var failure any
+	if res.OK != nil && !*res.OK {
+		if failure = res.Error; failure == nil {
+			failure = "the MCP server reported a failure without a reason"
+		}
+	}
+	if err := s.finishRelayJobLocked(job, res.Result, failure); err != nil {
+		log.Printf("task result commit failed: %v", err)
+		s.mu.Unlock()
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task result persistence failed; retry delivery"})
+		return
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// finishRelayJobLocked stores the end of a relay job and wakes who waits for it.
+func (s *Server) finishRelayJobLocked(job *relayJob, result map[string]any, failure any) error {
 	change := s.beginTaskMutationLocked(job.ID)
 	job.DoneAt = nowFloat()
-	job.Result = mapValue(s.maskOutput(nil, res.Result, true))
-	if res.OK != nil && !*res.OK {
+	job.Result = mapValue(s.maskOutput(nil, result, true))
+	job.Status = "completed"
+	if failure != nil {
 		job.Status = "failed"
-		job.Error = s.maskOutput(nil, res.Error, true)
-	} else {
-		job.Status = "completed"
+		job.Error = s.maskOutput(nil, failure, true)
 	}
 	// A dispatch job that shares the task id follows the receipt into its
 	// terminal state, so no record of this task stays unfinished.
 	s.finishTaskRecordsLocked(job.ID, job.Status, job.Error)
-	for _, entry := range s.idempotency {
+	for key, entry := range s.idempotency {
 		if entry.JobID == job.ID {
 			entry.Response = cloneMap(relayJobResponse(job))
+			if notExecuted(failure) {
+				delete(s.idempotency, key)
+			}
 		}
 	}
-	fields := map[string]any{"server_id": agentID, "job_id": res.ID, "status": job.Status}
+	fields := map[string]any{"server_id": job.AgentID, "job_id": job.ID, "status": job.Status}
 	if job.TraceID != "" {
 		fields["trace_id"] = job.TraceID
 	}
@@ -4807,14 +4828,10 @@ func (s *Server) mcpRelayResult(w http.ResponseWriter, r *http.Request) {
 	}
 	s.addAuditLocked("mcp_result", fields)
 	if err := change.commit(); err != nil {
-		log.Printf("task result commit failed: %v", err)
-		s.mu.Unlock()
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task result persistence failed; retry delivery"})
-		return
+		return err
 	}
 	s.cond.Broadcast()
-	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	return nil
 }
 
 func (s *Server) mcpRelayServers(w http.ResponseWriter, r *http.Request) {
@@ -5116,6 +5133,9 @@ func (s *Server) publicAgentsLocked(r *http.Request) []Agent {
 		if supportsPairedFileTarget(member) {
 			agents = append(agents, s.withExposeMetaLocked(fileAgentForShell(member), r))
 		}
+	}
+	for _, agent := range s.floatingAgents() {
+		agents = append(agents, s.withExposeMetaLocked(agent, r))
 	}
 	bindings := s.validPublicBindingsLocked()
 	usedSlugs := map[string]bool{}
@@ -5864,6 +5884,9 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 			key, fromClient, repeated = s.keyForOperation(r, target, toolName, args)
 			serverKey = !fromClient
 		}
+		if _, floats := s.floatingRecord(target); floats {
+			r = withKeyBirth(r, key, serverKey, repeated)
+		}
 	} else {
 		key = strings.TrimSpace(key)
 	}
@@ -6013,6 +6036,9 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 	entry.Response = cloneMap(response)
 	entry.Status = status
 	close(entry.Done)
+	if notExecuted(response["error"]) {
+		delete(s.idempotency, entryKey)
+	}
 	if entry.JobID != "" {
 		if err := s.saveTaskStateLocked(entry.JobID); err != nil {
 			log.Printf("task/idempotency state save failed: %v", err)
@@ -6527,6 +6553,9 @@ func (s *Server) enqueueRelayWithTraceParentForRequest(r *http.Request, agentID,
 	} else {
 		s.recordVaultUsesLocked(r, id)
 		s.relayQueues[agentID] = append(s.relayQueues[agentID], id)
+		if record, floats := s.floatingRecord(agentID); floats {
+			go s.runFloatingJob(id, record, keyBirth(r))
+		}
 	}
 	s.cond.Broadcast()
 	s.mu.Unlock()
@@ -6651,6 +6680,9 @@ func (s *Server) callHubToolForRequest(r *http.Request, name string, args map[st
 	}
 	if isWebhookHubTool(name) {
 		return s.callWebhookHubTool(name, args)
+	}
+	if name == floatingTool {
+		return s.callFloatingTool(r, args)
 	}
 	if name == "expand" {
 		return s.expandOperation(r, args), http.StatusOK
@@ -7327,6 +7359,7 @@ func (s *Server) hubTools() []map[string]any {
 func hubTools() []map[string]any {
 	tools := []map[string]any{
 		publishPortDefinition(),
+		floatingToolDefinition(),
 		{"name": "discover", "description": "Find hosts and children by name/ref. Query password, secret or API key for secret_request. Setup help: control:hub control_catalog(section=deployment).", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}, "status": map[string]any{"type": "string"}, "detail": toolOutputDetailSchema(), "client": connectorClientSchema()}}},
 		searchToolDefinition(),
 		{"name": "schema", "description": "Read the exact input schema for one named target tool, or compact target tool summaries. Use search for MCP tool catalog discovery.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"target": map[string]any{"type": "string"}, "tool": map[string]any{"type": "string"}, "detail": toolOutputDetailSchema()}, "required": []string{"target"}, "additionalProperties": false}, "annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}},
@@ -7402,7 +7435,7 @@ func controlToolNames() []string {
 
 func controlTools(target string) []map[string]any {
 	if target == "control:hub" {
-		allowed := map[string]bool{"settings_schema": true, "settings_get": true, "settings_set": true, "settings_history": true, "settings_rollback": true, "handover_status": true, "handover_start": true, "diagnose": true, "webhook_routes_list": true, "webhook_route_create": true, "webhook_route_replace": true, "webhook_route_delete": true, "webhook_job_get": true}
+		allowed := map[string]bool{"settings_schema": true, "settings_get": true, "settings_set": true, "settings_history": true, "settings_rollback": true, "handover_status": true, "handover_start": true, "diagnose": true, "webhook_routes_list": true, "webhook_route_create": true, "webhook_route_replace": true, "webhook_route_delete": true, "webhook_job_get": true, floatingTool: true}
 		out := []map[string]any{}
 		for _, tool := range hubTools() {
 			if allowed[firstString(tool, "name")] {
@@ -10048,7 +10081,10 @@ func (s *Server) resolveExposedAgent(slug string) (Agent, bool) {
 	if a, ok := pick(exact); ok {
 		return a, true
 	}
-	return pick(byName)
+	if a, ok := pick(byName); ok {
+		return a, true
+	}
+	return s.floatingBySlug(want)
 }
 
 // slugLivenessScore prefers a child whose parent shell is currently polling;
