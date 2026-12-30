@@ -256,7 +256,7 @@ LINKS = {
     'related: connection setup': link('connect-mcp|mcp-connect;mcp connect|self-install|install-self', 'GET /connect;GET /connect.json'),
     'related: client inventory': link('tokens', '* /admin/api/clients', 'access_clients list'),
     'related: local vs connection diagnostics': link('auth-diagnose', 'GET /admin/api/connection-debug'),
-    'related: relay agents': link(http='* /mcp-relay/agents;* /mcp-relay/list_mcp_agents', mcp='discover'),
+    'related: relay agents': link(http='* /mcp-relay/agents', mcp='discover'),
     'alias: authorization': link(http='GET /authorize;GET /oauth/authorize;POST /authorize;POST /oauth/authorize'),
     'alias: token exchange': link(http='POST /token;POST /oauth/token'),
     'alias: browser tabs': link(http='POST /api/v1/cloud-os/browser/pages;POST /api/v1/cloud-os/browser/tabs'),
