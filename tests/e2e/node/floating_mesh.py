@@ -25,6 +25,7 @@ import uuid
 
 from ordered_ingress import start_ingress
 from ordered_mesh import main, stop, wait
+from ordered_slow_commit import daemon
 
 ENTRY = 'http://192.0.2.3:4447'
 SERVER = 'http://192.0.2.1:4600/mcp'
@@ -211,6 +212,8 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
         process.wait()
     print('one key at the woken former leader and at its successor, runs:', [ran(f'both-{n}') for n in range(5)], flush=True)
     assert max(ran(f'both-{n}') for n in range(5)) <= 1
+    # Five minutes pass here: a node that stood still leads no sooner.
+    daemon(root / 'a', 'POST', '/v1/withdraw', dict(for_ms=0))
     wait('the first Hub leads again', leads(0))
 
     # 3. An update restarts the Hubs one after another.
