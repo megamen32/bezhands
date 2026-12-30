@@ -30,7 +30,7 @@ govern setup, resilience, MCP context cost and progressive configuration.
 | [Security](./SECURITY_DOCS.md) | Auth, tokens, OAuth, responsible disclosure |
 | [Tunnels](./TUNNELS_DOCS.md) | FRP and Cloudflare tunnels to expose the hub |
 | [Failover](./FAILOVER.md) | How fallback nodes keep BezHands alive in degraded mode and how to recover |
-| [Roadmap](./ROADMAP.md) | What's built, what's coming, open-core split |
+| [Roadmap](../ROADMAP.md) | Open tasks |
 | [FAQ](./FAQ.md) | Common questions |
 
 ## Quick links
