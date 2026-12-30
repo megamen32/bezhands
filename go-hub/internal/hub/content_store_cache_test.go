@@ -1,13 +1,11 @@
 package hub
 
 import (
-	"fmt"
-	"strings"
 	"testing"
 	"time"
 )
 
-func TestContentStoreAutomaticResultsReclaimOnlyOwnUnindexedResults(t *testing.T) {
+func TestContentStorePrincipalPressureReclaimsOnlyOwnUnindexedResults(t *testing.T) {
 	s, err := OpenContentStore(":memory:", ContentLimits{MaxSources: 4, MaxTotalBytes: 1024, TTL: time.Hour})
 	if err != nil {
 		t.Fatal(err)
@@ -105,55 +103,5 @@ func TestContentStoreAutomaticResultsFailedAdmissionRollsBack(t *testing.T) {
 	}
 	if _, err := s.Index("owner", "explicit-new", "text", "1234567890"); err == nil {
 		t.Fatal("explicit indexing exceeded its original quota")
-	}
-}
-
-func TestContentStoreAutomaticResultsGlobalPressureNeverEvictsForeignSources(t *testing.T) {
-	for _, own := range []bool{false, true} {
-		t.Run(fmt.Sprintf("own-cache-%v", own), func(t *testing.T) {
-			s, err := OpenContentStore(":memory:", ContentLimits{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer s.Close()
-			first := 0
-			if own {
-				if _, err := s.SaveFormatted("owner", codeModeResultSourceName, "text", "text", "old"); err != nil {
-					t.Fatal(err)
-				}
-				first = 1
-			}
-			tx, err := s.db.Begin()
-			if err != nil {
-				t.Fatal(err)
-			}
-			for i := first; i < 1000; i++ {
-				_, err := tx.Exec("INSERT INTO content_sources(id,principal,name,origin,format,bytes,chunks,created,expires,indexed,complete) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-					fmt.Sprintf("foreign-%d", i), "other", codeModeResultSourceName, "text", "text", 1, 0, time.Now().Unix(), time.Now().Add(time.Hour).Unix(), 0, 1)
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := tx.Commit(); err != nil {
-				t.Fatal(err)
-			}
-			_, err = s.SaveFormatted("owner", codeModeResultSourceName, "text", "text", "new")
-			if own && err != nil {
-				t.Fatalf("own cache could not free a global slot: %v", err)
-			}
-			if !own && (err == nil || !strings.Contains(err.Error(), "global content storage limit")) {
-				t.Fatalf("foreign-only cache should remain full: %v", err)
-			}
-			var foreign, total int
-			if err := s.db.QueryRow("SELECT count(*) FROM content_sources WHERE principal='other'").Scan(&foreign); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.db.QueryRow("SELECT count(*) FROM content_sources").Scan(&total); err != nil {
-				t.Fatal(err)
-			}
-			if foreign != 1000-first || total != 1000 {
-				t.Fatalf("global cache changed foreign data or exceeded limit: foreign=%d total=%d", foreign, total)
-			}
-		})
 	}
 }

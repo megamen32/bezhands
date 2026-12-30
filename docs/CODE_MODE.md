@@ -232,8 +232,10 @@ FTS5 index is built **on demand**.
 - The stored result is bound to **every** target/tool the run read, not only the
   last call. Withdrawing the right from any of them withdraws the stored
   result: a saved result is not a way around a revoked permission.
-- The handle survives a normal restart until its TTL expires. It is not bound
-  to a PID, a one-shot runtime or an instruction receipt.
+- The handle survives a normal restart, but is unavailable after expiry or
+  cache eviction. To keep an automatic result until its expiry, index it while
+  it is still available. A handle is not bound to a PID, a one-shot runtime or
+  an instruction receipt.
 
 ## Reading back the confirmed full log
 
@@ -259,10 +261,11 @@ the reason and the metadata of the available part. A partial index is only
 stored with explicit consent and carries a permanent incompleteness marker.
 Reading a saved result is not a re-execution of the original tool.
 
-## Opt-in content store
+## Explicit indexing and content retention
 
-The content store is separate from tool-schema search and is opened only when
-the script explicitly indexes content. Ordinary calls create no source.
+The content store is separate from tool-schema search. It opens on demand, for
+example when an oversized result needs saving or when the script explicitly
+indexes content. A result that fits inline does not create an automatic source.
 
 ```javascript
 const source = await index(largeText, {name:"worker log"});
@@ -275,8 +278,8 @@ same compact source metadata instead of the raw result. Select a known text
 field explicitly with `{index:true,text:"stdout"}`. Shell stdout, file text,
 and MCP text blocks are extracted as raw text. Other objects are stored as
 JSON with `format:"json"`. Spilled shell output and truncated file reads are
-rejected instead of indexing a partial tail. The 2 MiB/source limit applies to
-raw text bytes or serialized JSON bytes, including JSON envelope overhead.
+rejected instead of indexing a partial tail. The source limit applies to raw
+text bytes or serialized JSON bytes, including JSON envelope overhead.
 Pass `{name:"..."}` and optional `{target,tool}` origin to `index(text,opts)`
 when indexing a file read; source reads then recheck that target/tool access.
 A later `exec` can use
@@ -288,10 +291,21 @@ requires the same principal and rechecks the originating target/tool access
 and current target availability. Text indexed directly with `index(text)` is
 owned by that principal and has no external origin.
 
-Defaults are 2 MiB/source, 32 MiB/principal, 128 sources/principal and 24-hour
-TTL; hard maxima are 8 MiB/source, 128 MiB and 1,000 sources, and 7 days.
-Expired rows are excluded and pruned during store operations. Store creation is
-lazy under the configured Hub state directory and uses mode 0600. The returned
+The Hub settings \`content_source_max_bytes\`, \`content_total_max_bytes\`,
+\`content_max_sources\` and \`content_ttl_seconds\` apply when the store opens.
+By default they allow 64 MiB per source, 256 MiB and 1,000 sources per
+principal, with a 24-hour TTL (maximum 7 days). The shared store is limited to
+256 MiB of source payload and 1,000 sources across all principals, not the
+file size of the SQLite database.
+
+Expired sources are pruned on store operations. To admit a new automatic
+result, the Hub first evicts the caller's oldest unindexed automatic results
+if the caller is over quota, then the oldest remaining unindexed automatic
+results across principals if the shared store still needs space. Explicit
+indexing does not evict other sources, and indexed sources are not reclaimed
+under quota pressure. Read and search permissions do not change.
+
+The store is created lazily in the Hub state directory with mode 0600. The
 source handle is opaque; metadata omits content. No hidden truncation is used.
 
 ## Isolation and budgets
