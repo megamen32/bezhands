@@ -17,7 +17,7 @@ import (
 // It is also the largest result the executor can store instead of returning.
 const contentMaxSourceBytes = 64 << 20
 
-var defaultExecContentLimits = ContentLimits{MaxSourceBytes: contentMaxSourceBytes, MaxTotalBytes: 256 << 20, MaxSources: 1000, TTL: 24 * time.Hour}
+var defaultExecContentLimits = ContentLimits{MaxSourceBytes: contentMaxSourceBytes, MaxTotalBytes: maxContentTotalBytes, MaxSources: maxContentSources, TTL: 24 * time.Hour}
 
 func (s *Server) contentStoreForExec() (*ContentStore, error) {
 	s.contentMu.Lock()
