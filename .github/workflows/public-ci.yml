@@ -5,6 +5,7 @@ name: Public Product CI
     - main
     - release/**
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     branches:
     - main
     - release/**
@@ -53,6 +54,10 @@ jobs:
         python3 tools/ci_test_shards.py file-size --base "$base"
     - name: No replaced code past its removal term
       run: python3 scripts/check_remove_after.py
+    - name: Check replaced code
+      uses: megamen32/agent-herder/.github/actions/replaced-code-check@9e77ac06b03315ff253455289285c9761fcfdd4e
+      with:
+        base: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
   go-unit-tests:
     if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Go source regressions (${{ matrix.os }}, shard ${{ matrix.shard }})
