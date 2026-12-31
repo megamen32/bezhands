@@ -58,6 +58,9 @@ func (s *Server) orderedJoinPreflight(w http.ResponseWriter, r *http.Request) {
 	valid := s.membershipLoadErr == nil && g != nil && g.Name == req.Name && s.now().Before(g.ExpiresAt) &&
 		(member == nil || member.KeyHash == hashNodeSecret(req.NodeKey)) &&
 		(!g.Used || pendingOrderedJoin(g, member, req) || (g.FRPRelayIPv4 != "" && g.UsedBy == req.NodeID && member != nil))
+	if valid && strings.HasPrefix(secret, fullAdmissionBearer) {
+		valid = g.Admission.allows(req) && secret == fullAdmissionBearer+req.NodeKey
+	}
 	relay := valid && g.FRPRelayIPv4 != ""
 	s.membershipMu.Unlock()
 	if !valid {

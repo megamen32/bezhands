@@ -42,6 +42,7 @@ func saveMeshNodeConfig(path, keyPath, domainPubkey, rosterFile, rosterCache, st
 		"roster_cache":         rosterCache,
 		"status_file":          statusFile,
 		"use_n0_public_relays": true,
+		"relay_policy":         []map[string]string{{"url": ownRelayURL}},
 		"bind_addr":            "0.0.0.0:0",
 	})
 }
@@ -131,7 +132,7 @@ func (s *Server) bootstrapOrdered(ctx context.Context) (orderedConfig, error) {
 	cfg.NodeConfig = filepath.Join(dir, "mesh-node.json")
 	cfg.MeshSocket = filepath.Join(dir, "core.sock")
 	cfg.ServiceSocket = filepath.Join(dir, "control.sock")
-	meshConfig := fmt.Sprintf("socket_path = %q\nroster_file = %q\ndomain_pubkey = %q\nroster_cache = %q\nkey_path = %q\nstatus_file = %q\nuse_n0_public_relays = true\n%s\n\n[services]\ngptadmin-control = %q\n", cfg.MeshSocket, filepath.Join(dir, "roster.json"), strings.TrimSpace(string(pin)), filepath.Join(dir, "cache.json"), nodeKey, cfg.StatusFile, observerLoadLine, cfg.ServiceSocket)
+	meshConfig := fmt.Sprintf("socket_path = %q\nroster_file = %q\ndomain_pubkey = %q\nroster_cache = %q\nkey_path = %q\nstatus_file = %q\nuse_n0_public_relays = true\n%s\n%s\n\n[services]\ngptadmin-control = %q\n", cfg.MeshSocket, filepath.Join(dir, "roster.json"), strings.TrimSpace(string(pin)), filepath.Join(dir, "cache.json"), nodeKey, cfg.StatusFile, ownRelayLine, observerLoadLine, cfg.ServiceSocket)
 	if err = os.WriteFile(cfg.ObserverConfig, []byte(meshConfig), 0600); err != nil {
 		return orderedConfig{}, err
 	}

@@ -351,6 +351,9 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	if err := registerMeshStreamService(cfg); err != nil {
 		log.Printf("mesh command service was not registered: %v", err)
 	}
+	if err := useOwnRelay(cfg); err != nil {
+		log.Printf("the own relay was not set in the mesh daemon configs: %v", err)
+	}
 	control.mesh, control.observer = meshClient, observer
 	control.configured = control.rosterDomain != ""
 	s.ordered = control
