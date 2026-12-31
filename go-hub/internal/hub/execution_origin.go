@@ -61,15 +61,19 @@ func (s *Server) withLaunchConnection(r *http.Request, claims map[string]any) *h
 		if profile, ok := AccessProfileFromRequest(r); ok && profile.ID == record.ProfileID {
 			personal = profile
 		}
-	} else if !managed && registered && oauthHasOwnerRole(client) {
+	} else if !managed && registered {
 		// A reconnect may explicitly designate the unrestricted full-owner
-		// profile. Preserve that selection for the child-owner fence instead
-		// of treating only the legacy unnamed owner connection as personal.
+		// profile while retaining the ordinary client role. Preserve that
+		// selection for the child-owner fence only after onboarding; restricted,
+		// unrelated and unbound profiles never become personal roots.
 		profileID := client.ProfileID
 		if profileID == "" {
 			profileID = "owner-superuser"
 		}
-		if profile := s.accessProfiles[profileID]; oauthUnrestrictedOwnerProfile(profile) {
+		profile := s.accessProfiles[profileID]
+		explicitFull := oauthHasOwnerRole(client) ||
+			(client.Role == "client" && client.Onboarded && client.ProfileID == profile.ID)
+		if explicitFull && oauthUnrestrictedOwnerProfile(profile) {
 			personal = profile
 		}
 	}
