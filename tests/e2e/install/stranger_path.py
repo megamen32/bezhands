@@ -572,10 +572,12 @@ def port_open(port):
 def site_answer():
     """What the address inside the site command answers from this machine. Effect."""
     url = re.search(r'https://\S+', README_COMMAND).group(0)
-    code, output = run_text(['curl', '-sS', '-m', '20', '-o', '/dev/null', '-w', '%{http_code} from %{remote_ip} in %{time_total}s', url], timeout=40)
+    code, output = run_text(['curl', '-sS', '-m', '20', '-w', '\n%{http_code} from %{remote_ip} in %{time_total}s', url], timeout=40)
     if code != 0:
         return f'{url} does not answer from this machine: curl exit {code} {output.strip()}'
-    return f'{url} answers {output.strip()}'
+    body, _, stats = output.rpartition('\n')
+    first = next((line for line in body.splitlines() if line.strip()), '')
+    return f'{url} answers {stats}, {len(body)} bytes, first line «{first[:60]}»'
 
 
 def installer_failure(code, output):
@@ -610,12 +612,15 @@ def learn_installation(world, output):
 
 def install(world):
     """The landing-page command as written; when the landing host is away, the way round the README gives."""
+    started = time.monotonic()
     code, output = under_terminal(README_COMMAND, cwd=world.work, timeout=15 * 60)
+    seconds = time.monotonic() - started
     (world.work / 'install.log').write_text(public_log(output))
     away = installer_failure(code, output)
     if away:
         # A failed download leaves bash an empty script: exit 0 and not a word.
-        away = f'the site command installed nothing ({away}; it printed {len(output.strip())} characters; {site_answer()})'
+        away = (f'the site command installed nothing ({away}; it ran {seconds:.0f} s and exited {code}, '
+                f'printed {len(output.strip())} characters; {site_answer()})')
         code, output = under_terminal(GITHUB_COMMAND, cwd=world.work, timeout=15 * 60)
         (world.work / 'install-github.log').write_text(public_log(output))
         if again := installer_failure(code, output):
@@ -672,10 +677,32 @@ def connect_page(world):
     return world.mcp_url
 
 
+ADDRESS_DID_NOT_ANSWER = re.compile(r'unreachable|fetch failed|Connect Timeout|ECONNREFUSED|ETIMEDOUT|ECONNRESET')
+
+
+def start_client(world, attempts=3):
+    """The Inspector with its first login, started as a person starts a client that only said the address did not
+    answer: again, twice. Effect."""
+    said = ''   # what the newcomer read first
+    for attempt in range(1, attempts + 1):
+        run = Inspector(world.mcp_url, 'discover', {}, login=True)
+        try:
+            return run, run.wait_for('[oauth] authorization: open ', 300), attempt, said
+        except StepFailure as error:
+            if run.process.poll() is None:
+                run.process.kill()
+            run.finish(30)
+            if attempt == attempts or not ADDRESS_DID_NOT_ANSWER.search(str(error)):
+                raise
+            time.sleep(15)
+            said = said or tail(str(error), 160)
+    raise AssertionError('unreachable')
+
+
 def login_and_connect_mcp(world):
     """The MCP Inspector meets the hub's sign-in and consent screens in the person's browser."""
-    run = Inspector(world.mcp_url, 'discover', {}, login=True)
-    approve_in_browser(world, run.wait_for('[oauth] authorization: open ', 300))
+    run, address, attempt, said = start_client(world)
+    approve_in_browser(world, address)
     first = []
 
     def call(tool, arguments):
@@ -688,7 +715,8 @@ def login_and_connect_mcp(world):
     world.guess('login_and_connect_mcp', 'Один пароль назван тремя способами: «пароль администратора» на /connect, «Пароль владельца» '
                 'в окне входа и ADMIN_PASSWORD в файле настроек. Название подключения вводится на экране прав, а не в клиенте. Экран прав '
                 'спрашивает «Что сделать» и оставляет выбранным «Оставить как есть»; что даст «Полный доступ владельца» — не сказано.')
-    return f'signed in, connection «{CONNECTION}», machine {world.host}'
+    again = '' if attempt == 1 else f'; the public address answered the client on attempt {attempt}, before: {said}'
+    return f'signed in, connection «{CONNECTION}», machine {world.host}{again}'
 
 
 def run_command(world):
