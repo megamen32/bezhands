@@ -746,7 +746,7 @@ emit_release_bundle() {
     CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" go -C desktop-status build -mod=readonly -trimpath -ldflags='-s -w' -o "$tmp/bin/gptadmin-status" .
     if [[ "$platform" == ubuntu ]]; then
       # The native CLI: a fresh Linux install needs no Python (deploy/install.sh extracts it).
-      CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" go -C go-hub build -mod=readonly -trimpath -buildvcs=false \
+      env CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" go -C go-hub build -mod=readonly -trimpath -buildvcs=false \
         -ldflags "-s -w -X main.buildVersion=$BUILD_VERSION -X main.gitCommit=$GIT_COMMIT" -o "$tmp/bin/bezhands" ./cmd/bezhands
     fi
   elif [[ "$goos" == android ]]; then
