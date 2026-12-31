@@ -13,7 +13,7 @@ import argparse
 import ctypes
 import errno
 import fcntl
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import threading
 import hashlib
 from http.client import HTTPException
@@ -78,6 +78,8 @@ MAX_NODE_RELEASES = 5
 HEALTH_TIMEOUT_SECS = 30.0
 DRAIN_POLL_INTERVAL_SECS = 2.0
 HTTP_CALL_TIMEOUT_SECS = 5.0
+# A generic admin route may be a slow write; a short timeout would leave its outcome unknown.
+ADMIN_API_TIMEOUT_SECS = 120.0
 # Drain snapshots may wait behind durable task-store commits on a busy Hub.
 DRAIN_HTTP_TIMEOUT_SECS = 20.0
 JOIN_HTTP_TIMEOUT_SECS = 15.0
@@ -92,6 +94,8 @@ SOCKET_START_TIMEOUT_SECS = 45.0
 ELF_MAGIC = b'\x7fELF'
 DEFAULT_BIND = ('127.0.0.1', 9001)
 DRAIN_ENDPOINT = '/admin/api/node/drain'
+UPDATE_TURN_ENDPOINT = '/admin/api/node/update-turn'
+UPDATE_TURN_REFUSED = 'update turn refused: '
 HANDOFF_ENDPOINT = '/admin/api/node/handoff'
 JOIN_ENDPOINT = '/admin/api/nodes/join'
 GRANT_ENDPOINT = '/admin/api/nodes/grant'
@@ -142,6 +146,8 @@ ProtectSystem=full
 '''
 
 
+# REMOVE_AFTER(1280): 1279 and older had systemd start the updates. From 1280 on
+# the node starts them; a rollback to 1279 needs its timer again.
 AUTOUPDATE_TIMER_TEXT = '''[Unit]
 Description=Periodic public BezHands Full updates
 
@@ -153,6 +159,29 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 '''
+
+
+def restore_former_timer(runner, manifest):
+    """After a rollback to a release that does not start its own updates."""
+    if (manifest.get('build_version') or 0) >= 1280 or AUTOUPDATE_TIMER_PATH.is_file():
+        return
+    try:
+        enabled = json.loads(AUTOUPDATE_CONFIG.read_text()).get('enabled') is True
+    except (OSError, ValueError, AttributeError):
+        enabled = False
+    if enabled:
+        atomic_write(AUTOUPDATE_TIMER_PATH, AUTOUPDATE_TIMER_TEXT, 0o644)
+        systemctl(runner, 'daemon-reload')
+        systemctl(runner, 'enable', '--now', AUTOUPDATE_TIMER)
+
+
+def remove_former_timer(runner):
+    if AUTOUPDATE_TIMER_PATH.exists():
+        runner.run(['systemctl', 'disable', '--now', AUTOUPDATE_TIMER], timeout=30)
+        AUTOUPDATE_TIMER_PATH.unlink()
+        systemctl(runner, 'daemon-reload')
+
+
 PRIMARY_ENV_FILE = Path('/etc/gptadmin/nodes/primary.env')
 PRIMARY_BASE_ENV_FILE = Path('/etc/gptadmin/gptadmin.env')
 PRIMARY_BINARY = Path('/opt/gptadmin/bin/gptadmin-node')
@@ -613,7 +642,7 @@ def verify_manifest_schema(manifest, expected_arch: str, *, stored: bool = False
 
 # Releases stay compatible with the previous one only, so a later Full may rely
 # on what this one migrated. Raise it with every release; a test compares it with VERSION.
-OLDEST_UPDATABLE_BUILD = 1278
+OLDEST_UPDATABLE_BUILD = 1279
 
 
 def update_path_refusal(installed, candidate: int) -> str | None:
@@ -1105,6 +1134,7 @@ def refresh_installed_helpers(verified_root, destination=None):
     helpers stay root owned and not group/other writable.
     """
     destination = Path(destination) if destination is not None else HELPER_INSTALL_DIR
+    destination.mkdir(mode=0o755, parents=True, exist_ok=True)
     for name in ('gptadmin_node_manage.py', 'gptadmin_node_probe.py',
                  'gptadmin_node_autoupdate.py', 'gptadmin_dns_sweb.py'):
         source = Path(verified_root) / 'scripts' / name
@@ -1383,7 +1413,10 @@ def transition_release(layout: Layout, phase: str, **fields) -> dict:
     previous = None
     path = layout.release_receipt('primary')
     if path.is_file():
-        previous = json.loads(path.read_text()).get('phase')
+        prior = json.loads(path.read_text())
+        previous = prior.get('phase')
+        if prior.get('activation_only') is True:
+            fields['activation_only'] = True
     if previous is not None and phase not in _RELEASE_TRANSITIONS.get(previous, set()):
         raise PreflightError(f'invalid release phase transition {previous!r} -> {phase!r}')
     receipt = {'phase': phase, **fields}
@@ -1475,6 +1508,8 @@ def reconcile_release(layout: Layout, runner, env: dict | None = None,
     phase = receipt.get('phase')
     if phase in ('committed', 'rolled-back'):
         return {'recovered': False, 'action': phase, 'phase': phase}
+    if receipt.get('activation_only') is True:
+        raise RuntimeFailure('incomplete guarded current activation requires manual recovery')
     if phase == 'manual-required':
         raise RuntimeFailure('previous release requires manual recovery')
     if phase not in ('staged', 'canary', 'handoff', 'switching', 'starting'):
@@ -1967,6 +2002,21 @@ def reusable_release_slot(layout, name, manifest):
                 continue
         return path
     return None  # every identical slot is current, protected or in use: unpack another
+
+
+def verified_site_current_slot(layout, manifest, expected_revision):
+    """Allow guarded site activation of the exact already-current package."""
+    if not expected_revision or manifest.get('git_commit') != expected_revision:
+        raise PreflightError('guarded current activation requires the exact target CAS')
+    require_current_revision(layout, expected_revision)
+    current = current_target(layout)
+    if current is None or current.parent.resolve() != layout.versions_root().resolve():
+        raise PreflightError('guarded current activation requires a managed current slot')
+    info = current.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o022 or current.is_mount() or checked_release(current) != manifest):
+        raise PreflightError('guarded current activation requires the exact verified package')
+    return current
 
 
 def capture_completed_staging_owner(layout, staging, owner):
@@ -2694,7 +2744,7 @@ def update_planned_process_owned(layout, runner, *, name, staging, manifest, cur
 def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                      manifest: dict, env: dict, token: str,
                                      expected_revision: str | None = None, rollback: bool = False,
-                                     invitation=None, budget=None) -> dict:
+                                     invitation=None, budget=None, site_current_activation=False) -> dict:
     """Socket-primary release state machine. Caller owns lifecycle_lock."""
     origin = origin_from_env(env)
     if not socket_activation_enabled(runner, origin, token):
@@ -2712,10 +2762,13 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
     target_commit = str(manifest.get('git_commit', ''))
     if not re.fullmatch(r'[0-9a-f]{40}', previous_commit) or not re.fullmatch(r'[0-9a-f]{40}', target_commit):
         raise PreflightError('release commits are not canonical full SHA values')
+    if site_current_activation and verified_site_current_slot(layout, manifest, expected_revision) != staging:
+        raise PreflightError('guarded current activation changed before socket handoff')
     final = release_slot(layout, staging, target_commit, rollback)
     write_release_receipt(layout, {'phase': 'staged', 'previous_dir': current.name,
                                    'previous_commit': previous_commit,
-                                   'target_dir': final.name, 'target_commit': target_commit})
+                                   'target_dir': final.name, 'target_commit': target_commit,
+                                   **({'activation_only': True} if site_current_activation else {})})
     switched = False
     operation_id = 'node-release:' + target_commit
     restore_invitation = None
@@ -2730,13 +2783,17 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                            previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit,
                            handoff=handoff, canary=canary)
-        atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
+        if not site_current_activation:
+            atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
         transition_release(layout, 'switching', previous_dir=current.name,
                            previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit,
                            handoff=handoff, canary=canary)
-        switch_current(layout, final, expected_revision=previous_commit)
-        switched = True
+        if not site_current_activation:
+            switch_current(layout, final, expected_revision=previous_commit)
+            switched = True
+        else:
+            require_current_revision(layout, expected_revision)
         transition_release(layout, 'starting', previous_dir=current.name,
                            previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit,
@@ -2763,6 +2820,8 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
             budget.cleanup()
         unambiguous = current_target(layout) in (current, final)
         try:
+            if site_current_activation and current_target(layout) != current:
+                raise RuntimeFailure('shared current changed during guarded site activation')
             if switched or current_target(layout) != current:
                 active = current_target(layout)
                 active_commit = _manifest_for_dir(active).get('git_commit') if active else None
@@ -2781,9 +2840,9 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                                expected_commit=previous_commit,
                                                expected_dir=current)
             wait_ordered_observer(layout, 'primary', env, current, origin, restored['pid'])
-            atomic_link(layout.previous_link(), current,
-                        versions_root=layout.versions_root())
-            transition_release(layout, 'rolled-back', previous_dir=current.name,
+            if not site_current_activation:
+                atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
+            transition_release(layout, 'manual-required' if site_current_activation else 'rolled-back', previous_dir=current.name,
                                previous_commit=previous_commit,
                                target_dir=final.name, target_commit=target_commit,
                                error=str(error))
@@ -2793,27 +2852,30 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                target_dir=final.name, target_commit=target_commit,
                                error=str(error), rollback_error=str(rollback_error))
             raise RuntimeFailure(f'primary release and rollback failed: {rollback_error}') from None
-        if (unambiguous and isinstance(error, UpdateDeadlineExceeded)
+        if (not site_current_activation and unambiguous and isinstance(error, UpdateDeadlineExceeded)
                 and restored.get('handoff', {}).get('state') == 'idle'):
             try:
                 emit_socket_deadline_rollback(layout, 'primary', current, previous_commit,
                                               target_commit, 'socket-primary', origin, token)
             except (OSError, ValueError, RuntimeFailure, PreflightError):
                 pass
+        if site_current_activation:
+            raise RuntimeFailure(f'guarded current activation failed; manual recovery required: {error}') from None
         raise RuntimeFailure(f'primary release rolled back: {error}') from None
 
 
 def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path,
                              manifest: dict, env: dict, token: str,
                              expected_revision: str | None = None, rollback: bool = False,
-                             invitation=None, budget=None) -> dict:
+                             invitation=None, budget=None, site_current_activation=False) -> dict:
     """Release any named node through its systemd-owned listening socket."""
     restore_invitation = None
     if name == 'primary':
         return update_primary_socket_controller(layout, runner, staging=staging,
                                                 manifest=manifest, env=env, token=token,
                                                 expected_revision=expected_revision, rollback=rollback,
-                                                invitation=invitation, budget=budget)
+                                                invitation=invitation, budget=budget,
+                                                site_current_activation=site_current_activation)
     origin = origin_from_env(env)
     if not socket_unit_ready_for(runner, name, env):
         raise PreflightError(f'{name} is not running through its canonical socket')
@@ -2828,10 +2890,13 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
     previous_manifest = _manifest_for_dir(current)
     previous_commit = str(previous_manifest.get('git_commit', ''))
     target_commit = str(manifest.get('git_commit', ''))
+    if site_current_activation and verified_site_current_slot(layout, manifest, expected_revision) != staging:
+        raise PreflightError('guarded current activation changed before socket handoff')
     final = release_slot(layout, staging, target_commit, rollback)
     write_release_receipt(layout, {'phase': 'staged', 'instance': name,
                                    'previous_dir': current.name, 'previous_commit': previous_commit,
-                                   'target_dir': final.name, 'target_commit': target_commit})
+                                   'target_dir': final.name, 'target_commit': target_commit,
+                                   **({'activation_only': True} if site_current_activation else {})})
     switched = False
     operation_id = f'node-release:{name}:{target_commit}'
     unit = layout.unit_instance(name)
@@ -2842,11 +2907,15 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
         handoff = writer_handoff(origin, token, operation_id=operation_id, wait_seconds=30, lease_seconds=120)
         transition_release(layout, 'handoff', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit, handoff=handoff, canary=canary)
-        atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
+        if not site_current_activation:
+            atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
         transition_release(layout, 'switching', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit, handoff=handoff, canary=canary)
-        switch_current(layout, final, expected_revision=previous_commit)
-        switched = True
+        if not site_current_activation:
+            switch_current(layout, final, expected_revision=previous_commit)
+            switched = True
+        else:
+            require_current_revision(layout, expected_revision)
         transition_release(layout, 'starting', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit, handoff=handoff, canary=canary)
         sync_cpu_budget(layout, runner, unit, final)
@@ -2867,6 +2936,8 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
             budget.cleanup()
         unambiguous = current_target(layout) in (current, final)
         try:
+            if site_current_activation and current_target(layout) != current:
+                raise RuntimeFailure('shared current changed during guarded site activation')
             if switched or current_target(layout) != current:
                 active = current_target(layout)
                 switch_current(layout, current, expected_revision=_manifest_for_dir(active).get('git_commit') if active else None)
@@ -2878,20 +2949,23 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
             wait_healthy(origin, previous_commit)
             restored = verify_inherited_socket_for(runner, name, env, origin, token, previous_commit, current)
             wait_ordered_observer(layout, name, env, current, origin, restored['pid'])
-            atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
-            transition_release(layout, 'rolled-back', instance=name, previous_dir=current.name, previous_commit=previous_commit,
+            if not site_current_activation:
+                atomic_link(layout.previous_link(), current, versions_root=layout.versions_root())
+            transition_release(layout, 'manual-required' if site_current_activation else 'rolled-back', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                                target_dir=final.name, target_commit=target_commit, error=str(error))
         except (OSError, RuntimeFailure, PreflightError, urllib.error.URLError) as rollback_error:
             transition_release(layout, 'manual-required', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                                target_dir=final.name, target_commit=target_commit, error=str(error), rollback_error=str(rollback_error))
             raise RuntimeFailure(f'release and rollback failed: {rollback_error}') from None
-        if (unambiguous and isinstance(error, UpdateDeadlineExceeded)
+        if (not site_current_activation and unambiguous and isinstance(error, UpdateDeadlineExceeded)
                 and restored.get('handoff', {}).get('state') == 'idle'):
             try:
                 emit_socket_deadline_rollback(layout, name, current, previous_commit,
                                               target_commit, 'socket', origin, token)
             except (OSError, ValueError, RuntimeFailure, PreflightError):
                 pass
+        if site_current_activation:
+            raise RuntimeFailure(f'guarded current activation failed; manual recovery required: {error}') from None
         raise RuntimeFailure(f'release rolled back: {error}') from None
 
 def select_rollback_dir(versions_root: Path, current: Path | None, explicit: str | None) -> Path:
@@ -3253,6 +3327,29 @@ def wait_ordered_observer(layout, name, env, slot, origin, pid):
     raise RuntimeFailure(f'packaged {observer} did not confirm fresh signed membership for the installed identity')
 
 
+def update_turn(origin: str, token: str, action: str, manifest: dict | None = None) -> None:
+    """Hubs that vote update one after another: the running Hub asks the others."""
+    target = {key: (manifest or {}).get(key) for key in ('build_version', 'git_commit')}
+    try:
+        status, payload = http_json('POST', origin + UPDATE_TURN_ENDPOINT, token=token,
+                                    body={'action': action, **({'target': target} if manifest else {})}, timeout=20)
+    except (OSError, HTTPException) as error:
+        if isinstance(getattr(error, 'reason', error), ConnectionRefusedError):
+            return  # Nobody loses a Hub that does not run, and an update may repair it.
+        raise RuntimeFailure(UPDATE_TURN_REFUSED + 'сервер не ответил') from None
+    if status == 409:
+        raise RuntimeFailure(UPDATE_TURN_REFUSED + str((payload or {}).get('detail') or 'без причины'))
+    if status != 404 and not 200 <= status < 300:  # A Hub of 1279 or older has no such question.
+        raise RuntimeFailure(f'{UPDATE_TURN_REFUSED}HTTP {status}')
+
+
+def package_target(package) -> dict:
+    """What the package calls itself. Whether that is true is verified later."""
+    with suppress(OSError, KeyError, ValueError, tarfile.TarError), tarfile.open(package, 'r:gz') as archive:
+        return json.load(archive.extractfile('manifest.json'))
+    return {}
+
+
 def drain_begin(origin: str, token: str) -> bool:
     """Start node drain; returns False (with a warning) for binaries without the endpoint."""
     status, payload = http_json('POST', origin + DRAIN_ENDPOINT, token=token, body={'action': 'begin'}, timeout=DRAIN_HTTP_TIMEOUT_SECS)
@@ -3306,7 +3403,7 @@ def drain_cancel(origin: str, token: str) -> bool:
 
 
 def prepare_update_drain(origin: str, token: str, wait_secs: float, require_drain: bool, budget: UpdateBudget, *,
-                         receipt: dict | None = None) -> bool:
+                         receipt: dict | None = None, last_question=None) -> bool:
     """Enter a verified drain, cancelling it if an admission response is lost."""
     active = False
     try:
@@ -3319,6 +3416,8 @@ def prepare_update_drain(origin: str, token: str, wait_secs: float, require_drai
                 raise RuntimeFailure('drain readiness unavailable; automatic update refused')
             if receipt is not None:
                 receipt.update(disposition)
+            if last_question:
+                last_question()  # The drain may have taken minutes.
         return active
     except Exception as error:
         budget.cleanup()
@@ -3646,11 +3745,11 @@ def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoi
     body = build_join_body(identity, membership_target(name), endpoints, connect_to, manifest, ordered_node_id)
     if ordered_role and not ordered_node_id:
         raise PreflightError('--ordered-role requires an installed ordered node')
-    if ordered_node_id and ordered_role not in ('candidate', 'leaf'):
-        raise PreflightError('choose --ordered-role candidate or --ordered-role leaf')
+    if ordered_node_id and ordered_role not in ('candidate', 'leaf', 'standby'):
+        raise PreflightError('choose --ordered-role candidate, leaf or standby')
     if ordered_role == 'leaf' and urllib.parse.urlsplit(origin).scheme != 'https':
         raise PreflightError('leaf requires HTTPS preflight with a role-aware writer')
-    if ordered_role == 'leaf':
+    if ordered_role in ('leaf', 'standby'):
         body['ordered_role'] = ordered_role
     final_origin = origin.rstrip('/')
     if ordered_node_id:
@@ -3675,8 +3774,8 @@ def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoi
                     raise PreflightError('leaf requires an ordered writer')
                 body.pop('ordered_node_id')
             elif probe.get('ordered') is True:
-                if ordered_role == 'leaf' and probe.get('ordered_roles') is not True:
-                    raise PreflightError('update the writer to 1279 or later before adding a leaf')
+                if ordered_role in ('leaf', 'standby') and probe.get('ordered_roles') is not True:
+                    raise PreflightError(f'update the writer to 1279 or later before adding a {ordered_role}')
                 remote = ordered_key(probe.get('ordered_domain_pubkey'))
                 if pin and remote != pin:
                     raise PreflightError('writer domain differs from independently pinned root')
@@ -3942,6 +4041,58 @@ def cmd_client_access(args, layout: Layout, runner: Runner) -> None:
     if after.get('access') != result.get('current_access'):
         raise RuntimeFailure('access readback differs; inspect the operation before retrying')
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+
+
+def admin_api_request(path: str, body: str | None) -> tuple[str, bytes | None]:
+    """Validate one admin API call into a request path (with optional ?query) and body bytes."""
+    if not path.startswith('/admin/api/') or any(c.isspace() or c == '#' for c in path) or '..' in path:
+        raise UsageError('path must be an /admin/api/ route, optionally with ?query')
+    try:
+        parsed = json.loads(body) if body is not None else None
+    except ValueError as error:
+        raise UsageError(f'--body must be a JSON object: {error}') from None
+    if parsed is not None and not isinstance(parsed, dict):
+        raise UsageError('--body must be a JSON object')
+    return path, json.dumps(parsed).encode() if parsed is not None else None
+
+
+def admin_api_result(status: int, raw: bytes) -> dict:
+    """The answer the caller reads: HTTP status plus the decoded body."""
+    try:
+        body = json.loads(raw) if len(raw) <= 4 * 1024 * 1024 else None
+    except (ValueError, UnicodeDecodeError):
+        body = raw[:4 * 1024 * 1024].decode('utf-8', 'replace')
+    return {'status': status, 'body': body}
+
+
+def cmd_api(args, layout: Layout, runner: Runner) -> None:
+    """Call one /admin/api/ route of the local Full with the owner credential; the route authorizes it again."""
+    require_root()
+    name = resolve_instance_name(args.name, layout)
+    env = read_installed_env(layout, name)
+    origin = origin_from_env(env)
+    if urllib.parse.urlsplit(origin).hostname not in ('127.0.0.1', 'localhost', '::1'):
+        raise PreflightError('local owner access requires a loopback Full listener')
+    path, data = admin_api_request(args.path, args.body)
+    headers = {'Accept': 'application/json', 'Authorization': 'Bearer ' + read_admin_token(layout, name, env)}
+    if data is not None:
+        headers['Content-Type'] = 'application/json'
+    req = urllib.request.Request(origin + path, data=data, headers=headers, method=args.method)
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *unused):
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    try:
+        with opener.open(req, timeout=ADMIN_API_TIMEOUT_SECS) as response:
+            status, raw = response.status, response.read(4 * 1024 * 1024 + 1)
+    except urllib.error.HTTPError as error:
+        status, raw = error.code, error.read(4 * 1024 * 1024 + 1)
+        error.close()
+    print(json.dumps(admin_api_result(status, raw), ensure_ascii=False))
+    if status >= 300:  # an unfollowed redirect did not reach the route either
+        raise RuntimeFailure(f'Full answered HTTP {status}')
 
 
 # ---------------------------------------------------------------------------
@@ -4974,8 +5125,15 @@ def cmd_update(args, layout: Layout, runner: Runner) -> None:
         return
     require_root()
     with lifecycle_lock(layout):
-        with UpdateBudget(getattr(args, 'operation_deadline_secs', None)) as budget:
-            return update_with_budget(args, layout, runner, budget)
+        args.turn = None
+        try:
+            with UpdateBudget(getattr(args, 'operation_deadline_secs', None)) as budget:
+                return update_with_budget(args, layout, runner, budget)
+        finally:
+            # Also after a failure: the former version runs again by now.
+            if args.turn:
+                with suppress(RuntimeFailure):
+                    update_turn(*args.turn, 'release')
 
 
 def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudget) -> None:
@@ -5025,12 +5183,20 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     require_startable_with_leftovers(runner, layout.unit_instance(name))
     arch = host_arch()
     check_disk_floor(layout.opt_root, 'install root')
-
     snapshot = deadline_preflight_snapshot(layout, runner, name, current, previous_manifest)
     staging_owner = {}
     staging = None
     reuse_slot = None
+    site_current_activation = getattr(args, 'site_current_activation', False) is True
+    def select_existing(manifest):
+        if site_current_activation:
+            return verified_site_current_slot(layout, manifest, expected_revision)
+        return reusable_release_slot(layout, name, manifest)
     try:
+        # Here a deadline is still answered with the proof that nothing was replaced.
+        target = package_target(args.package)
+        update_turn(origin, token, 'take', target)
+        args.turn = origin, token
         # Preflight: full digest + ELF verification into a staging dir (no install mutation yet).
         versions_root = layout.versions_root()
         staging = versions_root / f'.staging-{secrets.token_hex(12)}'
@@ -5048,7 +5214,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
             verify_ui_payload(staging)
         if getattr(args, 'planned_profile', None) is None:
             try:
-                reuse_slot = reusable_release_slot(layout, name, manifest)
+                reuse_slot = select_existing(manifest)
             except (UpdateDeadlineExceeded, UpdateInterrupted):
                 raise
             except (OSError, RuntimeFailure, PreflightError):
@@ -5099,9 +5265,11 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
             raise PreflightError('socket update requires a previously installed ordered domain pin')
         # Existing-slot promotion is exactly the same read-only path used by
         # managed rollback; no candidate bytes or explicit rollback link change.
-        if reuse_slot is not None and reusable_release_slot(layout, name, manifest) != reuse_slot:
+        if reuse_slot is not None and select_existing(manifest) != reuse_slot:
             raise PreflightError('verified candidate reuse identity changed')
         existing = {'rollback': True} if reuse_slot is not None else {}
+        if site_current_activation:
+            existing['site_current_activation'] = True
         result = update_socket_controller(layout, runner, name=name, staging=candidate_slot,
                                            manifest=manifest, env=env, token=token,
                                            expected_revision=expected_revision, invitation=ordered_invitation,
@@ -5126,8 +5294,8 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     # The compatibility correction is limited to the exact installed unified
     # node revision pinned by the existing compare-and-swap contract.
     drain_active = prepare_update_drain(origin, token, args.wait_secs,
-                                        getattr(args, 'require_drain', False), budget,
-                                        receipt=drain_receipt)
+                                        getattr(args, 'require_drain', False), budget, receipt=drain_receipt,
+                                        last_question=lambda: update_turn(origin, token, 'take', target))
 
     final = None
     env_updated = False
@@ -5140,7 +5308,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
             final = next_version_dir(versions_root, new_commit)
             os.rename(staging, final)
         else:
-            if reusable_release_slot(layout, name, manifest) != reuse_slot:
+            if select_existing(manifest) != reuse_slot:
                 raise PreflightError('verified candidate reuse identity changed')
             final = reuse_slot
         if any(value is not None for value in (
@@ -5155,7 +5323,10 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
                 save_ordered_invitation(config, updated_env, ordered_invitation)
             write_env_file(env_path, updated_env)
             env_updated = True
-        switch_current(layout, final, expected_revision=expected_revision)
+        if not site_current_activation:
+            switch_current(layout, final, expected_revision=expected_revision)
+        else:
+            require_current_revision(layout, expected_revision)
         sync_cpu_budget(layout, runner, unit, final)
         systemctl(runner, 'restart', unit)
         wait_managed_healthy(origin, new_commit, runner, unit, final)
@@ -5164,7 +5335,8 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
             ui_source, ui_manifest = verify_ui_payload(final)
             public_root = Path(env.get('GPTADMIN_PUBLIC_DIR') or (Path(env.get('GPTADMIN_ROOT') or '.') / 'public'))
             ui_receipt = publish_admin_ui(ui_source, public_root, ui_manifest['git_commit'])
-        atomic_link(layout.previous_link(), current)
+        if not site_current_activation:
+            atomic_link(layout.previous_link(), current)
         pending.unlink()
     except (RuntimeFailure, PreflightError, OSError) as error:
         budget.cleanup()
@@ -5241,6 +5413,14 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     }, sort_keys=True))
 
 
+def last_update_check(path):
+    try:
+        check = json.loads(path.read_text())
+        return {'at': int(check['at']), 'problem': str(check['problem'])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def cmd_rollback(args, layout: Layout, runner: Runner) -> None:
     require_planned_argument_pair(args)
     require_root()
@@ -5249,7 +5429,8 @@ def cmd_rollback(args, layout: Layout, runner: Runner) -> None:
         raise UsageError('planned rollback requires --expected-revision of the current installed release')
     with lifecycle_lock(layout):
         require_current_revision(layout, expected_revision)
-        return rollback_locked(args, layout, runner)
+        rollback_locked(args, layout, runner)
+        restore_former_timer(runner, manifest_summary(current_target(layout)) or {})
 
 
 def rollback_locked(args, layout, runner):
@@ -5482,6 +5663,7 @@ def update_site_node(args, layout: Layout, runner: Runner, name: str, expected_r
                                    name=name, wait_secs=args.wait_secs, require_drain=True,
                                    node_public_url=None, legacy_public_origins=None,
                                    ordered_invitation=None, site_reader_pending=reader,
+                                   site_current_activation=expected_revision == args.target_revision,
                                    operation_deadline_secs=args.operation_deadline_secs)
     cmd_update(namespace, layout, runner)
     print(json.dumps({'step': 'updated', 'name': name, 'expected_revision': expected_revision},
@@ -6250,13 +6432,10 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
     except (OSError, ValueError):
         raise PreflightError('automatic update config is unreadable') from None
     if action == 'status':
-        active = runner.run(['systemctl', 'is-active', AUTOUPDATE_TIMER], timeout=5)
-        enabled = runner.run(['systemctl', 'is-enabled', AUTOUPDATE_TIMER], timeout=5)
         print(json.dumps({'enabled': existing.get('enabled') is True,
                           'names': existing.get('names', []),
                           'channel': existing.get('channel', 'stable'),
-                          'timer_active': active.returncode == 0,
-                          'timer_enabled': enabled.returncode == 0,
+                          'last_check': last_update_check(layout.state('autoupdate')/'last-check.json'),
                           'last_observed_admission': last_autoupdate_admission(runner),
                           'retry_status': retry_status_for_display(read_protected_update_record(layout.state('autoupdate')/'retry.json')),
                           'protected_hold': protected_hold_status(read_protected_update_record(layout.state('autoupdate')/'hold.json'))}, sort_keys=True))
@@ -6266,7 +6445,7 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
         if not isinstance(names, list) or any(not isinstance(n, str) for n in names):
             raise PreflightError('automatic update config has invalid instance names')
         atomic_write(AUTOUPDATE_CONFIG, json.dumps({'enabled': False, 'names': names}, sort_keys=True) + '\n', 0o600)
-        runner.run(['systemctl', 'disable', '--now', AUTOUPDATE_TIMER], timeout=30)
+        remove_former_timer(runner)
         print(json.dumps({'enabled': False, 'names': names}, sort_keys=True))
         return
     if action == 'run':
@@ -6318,7 +6497,7 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
             else:
                 data, mode = backup
                 atomic_write(destination, data, mode)
-        raise PreflightError('public Full package verification failed; existing timer state was preserved')
+        raise PreflightError('public Full package verification failed; existing update state was preserved')
     prepare_primary_node(layout, runner)
     service = render_autoupdate_service(machine_mib())
     for name in names:
@@ -6333,10 +6512,11 @@ def cmd_autoupdate(args, layout: Layout, runner: Runner) -> None:
             directory.mkdir(parents=True, exist_ok=True)
             service += f'ReadWritePaths={directory}\n'
     atomic_write(AUTOUPDATE_SERVICE_PATH, service, 0o644)
-    atomic_write(AUTOUPDATE_TIMER_PATH, AUTOUPDATE_TIMER_TEXT, 0o644)
     systemctl(runner, 'daemon-reload')
-    systemctl(runner, 'enable', '--now', AUTOUPDATE_TIMER)
-    print(json.dumps({'enabled': True, 'names': names, 'timer': AUTOUPDATE_TIMER,
+    remove_former_timer(runner)
+    # The running nodes start every later check.
+    systemctl(runner, 'start', '--no-block', AUTOUPDATE_SERVICE)
+    print(json.dumps({'enabled': True, 'names': names, 'service': AUTOUPDATE_SERVICE,
                       'minimum_build_version': config['minimum_build_version']}, sort_keys=True))
 
 
@@ -6408,6 +6588,13 @@ def build_parser() -> argparse.ArgumentParser:
     access.add_argument('--operation', help='prior operation ID for undo')
     access.add_argument('--yes', action='store_true', help='confirm this single access change')
     access.set_defaults(func=cmd_client_access)
+
+    api = sub.add_parser('api', help='call one /admin/api/ route of the local Full with the owner credential')
+    api.add_argument('method', choices=['GET', 'POST', 'PUT', 'DELETE', 'PATCH'])
+    api.add_argument('path', help='route path, optionally with ?query, e.g. /admin/api/overview?limit=1')
+    api.add_argument('--name', help='local Full instance (the only one, or pass --name)')
+    api.add_argument('--body', help='JSON object sent as the request body')
+    api.set_defaults(func=cmd_api)
 
     instructions = sub.add_parser('instruction-set', help='list sets, inspect or append to a named instruction set')
     instructions.add_argument('action', choices=['show', 'append', 'list'])
@@ -6538,7 +6725,7 @@ def build_parser() -> argparse.ArgumentParser:
                             help='channel to enable; omit to keep the current one')
     autoupdate.set_defaults(func=cmd_autoupdate)
     for command in (install, join):
-        command.add_argument('--ordered-role', choices=('candidate', 'leaf'), help='voting candidate or non-voting public entry')
+        command.add_argument('--ordered-role', choices=('candidate', 'leaf', 'standby'), help='voting candidate, non-voting public entry, or standby outside home')
     for command in (install, join, update):
         command.add_argument('--ordered-domain-pubkey', metavar='HEX',
                              help='independently trusted ordered domain public key (64 lowercase hex digits)')

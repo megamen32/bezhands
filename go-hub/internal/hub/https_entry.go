@@ -18,7 +18,13 @@ import (
 
 const entryService = "bezhands-https"
 
-func entryEnabled() bool          { return os.Getenv("GPTADMIN_HTTPS_ENTRY") == "1" }
+// entryReady reports whether this Hub can end TLS for the public name itself.
+// Then it takes HTTPS from entries through meshd without a switch of its own.
+func entryReady() bool {
+	origin, err := originTLSFromEnv(os.Getenv)
+	return err == nil && origin != nil
+}
+
 func entryPath(hub string) string { return filepath.Join(filepath.Dir(hub), "entry.sock") }
 
 func registerEntry(raw []byte, path string) ([]byte, error) {
@@ -94,7 +100,16 @@ func (s *Server) receiveEntry(ctx context.Context, l *tlsOrPlainListener, sites 
 		return
 	}
 	r, err := s.ordered.signedRoster()
-	if err != nil || !r.fresh(time.Now().Unix()) || !r.members[s.ordered.id] || !r.nodes[h.Peer].leaf() {
+	if err != nil || !entryAdmits(r, s.ordered.id, h.Peer, time.Now().Unix()) {
+		return
+	}
+	if h.Probe && r.nodes[s.ordered.id].standby() {
+		_, records := s.connectionRights.current()
+		if standbyReady(records, s.now()) {
+			if _, err := l.config.GetCertificate(&tls.ClientHelloInfo{ServerName: h.Site}); err == nil {
+				c.Write([]byte("OK\n"))
+			}
+		}
 		return
 	}
 	if h.Probe {

@@ -4,6 +4,10 @@ import { ErrorNotice, PageHeader, StatusBadge } from "./ui/Primitives";
 type AuditEvent = { time?: string; name?: string; fields?: Record<string, unknown> };
 type AuditResponse = { events?: AuditEvent[]; total?: number };
 
+function eventName(name?: string): string {
+  return name === "standby_access" ? "Вход через запасной узел" : name || "event";
+}
+
 function displayField(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
@@ -143,7 +147,7 @@ export default function AuditScreen() {
     <ErrorNotice message={error} />
     <section className="card audit-native-list">
       {filteredEvents.length === 0 && !loading ? <div className="compact-empty"><strong>Событий нет</strong><span>По текущему фильтру ничего не найдено.</span></div> : filteredEvents.map((event, index) => <article className="audit-native-row" key={`${event.time}-${event.name}-${index}`}>
-        <div className="audit-native-head"><span className="job-state">{event.name || "event"}</span><time>{event.time || "—"}</time></div>
+        <div className="audit-native-head"><span className="job-state">{eventName(event.name)}</span><time>{event.time || "—"}</time></div>
         <div className="audit-native-fields">{shownFields[index].map(([key, value]) => <div key={key}><span>{key}</span><strong>{displayField(value)}</strong></div>)}</div>
         {Object.keys(event.fields ?? {}).length > shownFields[index].length && <details className="audit-event-details"><summary>Подробности события {event.name || "event"}</summary><dl className="meta-grid">{Object.entries(event.fields ?? {}).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{displayField(value)}</dd></div>)}</dl></details>}
       </article>)}

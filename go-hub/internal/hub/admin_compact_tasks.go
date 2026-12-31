@@ -27,20 +27,21 @@ type compactTaskPageCursor struct {
 	Filter string         `json:"filter"`
 }
 type compactTaskMetadata struct {
-	ID           string      `json:"id"`
-	Kind         string      `json:"kind"`
-	Target       string      `json:"target"`
-	MachineID    string      `json:"machine_id"`
-	Tool         string      `json:"tool"`
-	Status       string      `json:"status"`
-	CreatedAt    float64     `json:"created_at"`
-	StartedAt    float64     `json:"started_at"`
-	CompletedAt  float64     `json:"completed_at"`
-	Caller       *taskCaller `json:"caller"`
-	ParentTaskID string      `json:"parent_task_id"`
-	TraceID      string      `json:"trace_id"`
-	Revision     int64
-	Source       string
+	ID             string      `json:"id"`
+	Kind           string      `json:"kind"`
+	Target         string      `json:"target"`
+	MachineID      string      `json:"machine_id"`
+	Tool           string      `json:"tool"`
+	Status         string      `json:"status"`
+	CreatedAt      float64     `json:"created_at"`
+	StartedAt      float64     `json:"started_at"`
+	CompletedAt    float64     `json:"completed_at"`
+	Caller         *taskCaller `json:"caller"`
+	ParentTaskID   string      `json:"parent_task_id"`
+	TraceID        string      `json:"trace_id"`
+	Revision       int64
+	Source         string
+	QueueExpiresAt float64
 }
 
 func (q compactTaskQuery) fingerprint() string {
@@ -158,13 +159,30 @@ func compactTaskSQLFilter(q compactTaskQuery) (string, []any) {
 func compactTaskMetadataSQL() string {
 	return "json_object('id',key,'kind',kind,'target',(" + compactTaskTargetSQL + "),'machine_id',coalesce(json_extract(payload,'$.machine_id'),''),'tool',CASE WHEN kind='shell' THEN json_extract(payload,'$.tool_name') ELSE coalesce(json_extract(payload,'$.params.name'),json_extract(payload,'$.method')) END,'status',(" + compactTaskStatusSQL + "),'created_at',json_extract(payload,'$.created_at'),'started_at',coalesce(json_extract(payload,'$.started_at'),0),'completed_at',done,'caller',json_extract(payload,'$.caller'),'parent_task_id',coalesce(json_extract(payload,'$.parent_task_id'),''),'trace_id',coalesce(json_extract(payload,'$.trace_id'),''))"
 }
+
+// Use the very same owner queue clock and current TTL policy as expiration.
+// This is an observed deadline, not a recorded or immutable admission promise.
+func compactTaskQueueExpiry(status string, waitingSince float64, ttl int, owned bool) float64 {
+	if !owned || (status != "queued" && status != "queued_offline") || waitingSince <= 0 || math.IsNaN(waitingSince) || math.IsInf(waitingSince, 0) || ttl <= 0 {
+		return 0
+	}
+	return waitingSince + float64(ttl)
+}
+
+func (s *Server) compactTaskQueueExpiryLocked(status string, waitingSince float64, ownerID string) float64 {
+	if ownerID == "" || s.taskOwner == nil || s.taskOwner.id != ownerID || (status != "queued" && status != "queued_offline") {
+		return 0
+	}
+	return compactTaskQueueExpiry(status, waitingSince, s.requestTTLSecondsLocked(), true)
+}
+
 func (s *Server) compactRoutes(requestedID string) map[string]compactTaskMetadata {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows := map[string]compactTaskMetadata{}
 	for id, j := range s.relayJobs {
 		if j != nil && (s.cfg.ConfigDir == "" || j.Method == "tools/call" && !taskTerminal(j.Status)) {
-			rows[id] = compactTaskMetadata{ID: id, Kind: "relay", Target: j.AgentID, Tool: firstString(j.Params, "name"), Status: j.Status, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, CompletedAt: j.DoneAt, Caller: j.Caller, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID, TraceID: j.TraceID, Revision: j.Revision}
+			rows[id] = compactTaskMetadata{ID: id, Kind: "relay", Target: j.AgentID, Tool: firstString(j.Params, "name"), Status: j.Status, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, CompletedAt: j.DoneAt, Caller: j.Caller, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID, TraceID: j.TraceID, Revision: j.Revision, QueueExpiresAt: s.compactTaskQueueExpiryLocked(j.Status, j.CreatedAt, j.OwnerID)}
 		}
 	}
 	for id, j := range s.shellJobs {
@@ -190,7 +208,7 @@ func (s *Server) compactRoutes(requestedID string) map[string]compactTaskMetadat
 					status = "cancel_requested"
 				}
 			}
-			rows[id] = compactTaskMetadata{ID: id, Kind: "shell", Target: target, Tool: j.ToolName, Status: status, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, CompletedAt: j.DoneAt, Caller: j.Caller, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID, TraceID: j.TraceID, Revision: shellCancelRevision(j), Source: "active_route"}
+			rows[id] = compactTaskMetadata{ID: id, Kind: "shell", Target: target, Tool: j.ToolName, Status: status, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, CompletedAt: j.DoneAt, Caller: j.Caller, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID, TraceID: j.TraceID, Revision: shellCancelRevision(j), Source: "active_route", QueueExpiresAt: s.compactTaskQueueExpiryLocked(status, j.waitingSince(), j.OwnerID)}
 		}
 	}
 	return rows
@@ -355,6 +373,24 @@ func launcherSummary(owner *taskCaller) map[string]any {
 	}
 	return caller
 }
+
+// Queue context is a metadata-only projection on the existing admin scope.
+// A generic tool name is not evidence that the submitted action is read-only.
+// A controlled purpose is only a declaration. Unknown/legacy fields stay unknown.
+func compactTaskQueueContext(row compactTaskMetadata) map[string]any {
+	queue := map[string]any{"initiator_status": "unknown", "purpose_status": "not_recorded", "operation_class": "unknown", "deadline_status": "unknown"}
+	if authenticatedTaskConnection(row.Caller) {
+		queue["initiator_status"] = "authenticated_connection"
+		if purpose := controlledQueuePurpose(row.Caller.QueuePurpose); purpose != "" {
+			queue["purpose_status"], queue["declared_purpose"] = "declared", purpose
+		}
+	}
+	if row.QueueExpiresAt > 0 && !math.IsNaN(row.QueueExpiresAt) && !math.IsInf(row.QueueExpiresAt, 0) {
+		queue["deadline_status"], queue["queue_expires_at"] = "current_owner_policy", row.QueueExpiresAt
+	}
+	return queue
+}
+
 func compactTaskSummary(row compactTaskMetadata, now float64) map[string]any {
 	caller := launcherSummary(row.Caller)
 	if row.Caller != nil {
@@ -377,6 +413,7 @@ func compactTaskSummary(row compactTaskMetadata, now float64) map[string]any {
 		}
 	}
 	out := map[string]any{"job_id": row.ID, "task_id": row.ID, "target": row.Target, "server_id": row.Target, "tool_name": row.Tool, "status": row.Status, "created_at": row.CreatedAt, "queued_at": row.CreatedAt, "caller": caller, "revision": row.Revision, "state_source": firstNonEmpty(row.Source, "durable_task_ledger"), "observed_at": now, "machine_identity_source": "not_recorded", "cancel": map[string]any{"supported": canCancel, "state": state, "reason": reason}, "receipt_path": "/admin/api/tasks/" + url.PathEscape(row.ID)}
+	out["queue_context"] = compactTaskQueueContext(row)
 	if row.MachineID != "" {
 		out["machine_id"] = row.MachineID
 		out["machine_identity_source"] = "recorded_at_admission"

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -55,8 +54,7 @@ func (s *Server) directChildSchemaForRequest(r *http.Request, candidate Agent) m
 			failure["last_successful_refresh"] = s.childLastRefresh(r, candidate, reported)
 		}
 		result["error"] = failure
-		log.Printf("child_schema_failure correlation_id=%s stage=%s reason_code=%s upstream_status=%d",
-			correlation, stage, reasonCode, upstreamStatus)
+		s.logChildSchemaFailure(s.now(), childSchemaLogKey{stage, reasonCode, upstreamStatus}, correlation)
 		return result
 	}
 	if r == nil || r.Context().Err() != nil {
@@ -93,9 +91,6 @@ func (s *Server) directChildSchemaForRequest(r *http.Request, candidate Agent) m
 		}
 		payload, err := reader.DirectChildTools(ctx, childConnectionArguments(r, child, map[string]any{"ref": ref}))
 		if err != nil {
-			if _, closed := err.(interface{ CatalogScopeClosed() }); closed {
-				s.retirePersonalCatalogScope(r, child)
-			}
 			return fail("local child schema reader failed", "local_reader", childSchemaLocalReason(err), 0)
 		}
 		structured := mapValue(payload["structuredContent"])
@@ -149,7 +144,7 @@ func (s *Server) directChildSchemaForRequest(r *http.Request, candidate Agent) m
 				return fail("child schema unavailable", "remote_owner", reason, recorder.Code)
 			}
 			switch reason := firstString(remoteError, "reason"); reason {
-			case "catalog_stale", "access_denied", "machine_offline", "server_stopped", "invalid_response":
+			case "catalog_stale", "access_denied", "machine_offline", "server_stopped", "invalid_response", "executable_not_found":
 				return fail("child schema unavailable", "remote_owner", reason, recorder.Code)
 			}
 			return fail("direct child schema owner unavailable", "remote_owner", "owner_status_unavailable", recorder.Code)
@@ -276,6 +271,9 @@ func childSchemaLocalReason(err error) string {
 	if shell.ChildAuthorizationRequired(err) {
 		return "child_authorization_required"
 	}
+	if shell.ChildExecutableNotFound(err) {
+		return "executable_not_found"
+	}
 	// Only exact connector errors, never substrings from upstream messages.
 	if err == nil {
 		return "unknown"
@@ -321,7 +319,7 @@ func childOwnerReaderReason(data map[string]any) string {
 	diag := mapValue(data["diagnostic"])
 	if data["code"] == "child_schema_unavailable" && diag["stage"] == "local_reader" {
 		switch reason := firstString(diag, "reason_code"); reason {
-		case "child_authorization_required", "admission_expired", "connector_changed", "connection_closed", "connection_capacity", "timeout", "cancelled", "notification_limit", "reader_unavailable":
+		case "child_authorization_required", "admission_expired", "connector_changed", "connection_closed", "connection_capacity", "timeout", "cancelled", "notification_limit", "reader_unavailable", "executable_not_found":
 			return reason
 		}
 	}

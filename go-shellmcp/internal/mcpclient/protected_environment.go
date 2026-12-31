@@ -115,6 +115,9 @@ func protectedStdioError(err error, protected bool) error {
 	if err == nil || !protected {
 		return err
 	}
+	if errors.Is(err, ErrStdioExecutableNotFound) {
+		return ErrStdioExecutableNotFound
+	}
 	if errors.Is(err, context.Canceled) {
 		return context.Canceled
 	}

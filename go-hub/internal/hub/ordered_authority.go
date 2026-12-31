@@ -240,7 +240,9 @@ func (s *Server) followOrderedAuthority(ctx context.Context) {
 		}
 		if err != nil {
 			pause = retry
-			retry = min(2*retry, 2*time.Second)
+			if err.Error() != coordinatorInTransition { // this Hub's own copy, no peer to spare
+				retry = min(2*retry, 2*time.Second)
+			}
 			if err.Error() != said && err != errRightsReplaced {
 				said = err.Error()
 				log.Printf("rights are not confirmed yet: %s", said)

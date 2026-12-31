@@ -189,8 +189,15 @@ func (p *progressStream) Write(data []byte) (int, error) {
 		}
 	}
 	// A line break inside JSON is only layout, but it would end the event.
-	if _, err := p.ResponseWriter.Write(bytes.ReplaceAll(data, []byte("\n"), nil)); err != nil {
-		return 0, err
+	// The pieces between breaks go out as they are: a large answer is not copied.
+	for rest := data; len(rest) > 0; {
+		piece, after, _ := bytes.Cut(rest, []byte("\n"))
+		if len(piece) > 0 {
+			if _, err := p.ResponseWriter.Write(piece); err != nil {
+				return 0, err
+			}
+		}
+		rest = after
 	}
 	return len(data), nil
 }

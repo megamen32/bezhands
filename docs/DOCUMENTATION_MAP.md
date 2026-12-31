@@ -14,7 +14,8 @@ must update the relevant section here and the [Changelog](../CHANGELOG.md).
 | --- | --- | --- |
 | First install and Hub URL | [Getting Started](./GETTING_STARTED.md) | Install, Tunnel, first connection and harmless action |
 | Node and executor architecture | [Unified Node architecture](./UNIFIED_NODE_ARCHITECTURE.md) and [ShellMCP](./SHELLMCP.md) | The two supported artifacts, roles and executor boundary |
-| Deployment topology | [Topology roadmap](./TOPOLOGY_ROADMAP.md) and [Peer routing](./NODE_PEER_ROUTING.md) | Network links, delegated authority and acceptance status |
+| Deployment topology | [Deployment acceptance](./UNIFIED_NODE_ARCHITECTURE.md#приёмка-развёртывания) and [Peer routing](./NODE_PEER_ROUTING.md) | Network links, delegated authority and acceptance status |
+| Floating MCP servers | [MCP servers that belong to no machine](./FLOATING_MCP.md) | Records, moves, secrets and how one call runs once |
 | MCP clients | [Integrations](./INTEGRATIONS.md) | Codex, Claude-compatible clients and MCP connection flow |
 | Calling chat and connection | [Caller context](./CALLER_CONTEXT.md) | Unverified chat id from client metadata: what a child MCP and the call log receive |
 | Password sync with Bitwarden | [Bitwarden sync](./BITWARDEN.md) | Shared logins as agent secrets, write-back of promoted passwords, setting and limits |
@@ -31,7 +32,7 @@ must update the relevant section here and the [Changelog](../CHANGELOG.md).
 | Reference deployments | [Deployment blueprints](./DEPLOYMENT_BLUEPRINTS.md) | Small-team, home-lab and production trade-offs/runbooks |
 | Feedback and roadmap evidence | [Feedback loop](./FEEDBACK_LOOP.md) | Design-partner intake, support/incident signals and quarterly review |
 | Open-core boundary | [Open-core plan](./OPEN_CORE_PLAN.md) | Self-hosted core, optional hosted/support convenience and portability guarantees |
-| Release and updates | [Supply chain](./SUPPLY_CHAIN.md) and [Failover](./FAILOVER.md) | Manifest, SBOM, provenance, canary and rollback evidence |
+| Release and updates | [Supply chain](./SUPPLY_CHAIN.md) and [Canary acceptance](./CANARY_ACCEPTANCE.md) | Manifest, SBOM, provenance, canary and rollback evidence |
 | Release runtime acceptance | [Release acceptance](./RELEASE_ACCEPTANCE.md) | Clean install, real Custom GPT/MCP execution, tmpfs file roundtrip, update, reconnect and rollback definition of done |
 | Safe delivery canary | [Canary acceptance](./CANARY_ACCEPTANCE.md) | Disposable real-Hub version swap, reconnect and bad-candidate rollback |
 | Live deployment acceptance | [Live acceptance runner](./LIVE_ACCEPTANCE.md) | Secret-safe endpoint, OAuth, OpenAPI and MCP smoke before deeper host/client gates |

@@ -82,6 +82,81 @@ def test_unknown_write_outcome_is_never_replayed():
     assert probe.write_failures == 1
 
 
+def test_unknown_owner_retry_policy_retried_same_nonce_once_writer_healthy(monkeypatch):
+    receipt = {'outcome': 'unknown', 'http_status': 502,
+               'detail': 'node connection closed or returned no valid receipt',
+               'retry_policy': 'inspect owner or retry the same idempotency_key at owner; never replay elsewhere'}
+    decide = module.upgrade_retry_allowed
+    # The writer is healthy again (healthy_at set, now >= healthy_at): the receipt's
+    # own retry_policy sends the same idempotency key back to the owner.
+    now = module.time.monotonic()
+    assert decide('write', receipt, now, now - 100, now - 5)
+    # Before the writer is healthy the outcome stays unknown and fails closed.
+    assert not decide('write', receipt, now - 8, now - 100, now - 5)
+    # Without a healthy writer there is no owner to retry against.
+    assert not decide('write', receipt, now, now - 100, None)
+    # Past the bounded window it fails closed like every other retry.
+    assert not decide('write', receipt, now + 40, now - 100, now - 5)
+    # A different retry_policy is not an owner-retry instruction.
+    assert not decide('write', {**receipt, 'retry_policy': 'never replay elsewhere'}, now, now - 100, now - 5)
+    # Reads are never retried on an unknown outcome.
+    assert not decide('read', receipt, now, now - 100, now - 5)
+
+    class CanaryFailureWithReceipt(Exception):
+        def __init__(self, message, receipt):
+            super().__init__(message)
+            self.receipt = receipt
+
+    class Recovery:
+        transport_error = CanaryFailureWithReceipt
+        calls = 0
+        nonces = []
+
+        def start(self, phase, nonce=None):
+            self.calls += 1
+            self.nonces.append(nonce)
+            if self.calls < 2:
+                raise CanaryFailureWithReceipt('native MCP HTTP 502', dict(receipt))
+            return nonce
+
+        def receipt(self, task, phase, read_task=None):
+            return read_task
+
+    monkeypatch.setattr(module.time, 'sleep', lambda _: None)
+    probe = bare_probe(Recovery(), task_id='task')
+    probe.started_at, probe.healthy_at = module.time.monotonic() - 100, module.time.monotonic() - 5
+    probe.write()
+    assert probe.recovery.nonces[0] == probe.recovery.nonces[1]
+    assert probe.recovery.calls == 2
+    assert probe.write_failures == 0
+
+
+def test_unknown_owner_retry_policy_is_not_repeated_twice(monkeypatch):
+    receipt = {'outcome': 'unknown', 'retry_policy': 'retry the same idempotency_key at owner'}
+
+    class Failure(Exception):
+        def __init__(self):
+            self.receipt = dict(receipt)
+
+    class Recovery:
+        transport_error = Failure
+
+        def __init__(self):
+            self.nonces = []
+
+        def start(self, phase, nonce=None):
+            self.nonces.append(nonce)
+            raise Failure()
+
+    monkeypatch.setattr(module.time, 'sleep', lambda _: None)
+    probe = bare_probe(Recovery())
+    probe.healthy_at = module.time.monotonic() - 5
+    probe.write()
+    assert len(probe.recovery.nonces) == 2
+    assert len(set(probe.recovery.nonces)) == 1
+    assert probe.write_failures == 1
+
+
 def test_transport_level_drain_refusal_is_retried_with_the_same_nonce(monkeypatch):
     class Failure(Exception):
         def __init__(self, receipt):

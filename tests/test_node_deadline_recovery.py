@@ -14,7 +14,7 @@ OLD = '1' * 40
 NEW = '2' * 40
 
 
-@pytest.mark.parametrize('stage', ['extract','refresh'])
+@pytest.mark.parametrize('stage', ['package','turn','extract','refresh'])
 @pytest.mark.parametrize('case', ['verified', 'changed-helpers', 'wrong-receipt', 'wrong-process'])
 def test_preflight_timeout_no_replacement(tmp_path, capsys, case, stage):
     layout = m.Layout(opt_root=tmp_path/'opt', config_root=tmp_path/'conf', state_root=tmp_path/'state')
@@ -32,13 +32,16 @@ def test_preflight_timeout_no_replacement(tmp_path, capsys, case, stage):
     with ExitStack() as stack:
         for key, value in [('require_root', None), ('resolve_instance_name','primary'),
                            ('read_installed_env',{}), ('read_admin_token','fixture'),
-                           ('origin_from_env','http://unit.invalid'), ('host_arch','amd64'),
+                           ('origin_from_env','http://unit.invalid'), ('update_turn',None), ('host_arch','amd64'),
                            ('check_disk_floor',None), ('wait_managed_healthy',{'git_commit':OLD}),
                            ('http_json',(200,{'draining':False}))]:
             stack.enter_context(patch.object(m,key,return_value=value))
         stack.enter_context(patch.object(m,'service_identity',side_effect=[healthy,changed,changed]))
         stack.enter_context(patch.object(m,'deadline_helper_snapshot',side_effect=[('before',), ('changed',) if case=='changed-helpers' else ('before',), ('before',)],create=True))
-        if stage == 'extract':
+        if stage in ('package','turn'):
+            stack.enter_context(patch.object(m,dict(package='package_target',turn='update_turn')[stage],
+                                             side_effect=m.UpdateDeadlineExceeded('fixture deadline')))
+        elif stage == 'extract':
             stack.enter_context(patch.object(m,'verify_and_extract',side_effect=m.UpdateDeadlineExceeded('fixture deadline')))
         else:
             stack.enter_context(patch.object(m,'verify_and_extract',return_value={'git_commit':NEW,'build_version':1275,'files':{}}))
@@ -123,7 +126,7 @@ def test_preflight_snapshot_never_consumes_operation_signal(tmp_path, capsys, si
     with ExitStack() as stack:
         for key,value in [('require_root',None),('resolve_instance_name','primary'),
                           ('read_installed_env',{}),('read_admin_token','fixture'),
-                          ('origin_from_env','http://unit.invalid'),('host_arch','amd64'),
+                          ('origin_from_env','http://unit.invalid'), ('update_turn',None),('host_arch','amd64'),
                           ('check_disk_floor',None)]:
             stack.enter_context(patch.object(m,key,return_value=value))
         healthy=dict(pid=42,active=True,executable=str(old/'bin/gptadmin-node'))
@@ -205,7 +208,7 @@ def test_interrupted_extraction_never_leaves_own_partial_or_erases_unknown(tmp_p
     with ExitStack() as stack:
         for key,value in [('require_root',None),('resolve_instance_name','primary'),
                           ('read_installed_env',{}),('read_admin_token','fixture'),
-                          ('origin_from_env','http://unit.invalid'),('host_arch','amd64'),
+                          ('origin_from_env','http://unit.invalid'), ('update_turn',None),('host_arch','amd64'),
                           ('check_disk_floor',None),('wait_managed_healthy',{'git_commit':OLD}),
                           ('http_json',(200,{'draining':False})),('service_identity',healthy),
                           ('deadline_helper_snapshot',('stable',))]:
@@ -261,7 +264,7 @@ def test_repeated_verified_rollback_reuses_exact_candidate_without_slot_growth(t
         with ExitStack() as stack:
             for key,value in [('require_root',None),('resolve_instance_name','one'),
                               ('read_installed_env',{}),('read_admin_token','fixture'),
-                              ('origin_from_env','http://unit.invalid'),('host_arch','amd64'),
+                              ('origin_from_env','http://unit.invalid'), ('update_turn',None),('host_arch','amd64'),
                               ('check_disk_floor',None),('preflight_ordered_upgrade',None),
                               ('verify_ui_payload',None),('refresh_installed_helpers',None),
                               ('prepare_update_drain',True),('sync_cpu_budget',None),

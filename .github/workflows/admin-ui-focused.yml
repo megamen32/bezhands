@@ -1,0 +1,55 @@
+name: Admin UI focused checks
+on:
+  pull_request:
+    branches:
+      - 'release/**'
+    paths:
+      - 'admin-ui/**'
+      - '.github/workflows/admin-ui-focused.yml'
+  push:
+    branches:
+      - 'release/**'
+    paths:
+      - 'admin-ui/**'
+      - '.github/workflows/admin-ui-focused.yml'
+permissions:
+  contents: read
+concurrency:
+  group: admin-ui-focused-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  focused:
+    # The full product CI already tests/builds the panel on main. Release
+    # integration branches only need this locked, source-only UI gate.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NODE_OPTIONS: --max-old-space-size=1536
+    defaults:
+      run:
+        working-directory: admin-ui
+    steps:
+      - name: Checkout exact change
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Setup Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin-ui/package-lock.json
+      - name: Install locked admin UI dependencies
+        timeout-minutes: 5
+        env:
+          NPM_CONFIG_FETCH_RETRIES: 4
+          NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: 1000
+          NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: 10000
+          NPM_CONFIG_FETCH_TIMEOUT: 30000
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Run admin UI Vitest suite
+        timeout-minutes: 3
+        run: npm test
+      - name: Typecheck admin UI
+        timeout-minutes: 2
+        run: ./node_modules/.bin/tsc -b

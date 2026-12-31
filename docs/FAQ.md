@@ -5,7 +5,7 @@
 Yes. The core (hub, shellmcp, all three adapters, basic web panel) is free
 forever under AGPL-3.0. Future paid offerings (hosted cloud, enterprise SSO,
 advanced panel) will be additive — we won't paywall existing functionality.
-See [Roadmap](./ROADMAP.md).
+See [Roadmap](../ROADMAP.md).
 
 ## Do I need a paid AI subscription?
 

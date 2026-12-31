@@ -253,6 +253,9 @@ func TestLocalExecutor(t *testing.T) {
             print('GREEN: in-flight result withheld and next guest request refused')
         else:
             raise RuntimeError('revoked request reached the service')
+        if nat:
+            octets = sum(stdio_nat.traffic_bytes(prefix) for prefix in prefixes)
+            print(f'NAT_TRAFFIC_BYTES={octets}', flush=True)
 
 
 if __name__ == '__main__':
