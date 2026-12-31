@@ -5,6 +5,7 @@ name: Public Product CI
     - main
     - release/**
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     branches:
     - main
     - release/**
@@ -30,18 +31,6 @@ env:
   GIT_HTTP_LOW_SPEED_LIMIT: '1000'
   GIT_HTTP_LOW_SPEED_TIME: '60'
 jobs:
-  replaced-code-guard:
-    name: Reject edits to replaced code
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        fetch-depth: 0
-    - name: Check replaced code
-      uses: megamen32/agent-herder/.github/actions/replaced-code-check@35b33c1295acc813f1e0807f49ae17ca5c520173
-      with:
-        manifest: docs/replaced-code.json
-        base: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
   new-source-size:
     name: New program source size
     needs: macos-release-packages
@@ -65,6 +54,10 @@ jobs:
         python3 tools/ci_test_shards.py file-size --base "$base"
     - name: No replaced code past its removal term
       run: python3 scripts/check_remove_after.py
+    - name: Check replaced code
+      uses: megamen32/agent-herder/.github/actions/replaced-code-check@9e77ac06b03315ff253455289285c9761fcfdd4e
+      with:
+        base: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
   go-unit-tests:
     if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Go source regressions (${{ matrix.os }}, shard ${{ matrix.shard }})
