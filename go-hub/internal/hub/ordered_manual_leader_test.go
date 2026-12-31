@@ -460,15 +460,16 @@ func TestNodeRemovesTheSavedOrderItSigned(t *testing.T) {
 		t.Fatal(err)
 	}
 	node := &Server{ordered: &orderedControl{rosterFiles: rosterFiles{Pin: "pin", Path: s.roster, Cache: filepath.Join(s.dir, "ordered-mesh", "cache.json")}}}
+	var back wayBack
 	// While the takeover order stands, the node waits for --restore.
-	if err := node.returnManualLeader(context.Background(), s.installed(t)); err != nil {
+	if err := back.run(node, context.Background(), s.installed(t)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(s.roster + manualLeaderSaved); err != nil {
 		t.Fatalf("the node acted before --restore: %v", err)
 	}
 	s.writeRoster(t, s.sign(t, back.payload))
-	if err := node.returnManualLeader(context.Background(), s.installed(t)); err != nil {
+	if err := back.run(node, context.Background(), s.installed(t)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(s.roster + manualLeaderSaved); !errors.Is(err, os.ErrNotExist) {

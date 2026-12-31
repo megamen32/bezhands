@@ -214,6 +214,7 @@ func (s *Server) maintainOrderedRoster(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	var lastError, lastWayBack string
+	var back wayBack
 	for {
 		r, err := o.signedRoster()
 		if err == nil && r.renewalDue(o.id, time.Now().Unix()) {
@@ -233,11 +234,11 @@ func (s *Server) maintainOrderedRoster(ctx context.Context) {
 		}
 		if err == nil && len(r.members) > 1 {
 			attempt, cancel := context.WithTimeout(ctx, 2*orderedIngressBudget)
-			wayBack := s.returnManualLeader(attempt, r)
+			returning := back.run(s, attempt, r)
 			cancel()
-			if wayBack != nil && wayBack.Error() != lastWayBack {
-				lastWayBack = wayBack.Error()
-				log.Printf("ordered roster way back: %v", wayBack)
+			if returning != nil && returning.Error() != lastWayBack {
+				lastWayBack = returning.Error()
+				log.Printf("ordered roster way back: %v", returning)
 			}
 		}
 		select {
@@ -286,22 +287,35 @@ func (s *Server) manualLeaderShared(ctx context.Context, current verifiedRoster)
 	return held, nil
 }
 
-// returnManualLeader is the node's part of the way back, run every second
-// while a saved order lies beside the roster. --restore made the saved
-// candidates vote again under this node, so they receive the rights changed
-// here; once a majority holds them, the saved order returns under the next
-// serial. The old leader then finds these rights at the majority, whatever it
-// asks first.
-func (s *Server) returnManualLeader(ctx context.Context, current verifiedRoster) error {
+// wayBack is the node's part of the way back, run every second while a saved
+// order lies beside the roster. --restore made the saved candidates vote again
+// under this node, so they receive the rights changed here; once a majority
+// holds them, the saved order returns under the next serial. The old leader
+// then finds these rights at the majority, whatever it asks first.
+type wayBack struct {
+	seen  os.FileInfo
+	saved verifiedRoster
+}
+
+func (w *wayBack) run(s *Server, ctx context.Context, current verifiedRoster) error {
 	o := s.ordered
 	savedPath := o.rosterFiles.Path + manualLeaderSaved
-	if _, err := os.Stat(savedPath); errors.Is(err, os.ErrNotExist) {
+	info, err := os.Stat(savedPath)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	saved, _, err := readManualRoster(ctx, o.rosterFiles, savedPath)
 	if err != nil {
-		return fmt.Errorf("сохранённый порядок не читается (%s): %w", savedPath, err)
+		return err
 	}
+	// The file never changes while it exists, so the verifier runs once per file.
+	if !sameRosterFile(w.seen, info) {
+		saved, _, err := readManualRoster(ctx, o.rosterFiles, savedPath)
+		if err != nil {
+			return fmt.Errorf("сохранённый порядок не читается (%s): %w", savedPath, err)
+		}
+		w.seen, w.saved = info, saved
+	}
+	saved := w.saved
 	if !manualLeaderBack(current, saved) {
 		if !manualLeaderReturning(current, saved) {
 			return nil // the takeover order still stands: --restore did not run
