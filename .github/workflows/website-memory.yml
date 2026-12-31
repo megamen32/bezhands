@@ -1,0 +1,45 @@
+name: Standalone website memory
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Public baseline OCI image (GHCR, pinned by SHA-256 digest)
+        required: true
+        type: string
+      candidate:
+        description: Public candidate OCI image (GHCR, pinned by SHA-256 digest)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  memory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: megamen32/bezhands
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Fetch and exercise ${{ matrix.version }} standalone
+        env:
+          IMAGE: ${{ inputs[matrix.version] }}
+          VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$IMAGE" =~ ^ghcr\.io/([a-z0-9._-]+/)+[a-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]; then
+            echo "Expected a public, digest-pinned GHCR image" >&2
+            exit 2
+          fi
+          docker pull "$IMAGE"
+          args=()
+          if [[ "$VERSION" == baseline ]]; then args+=(--observe); fi
+          python3 -u deploy/website/check_memory.py "$IMAGE" "${args[@]}"
