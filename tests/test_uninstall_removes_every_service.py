@@ -13,12 +13,12 @@ CLI = Path(__file__).resolve().parents[1] / 'cli.py'
 UNITS = ('gptadmin-hub.service', 'shellmcp.service', 'gptadmin-grepmesh-mcp.service')
 
 
-def uninstall(tmp_path):
-    """A user installation whose unit files exist; returns what systemctl was asked and which unit files are left."""
+def uninstall(tmp_path, installed=UNITS):
+    """A user installation whose unit files are the given ones; returns what systemctl was asked and which unit files are left."""
     home, tools = tmp_path / 'home', tmp_path / 'bin'
     units = home / '.config/systemd/user'
     units.mkdir(parents=True)
-    for name in UNITS:
+    for name in installed:
         (units / name).write_text('[Service]\nExecStart=/bin/true\n')
     asked = tmp_path / 'systemctl.log'
     tools.mkdir()
@@ -37,4 +37,13 @@ def uninstall(tmp_path):
 def test_uninstall_stops_and_removes_the_search_service_like_the_others(tmp_path):
     asked, left = uninstall(tmp_path)
     assert all(f'disable --now {name}' in asked for name in UNITS)
+    assert left == []
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='systemd layout')
+def test_uninstall_asks_only_about_services_that_were_installed(tmp_path):
+    # A user installation has no cloudflared or shellmcp service; uninstalling must not have systemctl
+    # report "Failed to disable unit: Unit file … does not exist." for them.
+    asked, left = uninstall(tmp_path, installed=UNITS + ('gptadmin-tunnel-frpc.service',))
+    assert 'gptadmin-cloudflared.service' not in asked and 'shellmcp.service' not in asked
     assert left == []
