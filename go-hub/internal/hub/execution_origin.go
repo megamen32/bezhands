@@ -62,26 +62,31 @@ func (s *Server) withLaunchConnection(r *http.Request, claims map[string]any) *h
 			personal = profile
 		}
 	} else if !managed && registered {
-		// A reconnect may explicitly designate the unrestricted full-owner
-		// profile while retaining the ordinary client role. Preserve that
-		// selection for the child-owner fence only after onboarding; restricted,
-		// unrelated and unbound profiles never become personal roots.
-		profileID := client.ProfileID
-		if profileID == "" {
-			profileID = "owner-superuser"
-		}
-		profile := s.accessProfiles[profileID]
-		explicitFull := oauthHasOwnerRole(client) ||
-			(client.Role == "client" && client.Onboarded &&
-				client.ProfileID == profile.ID && client.ConsentProfileID == profile.ID)
-		if explicitFull && oauthUnrestrictedOwnerProfile(profile) {
-			personal = profile
+		if oauthHasFullOwnerShape(client) && oauthUnrestrictedOwnerProfile(s.accessProfiles["owner-superuser"]) {
+			personal = s.accessProfiles["owner-superuser"]
+		} else if !client.Revoked && client.Role == "client" && client.Onboarded &&
+			client.ProfileID != "" && client.ConsentProfileID == client.ProfileID {
+			// A consent-managed named reconnect keeps the exact current bound
+			// profile. No owner role or unrelated profile is inferred.
+			profile := s.accessProfiles[client.ProfileID]
+			if bound, ok := AccessProfileFromRequest(r); ok && bound.ID == profile.ID && oauthUnrestrictedOwnerProfile(profile) {
+				personal = profile
+			}
 		}
 	}
 	origin := launchConnection(id, tokenID, s.oauthClients, record, managed)
 	s.mu.Unlock()
 	r = withOwnerChat(r, ownerChat{Is: !managed && registered && oauthHasOwnerRole(client), SecretSet: client.SecretSet})
-	r = r.WithContext(context.WithValue(r.Context(), personalRootKey{}, personal))
+	if managed && personal.ID == "" {
+		// A regular verified managed connection may use its own already scoped
+		// child. Clearing this root keeps that profile fallback but cannot mint
+		// an implicit personal connection from the root facade.
+		r = r.WithContext(context.WithValue(r.Context(), personalRootKey{}, nil))
+	} else {
+		// The empty OAuth result is authoritative: stale or absent consent
+		// must not fall through to the ordinary bound profile.
+		r = r.WithContext(context.WithValue(r.Context(), personalRootKey{}, personal))
+	}
 	return r.WithContext(context.WithValue(r.Context(), launchConnectionKey{}, origin))
 }
 

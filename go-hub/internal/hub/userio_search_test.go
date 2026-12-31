@@ -321,50 +321,91 @@ func TestScheduledToolSearch(t *testing.T) {
 	}
 }
 
+type reconnectPersonalReader struct {
+	personalReader
+	calls atomic.Int32
+}
+
+func (r *reconnectPersonalReader) DirectChildTools(ctx context.Context, args map[string]any) (map[string]any, error) {
+	r.calls.Add(1)
+	return r.personalReader.DirectChildTools(ctx, args)
+}
+
 func TestNamedFullOwnerProfileGetsPersonalChildConnection(t *testing.T) {
-	s := managedProbeFixture(t)
-	s.cfg.OAuthClientSecret = "fixture-signing-key"
-	s.agents["shell:probe"].Meta["approved"] = true
-	s.localExecutors = map[string]map[string]string{"shell:probe": {"fixture": "executor"}}
-	s.localExecutorTokens = map[string]string{"shell:probe": "fixture-executor-token"}
-	child := mapValue(sliceValue(s.agents["shell:probe"].Meta["mcp_agents"])[0])
-	child["catalog_config_digest"] = "fixture-credential-digest"
-	child["owner_profile_id"] = "owner-superuser"
-	s.accessProfiles["owner-superuser"] = AccessProfile{ID: "owner-superuser", Version: 1, AccessMode: accessModeFull, ApprovalMode: approvalModeUnrestricted, AllowedTargets: []string{"*"}, AllowedTools: []string{"*"}}
-	s.accessProfiles["restricted"] = AccessProfile{ID: "restricted", Version: 1, AccessMode: accessModeReadonly, ApprovalMode: approvalModeReadOnly, AllowedTargets: []string{"*"}, AllowedTools: []string{"*"}}
-	s.accessProfiles["unrelated"] = AccessProfile{ID: "unrelated", Version: 1, AccessMode: accessModeFull, ApprovalMode: approvalModeUnrestricted, AllowedTargets: []string{"*"}, AllowedTools: []string{"*"}}
-	claims := map[string]any{"client_id": "fixture", "jti": "", "access_mode": "full", "scope": "gptadmin.read gptadmin.exec"}
+	const id, redirect, target, tool = "fixture", "https://app.example/callback", "mcp:shell:probe:private", "userio.messages.scheduled_list"
 	for _, tc := range []struct {
-		name, role, profile, consent string
-		onboarded, want              bool
+		name, role, profile, consent                             string
+		onboarded, revoked, reconnect, existing, fullOwner, want bool
 	}{
-		{"selected full after reconnect", "client", "owner-superuser", "owner-superuser", true, true},
-		{"restricted profile", "client", "restricted", "restricted", true, false},
-		{"unrelated profile", "client", "unrelated", "unrelated", true, false},
-		{"missing consent", "client", "owner-superuser", "owner-superuser", false, false},
-		{"stale consent", "client", "owner-superuser", "old-profile", true, false},
-		{"legacy unnamed owner fallback", "owner", "", "", false, true},
+		{name: "selected full after reconnect", role: "client", profile: "owner-superuser", reconnect: true, want: true},
+		{name: "existing consent after reconnect", role: "client", profile: "owner-superuser", consent: "owner-superuser", onboarded: true, reconnect: true, existing: true, want: true},
+		{name: "existing admin assignment without consent", role: "client", profile: "owner-superuser", reconnect: true, existing: true},
+		{name: "restricted profile", role: "client", profile: "restricted", consent: "restricted", onboarded: true},
+		{name: "unrelated profile", role: "client", profile: "unrelated", consent: "unrelated", onboarded: true},
+		{name: "missing consent", role: "client", profile: "owner-superuser", onboarded: true},
+		{name: "not onboarded", role: "client", profile: "owner-superuser", consent: "owner-superuser"},
+		{name: "stale consent", role: "client", profile: "owner-superuser", consent: "old-profile", onboarded: true},
+		{name: "revoked consent", role: "client", profile: "owner-superuser", consent: "owner-superuser", onboarded: true, revoked: true},
+		{name: "legacy unnamed owner fallback", role: "client", reconnect: true, fullOwner: true, want: true},
+		{name: "malformed onboarded legacy owner", role: "owner", onboarded: true},
+		{name: "malformed named owner without consent", role: "owner", profile: "owner-superuser"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s.oauthClients[oauthConnectionID(claims)] = oauthClientMetadata{
-				Role: tc.role, ProfileID: tc.profile, Onboarded: tc.onboarded,
-				ConsentProfileID: tc.consent, CreatedAt: time.Now().Unix(),
+			s := managedProbeFixture(t)
+			s.cfg.OAuthClientSecret = "fixture-signing-key"
+			s.agents["shell:probe"].Meta["approved"] = true
+			s.localExecutors = map[string]map[string]string{"shell:probe": {"fixture": "executor"}}
+			s.localExecutorTokens = map[string]string{"shell:probe": "fixture-executor-token"}
+			reader := &reconnectPersonalReader{}
+			s.nodeRuntime = reader
+			child := mapValue(sliceValue(s.agents["shell:probe"].Meta["mcp_agents"])[0])
+			child["catalog_config_digest"] = "fixture-credential-digest"
+			child["owner_profile_id"] = "owner-superuser"
+			s.accessProfiles["owner-superuser"] = AccessProfile{ID: "owner-superuser", Version: 1, AccessMode: accessModeFull, ApprovalMode: approvalModeUnrestricted, AllowedTargets: []string{"*"}, AllowedTools: []string{"*"}}
+			s.accessProfiles["restricted"] = AccessProfile{ID: "restricted", Version: 1, AccessMode: accessModeReadonly, ApprovalMode: approvalModeReadOnly, AllowedTargets: []string{"*"}, AllowedTools: []string{"*"}}
+			s.accessProfiles["unrelated"] = AccessProfile{ID: "unrelated", Version: 1, AccessMode: accessModeFull, ApprovalMode: approvalModeUnrestricted, AllowedTargets: []string{"*"}, AllowedTools: []string{"*"}}
+			claims := map[string]any{"client_id": id, "jti": "", "access_mode": "full", "scope": "gptadmin.read gptadmin.exec"}
+			record := oauthClientMetadata{Role: tc.role, ProfileID: tc.profile, Onboarded: tc.onboarded, Revoked: tc.revoked, ConsentProfileID: tc.consent, CreatedAt: time.Now().Unix(), RedirectURIs: []string{redirect}}
+			// Use the actual reconnect binding after the synthetic consent profile
+			// has been persisted by the preceding step, not a forged owner role.
+			if tc.reconnect && !tc.existing {
+				record.ProfileID = ""
+			}
+			s.oauthClients[id] = record
+			if tc.reconnect {
+				choice := &oauthReconnectChoice{Before: oauthReconnectBefore(record, s.accessProfiles), Existing: tc.existing, Grant: &oauthOnboardingGrant{FullOwner: tc.fullOwner, Profile: s.accessProfiles[tc.profile]}}
+				if err := s.bindOAuthReconnect(oauthCode{ClientID: id, RedirectURI: redirect, Reconnect: choice}); err != nil {
+					t.Fatalf("synthetic reconnect binding: %v", err)
+				}
+				persisted := s.oauthClients[id]
+				if tc.fullOwner {
+					if !oauthHasFullOwnerShape(persisted) {
+						t.Fatal("legacy reconnect did not preserve full owner shape")
+					}
+				} else if persisted.Role != "client" || !persisted.Onboarded || persisted.ProfileID != tc.profile || (persisted.ConsentProfileID == tc.profile) != tc.want {
+					t.Fatal("named reconnect did not retain the exact approved client profile and consent")
+				}
 			}
 			r := requestWithAuthClaims(httptest.NewRequest("POST", "/mcp", nil), claims)
 			if !s.bindAuthenticatedAccessProfile(httptest.NewRecorder(), r, claims) {
 				t.Fatal("auth")
 			}
-			reconnected := s.withLaunchConnection(r, claims)
-			profile, verified := personalProfile(reconnected)
-			if (verified && profile.ID == "owner-superuser") != tc.want {
-				t.Fatalf("want personal=%v got verified=%v profile=%q", tc.want, verified, profile.ID)
+			profile, verified := personalProfile(r)
+			if got := verified && profile.ID == "owner-superuser"; got != tc.want {
+				t.Errorf("want personal=%v got %v", tc.want, got)
 			}
-			// Exercise the public child-catalog stub without granting it extra authority.
-			result := mapValue(s.appsSDKCallRawForRequest(r, "schema", map[string]any{
-				"target": "mcp:shell:probe:private", "tool": "userio.accounts.list",
-			}))
-			if firstString(result, "status") == "" {
-				t.Fatalf("child catalog returned no status: %#v", result)
+			// Stub requires the exact managed stream scope and returns one known
+			// tool. A failure status or empty catalog never passes a positive case.
+			schema := mapValue(s.appsSDKCallRawForRequest(r, "schema", map[string]any{"target": target, "query": tool}))
+			completed := firstString(schema, "status") == "completed"
+			tools := searchChildToolMaps(mapValue(schema["response"])["tools"])
+			if tc.want && (!completed || len(tools) != 1 || firstString(tools[0], "name") != tool || reader.calls.Load() == 0) {
+				t.Fatalf("expected exact stub tool, status=%v tools=%d calls=%d", schema["status"], len(tools), reader.calls.Load())
+			}
+			// The readonly facade intentionally returns a completed empty catalog.
+			// In every denied case neither the tool nor the child reader is exposed.
+			if !tc.want && (len(tools) != 0 || reader.calls.Load() != 0 || (completed && tc.profile != "restricted")) {
+				t.Fatalf("denied profile reached child: status=%v tools=%d calls=%d", schema["status"], len(tools), reader.calls.Load())
 			}
 		})
 	}
