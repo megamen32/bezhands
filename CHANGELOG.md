@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.8.1] — не выпущен
 
-- BezAuthority sequence-v1 стал обычным путём для Hub и ShellMCP: переключатели и старый путь включения удалены, а защита exactly-once и устаревших команд сохранена.
+- Hub и Shell MCP больше не читают переменные включения BezAuthority sequence-v1. Это подготовительный шаг: клиенты без sequence, старый путь выполнения и ограничения допуска ещё не переведены.
 
 ## [1.2.7.9] — 2026-12-29
 

@@ -1,9 +1,11 @@
 # BezAuthority 1260: sequenced executor receipts
 
-The executor uses the sequence-v1 admission and retirement contract for
-ordinary commands. A completed record is never silently admitted as new after
-its replay window: a matching retired sequence returns `TOO_OLD`, while
-unknown outcomes remain fail-closed.
+The target for release 1281 (changelog: 1.2.8.1) is one sequence-v1 path
+for all command clients and executors. Under that contract a matching retired
+sequence returns `TOO_OLD` and unknown outcomes remain fail-closed. Until the
+cutover criteria below are met, that guarantee applies only to sequenced
+commands; the legacy opaque-key route can still admit a key as new after its
+replay window.
 
 ## Sequenced admission contract
 
@@ -38,10 +40,11 @@ unknown outcomes remain fail-closed.
 
 ## Native wire
 
-Sequence-v1 is the ordinary native route in release 1.2.8.1. There are no
-operator feature flags or legacy sequence route. Every supported executor
-advertises its capability inside its authenticated durable queue poll.
-A job waits until its worker advertises the capability and the executor identity is stable.
+The environment loaders no longer require a switch for the native sequence
+capability. This does not make sequence-v1 mandatory: the native request must
+still carry a sequence, executor identity must still pass admission, and the
+worker must advertise the capability in its authenticated durable queue poll.
+Lack of capability does not make a sequenced job safe to offer as a legacy job.
 
 Use the native ShellMCP endpoint and ordinary `tools/call` for `shell_exec`.
 Set the following request parameters with a stable client operation ID and a
@@ -94,6 +97,23 @@ The client must supply durable stream-scoped sequences and all required
 ingress/executor paths must pass mixed-version and restart acceptance. This
 change does not add automatic retries or new authorization lineages, or install
 sequence support in BezHarness.
+
+### Release 1281 cutover criteria
+
+- Make every supported command client preserve a sequence and operation ID
+  across retries and restarts. Then remove the unsequenced execution path and
+  the remaining internal enablement fields. Reject an incompatible request
+  without executing it; handle old executors by updating, not by resending
+  their jobs as legacy commands.
+- Use authoritative node enrollment and executor-side admission for the
+  identity binding, without requiring operators to populate a private pin map
+  for each upgrade. Do not remove the identity, authorization or restore
+  fences to make the migration pass.
+- On an isolated default-config stand, demonstrate that a repeated delivery
+  and a delivery after receipt retirement do not repeat the effect. Update
+  from the previous release one node at a time with the normal updater and
+  confirm that no manual flags, pins, or recovery commands are needed. Neither
+  this stand nor the mixed-version update has been verified.
 
 ### Executor admission pin
 
