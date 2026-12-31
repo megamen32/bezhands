@@ -53,7 +53,7 @@ func authorityFixtureKey(t *testing.T) ed25519.PrivateKey {
 	return key
 }
 
-func authorityFixtureCert(t *testing.T, key ed25519.PrivateKey, count int64, usage x509.ExtKeyUsage, ca *x509.Certificate, signer ed25519.PrivateKey) (*x509.Certificate, []byte, []byte) {
+func authorityFixtureCert(t *testing.T, key ed25519.PrivateKey, count int64, usage x509.ExtKeyUsage, ca *x509.Certificate, signer ed25519.PrivateKey, names ...string) (*x509.Certificate, []byte, []byte) {
 	t.Helper()
 	now := time.Now()
 	template := &x509.Certificate{SerialNumber: big.NewInt(count), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature}
@@ -63,7 +63,10 @@ func authorityFixtureCert(t *testing.T, key ed25519.PrivateKey, count int64, usa
 		ca, signer = template, key
 	} else {
 		template.ExtKeyUsage = []x509.ExtKeyUsage{usage}
-		template.DNSNames = []string{"fixture-executor.test"}
+		template.DNSNames = names
+		if len(names) == 0 {
+			template.DNSNames = []string{"fixture-executor.test"}
+		}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, ca, key.Public(), signer)
 	if err != nil {
@@ -296,10 +299,10 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 		t.Fatal(err)
 	}
 	// The signer may courier an owner-signed revocation; it does not hold the owner's key on the network.
-	makeClient := func(pin []byte) *http.Client {
+	makeClient := func(name string, pin []byte) *http.Client {
 		return &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
 			TLSClientConfig: &tls.Config{
-				RootCAs: roots, ServerName: "fixture-executor.test", Certificates: []tls.Certificate{clientKey}, MinVersion: tls.VersionTLS13,
+				RootCAs: roots, ServerName: name, Certificates: []tls.Certificate{clientKey}, MinVersion: tls.VersionTLS13,
 				VerifyConnection: func(state tls.ConnectionState) error {
 					if !bytes.Equal(state.PeerCertificates[0].Raw, pin) {
 						return fmt.Errorf("gateway did not reach the pinned executor")
@@ -323,7 +326,7 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 	}
 	type member struct {
 		id, dir, hubAddr, executorAddr string
-		relayAddrs                     []string
+		relayAddr, name                string
 		env                            []string
 		stop                           func()
 		client                         *http.Client
@@ -343,9 +346,7 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 		m := &members[i]
 		m.dir = t.TempDir()
 		m.hubAddr, m.executorAddr = reserve(), reserve()
-		for range members {
-			m.relayAddrs = append(m.relayAddrs, reserve())
-		}
+		m.relayAddr, m.name = reserve(), fmt.Sprintf("fixture-executor-%d.test", i)
 		identity := filepath.Join(m.dir, "state")
 		if err := os.Mkdir(identity, 0700); err != nil {
 			t.Fatal(err)
@@ -380,8 +381,8 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 		anchor := strings.TrimSpace(string(authorityFixtureRun(t, shell, m.env, "install-v06-rights", "--identity-dir", identity,
 			"--domain", "fixture-domain", "--owner-public-key", base64.RawURLEncoding.EncodeToString(owner.Public().(ed25519.PublicKey)),
 			"--signed-rights", prior)))
-		cert, ownCert, ownKey := authorityFixtureCert(t, authorityFixtureKey(t), int64(3+i), x509.ExtKeyUsageServerAuth, ca, caKey)
-		m.client = makeClient(cert.Raw)
+		cert, ownCert, ownKey := authorityFixtureCert(t, authorityFixtureKey(t), int64(3+i), x509.ExtKeyUsageServerAuth, ca, caKey, m.name)
+		m.client = makeClient(m.name, cert.Raw)
 		m.env = append(m.env, "SHELLMCP_V06_AUTHORITY_ANCHOR="+anchor, "SHELLMCP_ORIGINAL_ENABLED=1",
 			"SHELLMCP_ORIGINAL_ADDRESSED=1", "SHELLMCP_ORIGINAL_LISTEN="+m.executorAddr, "SHELLMCP_ORIGINAL_MAX_FRAME_BYTES=131072",
 			"SHELLMCP_ORIGINAL_TIMEOUT=4s", "SHELLMCP_ORIGINAL_CERT_FILE="+authorityFixturePut(t, filepath.Join(m.dir, "cert"), ownCert),
@@ -393,10 +394,10 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 	for i := range members {
 		m := &members[i]
 		var routes []map[string]string
-		for dest, target := range members {
-			routes = append(routes, map[string]string{"listen": m.relayAddrs[dest], "executor": target.executorAddr})
+		for _, target := range members {
+			routes = append(routes, map[string]string{"server_name": target.name, "executor": target.executorAddr})
 		}
-		settings, err := json.Marshal(map[string]any{"routes": routes, "max_streams": 16, "stream_timeout": "10s"})
+		settings, err := json.Marshal(map[string]any{"listen": m.relayAddr, "routes": routes, "max_streams": 16, "stream_timeout": "10s"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -421,7 +422,7 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 				var gateways []string
 				for j, gateway := range members {
 					if j != a && j != b {
-						gateways = append(gateways, gateway.relayAddrs[i])
+						gateways = append(gateways, gateway.relayAddr)
 					}
 				}
 				for _, gw := range gateways {
