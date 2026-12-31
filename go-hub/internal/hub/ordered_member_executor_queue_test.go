@@ -47,6 +47,7 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 	enrolled := owner.membership.Nodes["mac"]
 	mux := http.NewServeMux()
 	mux.HandleFunc(memberQueuePrefix, owner.memberExecutorQueue)
+	mux.HandleFunc("/mcp-relay/call", owner.requireCtl(owner.mcpRelayCall))
 	wire := &crossAdmissionWire{}
 	mux.HandleFunc("/server/", wire.wrap(owner.serverMCPEndpoint))
 	cluster := httptest.NewUnstartedServer(mux)
@@ -194,9 +195,9 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 	body := makeBody("", originalCommand)
 	var instructionToken string
 
-	call := func(payload []byte) (int, []byte) {
+	post := func(path string, payload []byte) (int, []byte) {
 		t.Helper()
-		r, err := http.NewRequestWithContext(ctx, http.MethodPost, cluster.URL+"/server/"+slug+"/mcp", bytes.NewReader(payload))
+		r, err := http.NewRequestWithContext(ctx, http.MethodPost, cluster.URL+path, bytes.NewReader(payload))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,6 +213,9 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 		defer resp.Body.Close()
 		raw, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, raw
+	}
+	call := func(payload []byte) (int, []byte) {
+		return post("/server/"+slug+"/mcp", payload)
 	}
 	discoverStream := func() string {
 		const discover = `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"com.gptadmin/operationStream":true}}}`
@@ -330,6 +334,32 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 	code, again := call(body)
 	if code != 200 || !bytes.Contains(again, []byte(`"server":"mac"`)) || !bytes.Contains(again, []byte(`"stdout":"done"`)) {
 		t.Fatalf("retry at ordered ingress lost the reader's answer (HTTP %d): %.600s", code, again)
+	}
+	if sequenced && !bound {
+		// The same operation may be redelivered through the Actions facade
+		// after OAuth refresh. It must recover the executor's original answer.
+		relayBody := func(stream string) []byte {
+			raw, err := json.Marshal(map[string]any{
+				"target": "shell:mac", "tool": "shell_exec", "detail": "full",
+				"context": task.Context, "_meta": meta,
+				"arguments": map[string]any{
+					"com.gptadmin/sequencedArguments": map[string]any{"cmd": originalCommand},
+					"com.gptadmin/operationStream":    stream,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return raw
+		}
+		status, raw := post("/mcp-relay/call", relayBody(stream))
+		if status != http.StatusOK || !bytes.Contains(raw, []byte(`"stdout":"done"`)) {
+			t.Fatalf("Actions relay lost the sequenced receipt (HTTP %d): %.600s", status, raw)
+		}
+		status, raw = post("/mcp-relay/call", relayBody(strings.Repeat("0", 64)))
+		if status < 400 || !bytes.Contains(raw, []byte(`"executed":false`)) || bytes.Contains(raw, []byte(`"stdout":"done"`)) {
+			t.Fatalf("Actions relay disclosed a receipt or admitted a mismatched stream (HTTP %d): %.600s", status, raw)
+		}
 	}
 	if bound {
 		owner.mu.Lock()
