@@ -56,5 +56,8 @@ jobs:
           path: |
             ${{ runner.temp }}/stranger/stranger-report.md
             ${{ runner.temp }}/stranger/stranger-report.json
+            ${{ runner.temp }}/stranger/install.log
+            ${{ runner.temp }}/stranger/install-github.log
+            ${{ runner.temp }}/stranger/uninstall.log
           if-no-files-found: warn
           retention-days: 14

@@ -85,12 +85,19 @@ class NotYet(LookupError):
 # ===== Decisions (pure) =====
 
 def parse_public_url(text):
-    """The address the installer tells a person to open. Pure."""
-    found = re.search(r'Откройте (https://\S+)/connect', text)
+    """The public address the installer gives a person. Pure.
+
+    The published installer ends with "Hub URL: <address>"; from 1280 it says "Откройте <address>/connect"."""
+    found = re.search(r'Откройте (https://\S+)/connect', text) or re.search(r'Hub URL: (https://\S+)', text)
     if not found:
-        missing = ' (it says the server has no address yet)' if 'Готово, но адреса в интернете' in text else ''
-        raise StepFailure('the installer gave no public address' + missing)
+        no_address = ('Готово, но адреса в интернете' in text or 'Hub URL: —' in text)
+        raise StepFailure('the installer gave no public address' + (' (it says the server has no address yet)' if no_address else ''))
     return found.group(1).rstrip('.,;')
+
+
+def public_log(text):
+    """An installer log that may be published with the run: credentials and long machine values hidden. Pure."""
+    return redact(re.sub(r'[A-Za-z0-9_-]{32,}', '[hidden]', str(text)))
 
 
 def env_value(text, key, default=None):
@@ -491,13 +498,16 @@ def site_answer():
 
 
 def installer_failure(code, output):
-    """Pure: why an installer command gave a person nothing, or None when it printed the public address."""
+    """Pure: why an installer command gave a person nothing, or None when it printed the public address.
+
+    The second half of what the command prints is the shell script's constant usage text; the installer's own last
+    words come before it."""
     if code != 0:
         return f'the installer exited {code}'
     try:
         parse_public_url(output)
     except StepFailure as error:
-        return str(error)
+        return f'{error}: {tail(output.split("BezHands CLI установлен")[0], 900)}'
     return None
 
 
@@ -520,13 +530,13 @@ def learn_installation(world, output):
 def install(world):
     """The landing-page command as written; when the landing host is away, the way round the README gives."""
     code, output = under_terminal(README_COMMAND, cwd=world.work, timeout=15 * 60)
-    (world.work / 'install.log').write_text(output)
+    (world.work / 'install.log').write_text(public_log(output))
     away = installer_failure(code, output)
     if away:
         # A failed download leaves bash an empty script: exit 0 and not a word.
         away = f'the site command installed nothing ({away}; it printed {len(output.strip())} characters; {site_answer()})'
         code, output = under_terminal(GITHUB_COMMAND, cwd=world.work, timeout=15 * 60)
-        (world.work / 'install-github.log').write_text(output)
+        (world.work / 'install-github.log').write_text(public_log(output))
         if again := installer_failure(code, output):
             raise StepFailure(f'{away}; the GitHub script the README names for this case installed nothing too ({again}): {tail(output)}')
         world.route = 'github'
@@ -539,6 +549,9 @@ def install(world):
         raise StepFailure(f'{away}; then {error}' if away else str(error)) from error
     if away:
         raise StepFailure(f'{away}. The README names the GitHub script for this case; the rest of this run took it', go_on=True)
+    if re.search(r'Hub URL: https://', output):
+        world.guess('install, адрес', 'Установщик называет адрес «Hub URL», документация — «Server URL», а страницу, '
+                    'куда идти (<адрес>/connect), не называет: только «Завершите OAuth-подключение через страницу Hub».')
     world.guess('install', 'Пароль администратора установщик не показывает: он пишет, в каком файле лежит строка '
                 'ADMIN_PASSWORD; без sudo установка идёт «для одного пользователя», и об этом говорит одна строка в начале.')
     return f'{world.release}, адрес {world.origin}'
@@ -654,6 +667,7 @@ def uninstall(world):
     cli = world.cli or shutil.which('bezhands') or str(world.home / '.local/bin/bezhands')
     if Path(cli).is_file():
         code, output = run_text([cli, 'uninstall'], timeout=300)
+        (world.work / 'uninstall.log').write_text(public_log(output))
         if code != 0:
             raise StepFailure(f'bezhands uninstall exited {code}: {tail(output)}')
     leftovers = [str(path) for path in (Path(cli), world.home / '.local/share/gptadmin', world.home / '.config/gptadmin') if path.exists()]
