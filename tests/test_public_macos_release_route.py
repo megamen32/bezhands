@@ -73,10 +73,10 @@ def _node_release_packages(root: Path, source: str = SOURCE,
             for member in required:
                 if member.startswith('bin/'):
                     files[member] = header + member.encode()
-            mesh_bundle = platform == 'linux' and arch == 'amd64'
+            mesh_bundle = platform == 'linux'
             if mesh_bundle:
-                elf_amd64 = b'\x7fELF\x02\x01' + bytes(12) + b'\x3e\x00'
-                files.update({member: elf_amd64 + member.encode() for member in release.node.ORDERED_FILES})
+                elf = b'\x7fELF\x02\x01' + bytes(12) + {'amd64': b'\x3e\x00', 'arm64': b'\xb7\x00'}[arch]
+                files.update({member: elf + member.encode() for member in release.node.ORDERED_FILES})
             manifest = {
                 'schema': 'gptadmin.node-package/v1', 'platform': platform,
                 'arch': manifest_arch_override.get((platform, arch), arch),

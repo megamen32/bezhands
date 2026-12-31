@@ -123,6 +123,12 @@ def test_public_checks_have_no_untrusted_secret_input_or_private_checkout():
     build = next(step for step in node['steps'] if step.get('name') == 'Build manifest-pinned production Node package')
     assert shlex.split(build['run']) == ['python3', 'tools/build_node.py', '--platform', '$PLATFORM', '--arch', '$ARCH']
     assert build['env'] == {'PLATFORM': '${{ matrix.platform }}', 'ARCH': '${{ matrix.arch }}'}
+    rust = next(step for step in node['steps'] if step.get('name') == 'Install pinned Rust toolchain for MeshD')
+    assert rust['if'] == "matrix.platform == 'linux'"
+    assert set(rust['env']) == {'MESH_TARGET'}
+    assert 'aarch64-unknown-linux-musl' in rust['env']['MESH_TARGET']
+    assert 'gcc-aarch64-linux-gnu libc6-dev-arm64-cross' in rust['run']
+    assert '--target "$MESH_TARGET"' in rust['run']
     artifact = next(step for step in node['steps'] if step.get('uses', '').startswith('actions/upload-artifact@'))
     assert artifact['with']['name'] == 'gptadmin-node-${{ matrix.platform }}-${{ matrix.arch }}-${{ github.sha }}-${{ github.run_attempt }}'
     assert artifact['with']['if-no-files-found'] == 'error'
