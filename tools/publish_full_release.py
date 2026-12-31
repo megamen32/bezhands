@@ -305,6 +305,31 @@ def read_checked_changelog(source: str) -> str:
     ).decode('utf-8')
 
 
+def release_matches(response, release_id, tag, body, uploaded, *, draft):
+    """Check GitHub's view against the verified upload receipts, without new I/O."""
+    if (not isinstance(response, dict) or type(response.get('id')) is not int
+            or response['id'] != release_id or response.get('tag_name') != tag
+            or response.get('draft') is not draft or response.get('name') != 'Bez Hands ' + tag
+            or (body is not None and response.get('body') != body)):
+        return False
+    rows = response.get('assets')
+    if not isinstance(rows, list) or len(rows) != len(uploaded):
+        return False
+    names, ids = set(), set()
+    for row in rows:
+        if not isinstance(row, dict):
+            return False
+        name, asset_id = row.get('name'), row.get('id')
+        if (not isinstance(name, str) or name in names or name not in uploaded
+                or type(asset_id) is not int or asset_id <= 0 or asset_id in ids
+                or type(row.get('size')) is not int
+                or any(row.get(key) != uploaded[name].get(key) for key in ('id', 'size', 'digest'))):
+            return False
+        names.add(name)
+        ids.add(asset_id)
+    return True
+
+
 def publish(directory: Path, source: str, private_source: str, version: int,
             ci_run: int, node_dir: Path, *, ci_artifact_attempt: int | None = None,
             desktop_directory: Path | None = None, node_release: str = 'published',
@@ -393,13 +418,14 @@ def publish(directory: Path, source: str, private_source: str, version: int,
     if ci_artifact_attempt is not None:
         verify_ci_release_artifacts(repository, source, ci_run, ci_artifact_attempt, version=version, _state=ci_state)
     node.verify_tag(repository, tag, source)
-    final = json.loads(node.gh('api', f'repos/{repository}/releases/{release["id"]}',
-                               '--method', 'PATCH', '-F', 'draft=false', '-f', 'make_latest=false'))
-    remote = {asset['name']: asset for asset in final.get('assets', [])}
-    if (final.get('id') != release['id'] or final.get('tag_name') != tag or final.get('draft') is not False
-            or final.get('name') != 'Bez Hands ' + tag
-            or (changelog is not None and final.get('body') != body)
-            or set(remote) != set(uploaded) or not all(node.asset_matches(remote[p.name], p) for p in assets)):
+    endpoint = f'repos/{repository}/releases/{release["id"]}'
+    expected_body = body if changelog is not None else None
+    draft = json.loads(node.gh('api', endpoint))
+    if not release_matches(draft, release['id'], tag, expected_body, uploaded, draft=True):
+        raise ValueError('draft release identity or asset closure differs; reconcile without publishing')
+    final = json.loads(node.gh('api', endpoint, '--method', 'PATCH',
+                               '-F', 'draft=false', '-f', 'make_latest=false'))
+    if not release_matches(final, release['id'], tag, expected_body, uploaded, draft=False):
         raise ValueError('published release identity or asset closure was not confirmed; do not retry blindly')
     latest_after = latest_release_tag(repository)
     if latest_after != latest_before:
