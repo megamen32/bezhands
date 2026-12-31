@@ -51,6 +51,57 @@ def test_the_hub_journal_is_kept_for_whoever_repairs_a_refused_step(monkeypatch)
     assert scenario.journal('gptadmin-hub.service') == ''
 
 
+def test_site_diagnosis_tells_an_empty_answer_from_a_silent_script(monkeypatch):
+    body = '#!/usr/bin/env bash\nset -euo pipefail\n'
+    answers = iter([(0, body + '\n200 from 203.0.113.7 in 0.5s'), (0, '\n200 from 203.0.113.7 in 0.5s'), (28, 'curl: (28) timed out')])
+    monkeypatch.setattr(scenario, 'run_text', lambda argv, timeout: next(answers))
+    assert scenario.site_answer().endswith(f'answers 200 from 203.0.113.7 in 0.5s, {len(body)} bytes, first line «#!/usr/bin/env bash»')
+    assert scenario.site_answer().endswith('answers 200 from 203.0.113.7 in 0.5s, 0 bytes, first line «»')
+    assert 'does not answer from this machine: curl exit 28' in scenario.site_answer()
+
+
+def test_the_client_is_started_again_when_it_only_says_the_address_did_not_answer(monkeypatch):
+    started, answers = [], ['{"error":{"code":"unreachable","message":"fetch failed"}}', '{"error":"Connect Timeout"}',
+                            '[oauth] authorization: open https://abc.t.example/oauth?x=1']
+
+    class FakeProcess:
+        def __init__(self, running):
+            self.running, self.killed = running, False
+
+        def poll(self):
+            return None if self.running and not self.killed else 0
+
+        def kill(self):
+            self.killed = True
+
+    class FakeInspector:
+        def __init__(self, url, tool, arguments, login):
+            self.words, self.process = answers[len(started)], FakeProcess(not started)
+            started.append(self)
+
+        def wait_for(self, prefix, timeout):
+            if 'authorization: open' not in self.words:
+                raise scenario.StepFailure(f'the MCP client did not print "{prefix}": {self.words}')
+            return self.words.split('open ', 1)[1]
+
+        def finish(self, timeout):
+            return 3, '', self.words
+
+    monkeypatch.setattr(scenario, 'Inspector', FakeInspector)
+    monkeypatch.setattr(scenario.time, 'sleep', lambda seconds: None)
+    world = scenario.World('/tmp')
+    world.mcp_url = 'https://abc.t.example/mcp'
+    run, address, attempt, said = scenario.start_client(world)
+    assert len(started) == 3 and attempt == 3 and address.endswith('x=1') and started[0].process.killed
+    assert 'fetch failed' in said
+
+    answers[:] = ['the MCP client exited 3: unauthorized'] * 3
+    started.clear()
+    with pytest.raises(scenario.StepFailure, match='unauthorized'):
+        scenario.start_client(world)
+    assert len(started) == 1
+
+
 def test_install_commands_are_the_ones_the_readme_shows_and_the_path_ends_with_uninstall():
     readme = (ROOT / 'README.md').read_text()
     assert scenario.README_COMMAND in readme
