@@ -61,8 +61,17 @@ func (s *Server) withLaunchConnection(r *http.Request, claims map[string]any) *h
 		if profile, ok := AccessProfileFromRequest(r); ok && profile.ID == record.ProfileID {
 			personal = profile
 		}
-	} else if !managed && registered && oauthHasFullOwnerShape(client) && oauthUnrestrictedOwnerProfile(s.accessProfiles["owner-superuser"]) {
-		personal = s.accessProfiles["owner-superuser"]
+	} else if !managed && registered && oauthHasOwnerRole(client) {
+		// A reconnect may explicitly designate the unrestricted full-owner
+		// profile. Preserve that selection for the child-owner fence instead
+		// of treating only the legacy unnamed owner connection as personal.
+		profileID := client.ProfileID
+		if profileID == "" {
+			profileID = "owner-superuser"
+		}
+		if profile := s.accessProfiles[profileID]; oauthUnrestrictedOwnerProfile(profile) {
+			personal = profile
+		}
 	}
 	origin := launchConnection(id, tokenID, s.oauthClients, record, managed)
 	s.mu.Unlock()

@@ -320,3 +320,25 @@ func TestScheduledToolSearch(t *testing.T) {
 		t.Error("exact tool leaked into unrelated results")
 	}
 }
+
+func TestNamedFullOwnerProfileGetsPersonalChildConnection(t *testing.T) {
+	s := managedProbeFixture(t)
+	s.cfg.OAuthClientSecret = "fixture-signing-key"
+	s.agents["shell:probe"].Meta["approved"] = true
+	s.localExecutors = map[string]map[string]string{"shell:probe": {"fixture": "executor"}}
+	s.localExecutorTokens = map[string]string{"shell:probe": "fixture-executor-token"}
+	child := mapValue(sliceValue(s.agents["shell:probe"].Meta["mcp_agents"])[0])
+	child["catalog_config_digest"] = "fixture-credential-digest"
+	child["owner_profile_id"] = "owner-superuser"
+	s.accessProfiles["owner-superuser"] = AccessProfile{ID: "owner-superuser", Version: 1, AccessMode: accessModeFull, ApprovalMode: approvalModeUnrestricted, AllowedTargets: []string{"*"}, AllowedTools: []string{"*"}}
+	claims := map[string]any{"client_id": "fixture", "jti": "oauth-token", "access_mode": "full", "scope": "gptadmin.read gptadmin.exec"}
+	s.oauthClients[oauthConnectionID(claims)] = oauthClientMetadata{Role: "owner", ProfileID: "owner-superuser", CreatedAt: time.Now().Unix()}
+	r := requestWithAuthClaims(httptest.NewRequest("POST", "/mcp", nil), claims)
+	if !s.bindAuthenticatedAccessProfile(httptest.NewRecorder(), r, claims) {
+		t.Fatal("auth")
+	}
+	result := mapValue(s.appsSDKCallRawForRequest(r, "schema", map[string]any{"target": "mcp:shell:probe:private", "tool": "userio.accounts.list"}))
+	if firstString(result, "status") != "completed" {
+		t.Fatalf("named full owner profile cannot reach its personal child: %#v", result)
+	}
+}
