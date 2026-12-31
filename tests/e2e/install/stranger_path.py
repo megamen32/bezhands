@@ -669,7 +669,8 @@ def add_child_mcp(world):
     script = world.work / 'child.py'
     script.write_text(CHILD_SERVER)
     python3 = shutil.which('python3')
-    code, output = run_text([world.cli, 'mcp', 'add', CHILD, '--status', '--', python3, '-u', str(script)], timeout=180)
+    # The published CLI strips «--» only as the first token after NAME: «NAME --status -- cmd» makes «--» the command (run 52890234508).
+    code, output = run_text([world.cli, 'mcp', 'add', CHILD, '--', python3, '-u', str(script)], timeout=180)
     if code != 0:
         raise StepFailure(f'bezhands mcp add exited {code}: {tail(output)}')
     world.child_target = wait_for(lambda: find_child(facade(world.call, 'discover', {'detail': 'full'}), world.host, CHILD), 120)
