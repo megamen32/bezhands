@@ -1,9 +1,11 @@
 # BezAuthority 1260: sequenced executor receipts
 
-The current executor may reclaim an acknowledged completed record once its
-replay window expires. A later request presenting that opaque key can be
-admitted as new. Do not silently change this legacy contract: keep new
-semantics behind an explicit, negotiated capability.
+The target for release 1281 (changelog: 1.2.8.1) is one sequence-v1 path
+for all command clients and executors. Under that contract a matching retired
+sequence returns `TOO_OLD` and unknown outcomes remain fail-closed. Until the
+cutover criteria below are met, that guarantee applies only to sequenced
+commands; the legacy opaque-key route can still admit a key as new after its
+replay window.
 
 ## Sequenced admission contract
 
@@ -36,16 +38,24 @@ semantics behind an explicit, negotiated capability.
   reusing receipts. OAuth refresh of an existing lineage is distinct from
   creation of a sibling grant.
 
-## Native wire (opt-in)
+## Native wire
 
-The Hub flag is `GPTADMIN_OPERATION_SEQUENCE_V1=1`; the executor flag
-is `SHELLMCP_OPERATION_SEQUENCE_V1=1`. Both default off. A v1 executor
-advertises its capability inside its authenticated durable queue poll.
-A job waits if its worker has not opted in or the executor identity changed.
+The environment loaders no longer require a switch for the native sequence
+capability. This does not make sequence-v1 mandatory: the native request must
+still carry a sequence, executor identity must still pass admission, and the
+worker must advertise the capability in its authenticated durable queue poll.
+Lack of capability does not make a sequenced job safe to offer as a legacy job.
 
-Use the native ShellMCP endpoint and ordinary `tools/call` for `shell_exec`.
-Set the following request parameters with a stable client operation ID and a
-positive canonical decimal sequence (not a JSON number):
+On the native ShellMCP endpoint, call `tools/list` with
+`params._meta["com.gptadmin/operationStream"] = true` to discover the stream
+for an authorized connection and enrolled executor. The result puts the
+stream in `_meta["com.gptadmin/operationStream"]`. If it is absent, do not send
+a sequenced command. The stream is an opaque constraint, not a credential.
+Before the first delivery, retain the returned stream together with a stable
+client operation ID and a positive canonical decimal sequence (not a JSON
+number). A retry must reuse all three, even after reconnect or process restart;
+do not replace the stream on a retry after executor re-enrollment. Use those
+values with an ordinary `tools/call` for `shell_exec`:
 
 ```json
 {
@@ -55,16 +65,19 @@ positive canonical decimal sequence (not a JSON number):
     "com.gptadmin/operationSequence": "9007199254740993"
   },
   "arguments": {
-    "com.gptadmin/sequencedArguments": { "cmd": "printf harmless" }
+    "com.gptadmin/sequencedArguments": { "cmd": "printf harmless" },
+    "com.gptadmin/operationStream": "<value returned by tools/list>"
   }
 }
 ```
 
 The wrapper intentionally provides no executable legacy `cmd` or `argv`
 at the outer level. An older Hub that ignores the metadata fails its native
-argument validation instead of admitting the command. The new Hub unwraps
-before checking existing authorization and computes the stream from existing
-OAuth claims and the verified executor pin. No client-supplied scope is used.
+argument validation instead of admitting the command. An older sequence-aware
+Hub rejects the extra outer field. The new Hub unwraps before checking existing
+authorization and compares the supplied stream to the one it derives from
+the authenticated OAuth lineage and verified executor enrollment. The client
+cannot choose a scope.
 Native shell requests without sequence metadata and wrapper retain their exact
 legacy path. On supported Linux installations the explicitly configured
 detached worker binds to the same sequence shard; its encrypted files use a
@@ -90,29 +103,38 @@ execute, and a second operation on the same live sequence does not run. The
 storage-failure fixture refuses admission with no effect. This is not a
 power-loss or filesystem crash-atomicity simulation.
 
-Keep flags off until the client supplies durable stream-scoped sequences and
-all required ingress/executor paths have passed mixed-version and restart
-acceptance. This change does not add automatic retries or new authorization
-lineages, or install sequence support in BezHarness.
+The client must supply durable stream-scoped sequences and all required
+ingress/executor paths must pass mixed-version and restart acceptance. This
+change does not add automatic retries or new authorization lineages, or install
+sequence support in BezHarness.
 
-### Executor admission pin (opt-in)
+### Release 1281 cutover criteria
 
-The Hub also requires a private deployment allowlist:
-`GPTADMIN_OPERATION_SEQUENCE_EXECUTOR_PINS` = a JSON object mapping canonical
-`shell:<name>` targets to the full `h…` enrolled machine identity. Missing or
-malformed configuration does not enable any route. The configured identity
-comes from existing owner-verified enrollment; a URL, a bearer token, a request
-field, or a matching display name cannot substitute for it. The Hub compares
-the allowlist against the selected current membership/local enrollment and
-freezes that comparison through durable enqueue. Unverified or repinned routes
-return an unexecuted refusal with no pin values and no fallback.
+- Make every supported command client preserve a sequence and operation ID
+  across retries and restarts, then remove the unsequenced execution path.
+  The internal enablement fields are gone; this is not yet a sequence-only
+  execution path. Reject an incompatible request
+  without executing it; handle old executors by updating, not by resending
+  their jobs as legacy commands.
+- Extend enrollment-backed admission beyond the direct native `shell_exec`
+  path. Do not remove the identity, authorization or restore fences to make
+  the migration pass.
+- On an isolated default-config stand, demonstrate that a repeated delivery
+  and a delivery after receipt retirement do not repeat the effect. Update
+  from the previous release one node at a time with the normal updater and
+  confirm that no manual flags, pins, or recovery commands are needed. Neither
+  this stand nor the mixed-version update has been verified.
 
-Repinning is not transparent recovery. Keep the same pin configuration on
-every eligible admitting Hub and settle outstanding identities before an
-operator moves the route. This is a private node-side gate only; it is not
-a client-facing attestation or capability exchange. BezHarness still cannot
-enable sequence-v1 in production until a trustworthy executor proof can be
-bound to command admission. No new automatic enrollment is introduced.
+### Enrollment-backed executor binding
+
+An enrolled node or embedded executor supplies the trusted physical identity;
+a URL, bearer token, registry display name, or client-supplied stream cannot
+supply it. The Hub checks the caller's stream against that identity on
+admission, rechecks the enrollment through durable enqueue and offer, and
+refuses a mismatch without fallback. A legitimate replacement can advertise a
+new stream for new commands, but retries from the old stream cannot follow
+it. Signed admissions still require the separately provisioned immutable
+selector and its existing ownership and restore fences.
 
 ### Bound admission handoff (prototype, disabled)
 

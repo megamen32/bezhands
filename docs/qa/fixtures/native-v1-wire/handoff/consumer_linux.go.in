@@ -42,7 +42,7 @@ func (s *Server) NewNativeV1QAConsumer(anchor originalenvelope.Anchor) (*NativeV
 }
 
 func (s *Server) nativeV1QALocal() bool {
-	if s == nil || s.identity == nil || s.usesSSH() || s.hub != nil || s.cfg.HubURL != "" || !s.cfg.OperationSequenceV1 ||
+	if s == nil || s.identity == nil || s.usesSSH() || s.hub != nil || s.cfg.HubURL != "" ||
 		s.cfg.DefaultUser != "" || s.cfg.DefaultCwd != "" || !filepath.IsAbs(s.cfg.IdentityDir) || os.Geteuid() == 0 || os.Getenv("PATH") != "/usr/bin" {
 		return false
 	}

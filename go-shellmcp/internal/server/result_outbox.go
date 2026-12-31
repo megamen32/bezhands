@@ -117,10 +117,8 @@ func (s *Server) outboxLoop(ctx context.Context) {
 			if err := s.pruneOperations(byte(now.Unix()/15), now); err != nil {
 				log.Printf("executor operation cleanup: %v", err)
 			}
-			if s.cfg.OperationSequenceV1 {
-				if err := s.pruneSequencedOperations(byte(now.Unix()/15), now); err != nil {
-					log.Printf("executor sequence cleanup: %v", err)
-				}
+			if err := s.pruneSequencedOperations(byte(now.Unix()/15), now); err != nil {
+				log.Printf("executor sequence cleanup: %v", err)
 			}
 			s.sweepWorkerStorage(now)
 			if err := s.pruneDispatchShard(now); err != nil {

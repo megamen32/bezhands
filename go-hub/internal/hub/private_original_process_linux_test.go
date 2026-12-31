@@ -64,7 +64,7 @@ func TestPrivateOriginalConsumerProcessChild(t *testing.T) {
 	if mode != "consume" {
 		t.Fatal("unknown child mode")
 	}
-	runtime := rt.New(rt.Config{Name: in.Name, IdentityDir: in.Dir, OutboxDir: filepath.Join(in.Dir, "outbox"), OperationSequenceV1: true, DisableSelfUpdate: true})
+	runtime := rt.New(rt.Config{Name: in.Name, IdentityDir: in.Dir, OutboxDir: filepath.Join(in.Dir, "outbox"), DisableSelfUpdate: true})
 	defer runtime.Close()
 	tool := rt.V06RehearsalTool{Tool: "fixture", Action: "create-once", Arguments: []byte(`{"marker":"present"}`), Run: func(data []byte) (any, error) {
 		attempts, e := os.OpenFile(filepath.Join(in.Dir, "process-attempts"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)

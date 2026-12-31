@@ -26,7 +26,7 @@ func TestSequencedOperationDoesNotResurrectAfterRetirementAndRestart(t *testing.
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	defer server.Close()
-	cfg := Config{HubURL: server.URL, OperationSequenceV1: true, Name: "test", IdentityDir: dir, OutboxDir: filepath.Join(dir, "out"), ReplayWindow: time.Minute}
+	cfg := Config{HubURL: server.URL, Name: "test", IdentityDir: dir, OutboxDir: filepath.Join(dir, "out"), ReplayWindow: time.Minute}
 	stream := strings.Repeat("a", 64)
 	op := func(seq uint64, request byte) string {
 		return fmt.Sprintf("seq1.%s.%d.%s", stream, seq, strings.Repeat(string(request), 64))
@@ -90,7 +90,7 @@ func TestSequencedOperationFailsClosedOnUnavailableJournal(t *testing.T) {
 	if err := os.Mkdir(shardFile, 0700); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{OperationSequenceV1: true, IdentityDir: dir, OutboxDir: filepath.Join(dir, "out")}
+	cfg := Config{IdentityDir: dir, OutboxDir: filepath.Join(dir, "out")}
 	s := New(cfg)
 	defer s.Close()
 	envelope := "seq1." + strings.Repeat("a", 64) + ".1." + strings.Repeat("b", 64)
@@ -106,7 +106,7 @@ func TestSequencedOperationFailsClosedOnUnavailableJournal(t *testing.T) {
 
 func TestSequencedOperationWillNotEvictAReceiptWhenRetirementIsFull(t *testing.T) {
 	dir := t.TempDir()
-	cfg := Config{OperationSequenceV1: true, IdentityDir: dir, OutboxDir: filepath.Join(dir, "out")}
+	cfg := Config{IdentityDir: dir, OutboxDir: filepath.Join(dir, "out")}
 	s := New(cfg)
 	defer s.Close()
 	stream := strings.Repeat("a", 64)

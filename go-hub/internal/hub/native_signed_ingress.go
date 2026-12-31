@@ -121,6 +121,6 @@ func (s *Server) signedOfferBothLocked(job *shellJob, target, machine string) bo
 	}
 	meta := map[string]any{"com.gptadmin/operationID": input.id, nativeOperationSequenceField: input.sequence}
 	claims := map[string]any{"sub": job.Caller.Subject, "client_id": job.Caller.ClientID, "connection_id": job.Caller.ConnectionID}
-	binding, err := nativeOperationSequence(meta, claims, s.cfg.OperationSequenceV1, target, machine)
+	binding, err := nativeOperationSequence(meta, claims, target, machine)
 	return err == nil && binding.operation == job.RequestKey
 }

@@ -146,9 +146,6 @@ func testNativePackagedShellMCPWorker(t *testing.T, sequenced bool) {
 				}
 			}
 			env := fmt.Sprintf("INSTALL_HUB=false\nINSTALL_SHELLMCP=true\nINSTALL_GREPMESH=false\nGPTADMIN_AUTO_UPDATE=false\nSHELLMCP_AUTO_UPDATE=0\nSHELLMCP_SELF_REPAIR_DISABLE=1\nSHELLMCP_QUEUE=1\nSHELLMCP_IDENTITY_DIR=%s\nSHELLMCP_OUTBOX_DIR=%s\nSHELLMCP_SPOOL_DIR=%s\nSHELLMCP_NAME=fixture-package\nLOG_LIMIT_B=1024\nHUB_URL=%s\nSHELL_HOST=127.0.0.1\nSHELL_PORT=%s\n", filepath.Join(d, "identity"), filepath.Join(d, "out"), filepath.Join(d, "spill"), srv.URL, strings.Split(addr, ":")[1])
-			if sequenced {
-				env += "SHELLMCP_OPERATION_SEQUENCE_V1=1\n"
-			}
 			if err := os.WriteFile(filepath.Join(d, "config", "gptadmin.env"), []byte(env), 0600); err != nil {
 				t.Fatal(err)
 			}

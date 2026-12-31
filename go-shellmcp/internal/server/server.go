@@ -44,10 +44,9 @@ var BuildVersion = "3"
 var GitCommit = "go-shellmcp"
 
 type Config struct {
-	OriginalTransport   OriginalTransportConfig
-	OperationSequenceV1 bool
-	V06AuthorityAnchor  string
-	V06RightsSync       string
+	OriginalTransport  OriginalTransportConfig
+	V06AuthorityAnchor string
+	V06RightsSync      string
 	// ConnectionRightsKey is the pinned public key that signs access decisions
 	// for ordinary queued commands to a separate executor. Empty keeps the
 	// previous admission.
@@ -383,9 +382,6 @@ func New(cfg Config) *Server {
 	if cfg.V06RightsSync == "" {
 		cfg.V06RightsSync = os.Getenv("SHELLMCP_V06_RIGHTS_SYNC")
 	}
-	if os.Getenv("SHELLMCP_OPERATION_SEQUENCE_V1") == "1" {
-		cfg.OperationSequenceV1 = true
-	}
 	if cfg.ReplayWindow <= 0 {
 		cfg.ReplayWindow = parseSecondsEnvWithDefault("SHELLMCP_REPLAY_WINDOW_SECS", 900)
 	}
@@ -439,7 +435,6 @@ func New(cfg Config) *Server {
 	var hc *hub.Client
 	if cfg.HubURL != "" {
 		hc = hub.New(cfg.HubURL, ident, cfg.Token, cfg.HubDNSServer, cfg.HubResolveTo)
-		hc.OperationSequenceV1 = cfg.OperationSequenceV1
 		hc.LocalFilter = cfg.OutputFilter != nil && !cfg.sshConfigured()
 	}
 
@@ -545,7 +540,7 @@ func New(cfg Config) *Server {
 		callbackStopping:   make(chan struct{}),
 		storage:            storageKeeper{changed: make(chan struct{}, 1), urgent: make(chan struct{}, 1)},
 	}
-	if cfg.V06AuthorityAnchor != "" && cfg.LocalAuthorityConfig == "" && (cfg.OperationSequenceV1 || cfg.V06RightsSync != "") && !server.usesSSH() {
+	if cfg.V06AuthorityAnchor != "" && cfg.LocalAuthorityConfig == "" && !server.usesSSH() {
 		store, err := server.openExplicitV06Rights(cfg.V06AuthorityAnchor)
 		if err != nil {
 			log.Print("native original admission disabled: invalid executor authority anchor or Rights store")

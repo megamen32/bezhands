@@ -49,7 +49,7 @@ func originalOffer(q hub.QueueJob) bool {
 // durable original_command_v1 transport. It does not grant a subject Rights.
 func (s *Server) OriginalCommandReady() bool {
 	return s != nil && s.nativeRights != nil && s.identity != nil && s.identity.ServerID != "" &&
-		len(s.identity.PrivateKey) != 0 && s.cfg.OperationSequenceV1 && s.cfg.OutboxDir != "" && !s.usesSSH()
+		len(s.identity.PrivateKey) != 0 && s.cfg.OutboxDir != "" && !s.usesSSH()
 }
 
 func sameNativeDelivery(a, b hub.QueueJob) bool {

@@ -49,7 +49,7 @@ type V06RehearsalConsumer struct {
 }
 
 func (s *Server) NewV06RehearsalConsumer(anchor originalenvelope.Anchor, tool V06RehearsalTool) (*V06RehearsalConsumer, error) {
-	if s == nil || s.identity == nil || s.identity.ServerID != anchor.Executor || s.hub != nil || s.cfg.HubURL != "" || !s.cfg.OperationSequenceV1 ||
+	if s == nil || s.identity == nil || s.identity.ServerID != anchor.Executor || s.hub != nil || s.cfg.HubURL != "" ||
 		tool.Tool == "" || tool.Action == "" || len(tool.Arguments) == 0 || !operationwire.OriginalCommandSizeAllowed(tool.Arguments) || tool.Run == nil {
 		return nil, authority.ErrDenied
 	}

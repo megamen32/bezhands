@@ -25,7 +25,7 @@ func (s *Server) performLocalV06Claim(ctx context.Context, store *authority.V06R
 	run func(originalenvelope.Verified, originalenvelope.Operation) hub.TaskResult, native ...nativeAdmission) (hub.TaskResult, error) {
 	if s == nil || s.identity == nil || s.identity.ServerID == "" || len(native) > 1 ||
 		len(native) == 0 && (s.hub != nil || s.cfg.HubURL != "" || ctx.Err() != nil) ||
-		!s.cfg.OperationSequenceV1 || store == nil || run == nil || !safeReceiptID(job) {
+		store == nil || run == nil || !safeReceiptID(job) {
 		return hub.TaskResult{}, authority.ErrDenied
 	}
 	expected.Arguments = bytes.Clone(expected.Arguments)

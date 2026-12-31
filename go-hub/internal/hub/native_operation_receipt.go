@@ -64,7 +64,7 @@ func (s *Server) nativeReceiptTerminal(r *http.Request, target, uri string) bool
 	s.mu.Unlock()
 	meta := map[string]any{"com.gptadmin/operationID": id, nativeOperationSequenceField: seq}
 	claims, _ := r.Context().Value(authClaimsContextKey{}).(map[string]any)
-	binding, err := nativeOperationSequence(meta, claims, s.cfg.OperationSequenceV1, target, machine)
+	binding, err := nativeOperationSequence(meta, claims, target, machine)
 	if err != nil {
 		return false
 	}

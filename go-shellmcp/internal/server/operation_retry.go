@@ -479,7 +479,7 @@ func (s *Server) performObservedOperation(ctx context.Context, op string, to hub
 		return
 	}
 	location, envelope, valid := operationAddress(op)
-	if !valid || location.sequenced && !s.cfg.OperationSequenceV1 {
+	if !valid {
 		s.deliverOperationReplay(report(operationFailure(to, "invalid_operation_id")), "")
 		return
 	}
@@ -725,7 +725,7 @@ func (s *Server) startOperationDispatch(ctx context.Context, op, id string, acce
 		}
 		return seen, err
 	}
-	if location, _, valid := operationAddress(op); !valid || location.sequenced && (!accepted || !s.cfg.OperationSequenceV1) {
+	if location, _, valid := operationAddress(op); !valid || location.sequenced && !accepted {
 		return false, errInvalidDispatch
 	}
 	if !safeReceiptID(id) {

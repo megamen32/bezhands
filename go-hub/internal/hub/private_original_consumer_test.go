@@ -47,7 +47,7 @@ func checkPrivateOriginalConsumer(t *testing.T, child func(*testing.T, rt.Config
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	cfg := rt.Config{Name: "local", IdentityDir: dir, OutboxDir: filepath.Join(dir, "outbox"), OperationSequenceV1: true, DisableSelfUpdate: true}
+	cfg := rt.Config{Name: "local", IdentityDir: dir, OutboxDir: filepath.Join(dir, "outbox"), DisableSelfUpdate: true}
 	stage("executor constructor start")
 	executor := rt.New(cfg)
 	stage("executor constructor complete")

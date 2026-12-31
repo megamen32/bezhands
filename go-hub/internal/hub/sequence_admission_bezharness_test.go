@@ -263,9 +263,8 @@ func runBezHarnessNativeAdmissionFixture(t *testing.T, driver, dir string, owner
 	if after == "" || before == after {
 		t.Fatal("fixture did not replace physical enrollment")
 	}
-	// Authorize the new machine at the former route's normal configured pin;
-	// the original immutable deployment selector must still refuse it.
-	installSequenceFixturePin(owner, "shell:mac")
+	// The normal enrollment now names the replacement; the original
+	// immutable deployment selector must still refuse it.
 	run("repinned")
 	wire.mu.Lock()
 	frames := append([]crossAdmissionFrame(nil), wire.frames...)

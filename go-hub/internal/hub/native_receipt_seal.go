@@ -40,7 +40,7 @@ func nativeDispatchProof(row persistedShellTask, original []byte) (nativeReceipt
 	id, seq, ok := operation.ReceiptLookup(uri)
 	meta := map[string]any{"com.gptadmin/operationID": id, nativeOperationSequenceField: seq}
 	claims := map[string]any{"sub": c.Subject, "client_id": c.ClientID, "connection_id": c.ConnectionID}
-	binding, err := nativeOperationSequence(meta, claims, true, row.ReceiptTarget, row.MachineID)
+	binding, err := nativeOperationSequence(meta, claims, row.ReceiptTarget, row.MachineID)
 	if !ok || err != nil || binding.operation != row.RequestKey || selector.Selector() != row.SequenceAdmissionSelector {
 		return nativeReceiptProof{}, errNativeReceipt
 	}
