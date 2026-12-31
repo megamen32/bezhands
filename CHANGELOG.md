@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.8.1] — не выпущен
 
+### Изменено
+- Узлы `ordered` используют сначала собственный relay: bootstrap пишет `relay_policy` с `relay.bezrabotnyi.com:8443` в `meshd.toml` и `mesh-node.json`, а при старте хаб дописывает её в настройки, сделанные до её появления (только публичные relay или прежний `vusa…:7443`). Своя политика оператора сохраняется, публичные relay остаются запасным путём для узла, которого relay не принял.
+
 ## [1.2.7.9] — 2026-12-29
 
 ### Добавлено
