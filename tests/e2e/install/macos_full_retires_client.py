@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Black box: a real macOS Full process, user launchd and disposable homes."""
 import contextlib
+import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -66,7 +68,7 @@ def load_agent(agents, label, command):
     run('launchctl', 'bootstrap', DOMAIN, plist, check=True)
 
 
-def scenario(binary, case, baseline=False):
+def scenario(binary, case, baseline=None):
     with tempfile.TemporaryDirectory(prefix='bezhands-full-') as tmp, contextlib.ExitStack() as cleanup:
         home = Path(tmp).resolve()
         agents = home / 'Library/LaunchAgents'
@@ -85,10 +87,17 @@ def scenario(binary, case, baseline=False):
         if case == 'credential':
             child['env_credential'] = 'missing-test-secret'
         etc.joinpath('mcp-supervisor.json').write_text(json.dumps([child]))
+        if case in ('same', 'busy'):
+            for name in ('shellmcp-workers', 'shellmcp-sequence-workers'):
+                workers = etc / name
+                workers.mkdir(mode=0o700)
+                workers.joinpath('.capacity.lock').touch(mode=0o600)
         if case == 'busy':
-            workers = etc / 'shellmcp-sequence-workers'
-            workers.mkdir()
-            workers.joinpath('active').touch()
+            op = hashlib.sha256(b'active-fixture-operation').hexdigest()
+            worker = etc / 'shellmcp-sequence-workers' / op
+            worker.mkdir(mode=0o700)
+            lease = cleanup.enter_context((worker / 'worker.lock').open('wb'))
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if case == 'rollback':
             etc.parent.chmod(0o500)
             cleanup.callback(etc.parent.chmod, 0o700)
@@ -146,6 +155,9 @@ def scenario(binary, case, baseline=False):
                 wait(lambda: not loaded(CLIENT), 'BASELINE: same-hub client stayed loaded', log, seconds=5)
             except AssertionError as exc:
                 assert loaded(CLIENT) and etc.joinpath('gptadmin.env').exists()
+                if baseline == '--capacity-lock-baseline':
+                    assert 'worker directories are not empty' in log.read_text(), str(exc)
+                    assert not list(full.glob('legacy-client-*/restore.sh'))
                 print(exc)
                 return 42
             raise AssertionError('Expected the old product to leave the standalone client running')
@@ -216,8 +228,9 @@ if __name__ == '__main__':
     assert sys.platform == 'darwin' and os.geteuid()
     run('launchctl', 'print', DOMAIN, check=True)
     assert not any(loaded(label) for label in (*LABELS, FULL, GREP))
-    if '--baseline' in sys.argv:
-        sys.exit(scenario(sys.argv[1], 'same', baseline=True))
+    if len(sys.argv) > 2:
+        assert sys.argv[2] in ('--baseline', '--capacity-lock-baseline')
+        sys.exit(scenario(sys.argv[1], 'same', baseline=sys.argv[2]))
     for variant in ('other', 'busy', 'offline', 'credential', 'root', 'rollback', 'same'):
         scenario(sys.argv[1], variant)
         print(f'{variant}: passed', flush=True)
