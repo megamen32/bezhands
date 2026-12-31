@@ -141,9 +141,16 @@ def test_a_command_counts_as_run_only_when_the_hub_says_ok_and_the_exit_code_is_
     ran = {'ok': True, 'status': 'completed', 'target': 'shell:box', 'tool': 'shell_exec',
            'result': {'returncode': 0, 'exit_code': 0, 'ok': True, 'stdout': '/home/stranger\n'}}
     assert scenario.command_result(ran)['stdout'].strip() == '/home/stranger'
+    # The published exec answer: the script's value under result, the run under status; no ok at the top.
+    published = {'calls': 1, 'status': 'completed',
+                 'result': {'cwd_effective': '/home/stranger', 'duration_ms': 9, 'exit_code': 0, 'ok': True, 'returncode': 0,
+                            'stderr': '', 'stdout': '/home/stranger\n', 'stdout_bytes': 15}}
+    assert scenario.command_result(published)['stdout'].strip() == '/home/stranger'
     for broken in ({**ran, 'result': {**ran['result'], 'returncode': 1, 'ok': False}},
                    {**ran, 'ok': False, 'result': None},
-                   {**ran, 'executed': False, 'error': {'code': 'instructions_required'}, 'context': 'ctx'}):
+                   {**ran, 'executed': False, 'error': {'code': 'instructions_required'}, 'context': 'ctx'},
+                   {'calls': 1, 'status': 'failed', 'error': {'code': 'unknown_target'}},
+                   {}):
         with pytest.raises(scenario.StepFailure):
             scenario.command_result(broken)
 
