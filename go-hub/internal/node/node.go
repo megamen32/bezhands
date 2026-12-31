@@ -53,6 +53,7 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 	}
 	executorConfig.Token = hex.EncodeToString(localCredential[:])
 	executorConfig.QueueEnabled = true
+	executorConfig.EmbeddedAddressed = executorConfig.OriginalTransport.Addressed
 	executorConfig.Mode = "long_poll"
 	executorConfig.HeartbeatEnabled = true
 	executorConfig.DisableSelfUpdate = true
