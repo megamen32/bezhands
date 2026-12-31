@@ -154,6 +154,11 @@ def tail(text, size=600):
     return redact(' ⏎ '.join(str(text).strip().splitlines()[-40:]))[-size:]
 
 
+def notices(page):
+    """What the panel explains on this screen, on one line. Pure."""
+    return cell(' '.join(page.locator('.v2-notice').all_inner_texts()), 200)
+
+
 def cell(text, size=400):
     """One Markdown table cell. Pure."""
     return redact(' '.join(str(text).split())).replace('|', '\\|').replace('⏎', '·')[:size]
@@ -748,14 +753,21 @@ def revoke_and_verify(world):
     open_page(page, world.origin + '/admin/#clients')
     row = page.locator('.v2-connection-row', has_text=CONNECTION).first
     off = page.locator('.v2-connection-row.is-off', has_text=CONNECTION).first   # the screen shows no «Применено» after a disconnect
-    try:
-        row.wait_for(timeout=60000)
-        row.click()
-        page.get_by_role('button', name='Отключить подключение', exact=True).click()
-        page.get_by_role('button', name='Подтвердить отключение', exact=True).click()
-        off.wait_for(timeout=60000)
-    except Exception as error:
-        raise StepFailure('the panel did not disconnect «' + CONNECTION + '»: ' + tail(page.inner_text('body'))) from error
+    disconnect = page.get_by_role('button', name='Отключить подключение', exact=True)
+    confirm = page.get_by_role('button', name='Подтвердить отключение', exact=True)
+    row.wait_for(timeout=60000)
+    for attempt in range(1, 4):   # a greyed-out button gets a person's treatment: reload, look again; twice
+        try:
+            row.click()
+            disconnect.click(timeout=20000)
+            confirm.click()
+            off.wait_for(timeout=60000)
+            break
+        except Exception as error:
+            if attempt == 3:
+                raise StepFailure(f'the panel did not disconnect «{CONNECTION}»: {notices(page)} {tail(page.inner_text("body"))}') from error
+            time.sleep(10)
+            page.reload(wait_until='domcontentloaded', timeout=90000)
     code, out, err = world.attempt('exec', {'code': call_code(world.host, 'shell_exec', {'cmd': 'pwd'})})
     if code == 0 or 'returncode' in out:
         raise StepFailure(f'the disconnected connection still works (exit {code}): {tail(out, 200)}')
