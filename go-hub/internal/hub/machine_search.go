@@ -111,15 +111,23 @@ func machineMatchScore(text, id, name, label string, query string) int {
 	return score
 }
 
+// callerCommandsAllowed answers with the same args-aware gate that admits the
+// caller's own shell_exec on this machine, so the card shows the caller's
+// reach instead of an executor capability that reads like a denial.
+func callerCommandsAllowed(r *http.Request, target string) bool {
+	return authorizeToolAction(r, target, "shell_exec", nil) == nil
+}
+
 // machineCard is the one-row answer for one machine: registry name, human
 // label, address, state and last seen.
-func machineCard(a Agent, match string) map[string]any {
+func machineCard(a Agent, match string, commandsAllowed bool) map[string]any {
 	card := map[string]any{
-		"server_id": a.AgentID,
-		"name":      a.Name,
-		"state":     a.Status,
-		"last_seen": a.LastSeen,
-		"host":      machineHostForID(a.AgentID),
+		"server_id":        a.AgentID,
+		"name":             a.Name,
+		"state":            a.Status,
+		"last_seen":        a.LastSeen,
+		"host":             machineHostForID(a.AgentID),
+		"commands_allowed": commandsAllowed,
 	}
 	if problem := firstString(a.Meta, "connection_problem"); problem != "" {
 		card["problem"] = problem
@@ -160,7 +168,7 @@ func machineRegistryName(id string) string {
 	return ""
 }
 
-func machineCardFromRow(row map[string]any, match string) map[string]any {
+func machineCardFromRow(row map[string]any, match string, commandsAllowed bool) map[string]any {
 	id := firstString(row, "server_id")
 	// A paired surface (control:, file:) is a surface of another server,
 	// not a machine of its own: machine cards never duplicate it.
@@ -175,20 +183,18 @@ func machineCardFromRow(row map[string]any, match string) map[string]any {
 	}
 	label := firstString(row, "label")
 	card := map[string]any{
-		"server_id": id,
-		"name":      name,
-		"state":     firstString(row, "status"),
-		"last_seen": row["last_seen"],
-		"host":      machineHostForID(id),
+		"server_id":        id,
+		"name":             name,
+		"state":            firstString(row, "status"),
+		"last_seen":        row["last_seen"],
+		"host":             machineHostForID(id),
+		"commands_allowed": commandsAllowed,
 	}
 	if displayName != "" {
 		card["display_name"] = displayName
 	}
 	if label != "" {
 		card["label"] = label
-	}
-	if checks, ok := mapValue(row["meta"])["connection_rights"].(bool); ok {
-		card["connection_rights"] = checks
 	}
 	if problem := firstString(mapValue(row["meta"]), "connection_problem"); problem != "" {
 		card["problem"] = problem
@@ -287,7 +293,7 @@ func (s *Server) machineSearchForRequest(r *http.Request, args map[string]any) m
 		if query != "" && score == 0 {
 			continue
 		}
-		cards = append(cards, machineCard(a, ""))
+		cards = append(cards, machineCard(a, "", callerCommandsAllowed(r, a.AgentID)))
 		scores[a.AgentID] = score
 	}
 	s.mu.Unlock()

@@ -10,9 +10,13 @@ func passingRefusal(reason string) bool {
 	return false
 }
 
+// coordinatorInTransition: the two views of this Hub name different
+// coordinators. It lasts until the copy follows the live view.
+const coordinatorInTransition = "coordinator_in_transition"
+
 // noWriterReason names why no writer was agreed on, by the coordinator's own
 // answer: it said nothing, holds another revision of the member list, or cannot
-// use its state. Otherwise the members disagree.
+// use its state, or has not confirmed its rights yet. Otherwise the members disagree.
 func noWriterReason(local, coordinator orderedObservation) string {
 	switch {
 	case coordinator.Node == "":
@@ -21,6 +25,8 @@ func noWriterReason(local, coordinator orderedObservation) string {
 		return "roster_in_transition"
 	case coordinator.Stalled:
 		return "writer_stalled"
+	case coordinator.Writer == coordinator.Node && !coordinator.Writable:
+		return "writer_not_writable"
 	}
 	return "peer_unanswered"
 }

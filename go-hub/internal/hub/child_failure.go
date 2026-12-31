@@ -37,7 +37,7 @@ func childFailureReason(child Agent, code string, status int) string {
 		return "invalid_response"
 	case "connector_changed", "catalog_stale", "metadata_unavailable":
 		return "catalog_stale"
-	case "machine_offline", "server_stopped":
+	case "machine_offline", "server_stopped", "executable_not_found":
 		return code
 	}
 	switch {
@@ -61,8 +61,11 @@ func childFailureReason(child Agent, code string, status int) string {
 
 func childFailure(child Agent, reason, message string) map[string]any {
 	query := child.AgentID
-	if reason == "access_denied" {
+	switch reason {
+	case "access_denied":
 		query = ""
+	case "executable_not_found":
+		message = "The configured executable was not found on the online client. Fix the executable before retrying."
 	}
 	return map[string]any{"code": "child_schema_unavailable", "reason": reason, "message": message, "next_call": map[string]any{"tool": "discover", "arguments": map[string]any{"query": query}}}
 }

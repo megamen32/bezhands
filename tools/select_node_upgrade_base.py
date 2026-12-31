@@ -6,12 +6,12 @@ import re
 import sys
 
 
-def archive_name(version):
-    return ("gptadmin-node" if version <= 1275 else "bezhands-full") + "-linux-amd64.tar.gz"
+def archive_name(version, machine="linux-amd64"):
+    return ("gptadmin-node" if version <= 1275 else "bezhands-full") + f"-{machine}.tar.gz"
 TAG = re.compile(r"(?:v([1-9][0-9]*)|node-v([1-9][0-9]*)-[0-9a-f]{7,40})")
 
 
-def previous_release(releases, candidate):
+def previous_release(releases, candidate, machine="linux-amd64"):
     """Return the official tag and asset digest of the newest build below the
     candidate; never fall back past one that has no usable package."""
     choices, newest = [], 0
@@ -25,7 +25,7 @@ def previous_release(releases, candidate):
             continue
         newest = max(newest, version)
         for asset in row.get("assets", ()):
-            if asset["name"] == archive_name(version):
+            if asset["name"] == archive_name(version, machine):
                 choices.append(((version, bool(match[1])), tag, asset.get("digest")))
     choices = [choice for choice in choices if choice[0][0] == newest]
     if not choices:
@@ -43,12 +43,13 @@ def previous_release(releases, candidate):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=int)
+    parser.add_argument("--machine", default="linux-amd64")
     args = parser.parse_args()
     pages = json.load(sys.stdin)
     releases = [row for page in pages for row in page]
-    tag, digest = previous_release(releases, args.candidate)
+    tag, digest = previous_release(releases, args.candidate, args.machine)
     match = TAG.fullmatch(tag)
-    print(tag, digest, archive_name(int(match[1] or match[2])))
+    print(tag, digest, archive_name(int(match[1] or match[2]), args.machine))
 
 
 if __name__ == "__main__":

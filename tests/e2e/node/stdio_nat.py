@@ -74,6 +74,13 @@ def setup(stack, root, relay):
     return clients, proc
 
 
+def traffic_bytes(namespace_prefix):
+    links = json.loads(subprocess.check_output(
+        [*namespace_prefix, 'ip', '-j', '-s', 'link', 'show', 'dev', 'eth0'], text=True))
+    stats = links[0]['stats64']
+    return int(stats['rx']['bytes']) + int(stats['tx']['bytes'])
+
+
 def revoke(path, peer):
     body = json.dumps(dict(peer=peer, service='echo')).encode()
     start = time.monotonic()

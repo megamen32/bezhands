@@ -14,6 +14,7 @@ import (
 // not the observer, so this Hub's own admission must not wait for it.
 type orderedMirror struct {
 	held atomic.Pointer[heldView]
+	look atomic.Pointer[chan struct{}]
 }
 
 type heldView struct {
@@ -22,6 +23,17 @@ type heldView struct {
 }
 
 func (m *orderedMirror) hold(raw []byte, at time.Time) { m.held.Store(&heldView{raw, at}) }
+
+// outdated asks for the next look now: the live view names another coordinator,
+// and until this copy follows every request waits for the regular round.
+func (m *orderedMirror) outdated() {
+	if look := m.look.Load(); look != nil {
+		select {
+		case *look <- struct{}{}:
+		default:
+		}
+	}
+}
 
 func (m *orderedMirror) fresh(now time.Time) []byte {
 	if held := m.held.Load(); held != nil && now.Sub(held.at) <= orderedStatusFreshness {
@@ -51,6 +63,8 @@ func (s *Server) mirrorOrderedStatus(ctx context.Context, interval, refresh time
 	var last publication
 	var writing bool
 	written := make(chan publication, 1)
+	look := make(chan struct{}, 1)
+	s.ordered.mirror.look.Store(&look)
 	for {
 		select {
 		case <-ctx.Done():
@@ -63,6 +77,7 @@ func (s *Server) mirrorOrderedStatus(ctx context.Context, interval, refresh time
 				last = done
 			}
 			continue
+		case <-look:
 		case <-ticker.C:
 		}
 		raw, err := s.orderedDaemonView(ctx)

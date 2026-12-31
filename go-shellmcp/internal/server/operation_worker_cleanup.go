@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux || darwin || windows
 
 package server
 
@@ -97,14 +97,18 @@ func (s *Server) releaseWorkerStorage(base, op string, now time.Time) bool {
 	if err != nil {
 		return false
 	}
-	defer root.Close()
 	lease, err := tryLockDetachedWorker(root)
 	if err != nil {
+		root.Close()
 		return false // The worker has published its result but still runs.
 	}
-	defer lease.Close()
 	guard := flock.New(filepath.Join(base, workerCapacityLock), flock.SetPermissions(0600))
-	if err := guard.Lock(); err != nil {
+	locked := guard.Lock() == nil
+	// The worker has gone and the capacity lock stops a new reservation.
+	// Windows renames no directory with an open handle inside it.
+	lease.Close()
+	root.Close()
+	if !locked {
 		return false
 	}
 	defer guard.Unlock()

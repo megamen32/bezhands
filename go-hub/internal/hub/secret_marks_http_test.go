@@ -77,7 +77,7 @@ func TestSecretMarkOutputShowsLabel(t *testing.T) {
 	alias := "gptmask_" + sha256Hex([]byte(ref.Ref))
 	s.mu.Lock()
 	s.shellJobs["label-job"] = &shellJob{ID: "label-job", Server: "test", ToolName: "shell_exec", Status: "completed", CreatedAt: float64(now.Unix()), DoneAt: float64(now.Unix()),
-		Result: map[string]any{"stdout": "value=" + markTestValue + " old=<redacted:secret:" + alias + ">"}}
+		Result: map[string]any{"stdout": "value=" + markTestValue + " saved=<secret:" + alias + ">"}}
 	s.mu.Unlock()
 	req := httptest.NewRequest(http.MethodGet, "/mcp-relay/job/label-job", nil)
 	req.Header.Set("Authorization", "Bearer ctl")
@@ -88,7 +88,7 @@ func TestSecretMarkOutputShowsLabel(t *testing.T) {
 		t.Fatalf("expected label in readback, got HTTP %d: %s", rec.Code, body)
 	}
 	if strings.Count(body, "<secret:router-admin>") != 2 {
-		t.Fatalf("old stored alias must render as the label too: %s", body)
+		t.Fatalf("stored alias must render as the label too: %s", body)
 	}
 }
 

@@ -20,6 +20,11 @@ const (
 	orderedYieldLongest = time.Hour
 	orderedYieldRenew   = 10 * time.Second
 	orderedYieldPoll    = 500 * time.Millisecond
+	// A process that hangs as a whole cannot withdraw. The mesh daemon takes its
+	// role after orderedYieldAfter of silence and, as nothing here waits for a
+	// disk, restarts a process that stays silent for orderedHangRestart.
+	orderedReadyEvery  = 2 * time.Second
+	orderedHangRestart = 5 * time.Minute
 )
 
 // roleYield remembers when this node last asked the mesh to do without it.
@@ -58,6 +63,7 @@ func (s *Server) yieldStalledRole(ctx context.Context) {
 	ticker := time.NewTicker(orderedYieldPoll)
 	defer ticker.Stop()
 	var yield roleYield
+	last := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
@@ -65,7 +71,10 @@ func (s *Server) yieldStalledRole(ctx context.Context) {
 		case <-s.taskRuntimeStop:
 			return
 		case now := <-ticker.C:
-			yield.step(ctx, s.ordered.mesh, s.stateLocks.waited(now), now)
+			// After standing still itself this process keeps the role away as
+			// long as after a stopped disk: such pauses come in series too.
+			yield.step(ctx, s.ordered.mesh, max(s.stateLocks.waited(now), now.Sub(last)), now)
+			last = now
 			if yield.asked.Equal(now) {
 				// Another node may lead before this one can look around again.
 				s.rightsUnconfirmed.Store(true)

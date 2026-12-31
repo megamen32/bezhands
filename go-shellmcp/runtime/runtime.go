@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"io"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/connectstdio"
@@ -13,6 +14,10 @@ import (
 
 func ChildAuthorizationRequired(err error) bool {
 	return mcpclient.IsAuthorizationRequired(err)
+}
+
+func ChildExecutableNotFound(err error) bool {
+	return errors.Is(err, mcpclient.ErrStdioExecutableNotFound)
 }
 
 type StdioFrame = connectstdio.Frame

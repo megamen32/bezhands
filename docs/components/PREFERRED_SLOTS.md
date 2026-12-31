@@ -6,7 +6,7 @@ Preferences guide tool choice; they neither authorize calls nor revoke existing 
 | Slot | Default | Before use |
 |---|---|---|
 | `browser_use` | BezBrowser 0.4.5 | Websites and tabs. Check `browser_status` for a connected extension and the intended browser. |
-| `computer_use` | [agent-desktop 1.4.1](../../computer-use-adapter/README.md) | Native application UI. Check `desktop_status` in the intended desktop session. |
+| `computer_use` | [agent-desktop 1.4.1](../../computer-use-adapter/README.md) | Native application UI. Check `desktop_status` in the intended desktop session. On a machine with a registered `nova` child and no explicit choice, Nova is used instead: it is a macOS application with its own Accessibility permission, so an update of the client does not take the permission away. |
 | `memory` | Disabled until selected | One replaceable registered MCP provider, for example GrepMesh. Its selection grants no access and never adds filesystem roots. Check its schema, availability and the connection's permissions before use. |
 | `secrets` | Built-in | Authorized `secret_request` can reuse a saved value by reference or offer a private input form. Never request a password in chat. |
 | `publish` | `bezhook` | Who carries the public links of `expose_service`: the built-in gateway, `cloudflared` or `ngrok`. Sign-in, expiry and revocation stay the same. See [expose_service](../EXPOSE_SERVICE.md#another-provider-instead-of-the-built-in-gateway). |
@@ -73,10 +73,11 @@ programmatic vault or a way to retrieve stored passwords.
 
 Use `discover({query:"slots"})` or `await mcp.discover("slots")` for online,
 visible machines. `disabled`, `unavailable`, `permission_required` and
-`human_required` are not callable. `not_probed` identifies a registered lazy
-stdio child: use the returned schema lookup to discover its actual tools.
-`protocol_ready` confirms the status tool
-was listed, not that the desktop or browser is usable. Read the returned schema,
-then use authorized `exec` with the returned target, for example
-`return await mcp.call(target,"browser_status",{})`. Stop if the required
-session or permission is missing. Never infer access from the provider name.
+`human_required` are not callable. `starts_on_call` is a registered program that
+does not run now: the client starts it on the first call, nothing has to be
+switched on before. `protocol_ready` confirms that the program runs and lists its
+tools, not that the desktop or browser is usable. Both states return `target` and
+`next`, a ready harmless call that shows the session and permissions: run it with
+authorized `exec`. A failed health check returns the `mcp_manage` restart call.
+Do the browser and desktop steps through these slots instead of handing them to
+the user; ask the user only for what no tool can do, such as an OS permission. Never infer access from the provider name.

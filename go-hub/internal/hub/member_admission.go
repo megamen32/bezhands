@@ -18,20 +18,18 @@ func (s *Server) withMemberAdmission(next http.Handler) http.Handler {
 				return
 			}
 		}
-		// Drain and listener handoff are local to this process. Keep the configured
+		// Drain, the turn to update and listener handoff are local to this process. Keep the configured
 		// credential's ordinary deadline and audit independent of a stale
 		// enrolled reader slot.
-		handoff := r.URL.Path == "/admin/api/node/handoff"
-		if (handoff || r.URL.Path == "/admin/api/node/drain") && s.cfg.AuthMode == "reader" &&
+		local := map[string]http.HandlerFunc{
+			"/admin/api/node/drain": s.nodeDrainHTTP, "/admin/api/node/handoff": s.nodeHandoffHTTP, updateTurnPath: s.updateTurnHTTP,
+		}[r.URL.Path]
+		if local != nil && s.cfg.AuthMode == "reader" &&
 			isLoopbackServiceHost(stripPort(r.Host)) && isLoopbackServiceHost(stripPort(r.RemoteAddr)) &&
 			r.Header.Get("X-Forwarded-For") == "" &&
 			r.Header.Get(nodePeerHopHeader) == "" && r.Header.Get(memberIngressHeader) == "" &&
 			s.cfg.CtlToken != "" && tokenMatches(r, s.cfg.CtlToken) {
-			if handoff {
-				s.requireCtl(s.nodeHandoffHTTP)(w, r)
-			} else {
-				s.requireCtl(s.nodeDrainHTTP)(w, r)
-			}
+			s.requireCtl(local)(w, r)
 			return
 		}
 		if publicActionsSchemaRead(r) {

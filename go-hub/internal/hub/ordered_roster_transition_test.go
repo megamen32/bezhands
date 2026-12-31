@@ -37,7 +37,8 @@ func TestNoWriterReason(t *testing.T) {
 		{"writer_unanswered", orderedObservation{}},
 		{"roster_in_transition", orderedObservation{Node: "b", Writer: "b", Roster: "r3", Writable: true}},
 		{"writer_stalled", orderedObservation{Node: "b", Writer: "b", Roster: "r2", Stalled: true}},
-		{"peer_unanswered", orderedObservation{Node: "b", Writer: "b", Roster: "r2"}},
+		{"writer_not_writable", orderedObservation{Node: "b", Writer: "b", Roster: "r2"}},
+		{"peer_unanswered", orderedObservation{Node: "b", Writer: "b", Roster: "r2", Writable: true}},
 	} {
 		if got := noWriterReason(local, row.coordinator); got != row.want {
 			t.Errorf("%+v: %q, want %q", row.coordinator, got, row.want)

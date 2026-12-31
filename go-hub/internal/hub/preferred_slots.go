@@ -12,6 +12,15 @@ import (
 
 var slotNames = [...]string{"browser_use", "computer_use", "secrets", "memory", publishSlot}
 var slotDefaults = map[string]string{"browser_use": "bezbrowser", "computer_use": "agent-desktop", "secrets": "builtin", "memory": "disabled", publishSlot: ownPublishRoute}
+
+// A desktop provider listed here is taken instead of the default on a machine
+// that already has it: Nova is an application with its own macOS permissions,
+// while agent-desktop borrows those of the updated node binary.
+var slotAlternatives = map[string]string{"computer_use": "nova"}
+
+// slotFirstCall is the harmless call without arguments that shows whether the
+// session and the permissions are there.
+var slotFirstCall = map[string]string{"bezbrowser": "browser_status", "agent-desktop": "desktop_status", "nova": "list_windows"}
 var memoryProvider = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 var humanSecrets = map[string]string{
 	"edge-autofill":              "Ask the user to select a saved login in Edge. Browser autofill only.",
@@ -21,7 +30,7 @@ var humanSecrets = map[string]string{
 
 func validSlot(slot, choice string) bool {
 	provider, ok := slotDefaults[slot]
-	return ok && (choice == provider || choice == "disabled" || choice == "inherit" || slot == "secrets" && humanSecrets[choice] != "" || slot == "memory" && memoryProvider.MatchString(choice) || slot == publishSlot && slices.Contains(edge.Adapters, choice))
+	return ok && (choice == provider || choice == "disabled" || choice == "inherit" || choice != "" && choice == slotAlternatives[slot] || slot == "secrets" && humanSecrets[choice] != "" || slot == "memory" && memoryProvider.MatchString(choice) || slot == publishSlot && slices.Contains(edge.Adapters, choice))
 }
 
 func validateSlotSettings(value any) (any, error) {
@@ -44,7 +53,7 @@ func validateSlotSettings(value any) (any, error) {
 	return groups, nil
 }
 
-func effectiveSlot(slot, global, machine, local string) string {
+func effectiveSlot(slot, global, machine, local, fallback string) string {
 	if local == "disabled" {
 		return "disabled"
 	}
@@ -57,7 +66,7 @@ func effectiveSlot(slot, global, machine, local string) string {
 		}
 		return p
 	}
-	return slotDefaults[slot]
+	return fallback
 }
 
 // localSlotChoice reads one slot from a machine's own comma-separated choices.
@@ -88,6 +97,39 @@ func publishSlotState(route, machine string, offered bool) map[string]any {
 	return map[string]any{"state": "ready", "provider": route, "call": fmt.Sprintf(`expose_service({action:"create",target:%q,port:3000})`, strings.TrimPrefix(machine, "shell:"))}
 }
 
+// childSlotState tells how to use a registered browser or desktop provider.
+// A stopped stdio child is normal: the client starts it on the first call.
+func childSlotState(machine, provider string, child Agent) map[string]any {
+	health := mapValue(child.Meta["health"])
+	protocol := mapValue(health["protocol"])
+	process := firstString(mapValue(health["process"]), "state")
+	idle := child.Transport == "stdio" && (process == "stopped" || process == "exited")
+	target, first := child.AgentID, slotFirstCall[provider]
+	state := ""
+	switch {
+	case idle:
+		state = "starts_on_call"
+	case firstString(protocol, "state") == "auth_required" || firstString(protocol, "state") == "permission_required":
+		return map[string]any{"state": "permission_required"}
+	case firstString(protocol, "state") == "failed":
+		return map[string]any{"state": "unavailable", "provider": provider, "reason": "health_check_failed",
+			"next": fmt.Sprintf(`exec: return await mcp.call(%q,"mcp_manage",{action:"restart",ref:%q})`, "control:"+strings.TrimPrefix(machine, "shell:"), provider)}
+	case child.Status != "online":
+		return map[string]any{"state": "unavailable"}
+	case firstString(protocol, "state") == "ready":
+		if count, known := protocol["tools_count"]; known && intFromAny(count) == 0 {
+			return map[string]any{"state": "unavailable", "provider": provider, "reason": "no_tools"}
+		}
+		state = "protocol_ready"
+	case child.Transport == "stdio":
+		state = "starts_on_call"
+	default:
+		return map[string]any{"state": "unavailable"}
+	}
+	return map[string]any{"state": state, "provider": provider, "target": target,
+		"next": fmt.Sprintf(`exec: return await mcp.call(%q,%q,{}); it shows the session and permissions; schema({target:%q}) lists the other tools`, target, first, target)}
+}
+
 // Only caller-visible agents enter this projection. Never copy provider metadata,
 // free-form errors, arguments or credentials into model instructions.
 func (s *Server) preferredSlots(r *http.Request) map[string]any {
@@ -112,7 +154,11 @@ func (s *Server) preferredSlots(r *http.Request) map[string]any {
 		reported := firstString(a.Meta, "slot_choices")
 		row := map[string]any{"machine": id}
 		for _, slot := range slotNames {
-			p := effectiveSlot(slot, firstString(defaults, slot), firstString(mapValue(settings[id]), slot), localSlotChoice(reported, slot))
+			fallback := slotDefaults[slot]
+			if other := slotAlternatives[slot]; other != "" && visible["mcp:"+id+":"+other].AgentID != "" {
+				fallback = other
+			}
+			p := effectiveSlot(slot, firstString(defaults, slot), firstString(mapValue(settings[id]), slot), localSlotChoice(reported, slot), fallback)
 			item := map[string]any{"state": "unavailable"}
 			row[slot] = item
 			switch {
@@ -138,41 +184,19 @@ func (s *Server) preferredSlots(r *http.Request) map[string]any {
 				if !ok || !isChildMCPAgent(child) || authorizeToolCall(r, "hub", "exec") != nil || authorizeToolCall(r, "hub", "schema") != nil {
 					continue
 				}
-				health := mapValue(child.Meta["health"])
-				protocol := mapValue(health["protocol"])
-				if slot == "browser_use" || slot == "computer_use" {
-					switch firstString(mapValue(health["process"]), "state") {
-					case "stopped", "exited":
-						item["reason"] = "process_stopped"
-						continue
+				if first := slotFirstCall[p]; first != "" {
+					if authorizeToolCall(r, target, first) == nil {
+						row[slot] = childSlotState(id, p, child)
 					}
-					if firstString(protocol, "state") == "failed" {
-						item["reason"] = "health_check_failed"
-					}
+					continue
 				}
-				switch firstString(protocol, "state") {
-				case "unknown", "":
-					if child.Status == "online" && child.Transport == "stdio" {
-						item["state"] = "not_probed"
-						item["next"] = fmt.Sprintf(`schema({target:%q}); check listed tools before use`, target)
-					}
+				switch firstString(mapValue(mapValue(child.Meta["health"])["protocol"]), "state") {
 				case "auth_required", "permission_required":
 					item["state"] = "permission_required"
-				case "ready":
-					if slot == "memory" {
+				case "unknown", "", "ready":
+					if child.Status == "online" {
 						item["state"] = "not_probed"
 						item["next"] = fmt.Sprintf(`schema({target:%q}); check listed tools and permissions before use`, target)
-						continue
-					}
-					probe := "browser_status"
-					if slot == "computer_use" {
-						probe = "desktop_status"
-					}
-					if child.Status == "online" && intFromAny(protocol["tools_count"]) > 0 && firstString(protocol, "slot_probe") == probe && authorizeToolCall(r, target, probe) == nil {
-						item["state"] = "protocol_ready"
-						item["provider"] = p
-						item["target"] = target
-						item["next"] = fmt.Sprintf(`schema({target:%q,tool:%q}); exec: return await mcp.call(%q,%q,{}); verify session and permissions`, target, probe, target, probe)
 					}
 				}
 			}

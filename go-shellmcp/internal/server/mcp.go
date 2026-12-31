@@ -291,7 +291,7 @@ func (s *Server) mcpTools() []map[string]any {
 			"description": "Run MCP tools/list for one configured child MCP on this host. This checks the child's protocol/tools, not just whether its process exists. Use the ref returned by mcp_manage list or status.",
 			"inputSchema": map[string]any{
 				"type":       "object",
-				"properties": map[string]any{"ref": map[string]any{"type": "string"}, "_connection_scope": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "_connection_instance": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "_connection_expires_at": map[string]any{"type": "integer"}, "_mcp_apps_meta": map[string]any{"type": "object"}},
+				"properties": map[string]any{"ref": map[string]any{"type": "string"}, "_connection_scope": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "_connection_instance": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "_connection_expires_at": map[string]any{"type": "integer"}, "_connection_reopen": map[string]any{"type": "boolean"}, "_mcp_apps_meta": map[string]any{"type": "object"}},
 				"required":   []string{"ref"}, "additionalProperties": false, "dependentRequired": map[string]any{"_connection_scope": []string{"_connection_expires_at", "_connection_instance"}},
 			},
 		},
@@ -302,7 +302,7 @@ func (s *Server) mcpTools() []map[string]any {
 				"type": "object",
 				"properties": map[string]any{
 					"ref":               map[string]any{"type": "string"},
-					"_connection_scope": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "_connection_instance": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "_connection_expires_at": map[string]any{"type": "integer"},
+					"_connection_scope": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "_connection_instance": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "_connection_expires_at": map[string]any{"type": "integer"}, "_connection_reopen": map[string]any{"type": "boolean"},
 					"name":           map[string]any{"type": "string"},
 					"arguments":      map[string]any{"type": []string{"object", "null"}, "additionalProperties": true},
 					"_mcp_apps_meta": map[string]any{"type": "object"},
@@ -310,7 +310,7 @@ func (s *Server) mcpTools() []map[string]any {
 				"required": []string{"ref", "name"}, "additionalProperties": false, "dependentRequired": map[string]any{"_connection_scope": []string{"_connection_expires_at", "_connection_instance"}},
 			},
 		},
-		{"name": "mcp_request", "description": "Read resources, prompts or completions of a child MCP.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"ref": map[string]any{"type": "string"}, "_connection_scope": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "_connection_instance": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "_connection_expires_at": map[string]any{"type": "integer"}, "method": map[string]any{"type": "string", "enum": []string{"resources/list", "resources/read", "resources/templates/list", "prompts/list", "prompts/get", "completion/complete"}}, "params": map[string]any{"type": []string{"object", "null"}, "additionalProperties": true}}, "required": []string{"ref", "method"}, "additionalProperties": false}},
+		{"name": "mcp_request", "description": "Read resources, prompts or completions of a child MCP.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"ref": map[string]any{"type": "string"}, "_connection_scope": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "_connection_instance": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "_connection_expires_at": map[string]any{"type": "integer"}, "_connection_reopen": map[string]any{"type": "boolean"}, "method": map[string]any{"type": "string", "enum": []string{"resources/list", "resources/read", "resources/templates/list", "prompts/list", "prompts/get", "completion/complete"}}, "params": map[string]any{"type": []string{"object", "null"}, "additionalProperties": true}}, "required": []string{"ref", "method"}, "additionalProperties": false}},
 		{"name": "mcp_connection_close", "description": "Close one trusted Hub child connection partition.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"ref": map[string]any{"type": "string"}, "_connection_scope": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "_connection_instance": map[string]any{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}}, "required": []string{"ref", "_connection_scope", "_connection_instance"}, "additionalProperties": false}},
 		{
 			"name":        "system_inspect",
@@ -729,9 +729,6 @@ func (s *Server) mcpManageContext(ctx context.Context, args map[string]any) (map
 		if agentErr != nil {
 			return nil, agentErr
 		}
-		if agent.Transport != "stdio" {
-			return nil, fmt.Errorf("mcp_manage restart only applies to stdio servers, got %s", agent.Transport)
-		}
 		restartCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		err = s.childMCP.Restart(restartCtx, agent)
@@ -866,8 +863,10 @@ func (s *Server) setMCPEnabled(ref string, enabled bool) error {
 	if err := s.supervisor.SetEnabled(ref, enabled); err != nil {
 		return err
 	}
-	if !enabled && agent.Transport == "stdio" {
-		return s.childMCP.Close(ref)
+	if !enabled {
+		if err := s.childMCP.Close(ref); err != nil && agent.Transport == "stdio" {
+			return err
+		}
 	}
 	return nil
 }
@@ -1364,6 +1363,9 @@ func childScopedContext(ctx context.Context, args map[string]any, scope string) 
 	}
 	if deadline.After(now.Add(time.Minute)) {
 		return nil, nil, errors.New("scoped child admission deadline exceeds one minute")
+	}
+	if reopen, _ := args["_connection_reopen"].(bool); reopen {
+		ctx = mcpclient.WithReopenedScope(ctx)
 	}
 	callCtx, cancel := context.WithDeadline(ctx, deadline)
 	return callCtx, cancel, nil

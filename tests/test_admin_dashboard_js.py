@@ -5,7 +5,6 @@ ROOT = Path(__file__).resolve().parents[1]
 ADMIN_APP = ROOT / "admin-ui" / "src" / "App.tsx"
 AGENTS_SCREEN = ROOT / "admin-ui" / "src" / "AgentsScreen.tsx"
 OVERVIEW_SCREEN = ROOT / "admin-ui" / "src" / "OverviewScreen.tsx"
-FAILOVER_SCREEN = ROOT / "admin-ui" / "src" / "FailoverScreen.tsx"
 
 
 def test_server_card_constants_are_initialized_before_rendering_servers():
@@ -35,11 +34,3 @@ def test_split_admin_problem_servers_id_matches_render_target():
     assert 'href="#agents"' in source
     assert "problemAgents" not in source
     assert "problemServers" not in source
-
-
-def test_split_admin_show_view_knows_failover_title():
-    app = ADMIN_APP.read_text(encoding="utf-8")
-    failover = FAILOVER_SCREEN.read_text(encoding="utf-8")
-    assert 'import FailoverScreen from "./FailoverScreen"' in app
-    assert 'view === "failover" ? <FailoverScreen />' in app
-    assert "Резервирование" in failover

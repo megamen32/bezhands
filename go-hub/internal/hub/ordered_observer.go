@@ -250,6 +250,7 @@ func (s *Server) superviseOrdered(ctx context.Context, cfg orderedConfig) {
 					config = cfg.NodeConfig
 				}
 				cmd := exec.CommandContext(runCtx, bin, "--config", config)
+				cmd.Stderr = os.Stderr // the daemon says why it restarts a silent node
 				cmd.Cancel = func() error {
 					if cmd.Process == nil {
 						return nil

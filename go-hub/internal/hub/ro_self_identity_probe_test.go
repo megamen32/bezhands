@@ -2,8 +2,29 @@ package hub
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 )
+
+// An owner-role connection keeps full access without a bound profile, but its
+// record may still name a stored profile; whoami reports that stored value
+// instead of an empty one, without applying it as a ceiling.
+func TestWhoamiReportsStoredProfileOnOwnerConnection(t *testing.T) {
+	s := New(Config{})
+	t.Cleanup(func() { _ = s.Close() })
+	s.mu.Lock()
+	s.oauthClients["owner-conn"] = oauthClientMetadata{CreatedAt: 1, Role: "owner", ProfileID: "stored-owner"}
+	s.mu.Unlock()
+	r := requestWithAuthClaims(httptest.NewRequest(http.MethodPost, "/mcp", nil),
+		map[string]any{"sub": "owner-conn", "client_id": "owner-conn", "scope": "gptadmin.read gptadmin.exec", "access_mode": accessModeFull})
+	if bound := AccessProfileIDFromRequest(r); bound != "" {
+		t.Fatalf("owner connection unexpectedly bound: %s", bound)
+	}
+	got, status := s.callAccessClientTool(r, "access_clients", map[string]any{"action": "whoami"})
+	if status != http.StatusOK || got["profile_id"] != "stored-owner" || got["admin"] != true {
+		t.Fatalf("whoami lost the stored profile: %d %#v", status, got)
+	}
+}
 
 func selfIdentityProbeProfile() AccessProfile {
 	return AccessProfile{ID: "self-probe", Version: 1, AccessMode: accessModeFull, ApprovalMode: approvalModeUnrestricted, AllowedTargets: []string{"hub"}, AllowedTools: []string{"access_clients"}}
