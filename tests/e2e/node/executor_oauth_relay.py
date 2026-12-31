@@ -17,6 +17,9 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from topology_fixture import Hub, secret, wait
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from live_canary_native import PROTOCOL, exact_stdout, metadata, unexecuted_context
+
 
 def free_port():
     with socket.socket() as sock:
@@ -146,44 +149,46 @@ class Origin(Hub):
         return data["access_token"]
 
     def execute(self, port, token, marker):
-        arguments = {
-            "target": self.target, "tool": "shell_exec", "idempotency_key": marker.name,
-            "args": {"argv": ["/bin/sh", "-c", 'printf x >> "$1"; cat "$1"', "fixture", str(marker)],
-                     "timeout": 5}, "detail": "full",
-        }
-        def rpc(name, args):
+        command = {"argv": ["/bin/sh", "-c", 'printf x >> "$1"; cat "$1"', "fixture", str(marker)],
+                   "timeout": 5}
+        options = {"idempotency_key": marker.name}
+        code = ("return await mcp.tasks.start(" + json.dumps(self.target) + ", 'shell_exec', "
+                + json.dumps(command) + ", " + json.dumps(options) + ");")
+        serial = 0
+
+        def rpc(method, params, context=""):
+            nonlocal serial
+            serial += 1
             status, data, _ = self.http(port, "/mcp", token=token, body={
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                "params": {"name": name, "arguments": args},
-            }, extra={"MCP-Protocol-Version": "2025-03-26"})
+                "jsonrpc": "2.0", "id": serial, "method": method,
+                "params": {**params, "_meta": metadata(context)},
+            }, extra={"MCP-Protocol-Version": PROTOCOL, "Mcp-Method": method,
+                      "Mcp-Name": params.get("name") or params.get("taskId", "")})
             if status != 200:
                 return status, {}
-            result = data.get("result") or {}
-            content = result.get("structuredContent", result)
-            context = content.get("context")
-            if context and content.get("executed") is False:
-                status, data, _ = self.http(port, "/mcp", token=token, body={
-                    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                    "params": {"name": name, "arguments": dict(args, context=context)},
-                }, extra={"MCP-Protocol-Version": "2025-03-26", "X-GPTAdmin-Context": context})
-                result = data.get("result") or {}
-            assert result and not result.get("isError"), ("MCP result", name, self.name)
+            result = data.get("result")
+            assert isinstance(result, dict), ("MCP result", method, self.name)
             return status, result.get("structuredContent", result)
 
-        status, reply = rpc("execute", arguments)
+        params = {"name": "exec", "arguments": {"code": code}}
+        status, reply = rpc("tools/call", params)
         if status != 200:
             assert not marker.exists(), "denied call produced an effect"
             return status
-        if reply.get("status") != "completed":
-            job = reply.get("job_id") or reply.get("task_id")
-            assert job, ("missing operation receipt", self.name)
+        if context := unexecuted_context({"structuredContent": reply}):
+            status, reply = rpc("tools/call", params, context)
+        assert status == 200 and reply.get("status") == "completed", ("start", self.name, reply.get("status"))
+        identity = reply["result"]["taskId"]
 
-            def finished():
-                nonlocal reply
-                _, reply = rpc("job", {"job_id": job})
-                return reply.get("status") == "completed"
+        def finished():
+            status, result = rpc("tasks/get", {"taskId": identity})
+            assert status == 200 and result.get("taskId") == identity
+            if result.get("status") == "working":
+                return False
+            assert result.get("status") == "completed" and exact_stdout(result) == "x"
+            return True
 
-            wait("addressed MCP completion", finished)
+        wait("addressed MCP completion", finished)
         assert marker.read_text() == "x", "command did not execute exactly once on the addressed node"
         return status
 
@@ -257,7 +262,8 @@ def exercise(binary, previous, size):
                         client = next(available_clients[node])
                         credential = node.connect(hop.port, client)
                         assert node.execute(hop.port, credential, node.path / f"effect-{cases}") == 200
-                        node.admin(hop.port, "clients/" + client, method="DELETE")
+                        node.admin(hop.port, "clients/" + client, method="DELETE",
+                                   body={"request_key": "revoke-" + client, "confirm": True})
                         for observer in live:
                             marker = node.path / f"denied-{cases}-{observer.port}"
                             assert node.execute(observer.port, credential, marker) == 401

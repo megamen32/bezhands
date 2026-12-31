@@ -95,14 +95,14 @@ func authorityFixtureRun(t *testing.T, binary string, env []string, args ...stri
 	return out
 }
 
-func authorityFixtureStart(t *testing.T, binary, addr string, env []string) func() {
+func authorityFixtureStart(t *testing.T, binary, addr string, env []string, args ...string) func() {
 	t.Helper()
 	logFile, err := os.CreateTemp(t.TempDir(), "executor-log-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer logFile.Close()
-	cmd := exec.Command(binary)
+	cmd := exec.Command(binary, args...)
 	cmd.Env, cmd.Stdout, cmd.Stderr = env, logFile, logFile
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -318,7 +318,7 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 		id, dir, hubAddr, executorAddr string
 		relayAddr, name                string
 		env                            []string
-		stop                           func()
+		stop, start                    func()
 		certPath                       string
 	}
 	var reserved []net.Listener
@@ -391,8 +391,17 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m.env = append(m.env, "BEZHANDS_EXECUTOR_RELAYS="+string(settings))
-		m.stop = authorityFixtureStart(t, node, m.executorAddr, m.env)
+		m.start = func() {
+			stopExecutor := authorityFixtureStart(t, node, m.executorAddr, m.env)
+			stopGateway := authorityFixtureStart(t, node, m.relayAddr, []string{
+				"BEZHANDS_EXECUTOR_RELAYS=" + string(settings),
+			}, "executor-relay")
+			m.stop = func() {
+				stopGateway()
+				stopExecutor()
+			}
+		}
+		m.start()
 	}
 	signCommand := func(executor, effect string, sequence int) []byte {
 		return authorityFixtureRun(t, shell, os.Environ(), "sign-v06-command", "--author-seed-file", authorSeed,
@@ -459,8 +468,8 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 						"--effect-class", "unknown"), 204)
 				}
 			}
-			members[a].stop = authorityFixtureStart(t, node, members[a].executorAddr, members[a].env)
-			members[b].stop = authorityFixtureStart(t, node, members[b].executorAddr, members[b].env)
+			members[a].start()
+			members[b].start()
 		}
 	}
 	t.Logf("%d Nodes: %d command and revocation paths verified with two Nodes off", size, through)

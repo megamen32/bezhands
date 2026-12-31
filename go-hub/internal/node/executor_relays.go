@@ -82,51 +82,43 @@ func validExecutorRelayName(name string) bool {
 	return true
 }
 
-// StartExecutorRelays dispatches a TLS stream by its public SNI to a fixed
-// target. It has no mesh, TLS keys, writer checks or HTTP dispatch.
-func StartExecutorRelays(parent context.Context, raw string) (func(), error) {
-	if raw == "" {
-		return func() {}, nil
-	}
+// RunExecutorRelay dispatches a TLS stream by its public SNI to a fixed target.
+// It does not initialize the Node, terminate TLS, or read any authority state.
+func RunExecutorRelay(parent context.Context, raw string) error {
 	cfg, err := parseExecutorRelays(raw)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	listener, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(cfg.listen))
 	if err != nil {
-		return nil, err
+		return err
 	}
+	defer listener.Close()
 	ctx, cancel := context.WithCancel(parent)
-	shut := sync.OnceFunc(func() {
-		cancel()
-		listener.Close()
-	})
-	fence := context.AfterFunc(ctx, shut)
+	stop := context.AfterFunc(ctx, func() { listener.Close() })
+	defer stop()
 	slots := make(chan struct{}, cfg.streams)
 	var running sync.WaitGroup
-	running.Go(func() {
-		for {
-			client, err := listener.AcceptTCP()
-			if err != nil {
-				shut()
-				return
+	for {
+		client, err := listener.AcceptTCP()
+		if err != nil {
+			cancel()
+			running.Wait()
+			if parent.Err() != nil {
+				return nil
 			}
-			select {
-			case slots <- struct{}{}:
-				running.Go(func() {
-					defer func() { <-slots }()
-					relayExecutorStream(ctx, client, cfg)
-				})
-			default:
-				client.Close()
-			}
+			return err
 		}
-	})
-	return func() {
-		fence()
-		shut()
-		running.Wait()
-	}, nil
+		select {
+		case slots <- struct{}{}:
+			running.Go(func() {
+				defer func() { <-slots }()
+				relayExecutorStream(ctx, client, cfg)
+			})
+		default:
+			client.Close()
+		}
+	}
 }
 
 // The TLS parser may read beyond the ClientHello. Save every byte it reads so

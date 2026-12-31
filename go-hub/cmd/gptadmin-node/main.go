@@ -35,6 +35,15 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) > 1 && os.Args[1] == "executor-relay" {
+		if len(os.Args) != 2 {
+			log.Fatal("usage: gptadmin-node executor-relay (set BEZHANDS_EXECUTOR_RELAYS)")
+		}
+		if err := node.RunExecutorRelay(ctx, os.Getenv("BEZHANDS_EXECUTOR_RELAYS")); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--mesh-pair" {
 		if err := meshPair(ctx, os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			if len(os.Args) > 4 && os.Args[4] == "json" {
@@ -104,12 +113,8 @@ func main() {
 	}
 	executor := shell.FromEnv()
 	executor = applyExecutorDefaults(cfg, executor)
-	startRelays := func() func() {
-		closeRelays, err := node.StartExecutorRelays(ctx, os.Getenv("BEZHANDS_EXECUTOR_RELAYS"))
-		if err != nil {
-			log.Fatal(err)
-		}
-		return closeRelays
+	if os.Getenv("BEZHANDS_EXECUTOR_RELAYS") != "" {
+		log.Fatal("BEZHANDS_EXECUTOR_RELAYS belongs to the dedicated gptadmin-node executor-relay process")
 	}
 	if socket, err := hub.StartOrderedLeaf(ctx, cfg); err != nil {
 		log.Fatal(err)
@@ -121,7 +126,6 @@ func main() {
 			log.Fatal(err)
 		}
 		defer closeDirect()
-		defer startRelays()()
 		<-ctx.Done()
 		return
 	}
@@ -147,7 +151,6 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	defer startRelays()()
 	log.Printf("gptadmin-node listening addr=%s", listener.Addr())
 	var start func(context.Context, *shell.Server) (func(), error)
 	if service := os.Getenv("GPTADMIN_DIRECT_SERVICE"); service != "" {
