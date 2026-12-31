@@ -3891,15 +3891,20 @@ def _mcp_node_payload(value, depth=0):
 class _MCPNodeClient:
     """Owner-authenticated adapter to the installed node's canonical writer."""
 
-    def __init__(self, origin, token, target):
+    def __init__(self, origin, token, target, *, cookie=None):
         self.origin, self.token, self.target = origin, token, target
+        self.cookie = cookie
         self.context = None
         self._mcp_manage_schema = None
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _MCPNoRedirect())
 
     def request(self, method, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
-        headers = {'Accept': 'application/json', 'Authorization': 'Bearer ' + self.token}
+        headers = {'Accept': 'application/json'}
+        if self.cookie:
+            headers['Cookie'] = self.cookie
+        else:
+            headers['Authorization'] = 'Bearer ' + self.token
         if data is not None:
             headers['Content-Type'] = 'application/json'
         request = urllib.request.Request(self.origin + path, data=data, headers=headers, method=method)
@@ -3980,9 +3985,11 @@ def _mcp_unified_client(*, resolve_executor=True):
                       if ENV_FILE == Path('/etc/gptadmin/gptadmin.env') else ENV_FILE.parent / 'owner.credential')
         try:
             token = credential.read_text().strip()
+        except FileNotFoundError:
+            token = None
         except OSError:
             die('Installed Full owner credential is unavailable; configure its owner authentication')
-    if not token or '\r' in token or '\n' in token:
+    if token is not None and (not token or '\r' in token or '\n' in token):
         die('Installed Full owner credential is invalid')
     host = next((env[key].strip() for key in ('GPTADMIN_HUB_HOST', 'HUB_HOST', 'HUB_BIND') if env.get(key)), '127.0.0.1')
     host = {'0.0.0.0': '127.0.0.1', '::': '::1', '[::]': '::1'}.get(host, host).strip('[]')
@@ -3992,7 +3999,16 @@ def _mcp_unified_client(*, resolve_executor=True):
     if not port.isdecimal() or not 1 <= int(port) <= 65535:
         die('Installed Full listener port is invalid')
     origin = f'http://{"[" + host + "]" if ":" in host else host}:{port}'
-    client = _MCPNodeClient(origin, token, '')
+    if token is None:
+        password = env.get('ADMIN_PASSWORD')
+        if not password:
+            die('Installed Full owner credential is unavailable; configure its owner authentication')
+        cookie = _owner_admin_session(origin, password)
+        if not cookie:
+            die('Installed Full refused the owner login; check its admin password and MFA settings')
+        client = _MCPNodeClient(origin, '', '', cookie=cookie)
+    else:
+        client = _MCPNodeClient(origin, token, '')
     if not resolve_executor:
         return client
     overview = client.request('GET', '/admin/api/overview?limit=1')
@@ -4848,7 +4864,8 @@ class _MCPAddControl:
 
     def client_for_target(self, target):
         if target not in self._clients:
-            self._clients[target] = _MCPNodeClient(self.client.origin, self.client.token, target)
+            self._clients[target] = _MCPNodeClient(self.client.origin, self.client.token, target,
+                                                    cookie=self.client.cookie)
         return self._clients[target]
 
     def call(self, target, tool, args):
@@ -7457,7 +7474,9 @@ def _owner_admin_session(origin: str, password: str, timeout: float = 5.0):
     """
 
     jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar), _MCPNoRedirect(),
+    )
     request = urllib.request.Request(
         origin + '/admin/login',
         data=urllib.parse.urlencode({'password': password}).encode(),
@@ -7467,8 +7486,13 @@ def _owner_admin_session(origin: str, password: str, timeout: float = 5.0):
     try:
         with opener.open(request, timeout=timeout) as response:  # noqa: S310 - local admin API
             response.read(4096)
-    except Exception:
-        pass  # the redirect target may answer anything; the session cookie is the proof
+    except urllib.error.HTTPError as error:
+        # A successful admin login returns 302 with Set-Cookie. Do not follow it.
+        error.close()
+        if error.code != 302:
+            return None
+    except (OSError, ValueError):
+        return None
     sessions = [f'{cookie.name}={cookie.value}' for cookie in jar if cookie.value]
     return sessions[0] if sessions else None
 
