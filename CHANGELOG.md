@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.8.1] — не выпущен
 
+- BezHook публикует именованный HTTPS с TLS на локальном терминаторе. Команда \`bezhook tls\` сообщает готовый адрес в JSON без хаба и не откатывается на HTTP.
+
 ## [1.2.7.9] — 2026-12-29
 
 ### Добавлено

@@ -23,10 +23,14 @@ const unlimited = 100 * 365 * 24 * 3600
 // MCP tool, so it can be listed and stopped like any other link. The command
 // starts the transports itself, because it reports every gateway separately.
 func claim(plan bezhook.Plan) (*standalone.Engine, string, error) {
-	engine := &standalone.Engine{Catalog: links.Default(), Adapter: adapterName(plan.Providers[0]), Domain: plan.Domain, MaxTTL: unlimited,
+	adapter := adapterName(plan.Providers[0])
+	if plan.OriginTLS {
+		adapter = "bezhook-tls"
+	}
+	engine := &standalone.Engine{Catalog: links.Default(), Adapter: adapter, Domain: plan.Domain, MaxTTL: unlimited,
 		Destination: func(string) string { return "" },
 		Open: func(context.Context, publisher.Grant, func(string)) (string, error) {
-			if plan.OwnGateway() {
+			if plan.OwnGateway() && !plan.OriginTLS {
 				return bezhook.Hostname(plan.URL), nil
 			}
 			return "", nil
@@ -36,7 +40,7 @@ func claim(plan bezhook.Plan) (*standalone.Engine, string, error) {
 		seconds = min(seconds, bezhook.Remaining(plan.TTL))
 	}
 	name := ""
-	if plan.OwnGateway() {
+	if plan.OwnGateway() && !plan.OriginTLS {
 		name = plan.Subdomain
 	}
 	result, status := engine.Call(map[string]any{"action": "create", "host": plan.LocalHost, "port": plan.LocalPort, "name": name, "private": false, "ttl_seconds": seconds})
