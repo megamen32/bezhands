@@ -471,16 +471,26 @@ def port_open(port):
 
 # ===== Steps =====
 
+def site_answer():
+    """What the address inside the site command answers from this machine. Effect."""
+    url = re.search(r'https://\S+', README_COMMAND).group(0)
+    code, output = run_text(['curl', '-sS', '-m', '20', '-o', '/dev/null', '-w', '%{http_code} from %{remote_ip} in %{time_total}s', url], timeout=40)
+    if code != 0:
+        return f'{url} does not answer from this machine: curl exit {code} {output.strip()}'
+    return f'{url} answers {output.strip()}'
+
+
 def install(world):
     """The landing-page command as written, answered with the recommended choices."""
     code, output = under_terminal(README_COMMAND, cwd=world.work, timeout=15 * 60)
     (world.work / 'install.log').write_text(output)
-    if code != 0:
-        raise StepFailure(f'the installer exited {code}: {tail(output)}')
     try:
+        if code != 0:
+            raise StepFailure(f'the installer exited {code}')
         world.origin = parse_public_url(output)
     except StepFailure as error:
-        raise StepFailure(f'{error}: {tail(output)}') from error
+        # A failed download leaves bash an empty script: exit 0 and not a word.
+        raise StepFailure(f'{error}; it printed {len(output.strip())} characters; {site_answer()}: {tail(output)}') from error
     settings = (world.home / '.config/gptadmin/gptadmin.env').read_text()
     world.password = env_value(settings, 'ADMIN_PASSWORD')
     world.port = int(env_value(settings, 'HUB_PORT', '9001'))
@@ -624,6 +634,8 @@ def uninstall(world):
             time.sleep(5)
     if leftovers or units or port or public:
         raise StepFailure(f'left after uninstall: files {leftovers}, services {units}, port open {port}, public answers {public}')
+    if world.cli is None:
+        return 'an earlier step installed nothing; nothing is left'
     world.guess('uninstall', 'Удаление — «bezhands uninstall» без подтверждения (команда названа в начале установки). '
                 'Linger (службы живут без открытой сессии) установщик включает, а удаление не выключает.')
     return 'command, files, services, local port and public address are gone'
