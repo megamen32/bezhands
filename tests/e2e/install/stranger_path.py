@@ -122,6 +122,15 @@ def public_log(text):
     return redact(re.sub(r'[A-Za-z0-9_-]{32,}', '[hidden]', str(text)))
 
 
+def journal(unit, lines=400):
+    """What a user service wrote to the journal during this walk; '' where there is no journal. Effect."""
+    try:
+        return subprocess.run(['journalctl', '--user', '-u', unit, '-n', str(lines), '--no-pager', '--quiet'],
+                              capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+
+
 EXCHANGES = []   # every MCP client exchange of this run: (tool, exit code, stdout, stderr)
 
 
@@ -834,6 +843,7 @@ def main(argv=None):
     meta = {'date': datetime.datetime.now(datetime.timezone.utc).date().isoformat(), 'platform': platform.platform(),
             'release': world.release, 'route': world.route, 'inspector': INSPECTOR_VERSION}
     (work / 'inspector.log').write_text(exchanges_log(EXCHANGES))
+    (work / 'hub.log').write_text(public_log(journal('gptadmin-hub.service')))   # the hub's own words about a refused step
     report = render_report(rows, world.guesses, meta)
     (work / 'stranger-report.md').write_text(report)
     (work / 'stranger-report.json').write_text(json.dumps({'meta': meta, 'steps': rows, 'guesses': world.guesses},

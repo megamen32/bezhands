@@ -60,5 +60,6 @@ jobs:
             ${{ runner.temp }}/stranger/install-github.log
             ${{ runner.temp }}/stranger/uninstall.log
             ${{ runner.temp }}/stranger/inspector.log
+            ${{ runner.temp }}/stranger/hub.log
           if-no-files-found: warn
           retention-days: 14
