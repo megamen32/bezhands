@@ -321,10 +321,10 @@ def test_the_cli_alone_adds_the_child_mcp_when_it_answers(monkeypatch, tmp_path)
 
 
 class FakePage:
-    """Writes down what the person clicks or waits for, in order."""
+    """Writes down what the person clicks, waits for and reloads; the disconnect button may refuse a few times."""
 
-    def __init__(self):
-        self.did = []
+    def __init__(self, refusals=0):
+        self.did, self.refusals, self.notices = [], refusals, []
 
     def locator(self, selector, **options):
         return FakeTarget(self, selector)
@@ -332,33 +332,68 @@ class FakePage:
     def get_by_role(self, role, name=None, **options):
         return FakeTarget(self, f'{role}:{name}')
 
+    def reload(self, **options):
+        self.did.append('reload')
+
+    def inner_text(self, selector):
+        return 'panel text'
+
 
 class FakeTarget:
     def __init__(self, page, selector):
-        self.did, self.selector = page.did, selector
+        self.page, self.selector, self.did = page, selector, page.did
 
     first = property(lambda self: self)
 
     def click(self, **options):
         self.did.append('click ' + self.selector)
+        if self.selector == 'button:Отключить подключение' and self.page.refusals:
+            self.page.refusals -= 1
+            raise TimeoutError('element is not enabled')
 
     def wait_for(self, **options):
         self.did.append('wait ' + self.selector)
 
+    def all_inner_texts(self):
+        return self.page.notices
 
-def test_disconnecting_means_the_row_goes_off_and_the_client_is_refused(monkeypatch):
-    page = FakePage()
+
+def disconnecting(monkeypatch, page):
+    """The person's browser is the fake page; the MCP client is refused (exit 3) unless a test says otherwise."""
     monkeypatch.setattr(scenario, 'open_page', lambda page, url: None)
     monkeypatch.setattr(scenario, 'sign_in', lambda page, password: None)
+    monkeypatch.setattr(scenario.time, 'sleep', lambda seconds: None)
     world = scenario.World('/tmp')
     world.origin, world.page = 'https://abc.t.example', lambda: page
     world.attempt = lambda tool, arguments: (3, '{"error": "unauthorized"}', '')
+    return world
+
+
+CLICKED = ['click .v2-connection-row', 'click button:Отключить подключение']
+
+
+def test_disconnecting_means_the_row_goes_off_and_the_client_is_refused(monkeypatch):
+    page = FakePage()
+    world = disconnecting(monkeypatch, page)
     assert scenario.revoke_and_verify(world) == 'client refused with exit 3; the row is marked off'
-    assert page.did == ['wait .v2-connection-row', 'click .v2-connection-row', 'click button:Отключить подключение',
-                        'click button:Подтвердить отключение', 'wait .v2-connection-row.is-off']
+    assert page.did == ['wait .v2-connection-row', *CLICKED, 'click button:Подтвердить отключение', 'wait .v2-connection-row.is-off']
     world.attempt = lambda tool, arguments: (0, '{"result": {"structuredContent": {"result": {"returncode": 0}}}}', '')
     with pytest.raises(scenario.StepFailure, match='still works'):
         scenario.revoke_and_verify(world)
+
+
+def test_a_greyed_out_disconnect_is_tried_again_after_a_reload_and_then_named(monkeypatch):
+    # Published v1279 (run 52899287951): «Изменения временно недоступны на этой ноде.» and the button stays grey.
+    page = FakePage(refusals=2)
+    scenario.revoke_and_verify(disconnecting(monkeypatch, page))
+    assert page.did == ['wait .v2-connection-row', *CLICKED, 'reload', *CLICKED, 'reload', *CLICKED,
+                        'click button:Подтвердить отключение', 'wait .v2-connection-row.is-off']
+
+    page = FakePage(refusals=9)
+    page.notices = ['Изменения временно недоступны на этой ноде.']
+    with pytest.raises(scenario.StepFailure, match='Изменения временно недоступны на этой ноде'):
+        scenario.revoke_and_verify(disconnecting(monkeypatch, page))
+    assert page.did.count('reload') == 2 and page.refusals == 6
 
 
 def test_report_names_the_broken_step_the_way_taken_and_never_shows_a_secret():
