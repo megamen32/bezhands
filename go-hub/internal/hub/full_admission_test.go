@@ -16,18 +16,23 @@ func TestFullAdmissionInvitationAnswerWithoutWriter(t *testing.T) {
 	now := time.Unix(1000, 0)
 	invitation := strings.Repeat("a", 64)
 	for _, tc := range []struct {
-		name string
-		used bool
-		want int
+		name    string
+		used    bool
+		noStore bool
+		want    int
 	}{
 		{name: "used invitation is refused", used: true, want: http.StatusForbidden},
 		{name: "unused invitation still needs the writer", want: http.StatusServiceUnavailable},
+		{name: "without a membership store", noStore: true, want: http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			invite := &nodeJoinGrant{Name: "shell:invited", SecretHash: invitationIndexPrefix + hashNodeSecret(invitation),
-				IssuedAt: now, ExpiresAt: now.Add(time.Minute), Used: tc.used, Admission: &fullAdmission{ID: "invite", Approved: true}}
-			s := &Server{membership: &nodeMembershipState{Grants: map[string]*nodeJoinGrant{invite.SecretHash: invite}}}
+			s := &Server{}
 			s.cfg.Now = func() time.Time { return now }
+			if !tc.noStore {
+				invite := &nodeJoinGrant{Name: "shell:invited", SecretHash: invitationIndexPrefix + hashNodeSecret(invitation),
+					IssuedAt: now, ExpiresAt: now.Add(time.Minute), Used: tc.used, Admission: &fullAdmission{ID: "invite", Approved: true}}
+				s.membership = &nodeMembershipState{Grants: map[string]*nodeJoinGrant{invite.SecretHash: invite}}
+			}
 			body, _ := json.Marshal(nodeJoinRequest{NodeID: strings.Repeat("d", 32), NodeKey: strings.Repeat("b", 64),
 				Name: "shell:invited", OrderedNodeID: strings.Repeat("c", 64), OrderedRole: "candidate"})
 			r := httptest.NewRequest(http.MethodPost, fullAdmissionPath, bytes.NewReader(body))

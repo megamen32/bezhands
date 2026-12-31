@@ -77,6 +77,9 @@ func invitationUsable(grants map[string]*nodeJoinGrant, invitation, name string,
 func (s *Server) invitationUsable(invitation, name string, now time.Time) bool {
 	s.membershipMu.Lock()
 	defer s.membershipMu.Unlock()
+	if s.membership == nil {
+		return false
+	}
 	grants, _ := fullAdmissionGrants(s.membership.Grants, now)
 	return invitationUsable(grants, invitation, name, now)
 }
