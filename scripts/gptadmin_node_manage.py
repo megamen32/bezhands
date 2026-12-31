@@ -78,6 +78,8 @@ MAX_NODE_RELEASES = 5
 HEALTH_TIMEOUT_SECS = 30.0
 DRAIN_POLL_INTERVAL_SECS = 2.0
 HTTP_CALL_TIMEOUT_SECS = 5.0
+# A generic admin route may be a slow write; a short timeout would leave its outcome unknown.
+ADMIN_API_TIMEOUT_SECS = 120.0
 # Drain snapshots may wait behind durable task-store commits on a busy Hub.
 DRAIN_HTTP_TIMEOUT_SECS = 20.0
 JOIN_HTTP_TIMEOUT_SECS = 15.0
@@ -3944,6 +3946,58 @@ def cmd_client_access(args, layout: Layout, runner: Runner) -> None:
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
 
+def admin_api_request(path: str, body: str | None) -> tuple[str, bytes | None]:
+    """Validate one admin API call into a request path (with optional ?query) and body bytes."""
+    if not path.startswith('/admin/api/') or any(c.isspace() or c == '#' for c in path) or '..' in path:
+        raise UsageError('path must be an /admin/api/ route, optionally with ?query')
+    try:
+        parsed = json.loads(body) if body is not None else None
+    except ValueError as error:
+        raise UsageError(f'--body must be a JSON object: {error}') from None
+    if parsed is not None and not isinstance(parsed, dict):
+        raise UsageError('--body must be a JSON object')
+    return path, json.dumps(parsed).encode() if parsed is not None else None
+
+
+def admin_api_result(status: int, raw: bytes) -> dict:
+    """The answer the caller reads: HTTP status plus the decoded body."""
+    try:
+        body = json.loads(raw) if len(raw) <= 4 * 1024 * 1024 else None
+    except (ValueError, UnicodeDecodeError):
+        body = raw[:4 * 1024 * 1024].decode('utf-8', 'replace')
+    return {'status': status, 'body': body}
+
+
+def cmd_api(args, layout: Layout, runner: Runner) -> None:
+    """Call one /admin/api/ route of the local Full with the owner credential; the route authorizes it again."""
+    require_root()
+    name = resolve_instance_name(args.name, layout)
+    env = read_installed_env(layout, name)
+    origin = origin_from_env(env)
+    if urllib.parse.urlsplit(origin).hostname not in ('127.0.0.1', 'localhost', '::1'):
+        raise PreflightError('local owner access requires a loopback Full listener')
+    path, data = admin_api_request(args.path, args.body)
+    headers = {'Accept': 'application/json', 'Authorization': 'Bearer ' + read_admin_token(layout, name, env)}
+    if data is not None:
+        headers['Content-Type'] = 'application/json'
+    req = urllib.request.Request(origin + path, data=data, headers=headers, method=args.method)
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *unused):
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    try:
+        with opener.open(req, timeout=ADMIN_API_TIMEOUT_SECS) as response:
+            status, raw = response.status, response.read(4 * 1024 * 1024 + 1)
+    except urllib.error.HTTPError as error:
+        status, raw = error.code, error.read(4 * 1024 * 1024 + 1)
+        error.close()
+    print(json.dumps(admin_api_result(status, raw), ensure_ascii=False))
+    if status >= 300:  # an unfollowed redirect did not reach the route either
+        raise RuntimeFailure(f'Full answered HTTP {status}')
+
+
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
@@ -6408,6 +6462,13 @@ def build_parser() -> argparse.ArgumentParser:
     access.add_argument('--operation', help='prior operation ID for undo')
     access.add_argument('--yes', action='store_true', help='confirm this single access change')
     access.set_defaults(func=cmd_client_access)
+
+    api = sub.add_parser('api', help='call one /admin/api/ route of the local Full with the owner credential')
+    api.add_argument('method', choices=['GET', 'POST', 'PUT', 'DELETE', 'PATCH'])
+    api.add_argument('path', help='route path, optionally with ?query, e.g. /admin/api/overview?limit=1')
+    api.add_argument('--name', help='local Full instance (the only one, or pass --name)')
+    api.add_argument('--body', help='JSON object sent as the request body')
+    api.set_defaults(func=cmd_api)
 
     instructions = sub.add_parser('instruction-set', help='list sets, inspect or append to a named instruction set')
     instructions.add_argument('action', choices=['show', 'append', 'list'])
