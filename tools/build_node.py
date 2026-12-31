@@ -37,6 +37,19 @@ SECRET_INPUT_PAGE = 'public/secret-input/index.html'
 MESH_COMMIT = Path(__file__).with_name('mesh_core_commit.txt').read_text().strip()
 MESH_SOURCE_SHA256 = '012b2c4df355fe8c942b1a29a812bd6ee6ff0907d96c1c7473a330fd2b4927c5'
 MESH_TOOLS = ('meshd', 'mesh-node', 'mesh-roster')
+MESH_TARGETS = {'amd64': 'x86_64-unknown-linux-musl', 'arm64': 'aarch64-unknown-linux-musl'}
+
+
+def ordered_target(arch: str) -> tuple[str, dict[str, str]]:
+    """The cargo target for a Linux arch and the compiler variables it needs."""
+    triple = MESH_TARGETS[arch]
+    if arch == 'arm64':
+        # ring and blake3 compile C for aarch64 and rustup ships no linker for it.
+        flags = triple.replace('-', '_').upper()
+        return triple, {'CARGO_TARGET_' + flags + '_LINKER': 'aarch64-linux-gnu-gcc',
+                        'CC_' + flags.lower(): 'aarch64-linux-gnu-gcc',
+                        'AR_' + flags.lower(): 'aarch64-linux-gnu-ar'}
+    return triple, {}
 
 
 def build_admin_ui() -> dict[str, Path]:
@@ -189,7 +202,7 @@ def probe_node_binary(binary: Path, *, commit: str, version: int, instructions: 
                     process.wait(timeout=2)
 
 
-def ordered_tools(stage: Path) -> dict[str, Path]:
+def ordered_tools(stage: Path, arch: str) -> dict[str, Path]:
     """Build the pinned roster v2 tools from Git objects, never a working tree."""
     if os.environ.get('GPTADMIN_ORDERED_TOOLS_ARCHIVE'):
         raise RuntimeError('unverified ordered tools archive; use GPTADMIN_MESH_CORE_REPO instead')
@@ -210,13 +223,14 @@ def ordered_tools(stage: Path) -> dict[str, Path]:
     with tarfile.open(archive, 'r:') as package:
         package.extractall(source, filter='data')
 
-    triple = 'x86_64-unknown-linux-musl'
+    triple, compiler = ordered_target(arch)
     target = stage / 'mesh-target'
     bins = [arg for name in MESH_TOOLS for arg in ('--bin', name)]
     rustup = shutil.which('rustup') or Path.home() / '.cargo/bin/rustup'
     subprocess.run([rustup, 'run', '1.96.1', 'cargo', 'build', '--release', '--locked',
                     '--features', 'service', '--target', triple, '--target-dir', target, *bins],
-                   cwd=source, env=dict(os.environ, RUSTFLAGS=f'--remap-path-prefix={stage}=/build'),
+                   cwd=source, env=dict(os.environ, RUSTFLAGS=f'--remap-path-prefix={stage}=/build',
+                                        **compiler),
                    check=True)
     files = {'bin/' + name: target / triple / 'release' / name for name in MESH_TOOLS}
     for path in files.values():
@@ -268,8 +282,8 @@ def build(arch: str, output: Path, commit: str, version: int, dirty: bool, platf
             probe_node_binary(binary, commit=commit, version=version,
                               instructions=(ROOT / 'public/custom-gpt-instructions.md').read_bytes())
         files = {'bin/gptadmin-node': binary, BRIDGE_PACKAGE_FILE: bridge_binary}
-        if platform == 'linux' and arch == 'amd64':
-            files.update(ordered_tools(stage))
+        if platform == 'linux':
+            files.update(ordered_tools(stage, arch))
         if platform == 'linux':
             subprocess.run(['go', 'build', '-buildvcs=false', '-trimpath', '-ldflags', flags,
                             '-o', str(shellmcp_binary), SHELLMCP_MAIN],
@@ -304,8 +318,7 @@ def build(arch: str, output: Path, commit: str, version: int, dirty: bool, platf
         }
         if platform == 'linux':
             manifest['node_cpu_leaves'] = True
-            if arch == 'amd64':
-                manifest['mesh_core_commit'] = MESH_COMMIT
+            manifest['mesh_core_commit'] = MESH_COMMIT
         manifest_path = stage / 'manifest.json'
         manifest_path.write_text(json.dumps(manifest, sort_keys=True, indent=2) + '\n')
         output.mkdir(parents=True, exist_ok=True)
