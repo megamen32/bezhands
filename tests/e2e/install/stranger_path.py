@@ -41,6 +41,9 @@ from pathlib import Path
 INSPECTOR_VERSION = '2.21.0'
 INSPECTOR = ['npx', '--yes', '@modelcontextprotocol/inspector@' + INSPECTOR_VERSION, '--cli']
 README_COMMAND = 'curl -s https://became.bezrabotnyi.com/install.sh | bash'
+# The README: "If the landing host is unavailable, use the GitHub scripts for Linux/macOS".
+GITHUB_COMMAND = 'curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | bash'
+ROUTES = {'site': 'команда с сайта', 'github': 'скрипт с GitHub, потому что сайт не ответил'}
 CONNECTION = 'inspector-stranger'   # the name a person types on the consent screen
 CHILD = 'stranger-child'
 CHILD_SERVER = '''#!/usr/bin/env python3
@@ -69,6 +72,10 @@ for line in sys.stdin:
 
 class StepFailure(Exception):
     """A step of the path did not do what the product promises a person."""
+
+    def __init__(self, message, go_on=False):
+        super().__init__(message)
+        self.go_on = go_on   # the README gives a way round: the next steps take it, the run still fails
 
 
 class NotYet(LookupError):
@@ -178,15 +185,17 @@ def perform(name, step, world, clock=time.monotonic):
     except Exception as error:
         row['status'] = 'failed'
         row['error'] = redact(str(error) if isinstance(error, StepFailure) else f'{type(error).__name__}: {error}')
+        if getattr(error, 'go_on', False):
+            row['go_on'] = True
     row['seconds'] = round(clock() - started, 1)
     return row
 
 
 def run_scenario(steps, world, clock=time.monotonic):
-    """Steps run in order while each passes; the last one always runs, because it cleans up."""
+    """Steps run in order while each passes (a failure with a way round does not stop them); the last one always runs."""
     rows = []
     for index, (name, step) in enumerate(steps):
-        if index < len(steps) - 1 and any(row['status'] != 'passed' for row in rows):
+        if index < len(steps) - 1 and any(row['status'] != 'passed' and not row.get('go_on') for row in rows):
             rows.append({'step': name, 'status': 'skipped', 'seconds': 0, 'evidence': '', 'error': 'an earlier step failed'})
             continue
         rows.append(perform(name, step, world, clock))
@@ -203,7 +212,7 @@ MARK = {'passed': '✅', 'failed': '🔴', 'skipped': '⏭'}
 def render_report(rows, guesses, meta):
     """Markdown for the job summary. Pure."""
     lines = [f"# Путь новичка через BezHands — {meta['date']}, {meta['platform']}", '',
-             f"Последний опубликованный выпуск ({meta['release']}), команда с сайта, без своего домена, "
+             f"Последний опубликованный выпуск ({meta['release']}), {ROUTES[meta['route']]}, без своего домена, "
              'от обычного пользователя без sudo. Каждый шаг — то, что человек читает на сайте и в продукте.', '',
              '| Шаг | Итог | Секунды | Что увидел новичок |', '|---|---|---|---|']
     for row in rows:
@@ -391,6 +400,7 @@ class World:
         self.cli = self.origin = self.mcp_url = self.password = self.host = self.child_target = None
         self.port = 9001
         self.release = 'unknown'
+        self.route = 'site'   # which installer command the README showed the way to
         self.guesses = {}
         self._playwright = self._page = None
 
@@ -480,17 +490,20 @@ def site_answer():
     return f'{url} answers {output.strip()}'
 
 
-def install(world):
-    """The landing-page command as written, answered with the recommended choices."""
-    code, output = under_terminal(README_COMMAND, cwd=world.work, timeout=15 * 60)
-    (world.work / 'install.log').write_text(output)
+def installer_failure(code, output):
+    """Pure: why an installer command gave a person nothing, or None when it printed the public address."""
+    if code != 0:
+        return f'the installer exited {code}'
     try:
-        if code != 0:
-            raise StepFailure(f'the installer exited {code}')
-        world.origin = parse_public_url(output)
+        parse_public_url(output)
     except StepFailure as error:
-        # A failed download leaves bash an empty script: exit 0 and not a word.
-        raise StepFailure(f'{error}; it printed {len(output.strip())} characters; {site_answer()}: {tail(output)}') from error
+        return str(error)
+    return None
+
+
+def learn_installation(world, output):
+    """What the installer left: the address, the password, the port, the command, the version. Reads only."""
+    world.origin = parse_public_url(output)
     settings = (world.home / '.config/gptadmin/gptadmin.env').read_text()
     world.password = env_value(settings, 'ADMIN_PASSWORD')
     world.port = int(env_value(settings, 'HUB_PORT', '9001'))
@@ -502,6 +515,30 @@ def install(world):
         world.release = 'v' + str(json.loads(output_version)['version']).lstrip('v')
     except (ValueError, KeyError, TypeError):
         world.release = next((f'v{found.lstrip("v")}' for found in re.findall(r'BezHands (\S+)', output_version)), f'exit {version}')
+
+
+def install(world):
+    """The landing-page command as written; when the landing host is away, the way round the README gives."""
+    code, output = under_terminal(README_COMMAND, cwd=world.work, timeout=15 * 60)
+    (world.work / 'install.log').write_text(output)
+    away = installer_failure(code, output)
+    if away:
+        # A failed download leaves bash an empty script: exit 0 and not a word.
+        away = f'the site command installed nothing ({away}; it printed {len(output.strip())} characters; {site_answer()})'
+        code, output = under_terminal(GITHUB_COMMAND, cwd=world.work, timeout=15 * 60)
+        (world.work / 'install-github.log').write_text(output)
+        if again := installer_failure(code, output):
+            raise StepFailure(f'{away}; the GitHub script the README names for this case installed nothing too ({again}): {tail(output)}')
+        world.route = 'github'
+        world.guess('install, сайт не ответил', 'Запасная команда есть только в README («If the landing host is unavailable…»); '
+                    'на странице сайта, откуда копируют команду, подсказки нет, а сама команда около двух минут молчит '
+                    'и заканчивается успехом, ничего не установив.')
+    try:
+        learn_installation(world, output)
+    except StepFailure as error:
+        raise StepFailure(f'{away}; then {error}' if away else str(error)) from error
+    if away:
+        raise StepFailure(f'{away}. The README names the GitHub script for this case; the rest of this run took it', go_on=True)
     world.guess('install', 'Пароль администратора установщик не показывает: он пишет, в каком файле лежит строка '
                 'ADMIN_PASSWORD; без sudo установка идёт «для одного пользователя», и об этом говорит одна строка в начале.')
     return f'{world.release}, адрес {world.origin}'
@@ -667,7 +704,7 @@ def main(argv=None):
     finally:
         world.close()
     meta = {'date': datetime.datetime.now(datetime.timezone.utc).date().isoformat(), 'platform': platform.platform(),
-            'release': world.release, 'inspector': INSPECTOR_VERSION}
+            'release': world.release, 'route': world.route, 'inspector': INSPECTOR_VERSION}
     report = render_report(rows, world.guesses, meta)
     (work / 'stranger-report.md').write_text(report)
     (work / 'stranger-report.json').write_text(json.dumps({'meta': meta, 'steps': rows, 'guesses': world.guesses},
