@@ -29,7 +29,7 @@ curl -s https://became.bezrabotnyi.com/install.sh | bash
 Windows PowerShell:
 
 ```powershell
-iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
+iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | ForEach-Object { [Text.Encoding]::UTF8.GetString($_.RawContentStream.ToArray()).TrimStart([char]0xFEFF) } | iex
 ```
 
 [Установщик Windows](https://became.bezrabotnyi.com/download/windows/bezhands-setup.exe) ([SHA-256](https://became.bezrabotnyi.com/download/windows/bezhands-setup.exe.sha256)) · [Установка отдельного Client](docs/ru/SHELLMCP.md)

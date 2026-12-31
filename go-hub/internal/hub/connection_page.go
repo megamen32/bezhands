@@ -45,8 +45,9 @@ func (s *Server) connectionPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	lang := browserPageLanguage(w, r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
-	_ = connectGuidePage.Execute(w, connectGuideFor(origin))
+	_ = connectGuidePage[lang].Execute(w, connectGuideFor(origin))
 }

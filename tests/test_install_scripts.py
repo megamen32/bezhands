@@ -102,15 +102,16 @@ def test_install_without_tty_falls_back_to_silent_setup(tmp_path, silent_env):
     env.pop('GPTADMIN_INSTALL_SILENT', None)
     if silent_env:
         env['GPTADMIN_INSTALL_SILENT'] = '1'
+    env['LC_ALL'] = 'C'
     result = subprocess.run(['setsid', 'bash', str(DEPLOY / 'install.sh')], env=env,
                             stdin=subprocess.DEVNULL, capture_output=True, text=True)
     out = result.stdout + result.stderr
     assert result.returncode == 0, out
     assert '--silent' in (tmp_path / 'args').read_text().splitlines()
     if silent_env:
-        assert 'Терминала нет' not in out
+        assert 'No terminal is available' not in out
     else:
-        assert 'Терминала нет — ставлю без вопросов' in out
+        assert 'No terminal is available. Installing without prompts' in out
 
 
 def test_install_sh_checks_openable_tty_not_device_node():
@@ -170,6 +171,7 @@ else: sys.exit(22)
         env['CORRUPT'] = '1'
     if separate_matrix:
         env['SEPARATE'] = '1'
+    env['LC_ALL'] = 'C'
     result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
     expected = 'https://github.com/megamen32/bezhands/releases/download/v1247/bezhands-ubuntu-x64-full.tar.gz'
     assert expected in (tmp_path / 'requests').read_text().splitlines()
@@ -183,7 +185,7 @@ else: sys.exit(22)
         return
     assert (tmp_path / 'bin/gptadmin').read_bytes() == (ROOT / 'cli.py').read_bytes()
     assert result.returncode != 0
-    assert 'Нужен корректный HTTPS URL' in result.stdout + result.stderr
+    assert 'Use a valid HTTPS URL' in result.stdout + result.stderr
 
 
 VERIFY_CACHED_CLI = b'''#!/bin/sh
@@ -622,6 +624,7 @@ def test_managed_node_moves_one_release_at_a_time(tmp_path, api_down, installed,
         env['API_DOWN'] = '1'
     if installed:
         (tmp_path / 'node/manifest.json').write_text(json.dumps({'build_version': installed}))
+    env['LC_ALL'] = 'C'
     result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     assert download + '/bezhands-release-matrix.json' in (tmp_path / 'requests').read_text().splitlines()
@@ -629,7 +632,7 @@ def test_managed_node_moves_one_release_at_a_time(tmp_path, api_down, installed,
     waits = installed and not api_down and chosen < max(map(int, published.split()))
     # A refused GitHub API is expected: the feed answers, a person sees no curl error.
     assert 'curl: (22)' not in result.stdout + result.stderr
-    assert ('повторите команду' in result.stdout) == bool(waits)
+    assert ('Run this command again afterward' in result.stdout) == bool(waits)
 
 
 def test_managed_node_default_refuses_wrong_full_matrix_before_package(tmp_path):
@@ -799,7 +802,8 @@ def test_install_completion_uses_product_auth_vocabulary():
     """The installer quickstart must not teach operators legacy credential names."""
     content = (DEPLOY / "install.sh").read_text(encoding="utf-8")
     assert "CTL_TOKEN" not in content
-    assert "AdminPassword/OAuth" in content
+    assert "check password and OAuth status without showing secrets" in content
+    assert "проверить состояние пароля и OAuth без вывода секретов" in content
 
 
 def test_cli_bootstrap_runs_without_optional_cryptography_dependency():

@@ -163,8 +163,10 @@ def test_install_role_matrix_covers_executor_and_explicit_legacy_split(monkeypat
 
 def test_install_menu_has_only_unified_node_and_executor_choices() -> None:
     source = inspect.getsource(cli.setup_interactive)
-    assert '1) Full (Server + Client)' in source
-    assert '2) Client (под управлением существующего Server)' in source
+    assert '1) full (hub + client)' in source
+    assert '2) client (managed by an existing hub)' in source
+    assert '1) full (хаб и клиент)' in source
+    assert '2) клиент (под управлением существующего хаба)' in source
     assert 'gptadmin_hub и ShellMCP agent' not in source
 
 
@@ -176,9 +178,9 @@ def test_new_executor_rejects_admin_password_with_device_approval_replacement(ca
 
 
 def test_executor_completion_mentions_device_fingerprint_and_hub() -> None:
-    silent = '\n'.join(cli.silent_report_head(False, True, None, 'https://hub.example', 'fp1', False))
+    silent = '\n'.join(cli.silent_report_head('en', False, True, None, 'https://hub.example', 'fp1', False))
     assert 'approve device fp1 on https://hub.example' in silent
-    plain = '\n'.join(cli.setup_finish_lines('client', 'system', '', '', '', 'https://hub.example', 'fp1', False))
+    plain = '\n'.join(cli.setup_finish_lines('en', 'client', 'system', '', '', '', 'https://hub.example', 'fp1', False))
     assert 'fp1' in plain and 'https://hub.example/admin/' in plain
 
 

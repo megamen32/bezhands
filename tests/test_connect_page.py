@@ -35,7 +35,7 @@ def _free_port() -> int:
 
 
 def _get(url: str, accept: str | None = None) -> tuple[int, str, dict[str, str]]:
-    headers = {"Connection": "close"}
+    headers = {"Connection": "close", "Accept-Language": "ru"}
     if accept:
         headers["Accept"] = accept
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))

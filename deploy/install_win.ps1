@@ -1,4 +1,4 @@
-#requires -version 5.1
+﻿#requires -version 5.1
 <#
 BezHands Windows installer.
 
@@ -26,7 +26,7 @@ the task-isolated Windows updater; older public packages may target Blue.
 release; -DisableSelfRepair stages the installation with self-repair disabled.
 
 Usage:
-  iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
+  iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | ForEach-Object { [Text.Encoding]::UTF8.GetString($_.RawContentStream.ToArray()).TrimStart([char]0xFEFF) } | iex
   powershell -ExecutionPolicy Bypass -File .\install_win.ps1 -HubUrl https://became.bezrabotnyi.com -ShellmcpToken srv_secret
 
 Env overrides:
@@ -68,6 +68,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Install-Text([string]$Language, [string]$English, [string]$Russian) {
+    if ($Language -eq 'ru') { return $Russian }
+    return $English
+}
+
+$InstallLanguage = [System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName
 if ($Role -eq 'full') { $Role = 'node' }
 if ($Role -eq 'client') { $Role = 'executor' }
 $InstallerArguments = $PSBoundParameters
@@ -106,9 +113,14 @@ function Get-OwnedProcess {
 function Stop-OwnedRuntime([string]$Name, [string]$Path) {
     foreach ($owned in @(Get-OwnedProcess -Name $Name -Path $Path)) {
         $owned.Kill()
-        if (-not $owned.WaitForExit(10000)) { throw "$Name did not stop at $Path." }
+        if (-not $owned.WaitForExit(10000)) { throw (Install-Text $InstallLanguage "$Name did not stop at $Path." "$Name не завершился: $Path.") }
         $owned.Dispose()
     }
+}
+
+# Reject conflicting flags before probing the Windows principal.
+if ($Isolated -and (-not $System -or $User -or $Uninstall)) {
+    throw (Install-Text $InstallLanguage 'Isolated install requires -System and cannot use -User or -Uninstall.' "Изолированная установка требует -System и не поддерживает -User или -Uninstall.")
 }
 
 $IsAdmin = Test-Admin
@@ -118,27 +130,24 @@ $UserMode = $User -or ((-not $System) -and (-not $IsAdmin))
 # Isolated is an initial side-by-side installation, never an upgrade/uninstall.
 # Check supplied arguments before creating files, changing tasks or downloading.
 if ($Isolated) {
-    if (-not $System -or $User -or $Uninstall) {
-        throw 'Isolated install requires -System and cannot use -User or -Uninstall.'
-    }
     foreach ($required in @('InstallDir', 'HubUrl', 'TaskName', 'ShellmcpPort', 'ShellmcpName', 'PackageUrl')) {
         if (-not $InstallerArguments.ContainsKey($required)) {
-            throw "Isolated install requires an explicit -$required."
+            throw (Install-Text $InstallLanguage "Isolated install requires an explicit -$required." "Для изолированной установки явно укажите -$required.")
         }
     }
     if ([string]::IsNullOrWhiteSpace($PackageUrl)) {
-        throw 'Isolated install requires a nonempty -PackageUrl.'
+        throw (Install-Text $InstallLanguage 'Isolated install requires a nonempty -PackageUrl.' "Для изолированной установки укажите непустой -PackageUrl.")
     }
     if (-not $InstallerArguments.ContainsKey('DisableSelfRepair')) { $DisableSelfRepair = $true }
     if ($InstallerArguments.ContainsKey('ShellmcpToken')) {
-        throw 'Isolated install generates a new local credential; do not supply -ShellmcpToken.'
+        throw (Install-Text $InstallLanguage 'Isolated install generates a new local credential; do not supply -ShellmcpToken.' "Изолированная установка создаёт новые локальные учётные данные. Не указывайте -ShellmcpToken.")
     }
-    try { $isolatedHub = [Uri]$HubUrl } catch { throw 'Isolated install requires an absolute remote Hub URL.' }
+    try { $isolatedHub = [Uri]$HubUrl } catch { throw (Install-Text $InstallLanguage 'Isolated install requires an absolute remote Hub URL.' "Для изолированной установки укажите абсолютный URL удалённого хаба.") }
     if (-not $isolatedHub.IsAbsoluteUri -or $isolatedHub.Scheme -notin @('http', 'https') -or $isolatedHub.IsLoopback) {
-        throw 'Isolated install requires an absolute remote Hub URL.'
+        throw (Install-Text $InstallLanguage 'Isolated install requires an absolute remote Hub URL.' "Для изолированной установки укажите абсолютный URL удалённого хаба.")
     }
     if (-not $InstallDir -or -not [IO.Path]::IsPathRooted($InstallDir)) {
-        throw 'Isolated install requires an absolute installation directory.'
+        throw (Install-Text $InstallLanguage 'Isolated install requires an absolute installation directory.' "Для изолированной установки укажите абсолютный путь к папке установки.")
     }
     $InstallDir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     $reservedDirs = @((Join-Path $env:ProgramData 'gptadmin'), (Join-Path $env:LOCALAPPDATA 'gptadmin'))
@@ -148,24 +157,24 @@ if ($Isolated) {
         if ($InstallDir.Equals($reservedPath, [StringComparison]::OrdinalIgnoreCase) -or
             $InstallDir.StartsWith($reservedPath + '\', [StringComparison]::OrdinalIgnoreCase) -or
             $reservedPath.StartsWith($InstallDir + '\', [StringComparison]::OrdinalIgnoreCase)) {
-            throw 'Isolated install directory must be separate from the existing/default installation.'
+            throw (Install-Text $InstallLanguage 'Isolated install directory must be separate from the existing/default installation.' "Выберите папку, отличную от существующей папки установки и папки по умолчанию.")
         }
     }
     if (-not $TaskName -or $TaskName.Length -gt 180 -or $TaskName -match '[\\/:*?"<>|\x00-\x1f]' -or
         $TaskName -in @('.', '..') -or $TaskName -eq 'gptadmin-shellmcp' -or $TaskName -eq $env:SHELLMCP_SERVICE_NAME -or $TaskName -eq $env:SHELLMCP_TASK_NAME) {
-        throw 'Isolated install requires a distinct non-default task name.'
+        throw (Install-Text $InstallLanguage 'Isolated install requires a distinct non-default task name.' "Выберите отдельное имя задачи, отличное от имени по умолчанию.")
     }
     if ($ShellmcpPort -lt 1 -or $ShellmcpPort -gt 65535 -or $ShellmcpPort -eq 25900) {
-        throw 'Isolated install requires a distinct non-default port in 1..65535.'
+        throw (Install-Text $InstallLanguage 'Isolated install requires a distinct non-default port in 1..65535.' "Выберите отдельный порт от 1 до 65535, отличный от порта по умолчанию.")
     }
     foreach ($oldPort in @($env:SHELL_PORT, $env:SHELLMCP_PORT)) {
         if ($oldPort -and [string]$ShellmcpPort -eq [string]$oldPort) {
-            throw 'Isolated install port matches the inherited agent port.'
+            throw (Install-Text $InstallLanguage 'Isolated install port matches the inherited agent port.' "Порт изолированной установки совпадает с унаследованным портом клиента.")
         }
     }
     if (-not $ShellmcpName -or $ShellmcpName -eq $env:COMPUTERNAME -or
         $ShellmcpName -eq $env:SHELL_NAME -or $ShellmcpName -eq $env:SHELLMCP_NAME) {
-        throw 'Isolated install requires a distinct agent name.'
+        throw (Install-Text $InstallLanguage 'Isolated install requires a distinct agent name.' "Выберите отдельное имя клиента.")
     }
     $HubUrl = $HubUrl.TrimEnd('/')
     $ShellmcpToken = ''
@@ -203,7 +212,7 @@ $previousHub = Read-InstallEnv (Join-Path $InstallDir 'hub.env')
 $previousAgent = Read-InstallEnv (Join-Path $InstallDir 'shellmcp.env')
 $installedRole = if ($previousNode.Count -or $previousHub.Count) { 'node' }
                  elseif ($previousAgent.Count) { 'executor' }
-if ($Isolated -and $installedRole) { throw 'Isolated install refuses an existing runtime configuration.' }
+if ($Isolated -and $installedRole) { throw (Install-Text $InstallLanguage 'Isolated install refuses an existing runtime configuration.' "В этой папке уже есть настройки. Для изолированной установки нужна другая папка.") }
 if (-not $Role) {
     if ($HubUrl) { $Role = if (Test-LoopbackUrl $HubUrl) { 'node' } else { 'executor' } }
     elseif ($installedRole) { $Role = $installedRole }
@@ -211,11 +220,11 @@ if (-not $Role) {
 }
 $LocalHub = $Role -eq 'node'
 if ($installedRole -and $Role -ne $installedRole -and -not $Uninstall) {
-    throw "Installation directory already holds role '$installedRole'. Use a separate directory for role '$Role'."
+    throw (Install-Text $InstallLanguage "Installation directory already holds role '$installedRole'. Use a separate directory for role '$Role'." "В этой папке уже установлена роль «$installedRole». Для роли «$Role» выберите другую папку.")
 }
-if ($Isolated -and $LocalHub) { throw 'The -Isolated option installs an executor.' }
+if ($Isolated -and $LocalHub) { throw (Install-Text $InstallLanguage 'The -Isolated option installs an executor.' "Параметр -Isolated устанавливает клиент.") }
 if ($LocalHub) {
-    if ($HubUrl -and -not (Test-LoopbackUrl $HubUrl)) { throw 'Full starts its own Server. Use -Role client to connect to a remote Hub.' }
+    if ($HubUrl -and -not (Test-LoopbackUrl $HubUrl)) { throw (Install-Text $InstallLanguage 'The full option starts its own hub. Use -Role client to connect to a remote hub.' "Вариант full запускает свой хаб. Для подключения к удалённому хабу укажите -Role client.") }
     $saved = if ($previousNode.Count) { $previousNode } else { @{} + $previousAgent }
     if (-not $previousNode.Count) { foreach ($key in $previousHub.Keys) { $saved[$key] = $previousHub[$key] } }
     if (-not $InstallerArguments.ContainsKey('HubPort') -and -not $env:GPTADMIN_HUB_PORT -and $saved.GPTADMIN_HUB_PORT) { $HubPort = [int]$saved.GPTADMIN_HUB_PORT }
@@ -226,7 +235,7 @@ if ($LocalHub) {
 } else {
     $saved = $previousAgent
     if (-not $HubUrl) { $HubUrl = $saved.HUB_URL }
-    if (-not $HubUrl -and -not $Uninstall) { throw 'An executor needs -HubUrl pointing to its managing Hub.' }
+    if (-not $HubUrl -and -not $Uninstall) { throw (Install-Text $InstallLanguage 'An executor needs -HubUrl pointing to its managing Hub.' "Для клиента укажите адрес управляющего хаба в параметре -HubUrl.") }
 }
 if (-not $ShellmcpToken) { $ShellmcpToken = $saved.SHELLMCP_TOKEN }
 if (-not $InstallerArguments.ContainsKey('ShellmcpPort') -and -not $env:SHELLMCP_PORT -and $saved.SHELLMCP_PORT) { $ShellmcpPort = [int]$saved.SHELLMCP_PORT }
@@ -240,7 +249,7 @@ if (-not $TaskName -and ($previousNode.Count -or -not $LocalHub)) { $TaskName = 
 $TokenProvided = [bool]$ShellmcpToken
 if (-not $ShellmcpToken) { $ShellmcpToken = New-RandomToken }
 if ($TokenProvided -and ($ShellmcpToken.Length -lt 16 -or $ShellmcpToken.Length -gt 4096 -or $ShellmcpToken -match '\s|[<>]')) {
-    throw 'SHELLMCP_TOKEN must be one non-whitespace line; refusing malformed credential material.'
+    throw (Install-Text $InstallLanguage 'SHELLMCP_TOKEN must be one non-whitespace line; refusing malformed credential material.' "SHELLMCP_TOKEN должен быть непустой строкой без пробелов. Токен отклонён.")
 }
 if ($LocalHub) {
     if (-not $CtlToken) { $CtlToken = New-RandomToken }
@@ -255,7 +264,7 @@ if (-not $TaskName) {
     if ($UserMode) { $TaskName += "-$env:USERNAME" }
 }
 
-if ($TaskName -match '[\\/:*?"<>|\x00-\x1f]' -or $TaskName -in @('.', '..')) { throw 'Invalid Windows task name.' }
+if ($TaskName -match '[\\/:*?"<>|\x00-\x1f]' -or $TaskName -in @('.', '..')) { throw (Install-Text $InstallLanguage 'Invalid Windows task name.' "Недопустимое имя задачи Windows.") }
 $InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 $BinDir = Join-Path $InstallDir 'bin'
 $LogDir = Join-Path $InstallDir 'logs'
@@ -279,21 +288,21 @@ $StartupScript = Join-Path $StartupDir "$startupName.cmd"
 
 function Require-Admin {
     if (-not $IsAdmin -and -not $IsSystemPrincipal) {
-        throw 'Run PowerShell as Administrator, or use -User for per-user install.'
+        throw (Install-Text $InstallLanguage 'Run PowerShell as Administrator, or use -User for per-user install.' "Запустите PowerShell от имени администратора или укажите -User для установки только для себя.")
     }
 }
 
 function Assert-IsolatedTarget {
     if (-not $Isolated) { return }
     if (Test-Path -LiteralPath $BinDir) {
-        throw 'Isolated install refuses an existing bin directory.'
+        throw (Install-Text $InstallLanguage 'Isolated install refuses an existing bin directory.' "Для изолированной установки нельзя использовать существующую папку bin.")
     }
     if (Test-Path -LiteralPath $CurrentExe) {
-        throw 'Isolated install refuses an existing executable.'
+        throw (Install-Text $InstallLanguage 'Isolated install refuses an existing executable.' "Изолированная установка не заменяет существующий исполняемый файл.")
     }
     $existingTask = @(Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object { $_.TaskName -eq $TaskName })
     if ($existingTask.Count -gt 0) {
-        throw 'Isolated install refuses an existing scheduled task.'
+        throw (Install-Text $InstallLanguage 'Isolated install refuses an existing scheduled task.' "Изолированная установка не заменяет существующую задачу планировщика.")
     }
 }
 
@@ -308,7 +317,7 @@ function Get-WindowsPackageArch {
         'X64' { return 'x64' }
         'AMD64' { return 'x64' }
         'ARM64' { return 'arm64' }
-        default { throw "Unsupported Windows OS architecture '$arch'." }
+        default { throw (Install-Text $InstallLanguage "Unsupported Windows OS architecture '$arch'." "Архитектура Windows «$arch» не поддерживается.") }
     }
 }
 
@@ -382,7 +391,7 @@ function Resolve-WindowsReleasePackage([string]$Edition, [string]$Arch) {
     $offlinePins = '{}'
     if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'offline') -PathType Leaf)) {
         $pin = (ConvertFrom-Json -InputObject $offlinePins).$name
-        if (!$pin) { throw "No embedded release digest for $name." }
+        if (!$pin) { throw (Install-Text $InstallLanguage "No embedded release digest for $name." "Для $name в установщике нет контрольной суммы.") }
         return [pscustomobject]@{ Url=(Join-Path $PSScriptRoot $name); Tag=$pin.Tag; Size=$pin.Size; Sha256=$pin.Sha256; Offline=$true }
     }
     foreach ($release in @(Get-WindowsReleaseCandidates)) {
@@ -407,23 +416,23 @@ function Resolve-WindowsReleasePackage([string]$Edition, [string]$Arch) {
             @($expected | Where-Object { $_ -clike 'bezhands-full-*' -and $_ -cnotin $matrix.node_artifacts.file }).Count -or
             @($expected | Where-Object { $_ -cnotlike 'bezhands-full-*' -and $_ -cnotin $matrix.artifacts.file }).Count -or
             @($packages | Where-Object { $_.sha256 -cnotmatch '^[0-9a-f]{64}$' }).Count) {
-            throw "Release matrix does not match $($release.Tag)."
+            throw (Install-Text $InstallLanguage "Release matrix does not match $($release.Tag)." "Матрица выпуска не соответствует $($release.Tag).")
         }
         $entries = @($matrix.artifacts | Where-Object {
             $_.platform -ceq 'windows' -and $_.arch -ceq $Arch -and $_.edition -ceq $Edition
         })
         if ($entries.Count -ne 1 -or $entries[0].file -cne $name -or [string]$entries[0].sha256 -cnotmatch '^[0-9a-f]{64}$' -or [long]$entries[0].size -le 0) {
-            throw "Release $($release.Tag) must contain one verified $name."
+            throw (Install-Text $InstallLanguage "Release $($release.Tag) must contain one verified $name." "В выпуске $($release.Tag) должен быть ровно один проверенный файл $name.")
         }
         return [pscustomobject]@{ Url="$download/$name"; Tag=$release.Tag; Size=[long]$entries[0].size; Sha256=$entries[0].sha256 }
     }
-    throw 'No stable numeric BezHands release with a release matrix is available.'
+    throw (Install-Text $InstallLanguage 'No stable numeric BezHands release with a release matrix is available.' "Нет стабильного выпуска BezHands с числовым номером и матрицей выпуска.")
 }
 
 function Assert-WindowsPackage([string]$Path, $Expected) {
     if ((Get-Item -LiteralPath $Path).Length -ne $Expected.Size -or
         (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Expected.Sha256) {
-        throw "Windows package size or SHA-256 differs from release $($Expected.Tag)."
+        throw (Install-Text $InstallLanguage "Windows package size or SHA-256 differs from release $($Expected.Tag)." "Размер или контрольная сумма SHA-256 пакета Windows не совпадает с данными выпуска $($Expected.Tag).")
     }
 }
 
@@ -443,7 +452,7 @@ function Install-PackagedBezHook([string]$PackageRoot, [string]$Bin) {
     if (Test-Path -LiteralPath $target) {
         if (-not (Test-Path -LiteralPath $marker -PathType Leaf) -or
             (Get-Content -LiteralPath $marker -Raw).Trim() -ne (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash) {
-            throw "Not replacing an unowned BezHook executable: $target"
+            throw (Install-Text $InstallLanguage "Not replacing an unowned BezHook executable: $target" "Исполняемый файл BezHook не принадлежит этой установке и не будет заменён: $target")
         }
     }
     Copy-Item -LiteralPath $source -Destination $target -Force
@@ -464,10 +473,10 @@ function Download-And-InstallArtifact {
 
     try {
         if (Test-Path -LiteralPath $PackageUrl -ErrorAction SilentlyContinue) {
-            Write-Host "Installing local package $PackageUrl"
+            Write-Host (Install-Text $InstallLanguage "Installing local package $PackageUrl" "Устанавливаю локальный пакет $PackageUrl")
             Copy-Item -LiteralPath $PackageUrl -Destination $archive -Force
         } else {
-            Write-Host "Downloading $PackageUrl"
+            Write-Host (Install-Text $InstallLanguage "Downloading $PackageUrl" "Скачиваю $PackageUrl")
             Invoke-WebRequest -UseBasicParsing -Uri $PackageUrl -OutFile $archive
         }
         if ($expectedPackage) { Assert-WindowsPackage $archive $expectedPackage }
@@ -475,7 +484,7 @@ function Download-And-InstallArtifact {
 
         $names = if ($LocalHub) { @('gptadmin-node.exe') } else { @('shellmcp.exe', 'shellmcp_win.exe') }
         $exe = Get-ChildItem -LiteralPath $tmp -Recurse -File | Where-Object { $_.Name -in $names } | Select-Object -First 1
-        if (-not $exe) { throw "Package is missing the $runtimeName executable required by role $Role." }
+        if (-not $exe) { throw (Install-Text $InstallLanguage "Package is missing the $runtimeName executable required by role $Role." "В пакете нет исполняемого файла $runtimeName, который требуется для роли $Role.") }
 
         New-Item -ItemType Directory -Force -Path $InstallDir,$BinDir,$LogDir,$IdentityDir,$ConfigDir | Out-Null
         if ($UserMode) {
@@ -484,7 +493,7 @@ function Download-And-InstallArtifact {
         } else {
             $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
             if ($existing) {
-                if (-not ([string]$existing.Actions.Arguments).Contains(('"{0}"' -f $RunScript))) { throw "Task $TaskName belongs to another installation." }
+                if (-not ([string]$existing.Actions.Arguments).Contains(('"{0}"' -f $RunScript))) { throw (Install-Text $InstallLanguage "Task $TaskName belongs to another installation." "Задача $TaskName принадлежит другой установке.") }
                 Stop-ScheduledTask -TaskName $TaskName -ErrorAction Stop
                 Stop-OwnedRuntime -Name $runtimeName -Path $CurrentExe
             }
@@ -498,19 +507,19 @@ function Download-And-InstallArtifact {
             (Test-Path -LiteralPath $identitySource -PathType Leaf)) {
             $ReaderIdentityHelper = Join-Path $BinDir 'gptadmin-reader-identity.exe'
             if (Test-Path -LiteralPath $ReaderIdentityHelper) {
-                if ((Get-FileHash -LiteralPath $ReaderIdentityHelper -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $identitySource -Algorithm SHA256).Hash) { throw 'Reader identity helper already exists; refusing to replace it.' }
+                if ((Get-FileHash -LiteralPath $ReaderIdentityHelper -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $identitySource -Algorithm SHA256).Hash) { throw (Install-Text $InstallLanguage 'Reader identity helper already exists; refusing to replace it.' "Утилита идентификации Reader уже существует и не будет заменена.") }
             } else { Copy-Item -LiteralPath $identitySource -Destination $ReaderIdentityHelper }
             $ReaderIdentityDir = Join-Path $ConfigDir 'reader'
             $readerLabel = & $ReaderIdentityHelper prepare $ReaderIdentityDir
-            if ($LASTEXITCODE -ne 0 -or $readerLabel -cnotmatch '^u-[0-9a-f]{32}$') { throw 'Reader identity preparation failed; no public address was activated.' }
+            if ($LASTEXITCODE -ne 0 -or $readerLabel -cnotmatch '^u-[0-9a-f]{32}$') { throw (Install-Text $InstallLanguage 'Reader identity preparation failed; no public address was activated.' "Не удалось подготовить идентификатор Reader. Публичный адрес не включён.") }
             $script:PreparedReaderLabel = $readerLabel
             $script:PreparedReaderDir = $ReaderIdentityDir
             $script:PreparedReaderHelper = $ReaderIdentityHelper
-            Write-Host 'Reader identity prepared; public address is not yet activated.'
+            Write-Host (Install-Text $InstallLanguage 'Reader identity prepared; public address is not yet activated.' "Идентификатор Reader подготовлен. Публичный адрес ещё не включён.")
         }
         if ($LocalHub -and -not $installedRole -and -not $Isolated -and -not $env:PUBLIC_ORIGIN -and -not $env:MCP_RESOURCE -and -not $env:GPTADMIN_NODE_PUBLIC_URL) {
-            if (-not $UserMode -and -not $IsSystemPrincipal) { Write-Warning 'Reader identity was not prepared for the system service; run the installer as SYSTEM to activate it.' }
-            elseif (-not (Test-Path -LiteralPath $identitySource -PathType Leaf)) { Write-Warning 'This package has no Reader identity helper; no public address was activated.' }
+            if (-not $UserMode -and -not $IsSystemPrincipal) { Write-Warning (Install-Text $InstallLanguage 'Reader identity was not prepared for the system service; run the installer as SYSTEM to activate it.' "Идентификатор Reader для системной службы не подготовлен. Для его включения запустите установщик от имени SYSTEM.") }
+            elseif (-not (Test-Path -LiteralPath $identitySource -PathType Leaf)) { Write-Warning (Install-Text $InstallLanguage 'This package has no Reader identity helper; no public address was activated.' "В пакете нет утилиты идентификации Reader. Публичный адрес не включён.") }
         }
         if ($LocalHub -and (Install-PackagedBezHook $tmp $BinDir)) {
             $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -640,7 +649,7 @@ function Write-Config {
                 [IO.File]::WriteAllText($McpConfigFile, (ConvertTo-Json -InputObject @($child) -Compress), [Text.UTF8Encoding]::new($false))
                 $merged.SHELLMCP_MCP_CONFIG = $McpConfigFile
                 $merged.SHELLMCP_HEARTBEAT = '1'
-            } else { Write-Warning 'Desktop provider unavailable. Check the user session and platform prerequisites.' }
+            } else { Write-Warning (Install-Text $InstallLanguage 'Desktop provider unavailable. Check the user session and platform prerequisites.' "Управление рабочим столом недоступно. Проверьте пользовательскую сессию и системные требования.") }
         }
     }
     foreach ($line in $agentEnv) {
@@ -702,7 +711,7 @@ function Install-UserStartup {
 function Install-Task {
     param([string]$Name, [string]$Run, [string]$Batch, [string]$Startup)
     if ($UserMode -and (Test-Path -LiteralPath $Startup) -and -not (Get-Content -LiteralPath $Startup -Raw).Contains($Batch)) {
-        throw "Startup launcher $Startup belongs to another installation."
+        throw (Install-Text $InstallLanguage "Startup launcher $Startup belongs to another installation." "Средство автозапуска $Startup принадлежит другой установке.")
     }
     # Per-user startup is deliberately Task-Scheduler-free. This works from
     # normal interactive shells and restricted SSH/UAC tokens alike. System
@@ -753,7 +762,7 @@ function Start-VerifiedReader {
     $process.StartInfo = $info
     $started = $false
     try {
-        if (-not $process.Start()) { throw 'Could not start provisional Reader.' }
+        if (-not $process.Start()) { throw (Install-Text $InstallLanguage 'Could not start provisional Reader.' "Не удалось запустить временный Reader.") }
         $started = $true
         $deadline = [DateTime]::UtcNow.AddSeconds(90)
         $verified = $false
@@ -764,7 +773,7 @@ function Start-VerifiedReader {
             if ($verified) { break }
             Start-Sleep -Seconds 1
         }
-        if (-not $verified) { throw 'Reader issuer could not be verified; publication was withdrawn.' }
+        if (-not $verified) { throw (Install-Text $InstallLanguage 'Reader issuer could not be verified; publication was withdrawn.' "Не удалось проверить издателя Reader. Публикация адреса отменена.") }
         $process.StandardInput.Write("CONFIRM`n")
         $process.StandardInput.Flush()
         $acknowledged = $false
@@ -775,7 +784,7 @@ function Start-VerifiedReader {
             if (-not $ack.Wait($remaining) -or $null -eq $ack.Result) { break }
             if ($ack.Result -ceq 'READER_CONFIRMED') { $acknowledged = $true; break }
         }
-        if (-not $acknowledged -or -not (Test-Path -LiteralPath $readerConfirmed)) { throw 'Reader confirmation failed; publication was withdrawn.' }
+        if (-not $acknowledged -or -not (Test-Path -LiteralPath $readerConfirmed)) { throw (Install-Text $InstallLanguage 'Reader confirmation failed; publication was withdrawn.' "Не удалось подтвердить Reader. Публикация адреса отменена.") }
         $process.StandardInput.Close()
         return $process
     } catch {
@@ -830,14 +839,14 @@ $script:PreparedReaderLabel = $null
 $script:PreparedReaderDir = $null
 $script:PreparedReaderHelper = $null
 if ($LocalHub -and $saved.BEZHANDS_MANAGED_READER_IDENTITY_DIR) {
-    if (-not $UserMode -and -not $IsSystemPrincipal) { throw 'Cannot safely verify the existing SYSTEM Reader identity from this installer principal; the existing service was not changed.' }
+    if (-not $UserMode -and -not $IsSystemPrincipal) { throw (Install-Text $InstallLanguage 'Cannot safely verify the existing SYSTEM Reader identity from this installer principal; the existing service was not changed.' "Установщик запущен от имени пользователя, который не может безопасно проверить идентификатор системного Reader. Действующая служба не изменена.") }
     $ReaderIdentityHelper = Join-Path $BinDir 'gptadmin-reader-identity.exe'
-    if (-not (Test-Path -LiteralPath $ReaderIdentityHelper -PathType Leaf)) { throw 'Configured Reader identity helper is missing; the existing service was not changed.' }
+    if (-not (Test-Path -LiteralPath $ReaderIdentityHelper -PathType Leaf)) { throw (Install-Text $InstallLanguage 'Configured Reader identity helper is missing; the existing service was not changed.' "Настроенная утилита идентификации Reader не найдена. Действующая служба не изменена.") }
     $ReaderIdentityDir = $saved.BEZHANDS_MANAGED_READER_IDENTITY_DIR
     $readerLabel = & $ReaderIdentityHelper inspect $ReaderIdentityDir
-    if ($LASTEXITCODE -ne 0 -or $readerLabel -cnotmatch '^u-[0-9a-f]{32}$') { throw 'Configured Reader identity is unavailable; the existing service was not changed.' }
+    if ($LASTEXITCODE -ne 0 -or $readerLabel -cnotmatch '^u-[0-9a-f]{32}$') { throw (Install-Text $InstallLanguage 'Configured Reader identity is unavailable; the existing service was not changed.' "Настроенный идентификатор Reader недоступен. Действующая служба не изменена.") }
     $readerOrigin = "https://$readerLabel.t.became.bezrabotnyi.com"
-    if ($saved.PUBLIC_ORIGIN -cne $readerOrigin -or ($saved.MCP_RESOURCE -and $saved.MCP_RESOURCE -cne $readerOrigin) -or ($saved.GPTADMIN_NODE_PUBLIC_URL -and $saved.GPTADMIN_NODE_PUBLIC_URL -cne $readerOrigin)) { throw 'Configured Reader origin conflicts with its identity; the existing service was not changed.' }
+    if ($saved.PUBLIC_ORIGIN -cne $readerOrigin -or ($saved.MCP_RESOURCE -and $saved.MCP_RESOURCE -cne $readerOrigin) -or ($saved.GPTADMIN_NODE_PUBLIC_URL -and $saved.GPTADMIN_NODE_PUBLIC_URL -cne $readerOrigin)) { throw (Install-Text $InstallLanguage 'Configured Reader origin conflicts with its identity; the existing service was not changed.' "Адрес Reader не соответствует его идентификатору. Действующая служба не изменена.") }
 }
 $priorTaskXml = $null
 $priorTaskRunning = $false
@@ -853,7 +862,7 @@ if (-not $UserMode -and $IsSystemPrincipal -and $LocalHub) {
     $priorSystemExe = Test-Path -LiteralPath $CurrentExe -PathType Leaf
     if ($priorTaskRunning -and ($saved.BEZHANDS_MANAGED_READER_IDENTITY_DIR -or
         ((Test-Path -LiteralPath (Join-Path $ConfigDir 'reader\reader.key')) -and (-not $saved.PUBLIC_ORIGIN -or (Test-LoopbackUrl $saved.PUBLIC_ORIGIN)) -and -not $saved.MCP_RESOURCE -and -not $saved.GPTADMIN_NODE_PUBLIC_URL))) {
-        Write-Warning 'The existing SYSTEM service was left running and unchanged; Reader activation was not attempted.'
+        Write-Warning (Install-Text $InstallLanguage 'The existing SYSTEM service was left running and unchanged; Reader activation was not attempted.' "Системная служба продолжает работать без изменений. Установщик не пытался включить Reader.")
         return
     }
 }
@@ -878,14 +887,14 @@ try {
         if ($script:PreparedReaderLabel) { $readerProcess = Start-VerifiedReader }
         elseif ($backend -eq 'task') { Start-ScheduledTask -TaskName $TaskName }
         else { Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $RunScript)) }
-        if ($LocalHub -and -not (Wait-HubHealth)) { throw "BezHands Full did not become healthy at $HubUrl/healthz." }
+        if ($LocalHub -and -not (Wait-HubHealth)) { throw (Install-Text $InstallLanguage "BezHands Full did not become healthy at $HubUrl/healthz." "Хаб BezHands в установке full не прошёл проверку по адресу $HubUrl/healthz.") }
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
         while (-not @(Get-OwnedProcess -Name $runtimeName -Path $CurrentExe).Count -and [DateTime]::UtcNow -lt $deadline) {
             Start-Sleep -Milliseconds 250
         }
         Start-Sleep -Seconds 3
         if (@(Get-OwnedProcess -Name $runtimeName -Path $CurrentExe).Count -lt 1) {
-            throw "$runtimeName did not remain running after install. Check $LogDir\$runtimeBase.task.log"
+            throw (Install-Text $InstallLanguage "$runtimeName did not remain running after install. Check $LogDir\$runtimeBase.task.log" "$runtimeName завершился после установки. Проверьте журнал $LogDir\$runtimeBase.task.log")
         }
         if ($readerProcess) { Remove-Item -LiteralPath $readerPending, $readerBackup -Force -ErrorAction SilentlyContinue }
     }
@@ -924,15 +933,15 @@ foreach ($old in $legacyLaunchers) {
     if ($old.User) { Remove-Item -LiteralPath $old.Path -Force }
     else { Unregister-ScheduledTask -TaskName $old.Name -Confirm:$false }
 }
-Write-Host "Installed BezHands $(if ($LocalHub) { 'Full' } else { 'Client' })"
-Write-Host "TaskName: $TaskName"
-Write-Host "InstallDir: $InstallDir"
-Write-Host "Exe: $CurrentExe"
-Write-Host "HubUrl: $HubUrl"
+Write-Host (Install-Text $InstallLanguage "Installed BezHands $(if ($LocalHub) { 'full (hub and client)' } else { 'client' })" "Установлен BezHands: $(if ($LocalHub) { 'full (хаб и клиент)' } else { 'клиент' })")
+Write-Host (Install-Text $InstallLanguage "TaskName: $TaskName" "Имя задачи: $TaskName")
+Write-Host (Install-Text $InstallLanguage "InstallDir: $InstallDir" "Папка установки: $InstallDir")
+Write-Host (Install-Text $InstallLanguage "Exe: $CurrentExe" "Исполняемый файл: $CurrentExe")
+Write-Host (Install-Text $InstallLanguage "HubUrl: $HubUrl" "Адрес хаба: $HubUrl")
 if ($LocalHub) {
-    Write-Host "AdminUrl: $HubUrl/admin"
-    Write-Host "CredentialsFile: $CredentialsFile"
-    Write-Host "MCP clients: use the Connect page at $HubUrl/connect"
+    Write-Host (Install-Text $InstallLanguage "AdminUrl: $HubUrl/admin" "Панель хаба: $HubUrl/admin")
+    Write-Host (Install-Text $InstallLanguage "CredentialsFile: $CredentialsFile" "Файл с учётными данными: $CredentialsFile")
+    Write-Host (Install-Text $InstallLanguage "MCP clients: use the Connect page at $HubUrl/connect" "Для подключения MCP-клиентов откройте $HubUrl/connect")
 } else {
-    Write-Host "NextStep: the Hub lists this machine as pending server 'shell:$ShellmcpName'; ask the Hub admin to approve it."
+    Write-Host (Install-Text $InstallLanguage "NextStep: the Hub lists this machine as pending server 'shell:$ShellmcpName'; ask the Hub admin to approve it." "Следующий шаг: попросите администратора хаба одобрить ожидающую машину 'shell:$ShellmcpName'.")
 }

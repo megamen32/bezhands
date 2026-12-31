@@ -1,9 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+install_language() {
+  case "${1%%[.@]*}" in
+    ru|ru[_-]*) printf '%s' ru ;;
+    *) printf '%s' en ;;
+  esac
+}
+export _install_lang="$(install_language "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}")"
+install_text() {
+  if [ "$_install_lang" = ru ]; then printf '%s' "$2"; else printf '%s' "$1"; fi
+}
+say() { install_text "$1" "$2"; printf '\n'; }
+error_line() {
+  say "ERROR: $1" "ОШИБКА: $2" >&2
+}
+err() { error_line "$1" "$2"; exit 1; }
 # Validate explicit requests before reading the layout or replacing the CLI.
 case "${GPTADMIN_INSTALL_ACTION:-}" in
   ""|update|setup|reinstall) ;;
-  *) echo "ERROR: unknown GPTADMIN_INSTALL_ACTION (use update, setup or reinstall)" >&2; exit 2 ;;
+  *) error_line "unknown GPTADMIN_INSTALL_ACTION (use update, setup or reinstall)" "неизвестное значение GPTADMIN_INSTALL_ACTION (укажите update, setup или reinstall)"; exit 2 ;;
 esac
 
 # GitHub is the canonical bootstrap and binary source.
@@ -16,7 +32,7 @@ case "${GPTADMIN_INSTALL_ROLE:-}" in
   full) export GPTADMIN_INSTALL_ROLE=node ;;
   client) export GPTADMIN_INSTALL_ROLE=executor ;;
   ""|node|executor) ;;
-  *) echo "ERROR: GPTADMIN_INSTALL_ROLE must be full or client" >&2; exit 2 ;;
+  *) error_line "GPTADMIN_INSTALL_ROLE must be full or client" "GPTADMIN_INSTALL_ROLE должна быть full или client"; exit 2 ;;
 esac
 
 _os="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -32,7 +48,6 @@ case "$_arch" in
   *) GPTADMIN_ARCH="$_arch" ;;
 esac
 
-err(){ echo "ERROR: $*" >&2; exit 1; }
 have(){ command -v "$1" >/dev/null 2>&1; }
 # A device node may exist while nothing sits behind it (docker, cloud-init, agent shells).
 tty_usable(){ [ -t 0 ] || { : </dev/tty; } 2>/dev/null; }
@@ -45,10 +60,11 @@ download_file(){
     echo "  URL: $url"
     curl -fL --retry 5 "$url" -o "$dest" || return $?
     if [ -f "$dest" ]; then
-      python3 - "$dest" <<'PY_SIZE'
+      python3 - "$dest" "$_install_lang" <<'PY_SIZE'
 import pathlib, sys
 p = pathlib.Path(sys.argv[1])
-print(f"  Готово: {p.stat().st_size / (1024 * 1024):.1f} MiB -> {p}")
+label = "Готово" if sys.argv[2] == "ru" else "Downloaded"
+print(f"  {label}: {p.stat().st_size / (1024 * 1024):.1f} MiB -> {p}")
 PY_SIZE
     fi
   fi
@@ -88,8 +104,8 @@ if [ -f "$ENV_FILE" ] || [ -x "$INSTALL_DIR/bin/gptadmin-node" ] || [ -x "$INSTA
   EXISTING_INSTALL=1
 fi
 
-have curl || err "curl required"
-have python3 || err "python3 required"
+have curl || err "curl required" "требуется curl"
+have python3 || err "python3 required" "требуется python3"
 
 # The moving GitHub Latest may be a historical Node-only release. Keep both
 # bootstrap layouts on the same numeric Full selector before reading a matrix.
@@ -100,6 +116,8 @@ resolve_default_full_release() {
   _repo=https://github.com/megamen32/bezhands
   _version=$(python3 - "$_repo" "$TMP_DIR" "${1:-0}" <<'PY'
 import itertools, json, pathlib, re, subprocess, sys, xml.etree.ElementTree as ET
+import os
+russian = os.environ.get('_install_lang') == 'ru'
 repo, tmp, installed = sys.argv[1], sys.argv[2], int(sys.argv[3])
 base = repo + '/releases'
 bundles = {f'bezhands-{os}-{arch}-{edition}.{ext}'
@@ -115,7 +133,7 @@ def read(url, limit=8*1024*1024, quiet=False):
     # A refused GitHub API is expected (rate limit); the release feed answers instead.
     subprocess.run(['curl', '-fsSL', '--retry', '5', '--max-time', '45', url, '-o', str(path)], check=True,
                    stderr=subprocess.DEVNULL if quiet else None)
-    if path.stat().st_size > limit: sys.exit('Release metadata exceeds installer limit')
+    if path.stat().st_size > limit: sys.exit('Метаданные выпуска превышают допустимый размер' if russian else 'Release metadata exceeds installer limit')
     return path.read_bytes()
 
 def next_version(versions):
@@ -126,7 +144,7 @@ def next_version(versions):
 def api_versions():
     for page in itertools.count(1):
         releases = json.loads(read(f'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page={page}', quiet=True))
-        if not isinstance(releases, list) or len(releases) > 100: sys.exit('Invalid release list')
+        if not isinstance(releases, list) or len(releases) > 100: sys.exit('Неверный список выпусков' if russian else 'Invalid release list')
         for release in releases:
             tag = release.get('tag_name', '')
             if release.get('draft') is not False or release.get('prerelease') is not False or not re.fullmatch(r'v[1-9][0-9]*', tag):
@@ -137,10 +155,10 @@ def api_versions():
 
 def feed_versions():
     data = read(base + '.atom', 1024*1024)
-    if b'<!doctype' in data.lower() or b'<!entity' in data.lower(): sys.exit('Invalid release feed')
+    if b'<!doctype' in data.lower() or b'<!entity' in data.lower(): sys.exit('Неверная лента выпусков' if russian else 'Invalid release feed')
     ns = '{http://www.w3.org/2005/Atom}'
     root = ET.fromstring(data)
-    if root.tag != ns + 'feed': sys.exit('Invalid release feed')
+    if root.tag != ns + 'feed': sys.exit('Неверная лента выпусков' if russian else 'Invalid release feed')
     tags = set()
     for entry in root.findall(ns + 'entry'):
         match = re.fullmatch(r'tag:github[.]com,[0-9]+:Repository/[0-9]+/(v[1-9][0-9]*)', entry.findtext(ns + 'id', ''))
@@ -160,17 +178,17 @@ try:
     version, newest = next_version(published), max(published, default=0)
 except subprocess.CalledProcessError:
     version, newest = next(feed_versions(), None), 0
-if version is None: sys.exit('No published full release was found')
+if version is None: sys.exit('Не найден опубликованный выпуск full' if russian else 'No published full release was found')
 data = read(f'{base}/download/v{version}/bezhands-release-matrix.json', 4*1024*1024)
 matrix = json.loads(data)
 if (matrix.get('schema') != 'gptadmin.release-matrix/v2' or type(matrix.get('build_version')) is not int
         or matrix['build_version'] != version or not re.fullmatch('[0-9a-f]{40}', matrix.get('git_commit', ''))):
-    sys.exit('Release matrix does not match the selected Full release version')
+    sys.exit('Матрица выпуска не соответствует выбранной версии full' if russian else 'Release matrix does not match the selected Full release version')
 for key, names in [('artifacts', bundles), ('node_artifacts', nodes)]:
     entries = matrix.get(key, [])
     if (len(entries) != len(names) or {e['file'] for e in entries} != names
             or any(not re.fullmatch('[0-9a-f]{64}', e.get('sha256', '')) for e in entries)):
-        sys.exit('Invalid full release matrix: ' + key)
+        sys.exit('Неверная матрица выпуска full: ' + key if russian else 'Invalid full release matrix: ' + key)
 pathlib.Path(tmp, 'matrix.json').write_bytes(data)
 print(version, newest)
 PY
@@ -178,7 +196,7 @@ PY
   _newest=${_version#* }
   _version=${_version%% *}
   if [ -n "${1:-}" ] && [ "$_newest" -gt "$_version" ]; then
-    echo "Ставлю v$_version: версии обновляются по одной. Затем повторите команду, последняя версия v$_newest."
+    say "Installing v$_version: updates apply one version at a time. Run this command again afterward; the latest version is v$_newest." "Ставлю v$_version: версии обновляются по одной. Затем повторите команду, последняя версия v$_newest."
   fi
   RELEASES_URL="$_repo/releases/download/v$_version"
   _resolved_full_version="$_version"
@@ -189,9 +207,9 @@ PY
 # supported guarded upgrade instead.
 if [ ! -f "$ENV_FILE" ] && [ -x "${GPTADMIN_NODE_BIN:-/opt/gptadmin-node/current/bin/gptadmin-node}" ]; then
   if [ -e "$CONFIG_DIR" ] || [ -e "$INSTALL_DIR" ] || [ -e "$CLI_PATH" ]; then
-    err "mixed layout: split BezHands and a managed Full on one host; coordinated upgrade required"
+    err "mixed layout: split BezHands and a managed Full on one host; coordinated upgrade required" "на одном компьютере установлены раздельные компоненты BezHands и управляемый full; требуется согласованное обновление"
   fi
-  [ "$(id -u)" -eq 0 ] || err "managed Full upgrade requires root"
+  [ "$(id -u)" -eq 0 ] || err "managed Full upgrade requires root" "для обновления управляемой установки full нужны права root"
   TMP_DIR="$(mktemp -d)"
   trap 'if [ -z "${_keep_tmp:-}" ]; then rm -rf "$TMP_DIR"; fi' EXIT
   _node_machine="$(uname -m)"
@@ -214,63 +232,69 @@ PY
 )"
     resolve_default_full_release "$_installed_build"
   else
-    download_file "$RELEASES_URL/bezhands-release-matrix.json" "$TMP_DIR/matrix.json" || err "download failed: $RELEASES_URL/bezhands-release-matrix.json"
+    download_file "$RELEASES_URL/bezhands-release-matrix.json" "$TMP_DIR/matrix.json" || err "download failed: $RELEASES_URL/bezhands-release-matrix.json" "не удалось скачать $RELEASES_URL/bezhands-release-matrix.json"
   fi
   _node_pkg_select="$(python3 - "$TMP_DIR/matrix.json" "$_node_arch" "$_resolved_full_version" <<'PY'
 import json, pathlib, sys
+import os
+russian = os.environ.get('_install_lang') == 'ru'
 matrix = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
 arch, resolved_version = sys.argv[2:]
 if resolved_version and (matrix.get('schema') != 'gptadmin.release-matrix/v2'
                          or type(matrix.get('build_version')) is not int
                          or matrix['build_version'] != int(resolved_version)):
-    sys.exit('release matrix does not match the selected Full release version')
+    sys.exit('Матрица выпуска не соответствует выбранной версии full' if russian else 'release matrix does not match the selected Full release version')
 artifacts = matrix.get('node_artifacts')
 if not isinstance(artifacts, list):
-    sys.exit('release matrix has no node_artifacts list')
+    sys.exit('В матрице выпуска нет списка node_artifacts' if russian else 'release matrix has no node_artifacts list')
 entries = [item for item in artifacts
            if isinstance(item, dict) and item.get('platform') == 'linux' and item.get('arch') == arch
            and isinstance(item.get('file'), str) and item.get('file')]
 if not entries:
-    sys.exit(f'release lists no node package for linux/{arch}')
+    sys.exit(f'В выпуске нет пакета для linux/{arch}' if russian else f'release lists no node package for linux/{arch}')
 name, digest = entries[0]['file'], entries[0].get('sha256')
 if not isinstance(digest, str) or len(digest) != 64:
-    sys.exit(f'release matrix sha256 for {name} is missing')
+    sys.exit(f'В матрице выпуска нет контрольной суммы SHA-256 для {name}' if russian else f'release matrix sha256 for {name} is missing')
 print(name + ' ' + digest.lower())
 PY
-)" || err "release matrix lists no usable node_artifacts entry (need file + sha256 for linux/$_node_arch)"
+)" || err "release matrix lists no usable node_artifacts entry (need file + sha256 for linux/$_node_arch)" "в матрице выпуска нет подходящей записи node_artifacts (нужны file и sha256 для linux/$_node_arch)"
   _node_pkg_name=${_node_pkg_select%% *}
   _matrix_sum=${_node_pkg_select#* }
   PKG=${GPTADMIN_NODE_PACKAGE_URL:-$RELEASES_URL/$_node_pkg_name}
   _node_pkg_file="$TMP_DIR/${PKG##*/}"
-  download_file "$PKG" "$_node_pkg_file" || err "download failed: $PKG"
-  download_file "$PKG.sha256" "$_node_pkg_file.sha256" || err "download failed: $PKG.sha256"
+  download_file "$PKG" "$_node_pkg_file" || err "download failed: $PKG" "не удалось скачать $PKG"
+  download_file "$PKG.sha256" "$_node_pkg_file.sha256" || err "download failed: $PKG.sha256" "не удалось скачать $PKG.sha256"
   _expected_sum=""
   read -r _expected_sum _rest < "$_node_pkg_file.sha256" || true
   _actual_sum="$(sha256sum "$_node_pkg_file")"
   _actual_sum=${_actual_sum%% *}
-  [ "$_matrix_sum" = "$_expected_sum" ] || err "sha256 mismatch: release matrix sha256 for $_node_pkg_name differs from its sidecar (matrix $_matrix_sum, sidecar $_expected_sum)"
-  [ "$_matrix_sum" = "$_actual_sum" ] || err "sha256 mismatch for $PKG (matrix $_matrix_sum, got $_actual_sum)"
-  [ "$_expected_sum" = "$_actual_sum" ] || err "sha256 mismatch for $PKG (expected $_expected_sum, got $_actual_sum)"
+  [ "$_matrix_sum" = "$_expected_sum" ] || err "sha256 mismatch: release matrix sha256 for $_node_pkg_name differs from its sidecar (matrix $_matrix_sum, sidecar $_expected_sum)" "контрольная сумма SHA-256 для $_node_pkg_name в матрице выпуска ($_matrix_sum) не совпала с суммой из отдельного файла ($_expected_sum)"
+  [ "$_matrix_sum" = "$_actual_sum" ] || err "sha256 mismatch for $PKG (matrix $_matrix_sum, got $_actual_sum)" "не совпала контрольная сумма SHA-256 для $PKG (в матрице $_matrix_sum, получено $_actual_sum)"
+  [ "$_expected_sum" = "$_actual_sum" ] || err "sha256 mismatch for $PKG (expected $_expected_sum, got $_actual_sum)" "не совпала контрольная сумма SHA-256 для $PKG (ожидалось $_expected_sum, получено $_actual_sum)"
   tar -tzf "$_node_pkg_file" > "$TMP_DIR/node-members.txt"
   python3 - "$TMP_DIR/node-members.txt" <<'PY'
 import sys
+import os
+russian = os.environ.get('_install_lang') == 'ru'
 for name in open(sys.argv[1], encoding='utf-8', errors='replace').read().splitlines():
     if name.startswith('/') or '..' in name.split('/'):
-        sys.exit(f'unsafe member path in Full package: {name}')
+        sys.exit(f'Небезопасный путь в пакете full: {name}' if russian else f'unsafe member path in Full package: {name}')
 PY
   mkdir -p "$TMP_DIR/node"
   tar -xzf "$_node_pkg_file" -C "$TMP_DIR/node" manifest.json scripts/gptadmin_node_manage.py scripts/gptadmin_node_probe.py scripts/gptadmin_node_autoupdate.py scripts/gptadmin_dns_sweb.py cli.py
   COMMIT="$(python3 - "$TMP_DIR/node/manifest.json" "$TMP_DIR/matrix.json" <<'PY'
 import json, pathlib, re, sys
+import os
+russian = os.environ.get('_install_lang') == 'ru'
 def read_commit(path):
     value = json.loads(pathlib.Path(path).read_bytes()).get('git_commit', '')
     if not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{40}', value):
-        sys.exit(f'invalid git_commit in {path}')
+        sys.exit(f'Неверное значение git_commit в {path}' if russian else f'invalid git_commit in {path}')
     return value
 manifest_commit = read_commit(sys.argv[1])
 matrix_commit = read_commit(sys.argv[2])
 if manifest_commit != matrix_commit:
-    sys.exit(f'manifest git_commit {manifest_commit} does not match release matrix git_commit {matrix_commit}')
+    sys.exit(f'Значение git_commit в манифесте ({manifest_commit}) не совпадает с матрицей выпуска ({matrix_commit})' if russian else f'manifest git_commit {manifest_commit} does not match release matrix git_commit {matrix_commit}')
 print(manifest_commit)
 PY
 )"
@@ -297,8 +321,8 @@ fi
 # A person at a terminal on a fresh machine hears what happens before any download.
 if [ "$EXISTING_INSTALL" = "0" ] && [ -z "${GPTADMIN_INSTALL_SILENT:-}" ] && [ "${GPTADMIN_INSTALL_ACTION:-setup}" = "setup" ] \
    && tty_usable && ! { [ "${GPTADMIN_INSTALL_ROLE:-}" = executor ] && [ -n "${GPTADMIN_SETUP_HUB_URL:-}" ]; }; then
-  echo "BezHands: сначала скачаю программу установки из GitHub и положу команду bezhands в $CLI_PATH."
-  echo "Потом покажу, что именно и куда будет установлено, и спрошу, продолжать ли."
+  say "BezHands: first, this script downloads the installer from GitHub and puts the bezhands command at $CLI_PATH." "BezHands: сначала скачаю программу установки из GitHub и положу команду bezhands в $CLI_PATH."
+  say "Next, you’ll see what will be installed and where, and can choose whether to continue." "Потом покажу, что именно и куда будет установлено, и спрошу, продолжать ли."
   echo
 fi
 mkdir -p "$INSTALL_DIR" "$(dirname "$CLI_PATH")"
@@ -315,13 +339,15 @@ if [ "$RELEASES_URL" = "$_default_releases_url" ] && { [ -z "${PKG_ALL_URL:-}" ]
   fi
   python3 - "$TMP_DIR/matrix.json" "$_resolved_full_version" "${PKG_ALL_URL:+custom}" "${PKG_SHELLMCP_URL:+custom}" "bezhands-${GPTADMIN_PLATFORM}-${GPTADMIN_ARCH}" <<'PY'
 import json, pathlib, sys
+import os
+russian = os.environ.get('_install_lang') == 'ru'
 data = pathlib.Path(sys.argv[1]).read_bytes()
-if len(data) > 4 * 1024 * 1024: sys.exit('Release matrix exceeds installer limit')
+if len(data) > 4 * 1024 * 1024: sys.exit('Матрица выпуска превышает допустимый размер' if russian else 'Release matrix exceeds installer limit')
 matrix = json.loads(data)
 assets = {item['file'] for item in matrix['artifacts']}
 required = {sys.argv[5] + '-' + edition + '.tar.gz' for edition, custom in (('full', sys.argv[3]), ('client', sys.argv[4])) if not custom}
 if matrix.get('schema') != 'gptadmin.release-matrix/v2' or matrix.get('build_version') != int(sys.argv[2]) or not required <= assets:
-    sys.exit('Release matrix does not contain the requested packages')
+    sys.exit('В матрице выпуска нет запрошенных пакетов' if russian else 'Release matrix does not contain the requested packages')
 PY
 fi
 PKG_ALL_URL=${PKG_ALL_URL:-$RELEASES_URL/bezhands-${GPTADMIN_PLATFORM}-${GPTADMIN_ARCH}-full.tar.gz}
@@ -335,9 +361,9 @@ fi
 
 # 1) CLI
 if [ -n "$CLI_URL" ] && download_file "$CLI_URL" "$TMP_DIR/gptadmin.py"; then
-  echo "[1/2] Downloaded Python CLI"
+  say "[1/2] Downloaded Python CLI" "[1/2] Команда BezHands скачана"
 else
-  echo "[1/2] Loading CLI from verified package"
+  say "[1/2] Loading CLI from verified package" "[1/2] Извлекаю команду BezHands из проверенного пакета"
   [ -n "${PKG_ALL_URL:-}" ] || resolve_packages
   download_file "$PKG_ALL_URL" "$TMP_DIR/pkg.tar.gz"
   _bootstrap_matrix="${PKG_ALL_URL%/*}/bezhands-release-matrix.json"
@@ -353,7 +379,7 @@ if matrix.get('schema') != 'gptadmin.release-matrix/v2' or not isinstance(matrix
 name = pathlib.PurePosixPath(urllib.parse.urlsplit(sys.argv[2]).path).name
 sys.exit(0 if any(x.get('file') == name for x in matrix.get('artifacts', [])) else 1)
 PY
-    [ "$_matrix_status" -ne 2 ] || err "Invalid bootstrap release digest manifest"
+    [ "$_matrix_status" -ne 2 ] || err "Invalid bootstrap release digest manifest" "неверный список контрольных сумм установщика"
     if [ "$_matrix_status" -ne 0 ]; then
       download_file "$_bootstrap_matrix" "$TMP_DIR/bootstrap-matrix.json"
     fi
@@ -362,31 +388,35 @@ PY
   fi
   python3 - "$TMP_DIR/bootstrap-matrix.json" "$PKG_ALL_URL" "$TMP_DIR/pkg.tar.gz" <<'PY'
 import hashlib, json, pathlib, re, sys, urllib.parse
+import os
+russian = os.environ.get('_install_lang') == 'ru'
 matrix = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
 name = pathlib.PurePosixPath(urllib.parse.urlsplit(sys.argv[2]).path).name
 items = [x for x in matrix.get('artifacts', []) if x.get('file') == name]
 if matrix.get('schema') != 'gptadmin.release-matrix/v2' or len(items) != 1:
-    sys.exit('Invalid bootstrap release digest manifest')
+    sys.exit('Неверный список контрольных сумм установщика' if russian else 'Invalid bootstrap release digest manifest')
 item, path = items[0], pathlib.Path(sys.argv[3])
 digest = item.get('sha256', '')
 if not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest) or type(item.get('size')) is not int or item['size'] != path.stat().st_size:
-    sys.exit('Invalid bootstrap archive digest or size')
+    sys.exit('Неверная контрольная сумма или размер архива установщика' if russian else 'Invalid bootstrap archive digest or size')
 with path.open('rb') as source:
     actual = hashlib.file_digest(source, 'sha256').hexdigest() if hasattr(hashlib, 'file_digest') else None
     if actual is None:
         h = hashlib.sha256()
         for block in iter(lambda: source.read(1024 * 1024), b''): h.update(block)
         actual = h.hexdigest()
-if actual != digest: sys.exit('Bootstrap archive digest mismatch')
+if actual != digest: sys.exit('Не совпала контрольная сумма архива установщика' if russian else 'Bootstrap archive digest mismatch')
 PY
   python3 - "$TMP_DIR/pkg.tar.gz" "$TMP_DIR/gptadmin.py" <<'PY'
 import pathlib, sys, tarfile
+import os
+russian = os.environ.get('_install_lang') == 'ru'
 with tarfile.open(sys.argv[1], 'r:gz') as archive:
     for member in archive:
         if member.name in ('./cli/gptadmin.py', 'cli/gptadmin.py') and member.isfile():
             pathlib.Path(sys.argv[2]).write_bytes(archive.extractfile(member).read())
             break
-    else: sys.exit('cli/gptadmin.py not found in package')
+    else: sys.exit('В пакете не найден cli/gptadmin.py' if russian else 'cli/gptadmin.py not found in package')
 PY
   if [ -z "$CLI_URL" ]; then
     _verified_package_url="$PKG_ALL_URL"
@@ -413,11 +443,11 @@ if [ -z "$ACTION" ] && [ "$EXISTING_INSTALL" = "1" ]; then
   ACTION="update"
   if tty_usable && [ -z "${GPTADMIN_INSTALL_SILENT:-}" ] && { [ "${GPTADMIN_INSTALL_ROLE:-}" != executor ] || [ -z "${GPTADMIN_SETUP_HUB_URL:-}" ]; }; then
     echo
-    echo "Найдена существующая установка BezHands: $ENV_FILE"
-    echo "  1) Обновить существующую установку in-place (по умолчанию)"
-    echo "  2) Запустить полный setup заново"
-    echo "  Не знаете — выбирайте 1: настройки и подключения сохранятся."
-    printf "Ваш выбор [1]: " > /dev/tty
+    say "Found an existing BezHands installation: $ENV_FILE" "Найдена существующая установка BezHands: $ENV_FILE"
+    say "  1) Update the existing installation (default)" "  1) Обновить существующую установку (по умолчанию)"
+    say "  2) Run setup again" "  2) Запустить настройку заново"
+    say "  If you’re not sure, choose 1 to keep your settings and connections." "  Не знаете — выбирайте 1: настройки и подключения сохранятся."
+    install_text "Your choice [1]: " "Ваш выбор [1]: " > /dev/tty
     read -r _choice < /dev/tty || _choice=""
     case "${_choice:-1}" in
       2|setup|Setup|SETUP) ACTION="setup" ;;
@@ -432,10 +462,10 @@ fi
 if [ "$ACTION" = "update" ] || [ "$ACTION" = "reinstall" ]; then
   _update_args=(update --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL")
   if [ "$ACTION" = "reinstall" ]; then _update_args+=(--force); fi
-  "$CLI_PATH" "${_update_args[@]}" || err "$ACTION failed"
+  "$CLI_PATH" "${_update_args[@]}" || err "$ACTION failed" "не удалось выполнить $ACTION"
 elif [ "$ACTION" = "setup" ]; then
   if ! tty_usable && [ -z "${GPTADMIN_INSTALL_SILENT:-}" ]; then
-    echo "Терминала нет — ставлю без вопросов (как GPTADMIN_INSTALL_SILENT=1)."
+    say "No terminal is available. Installing without prompts, as with GPTADMIN_INSTALL_SILENT=1." "Терминала нет — ставлю без вопросов (как GPTADMIN_INSTALL_SILENT=1)."
   fi
   if [ "${GPTADMIN_INSTALL_SILENT:-0}" = "1" ] || [ "${GPTADMIN_INSTALL_SILENT:-}" = "true" ] || { [ "${GPTADMIN_INSTALL_ROLE:-}" = executor ] && [ -n "${GPTADMIN_SETUP_HUB_URL:-}" ]; } || ! tty_usable; then
     _setup_tunnel="${GPTADMIN_SETUP_TUNNEL:-frp}"
@@ -449,32 +479,33 @@ elif [ "$ACTION" = "setup" ]; then
     case "${GPTADMIN_SETUP_GREPMESH:-1}" in
       0|false|FALSE|no|NO|off|OFF) _setup_args+=(--no-grepmesh) ;;
     esac
-    "$CLI_PATH" "${_setup_args[@]}" || err "setup failed"
+    "$CLI_PATH" "${_setup_args[@]}" || err "setup failed" "не удалось завершить настройку"
   elif [ -t 0 ]; then
     _told_next_step=1
-    "$CLI_PATH" setup --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL" || err "setup failed"
+    "$CLI_PATH" setup --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL" || err "setup failed" "не удалось завершить настройку"
   else
     _told_next_step=1
-    "$CLI_PATH" setup --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL" < /dev/tty || err "setup failed"
+    "$CLI_PATH" setup --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL" < /dev/tty || err "setup failed" "не удалось завершить настройку"
   fi
 else
-  err "unknown GPTADMIN_INSTALL_ACTION=$ACTION (use update or setup)"
+  err "unknown GPTADMIN_INSTALL_ACTION=$ACTION (use update or setup)" "неизвестное значение GPTADMIN_INSTALL_ACTION=$ACTION (укажите update или setup)"
 fi
 
 # An interactive setup has just ended with its one next step; keep it the last line.
 [ -n "${_told_next_step:-}" ] && exit 0
-cat <<EOF
-\n✅ BezHands CLI установлен: $CLI_PATH
-Режим установки: $INSTALL_MODE
-Настройка ролей: bezhands setup --help
-Пакет: ${_verified_package_url:-$PKG_ALL_URL}
-Использование (примеры):
-  bezhands update           # обновить установку
-  bezhands status
-  bezhands tokens           # проверить статус AdminPassword/OAuth без секретов
-  bezhands server status    # проверить Server
-  bezhands client status    # проверить Client
-  bezhands port 4555        # сменить порт Server
-  bezhands uninstall        # удалить программу
-
-EOF
+printf '\n'
+say "✅ BezHands command installed: $CLI_PATH" "✅ Команда BezHands установлена: $CLI_PATH"
+case "$INSTALL_MODE" in
+  system) say "Installation scope: system" "Область установки: вся система" ;;
+  user) say "Installation scope: current user" "Область установки: текущий пользователь" ;;
+esac
+say "Installation options: bezhands setup --help" "Параметры установки: bezhands setup --help"
+say "Package: ${_verified_package_url:-$PKG_ALL_URL}" "Пакет: ${_verified_package_url:-$PKG_ALL_URL}"
+say "Example commands:" "Примеры команд:"
+say "  bezhands update           # update the installation" "  bezhands update           # обновить установку"
+printf '%s\n' "  bezhands status"
+say "  bezhands tokens           # check password and OAuth status without showing secrets" "  bezhands tokens           # проверить состояние пароля и OAuth без вывода секретов"
+say "  bezhands server status    # check the hub" "  bezhands server status    # проверить хаб"
+say "  bezhands client status    # check the client" "  bezhands client status    # проверить клиент"
+say "  bezhands port 4555         # change the hub port" "  bezhands port 4555         # сменить порт хаба"
+say "  bezhands uninstall        # uninstall BezHands" "  bezhands uninstall        # удалить BezHands"

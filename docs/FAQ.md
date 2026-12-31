@@ -75,7 +75,7 @@ Yes. The agent runs on Windows (user-mode, no Administrator needed) via a
 Scheduled Task. Install with:
 
 ```powershell
-iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
+iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | ForEach-Object { [Text.Encoding]::UTF8.GetString($_.RawContentStream.ToArray()).TrimStart([char]0xFEFF) } | iex
 ```
 
 See [Install Paths](./INSTALL_PATHS.md).

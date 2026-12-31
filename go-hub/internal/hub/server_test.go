@@ -1294,6 +1294,7 @@ func TestAdminPasswordLoginCookieProtectsStaticAndAPI(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/", nil)
 	req.Header.Set("Accept", "text/html")
+	req.Header.Set("Accept-Language", "ru")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -1373,6 +1374,7 @@ func TestAdminLegacyRouteRedirectsToUnifiedConsole(t *testing.T) {
 	h := s.Handler()
 	req := httptest.NewRequest(http.MethodGet, "/admin/legacy/", nil)
 	req.Header.Set("Accept", "text/html")
+	req.Header.Set("Accept-Language", "ru")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Вход в BezHands") || !strings.Contains(w.Body.String(), "Пароль администратора") {
@@ -1429,6 +1431,7 @@ func TestAuthPagesUseApprovedAuthenticationLanguage(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/", nil)
 	req.Header.Set("Accept", "text/html")
+	req.Header.Set("Accept-Language", "ru")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -1448,6 +1451,7 @@ func TestAuthPagesUseApprovedAuthenticationLanguage(t *testing.T) {
 
 	req = httptest.NewRequest(http.MethodGet, "/authorize?client_id=chatgpt&redirect_uri=https%3A%2F%2Fchatgpt.com%2Fconnector%2Foauth%2Fcb&resource=https%3A%2F%2Fyour-subdomain.t.became.bezrabotnyi.com&scope=gptadmin.read+gptadmin.exec&code_challenge="+pkceChallenge("verifier")+"&code_challenge_method=S256", nil)
 	registerOAuthFixture(s, req.URL.Query())
+	req.Header.Set("Accept-Language", "ru")
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -1458,6 +1462,7 @@ func TestAuthPagesUseApprovedAuthenticationLanguage(t *testing.T) {
 		t.Fatalf("authorize page is not the password screen: %s", passwordPage[:min(len(passwordPage), 400)])
 	}
 	req = httptest.NewRequest(http.MethodGet, req.URL.String(), nil)
+	req.Header.Set("Accept-Language", "ru")
 	req.AddCookie(&http.Cookie{Name: adminSessionCookieName, Value: s.signAdminSession(time.Now().Add(time.Hour))})
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
@@ -1482,6 +1487,7 @@ func TestConnectionPageExposesCanonicalClientChoicesWithoutSecrets(t *testing.T)
 	s := New(Config{PublicOrigin: "https://hub.example", MCPResource: "https://hub.example", CtlToken: "hidden-ctl", AdminPassword: "hidden-password"})
 	for _, path := range []string{"/connect", "/connect.json"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Accept-Language", "ru")
 		if path == "/connect.json" {
 			req.Header.Set("Accept", "application/json")
 		}

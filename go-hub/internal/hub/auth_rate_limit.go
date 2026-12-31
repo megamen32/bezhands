@@ -51,6 +51,13 @@ func authRateClientKey(r *http.Request) string {
 func (s *Server) writeAuthRateLimited(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Retry-After", "60")
 	s.authAudit("auth_rate_limited", r, map[string]any{"reason": "authentication failure rate exceeded"})
+	switch r.URL.Path {
+	case "/admin/login", "/authorize", "/oauth/authorize":
+		if wantsHTML(r) {
+			writeBrowserError(w, r, http.StatusTooManyRequests, "Too many sign-in attempts. Try again later.", "Слишком много попыток входа. Повторите позже.")
+			return
+		}
+	}
 	writeJSON(w, http.StatusTooManyRequests, map[string]any{"detail": "too many authentication failures; retry later"})
 }
 
