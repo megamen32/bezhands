@@ -9,17 +9,17 @@ from playwright.sync_api import expect, sync_playwright
 from stand import PASSWORD, stand
 
 COPY = {
-    "en": dict(password="Administrator password", sign_in="Sign in", language="Language",
+    "en": dict(password_label="Administrator password", sign_in="Sign in", language="Language",
                nav="Main navigation", overview="Overview", machines="Machines and MCP",
                connections="Connections", new="Add connection", attach="Add MCP",
-               bootstrap="External agents", consent="OAuth consent", wrong_password="Incorrect password.",
+               bootstrap="External agents", consent="OAuth consent", bad_login_message="Incorrect password.",
                by_url="By URL", connect_mcp="Connect MCP", hub_error="The hub request failed.",
                offline="Could not reach the hub.", retry="Retry",
                name="Connection name", issue="Issue token", issued="Connection created"),
-    "ru": dict(password="Пароль администратора", sign_in="Войти", language="Язык",
+    "ru": dict(password_label="Пароль администратора", sign_in="Войти", language="Язык",
                nav="Основная навигация", overview="Обзор", machines="Машины и MCP",
                connections="Подключения", new="Добавить подключение", attach="Добавить MCP",
-               bootstrap="Внешние агенты", consent="Согласие OAuth", wrong_password="неверный пароль",
+               bootstrap="Внешние агенты", consent="Согласие OAuth", bad_login_message="неверный пароль",
                by_url="По адресу", connect_mcp="Подключить MCP", hub_error="Не удалось выполнить запрос к хабу.",
                offline="Не удалось связаться с хабом.", retry="Повторить",
                name="Название подключения", issue="Выдать токен", issued="Подключение создано"),
@@ -39,7 +39,7 @@ def assert_copy(page, language):
     else:
         english = re.compile(r"(?<![\w./-])[A-Za-z][a-z]+(?:[ \t]+[A-Za-z][a-z]+){2,}(?![\w./-])")
         assert not english.search(visible), visible
-        for key in ("sign_in", "password", "overview", "new", "attach", "issue", "bootstrap"):
+        for key in ("sign_in", "password_label", "overview", "new", "attach", "issue", "bootstrap"):
             assert COPY["en"][key] not in visible, visible
 
 
@@ -50,19 +50,19 @@ def walk(browser, origin, language):
     try:
         page = context.new_page()
         page.goto(origin + "/admin/")
-        expect(page.get_by_label(copy["password"], exact=True)).to_be_visible(timeout=5000)
+        expect(page.get_by_label(copy["password_label"], exact=True)).to_be_visible(timeout=5000)
         expect(page.locator("html")).to_have_attribute("lang", language)
         assert_copy(page, language)
         page.get_by_label(copy["language"], exact=True).select_option(other)
-        expect(page.get_by_label(COPY[other]["password"], exact=True)).to_be_visible()
+        expect(page.get_by_label(COPY[other]["password_label"], exact=True)).to_be_visible()
         assert_copy(page, other)
         page.get_by_label(COPY[other]["language"], exact=True).select_option(language)
         # Exercise login errors and then authenticate as the fixture administrator.
-        page.get_by_label(copy["password"], exact=True).fill("not-the-fixture-password")
+        page.get_by_label(copy["password_label"], exact=True).fill("not-the-fixture-password")
         page.get_by_role("button", name=copy["sign_in"], exact=True).click()
-        expect(page.get_by_text(copy["wrong_password"], exact=True)).to_be_visible()
+        expect(page.get_by_text(copy["bad_login_message"], exact=True)).to_be_visible()
         assert_copy(page, language)
-        page.get_by_label(copy["password"], exact=True).fill(PASSWORD)
+        page.get_by_label(copy["password_label"], exact=True).fill(PASSWORD)
         page.get_by_role("button", name=copy["sign_in"], exact=True).click()
         nav = page.get_by_role("navigation", name=copy["nav"])
         expect(nav.get_by_role("link", name=copy["overview"], exact=True)).to_be_visible()
@@ -126,7 +126,7 @@ def walk(browser, origin, language):
         expect(page.locator("html")).to_have_attribute("lang", other)
         expect(page.get_by_role("navigation", name=COPY[other]["nav"])).to_be_visible()
         page.goto(origin + "/admin/logout")
-        expect(page.get_by_label(COPY[other]["password"], exact=True)).to_be_visible()
+        expect(page.get_by_label(COPY[other]["password_label"], exact=True)).to_be_visible()
     finally:
         context.close()
 

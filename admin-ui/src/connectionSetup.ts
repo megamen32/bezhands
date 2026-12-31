@@ -11,7 +11,9 @@ export const setupPrograms: readonly { id: SetupProgram; label: string; hint: st
 
 export function connectionSetup(program: SetupProgram, url: string, token: string): string {
   const authorization = `Bearer ${token}`;
-  if (program === "claude-code") return `claude mcp add --transport http bezhands ${url} --header "Authorization: ${authorization}"`;
+  if (program === "claude-code") {
+    return ["claude", "mcp", "add", "--transport", "http", "bezhands", url, "--header", `"Authorization: ${authorization}"`].join(" ");
+  }
   if (program === "codex") return `[mcp_servers.bezhands]\nurl = "${url}"\n\n[mcp_servers.bezhands.http_headers]\nAuthorization = "${authorization}"\n`;
   if (program === "opencode") return JSON.stringify({ mcp: { bezhands: { type: "remote", url, enabled: true, headers: { Authorization: authorization } } } }, null, 2);
   return JSON.stringify({ mcpServers: { bezhands: { type: "http", url, headers: { Authorization: authorization } } } }, null, 2);

@@ -1294,6 +1294,7 @@ func TestAdminPasswordLoginCookieProtectsStaticAndAPI(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/", nil)
 	req.Header.Set("Accept", "text/html")
+	req.Header.Set("Accept-Language", "ru")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {

@@ -8,7 +8,7 @@ const dictionaries = "go-hub/internal/hub/panelcopy";
 const exceptions = `${admin}/i18n-legacy.txt`;
 const adoptionBase = "03d9fef215cbf433d9cd84926f84baddd5247ea7";
 const source = `${admin}/src`;
-const sourceFile = /\.[cm]?tsx?$/;
+const sourceFile = /\.[cm]?[jt]sx?$/;
 const testFile = /(?:\.test\.|\.spec\.|\/test\/|\.d\.)/;
 const copyAttributes = new Set(["alt", "aria-description", "aria-label", "aria-roledescription", "aria-valuetext", "placeholder", "title"]);
 const copyProperties = new Set(["description", "grants", "hint", "label", "message", "placeholder", "summary", "title"]);
@@ -46,6 +46,20 @@ function flowsToCopy(node) {
   return false;
 }
 
+function enclosingAttribute(node) {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (ts.isJsxAttribute(parent)) return parent.name.getText();
+    if (ts.isJsxElement(parent) || ts.isJsxSelfClosingElement(parent) || ts.isJsxFragment(parent)) break;
+  }
+  return "";
+}
+
+function technicalCopy(literal, attribute) {
+  // A path example and labels around interpolated protocol data are not prose.
+  if (attribute === "placeholder" && /^\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+$/u.test(literal)) return true;
+  return /^(?:· )?(?:MCP: |PID |v)(?:\{\}| · |\s)+$/u.test(literal);
+}
+
 function visibleLiterals(file, code) {
   const tree = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
   const items = [];
@@ -55,14 +69,14 @@ function visibleLiterals(file, code) {
     if (ts.isTemplateExpression(node)) literal = node.head.text + node.templateSpans.map(({ literal }) => "{}" + literal.text).join("");
     if (literal !== undefined) {
       literal = literal.replace(/\s+/gu, " ").trim();
-      // Braces mark interpolated values, never prose. Ignore CSS class and SVG path strings.
-      const attribute = ts.isJsxAttribute(node.parent) ? node.parent.name.getText() : "";
-      if (attribute && !isCopyAttribute(attribute)) return;
+      const attribute = enclosingAttribute(node);
+      const technicalAttribute = attribute && !isCopyAttribute(attribute);
       if (ts.isStringLiteral(node) && ts.isPropertyAssignment(node.parent) && node.parent.name === node) return;
       const cyrillic = /\p{Script=Cyrillic}/u.test(literal);
       const englishProse = /\b[A-Za-z]{2,}\s+[A-Za-z]{2,}\b/u.test(literal);
       const visibleSlot = (ts.isJsxText(node) || flowsToCopy(node)) && /[A-Za-z]/u.test(literal);
-      if (literal && !neutral.test(literal) && (cyrillic || englishProse || visibleSlot)) {
+      if (literal && !neutral.test(literal) &&
+          (cyrillic || !technicalAttribute && !technicalCopy(literal, attribute) && (englishProse || visibleSlot))) {
         const { line } = tree.getLineAndCharacterOfPosition(node.getStart(tree));
         items.push({ literal, line: line + 1 });
       }

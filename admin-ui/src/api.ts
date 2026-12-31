@@ -724,7 +724,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     headers: { Accept: "application/json", ...init?.headers },
   }).catch((cause: unknown) => {
     if (init?.signal?.aborted || (cause instanceof DOMException && cause.name === "AbortError")) throw cause;
-    throw new Error(t("api.could-not-reach-hub"), { cause });
+    throw new TypeError(t("api.could-not-reach-hub"), { cause });
   });
   if (!response.ok) {
     let message = t("api.the-hub-request-failed");

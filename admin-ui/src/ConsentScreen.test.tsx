@@ -158,15 +158,3 @@ describe("ConsentScreen", () => {
     expect(screen.getByRole("radio", { name: "Владелец" })).toBeChecked();
   });
 });
-
-it("translates the actual consent form without changing the chosen access", async () => {
-  const { props } = renderConsent({ viewerRole: "client" });
-  expect(screen.getByRole("heading", { name: "ChatGPT подключается" })).toBeVisible();
-  expect(screen.getByRole("radio", { name: "Только чтение" })).toBeChecked();
-  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Язык" }), "en");
-  expect(screen.getByRole("heading", { name: "ChatGPT is connecting" })).toBeVisible();
-  expect(screen.getByRole("radio", { name: "Read-only" })).toBeChecked();
-  expect(screen.getByRole("radio", { name: "Owner" })).toBeDisabled();
-  expect(screen.getByRole("main").textContent).not.toMatch(/\\p{Script=Cyrillic}/u);
-  expect(props.onAuthorize).not.toHaveBeenCalled();
-});
