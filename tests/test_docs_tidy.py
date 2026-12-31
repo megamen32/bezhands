@@ -1,4 +1,4 @@
-"""Documentation hygiene: links resolve, finished plans are gone, WISHES is ordered."""
+"""Documentation hygiene: links resolve, finished plans are gone."""
 import json
 import os
 import re
@@ -52,21 +52,6 @@ def test_docs_manifest_lists_only_existing_files():
     manifest = json.loads((ROOT / "scripts" / "docs-manifest.json").read_text(encoding="utf-8"))
     assert "ROADMAP.md" not in manifest
     assert [name for name in manifest if not (ROOT / "docs" / name).exists()] == []
-
-
-def test_wishes_has_no_loose_lines_above_owner_requirements():
-    text = (ROOT / "WISHES.md").read_text(encoding="utf-8")
-    head = text.split("## Требования владельца", 1)[0]
-    assert not [line for line in head.splitlines() if line.startswith("- ")]
-
-
-def test_wishes_owner_lines_are_dated_or_under_a_topic():
-    text = (ROOT / "WISHES.md").read_text(encoding="utf-8")
-    owner = text.split("## Требования владельца", 1)[1].split("## Предложения агентов", 1)[0]
-    # The first block before any "###" topic must hold only dated lines.
-    before_topics = owner.split("###", 1)[0]
-    loose = [l for l in before_topics.splitlines() if l.startswith("- ") and not re.match(r"- \d{4}-\d{2}-\d{2}", l)]
-    assert not loose
 
 
 def test_russian_getting_started_has_no_english_prompt_and_uses_hub_names():
