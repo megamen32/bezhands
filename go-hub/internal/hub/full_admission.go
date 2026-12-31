@@ -68,6 +68,19 @@ func fullAdmissionRow(g *nodeJoinGrant, now time.Time) map[string]any {
 		"status": fullAdmissionStatus(g, now), "role": "candidate", "position": "last", "expires_at": g.ExpiresAt.Unix()}
 }
 
+func invitationUsable(grants map[string]*nodeJoinGrant, invitation, name string, now time.Time) bool {
+	invite := grants[invitationIndexPrefix+hashNodeSecret(invitation)]
+	return invite != nil && invite.Name == name && fullAdmissionStatus(invite, now) == "invited"
+}
+
+// Refusing an invitation writes nothing, so it does not wait for the writer.
+func (s *Server) invitationUsable(invitation, name string, now time.Time) bool {
+	s.membershipMu.Lock()
+	defer s.membershipMu.Unlock()
+	grants, _ := fullAdmissionGrants(s.membership.Grants, now)
+	return invitationUsable(grants, invitation, name, now)
+}
+
 func editFullAdmission(g *nodeJoinGrant, action, fingerprint string, now time.Time) (*nodeJoinGrant, bool) {
 	status := fullAdmissionStatus(g, now)
 	next, admission := *g, *g.Admission
@@ -151,6 +164,17 @@ func (s *Server) fullAdmissionHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	o := s.ordered
+	auth := r.Header.Get("Authorization")
+	invitation, _ := strings.CutPrefix(auth, "Bearer ")
+	if auth != "" && !orderedJoinKey(invitation) {
+		reply(http.StatusForbidden, "invalid Full invitation")
+		return
+	}
+	now := s.now()
+	if invitation != "" && !s.invitationUsable(invitation, req.Name, now) {
+		reply(http.StatusForbidden, "Full invitation is invalid, revoked, expired or used")
+		return
+	}
 	if !s.fullAdmissionAvailable() {
 		reply(http.StatusServiceUnavailable, "Full admission requires the current ordered writer")
 		return
@@ -160,14 +184,7 @@ func (s *Server) fullAdmissionHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusServiceUnavailable, "signed roster unavailable")
 		return
 	}
-	auth := r.Header.Get("Authorization")
-	invitation, _ := strings.CutPrefix(auth, "Bearer ")
-	if auth != "" && !orderedJoinKey(invitation) {
-		reply(http.StatusForbidden, "invalid Full invitation")
-		return
-	}
 	writable := o.writable() == nil && !s.nodeDrainBlocked()
-	now := s.now()
 	index := nodeGrantIndex(fullAdmissionBearer+req.NodeKey, false)
 	s.membershipMu.Lock()
 	defer s.membershipMu.Unlock()
@@ -198,11 +215,11 @@ func (s *Server) fullAdmissionHTTP(w http.ResponseWriter, r *http.Request) {
 		Admission: &fullAdmission{ID: id, NodeID: req.NodeID, Fingerprint: req.OrderedNodeID}}
 	if invitation != "" {
 		inviteIndex := invitationIndexPrefix + hashNodeSecret(invitation)
-		invite := grants[inviteIndex]
-		if invite == nil || invite.Name != req.Name || fullAdmissionStatus(invite, now) != "invited" {
+		if !invitationUsable(grants, invitation, req.Name, now) {
 			reply(http.StatusForbidden, "Full invitation is invalid, revoked, expired or used")
 			return
 		}
+		invite := grants[inviteIndex]
 		used := *invite
 		used.Used, used.UsedBy, used.UsedAt = true, req.NodeID, now
 		grants[inviteIndex] = &used

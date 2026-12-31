@@ -1,9 +1,45 @@
 package hub
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
+
+// A refused invitation needs no writer, so it must stay 403 while the node is
+// not the current ordered writer.
+func TestFullAdmissionInvitationAnswerWithoutWriter(t *testing.T) {
+	now := time.Unix(1000, 0)
+	invitation := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name string
+		used bool
+		want int
+	}{
+		{name: "used invitation is refused", used: true, want: http.StatusForbidden},
+		{name: "unused invitation still needs the writer", want: http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			invite := &nodeJoinGrant{Name: "shell:invited", SecretHash: invitationIndexPrefix + hashNodeSecret(invitation),
+				IssuedAt: now, ExpiresAt: now.Add(time.Minute), Used: tc.used, Admission: &fullAdmission{ID: "invite", Approved: true}}
+			s := &Server{membership: &nodeMembershipState{Grants: map[string]*nodeJoinGrant{invite.SecretHash: invite}}}
+			s.cfg.Now = func() time.Time { return now }
+			body, _ := json.Marshal(nodeJoinRequest{NodeID: strings.Repeat("d", 32), NodeKey: strings.Repeat("b", 64),
+				Name: "shell:invited", OrderedNodeID: strings.Repeat("c", 64), OrderedRole: "candidate"})
+			r := httptest.NewRequest(http.MethodPost, fullAdmissionPath, bytes.NewReader(body))
+			r.Header.Set("Authorization", "Bearer "+invitation)
+			w := httptest.NewRecorder()
+			s.fullAdmissionHTTP(w, r)
+			if w.Code != tc.want {
+				t.Fatalf("got %d, want %d: %s", w.Code, tc.want, w.Body.String())
+			}
+		})
+	}
+}
 
 func TestFullAdmissionDecision(t *testing.T) {
 	now := time.Unix(100, 0)
