@@ -219,6 +219,23 @@ def test_a_broken_step_fails_the_run_by_name_and_uninstall_still_runs(broken):
     assert scenario.exit_code(rows) == 1
 
 
+@pytest.mark.parametrize('broken, skipped', [('add_child_mcp', ['call_child_mcp']), ('call_child_mcp', [])])
+def test_a_broken_child_mcp_skips_only_its_own_call_and_the_connection_is_still_disconnected(broken, skipped):
+    ran, steps = [], []
+
+    def step(name):
+        def run(world):
+            ran.append(name)
+            if name == broken:
+                raise scenario.StepFailure('the child MCP did not answer')
+        return run
+
+    rows = scenario.run_scenario([(name, step(name)) for name in STEP_NAMES], world=None)
+    assert ran == [name for name in STEP_NAMES if name not in skipped]
+    assert [row['step'] for row in rows if row['status'] == 'skipped'] == skipped
+    assert scenario.exit_code(rows) == 1
+
+
 DONE = 'Готово. Откройте https://abc.t.example/connect, там показано, как подключить ChatGPT'
 
 
@@ -261,6 +278,80 @@ def test_when_neither_command_installs_anything_the_rest_of_the_path_is_skipped(
         scenario.install(scenario.World(tmp_path))
     assert runs == [scenario.README_COMMAND, scenario.GITHUB_COMMAND] and not failed.value.go_on
     assert 'curl exit 28' in str(failed.value) and 'Терминала нет' in str(failed.value)
+
+
+CHILD_ROWS = {'servers': [
+    {'server_id': 'h1a2b3c4d5e6f', 'name': 'box', 'kind': 'virtual_shell', 'status': 'online', 'target_title': 'Shell: box'},
+    {'server_id': 'c9f8e7d6c5b4a', 'name': 'stranger-child', 'kind': 'child_mcp', 'status': 'online', 'host': 'box'},
+]}
+CLI_REFUSED = (1, 'ERROR: Installed Full owner credential is unavailable; configure its owner authentication')
+
+
+def child_mcp_answers(monkeypatch, cli_answer):
+    """The CLI and the panel answer; returns what was asked of each."""
+    asked = {'cli': None, 'panel': None}
+    monkeypatch.setattr(scenario, 'run_text', lambda argv, timeout: asked.__setitem__('cli', argv) or cli_answer)
+    monkeypatch.setattr(scenario, 'add_child_in_panel', lambda world, script: asked.__setitem__('panel', str(script)))
+    return asked
+
+
+def child_world(tmp_path):
+    world = scenario.World(tmp_path)
+    world.cli, world.host = '/here/bezhands', 'h1a2b3c4d5e6f'
+    world.call = lambda tool, arguments: {'result': {'structuredContent': CHILD_ROWS}}
+    return world
+
+
+def test_the_child_mcp_is_added_in_the_panel_when_the_cli_refuses_and_the_step_stays_red(monkeypatch, tmp_path):
+    asked = child_mcp_answers(monkeypatch, CLI_REFUSED)
+    world = child_world(tmp_path)
+    with pytest.raises(scenario.StepFailure) as failed:
+        scenario.add_child_mcp(world)
+    assert asked['cli'][1:5] == ['mcp', 'add', scenario.CHILD, '--'] and asked['cli'][6:] == ['-u', str(tmp_path / 'child.py')]
+    assert asked['panel'] == str(tmp_path / 'child.py') and world.child_target == 'c9f8e7d6c5b4a'
+    assert failed.value.go_on and 'bezhands mcp add exited 1: ERROR: Installed Full owner credential' in str(failed.value)
+    assert 'Машины и MCP' in str(failed.value) and 'the panel' in world.guesses['add_child_mcp']
+
+
+def test_the_cli_alone_adds_the_child_mcp_when_it_answers(monkeypatch, tmp_path):
+    asked = child_mcp_answers(monkeypatch, (0, 'stranger-child подключён'))
+    world = child_world(tmp_path)
+    assert scenario.add_child_mcp(world) == 'c9f8e7d6c5b4a; stranger-child подключён'
+    assert asked['panel'] is None and (tmp_path / 'child.py').stat().st_mode & 0o111
+
+
+class FakePage:
+    """Writes down what the person clicks or waits for; every locator is this same page."""
+
+    def __init__(self):
+        self.did = []
+
+    def locator(self, selector, **options):
+        self.did.append(selector)
+        return self
+
+    def get_by_role(self, role, name=None, **options):
+        self.did.append(f'{role}:{name}')
+        return self
+
+    first = property(lambda self: self)
+    click = wait_for = lambda self, **options: None
+    inner_text = lambda self, selector: 'panel text'
+
+
+def test_disconnecting_means_the_row_goes_off_and_the_client_is_refused(monkeypatch):
+    page = FakePage()
+    monkeypatch.setattr(scenario, 'open_page', lambda page, url: None)
+    monkeypatch.setattr(scenario, 'sign_in', lambda page, password: None)
+    world = scenario.World('/tmp')
+    world.origin, world.page = 'https://abc.t.example', lambda: page
+    world.attempt = lambda tool, arguments: (3, '{"error": "unauthorized"}', '')
+    assert scenario.revoke_and_verify(world) == 'client refused with exit 3; the row is marked off'
+    assert page.did == ['.v2-connection-row', '.v2-connection-row', 'button:Отключить подключение', 'button:Подтвердить отключение',
+                        '.v2-connection-row.is-off']
+    world.attempt = lambda tool, arguments: (0, '{"result": {"structuredContent": {"result": {"returncode": 0}}}}', '')
+    with pytest.raises(scenario.StepFailure, match='still works'):
+        scenario.revoke_and_verify(world)
 
 
 def test_report_names_the_broken_step_the_way_taken_and_never_shows_a_secret():
