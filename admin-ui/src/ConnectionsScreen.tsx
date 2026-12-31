@@ -194,8 +194,9 @@ export default function ConnectionsScreen() {
   };
   const customProfiles = profiles.filter((item) => !isBuiltinProfile(item) && selected?.capabilities?.available_profiles.some((available) => available.id === item.id && available.version === item.version));
   const denials = audit && selected ? connectionDenials(audit.events, selected, audit.since, audit.until) : [];
-  const auditComplete = audit !== null && audit.total_exact === true && audit.total !== null && audit.events.length === audit.total;
-  const auditHasMore = audit !== null && audit.total !== null && audit.events.length < audit.total;
+  const auditTotal = audit?.total ?? null;
+  const auditComplete = audit !== null && audit.total_exact === true && auditTotal !== null && audit.events.length === auditTotal;
+  const auditHasMore = audit !== null && auditTotal !== null && audit.events.length < auditTotal;
   const canRevoke = Boolean(selected?.capabilities?.can_revoke_connection && !selected.revoked_at && !["revoked", "expired"].includes(selected.status)) && !pending;
 
   useEffect(() => {
@@ -397,7 +398,7 @@ export default function ConnectionsScreen() {
           {audit && denials.length === 0 && <p className="v2-empty">{auditHasMore ? t("connections.no-denials-in-the-loaded") : t("connections.no-denials")}</p>}
           {denials.map((denial) => <div className="v2-denial-row" key={JSON.stringify([denial.target, denial.tool, denial.reason])}><span className="v2-denial-count">×{number(denial.count)}</span><code>{denial.target}{denial.tool ? ` · ${denial.tool}` : ""}</code><span>{denial.reason}</span></div>)}
           {auditError && <p className="v2-muted">{auditError}</p>}
-          {auditHasMore && <div className="v2-denial-pagination"><span className="v2-muted">{t("connections.entries-reviewed") + " "}{number(audit.events.length)}{" " + t("connections.of") + " "}{number(audit.total)}</span><button className="v2-text-button" type="button" disabled={moreAudit} onClick={() => void loadMoreAudit()}>{moreAudit ? t("connections.loading") : t("connections.load-more")}</button></div>}
+          {auditHasMore && <div className="v2-denial-pagination"><span className="v2-muted">{t("connections.entries-reviewed") + " "}{number(audit.events.length)}{" " + t("connections.of") + " "}{number(auditTotal)}</span><button className="v2-text-button" type="button" disabled={moreAudit} onClick={() => void loadMoreAudit()}>{moreAudit ? t("connections.loading") : t("connections.load-more")}</button></div>}
         </div>
         <div className="v2-detail-actions"><button type="button" className="v2-text-button v2-danger" onClick={() => setDisconnectOpen(true)} disabled={!canRevoke || busy || requiresRefresh}>{t("connections.disable-connection")}</button></div>
         {selected.token_kind === "oauth" && <div className="v2-card"><button className="v2-text-button" type="button" aria-expanded={credentialsOpen} disabled={busy} onClick={() => setCredentialsOpen((value) => !value)}>{t("connections.sign-in-history")}{selected.credentials_count !== undefined ? " · " + selected.credentials_count : ""}</button>
