@@ -21,7 +21,7 @@ var humanSecrets = map[string]string{
 
 func validSlot(slot, choice string) bool {
 	provider, ok := slotDefaults[slot]
-	return ok && (choice == provider || choice == "disabled" || choice == "inherit" || slot == "secrets" && humanSecrets[choice] != "" || slot == "memory" && memoryProvider.MatchString(choice) || slot == publishSlot && slices.Contains(edge.Adapters, choice))
+	return ok && (choice == provider || choice == "disabled" || choice == "inherit" || slot == "computer_use" && choice == "nova" || slot == "secrets" && humanSecrets[choice] != "" || slot == "memory" && memoryProvider.MatchString(choice) || slot == publishSlot && slices.Contains(edge.Adapters, choice))
 }
 
 func validateSlotSettings(value any) (any, error) {

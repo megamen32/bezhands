@@ -99,6 +99,7 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 		listener = router.EnableNodeHandoff(listener)
 	}
 	router.SetLocalFileShareExecutor(executor)
+	router.SetLocalDesktopScreenExecutor(executor)
 	if ref := os.Getenv("BEZHANDS_COMMAND_HERDER_REF"); ref != "" {
 		router.SetCommandHerder(func(ctx context.Context, name string, args map[string]any) map[string]any {
 			return executor.CommandHerder(ctx, ref, name, args)
