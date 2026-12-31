@@ -121,6 +121,9 @@ func (t *updateTurns) finish() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.finished = true
+	if !t.back { // The turn ends all the same: the others are told on arrival.
+		t.own, t.granted = time.Time{}, false
+	}
 	return t.back
 }
 

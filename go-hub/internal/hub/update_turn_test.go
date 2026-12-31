@@ -134,6 +134,11 @@ func TestAHubIsBackWhenItsInstallerIsThrough(t *testing.T) {
 	if !turns.finish() {
 		t.Fatal("a Hub that was never stopped is told at once")
 	}
+	// Its next installer gave up before this Hub was back.
+	early := &updateTurns{started: now}
+	if early.begin(now) != nil || !early.grant() || early.finish() || !early.arrive(now.Add(time.Second)) {
+		t.Fatal("the others are held for a turn that nobody uses")
+	}
 	// Nobody speaks for a Hub that was only restarted, or whose installer died.
 	silent := &updateTurns{started: now}
 	if silent.arrive(now.Add(updateTurnTerm())) || !silent.isBack() {
