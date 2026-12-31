@@ -1,0 +1,19 @@
+{
+  "paths": [
+    {
+      "old": "go-hub/internal/hub/ordered_majority.go",
+      "replacement": "go-hub/internal/hub/sequence_authority.go",
+      "remove_in": "1283"
+    },
+    {
+      "old": "go-hub/internal/hub/access_operations.go",
+      "replacement": "go-hub/internal/hub/native_operation_sequence.go",
+      "remove_in": "1283"
+    },
+    {
+      "old": "go-hub/internal/hub/node_peers.go",
+      "replacement": "go-hub/internal/hub/mesh_commands.go",
+      "remove_in": "1283"
+    }
+  ]
+}
