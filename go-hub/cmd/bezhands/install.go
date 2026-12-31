@@ -75,11 +75,12 @@ func installRole(l layout, env map[string]string, o *setupOptions, stdout io.Wri
 	if err != nil {
 		return err
 	}
-	if err := l.stopUnit(roleUnit(o.role)); err != nil {
-		before.release()
-		return err
+	unit := roleUnit(o.role)
+	startedRole, armedTimer := false, false
+	err = l.quiesceForInstall(unit, autoUpdateEnabled(roleEnv))
+	if err == nil {
+		err = l.placeFiles(unpacked)
 	}
-	err = l.placeFiles(unpacked)
 	if err == nil {
 		err = writeEnv(l.envFile(), roleEnv)
 	}
@@ -90,21 +91,28 @@ func installRole(l layout, env map[string]string, o *setupOptions, stdout io.Wri
 		err = l.systemctlRun("daemon-reload")
 	}
 	if err == nil {
+		startedRole = true // restart may launch a process even when health fails.
 		err = l.startAndProve(o.role, roleEnv)
 	}
 	if err == nil && autoUpdateEnabled(roleEnv) {
+		armedTimer = true
 		err = l.systemctlRun("enable", "--now", timerUnit)
 	}
+	if err == nil {
+		marker, _ := json.Marshal(installedBuild{BuildVersion: matrix.BuildVersion, GitCommit: matrix.GitCommit, PackageURL: pkg})
+		err = writeFileAtomic(l.buildMarker(), marker, 0o644)
+	}
 	if err != nil {
-		l.rollback(before)
+		if rollbackErr := l.rollback(before, unit, startedRole, armedTimer); rollbackErr != nil {
+			return fmt.Errorf("%w; rollback failed (copy retained at %s): %v", err, before.backup, rollbackErr)
+		}
 		return fmt.Errorf("%w\nОткатено к прежнему состоянию. Устраните причину и повторите: bezhands setup", err)
 	}
 	before.release()
 	for key, value := range roleEnv {
 		env[key] = value
 	}
-	marker, _ := json.Marshal(installedBuild{BuildVersion: matrix.BuildVersion, GitCommit: matrix.GitCommit, PackageURL: pkg})
-	return writeFileAtomic(l.buildMarker(), marker, 0o644)
+	return nil
 }
 
 // verifiedPackage downloads a role bundle and checks it against the matrix
@@ -130,9 +138,41 @@ func verifiedPackage(pkg, dest, edition string) (releaseMatrix, error) {
 
 func (l layout) stopUnit(unit string) error {
 	if _, err := os.Stat(filepath.Join(l.unitDir(), unit)); err != nil {
-		return nil
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
 	return l.systemctlRun("stop", unit)
+}
+
+// Stop old timer dispatch before replacing programs, but not the oneshot
+// update service itself: this command may be running inside it.
+func (l layout) quiesceForInstall(unit string, keepTimer bool) error {
+	for _, current := range []string{timerUnit, unit} {
+		legacy, err := l.legacyUnitFile(current)
+		if err != nil {
+			return err
+		}
+		if legacy {
+			old := legacyServiceNames[current]
+			if err := l.systemctlRun("stop", old); err != nil {
+				return err
+			}
+			if err := l.systemctlRun("disable", old); err != nil {
+				return err
+			}
+		}
+		if err := l.stopUnit(current); err != nil {
+			return err
+		}
+		if current == timerUnit && !keepTimer && l.unitEnabled(current) {
+			if err := l.systemctlRun("disable", current); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // placeFiles swaps the package directories into place (a running program
@@ -244,19 +284,31 @@ func (l layout) startAndProve(role string, env map[string]string) error {
 // snapshot is the state before an installation attempt, kept for rollback.
 // Files and directories are copied aside so the live tree never has a gap.
 type snapshot struct {
-	backup string
-	copies map[string]string // live directory -> copy
-	files  map[string][]byte // env, marker and unit files, nil when absent
-	active []string
+	backup  string
+	copies  map[string]string // live directory -> copy
+	files   map[string]snapshotFile
+	active  []string
+	enabled []string
+}
+
+type snapshotFile struct {
+	data []byte
+	mode os.FileMode
+	link string
 }
 
 var snapshotUnits = []string{hubUnit, shellmcpUnit, updateUnit, scheduled, timerUnit}
+
+func (l layout) unitEnabled(unit string) bool {
+	out, _ := l.systemctl("is-enabled", unit).Output()
+	return string(out) == "enabled\n"
+}
 
 func (l layout) takeSnapshot() (*snapshot, error) {
 	if err := os.MkdirAll(l.home, 0o755); err != nil {
 		return nil, err
 	}
-	s := &snapshot{copies: map[string]string{}, files: map[string][]byte{}}
+	s := &snapshot{copies: map[string]string{}, files: map[string]snapshotFile{}}
 	backup, err := os.MkdirTemp(l.home, ".bezhands-rollback-*")
 	if err != nil {
 		return nil, errors.New("cannot prepare the rollback copy")
@@ -273,24 +325,63 @@ func (l layout) takeSnapshot() (*snapshot, error) {
 		}
 		s.copies[live] = filepath.Join(s.backup, name)
 	}
-	s.remember(l.envFile())
-	s.remember(l.buildMarker())
-	for _, name := range snapshotUnits {
-		live := filepath.Join(l.unitDir(), name)
-		s.remember(live)
-		if s.files[live] != nil && l.unitActive(name) == "active" {
-			s.active = append(s.active, name)
+	save := func(path string) error {
+		if err := s.remember(path); err != nil {
+			s.release()
+			return err
+		}
+		return nil
+	}
+	for _, path := range []string{l.envFile(), l.buildMarker(), l.cliPath} {
+		if err := save(path); err != nil {
+			return nil, err
+		}
+	}
+	// Collect roles before timers so restoration starts the old timer last.
+	for _, current := range snapshotUnits {
+		for _, name := range []string{current, legacyServiceNames[current]} {
+			live := filepath.Join(l.unitDir(), name)
+			if err := save(live); err != nil {
+				return nil, err
+			}
+			file := s.files[live]
+			if !file.mode.IsRegular() || file.data == nil {
+				continue
+			}
+			if current != timerUnit && current != hubUnit && current != shellmcpUnit {
+				continue // do not start an update oneshot after an install failure
+			}
+			if l.unitActive(name) == "active" {
+				s.active = append(s.active, name)
+			}
+			if l.unitEnabled(name) {
+				s.enabled = append(s.enabled, name)
+			}
 		}
 	}
 	return s, nil
 }
 
-func (s *snapshot) remember(path string) {
-	if data, err := os.ReadFile(path); err == nil {
-		s.files[path] = data
-	} else {
-		s.files[path] = nil
+func (s *snapshot) remember(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		s.files[path] = snapshotFile{}
+		return nil
 	}
+	if err != nil {
+		return err
+	}
+	f := snapshotFile{mode: info.Mode()}
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		f.link, err = os.Readlink(path)
+	case info.Mode().IsRegular():
+		f.data, err = os.ReadFile(path)
+	default:
+		err = fmt.Errorf("cannot back up %s: not a regular file or symlink", path)
+	}
+	s.files[path] = f
+	return err
 }
 
 func (s *snapshot) release() { os.RemoveAll(s.backup) }
@@ -312,26 +403,64 @@ func copyTree(source, target string) error {
 	})
 }
 
-// rollback puts back the directories, files and services of the snapshot;
-// what the failed attempt created fresh is removed.
-func (l layout) rollback(s *snapshot) {
+// Do not return old state to a still-running candidate. If stopping it fails,
+// fail closed and retain the rollback copy instead of starting another writer.
+func (l layout) rollback(s *snapshot, unit string, startedRole, armedTimer bool) error {
+	stopCandidate := func(name string) error {
+		if err := l.systemctlRun("stop", name); err != nil {
+			return err
+		}
+		return l.systemctlRun("disable", name)
+	}
+	if armedTimer {
+		if err := stopCandidate(timerUnit); err != nil {
+			return err
+		}
+	}
+	if startedRole {
+		if err := stopCandidate(unit); err != nil {
+			return err
+		}
+	}
 	for _, name := range payloadDirs {
 		live := filepath.Join(l.home, name)
-		os.RemoveAll(live)
+		if err := os.RemoveAll(live); err != nil {
+			return err
+		}
 		if copy, ok := s.copies[live]; ok {
-			copyTree(copy, live)
+			if err := copyTree(copy, live); err != nil {
+				return err
+			}
 		}
 	}
-	for path, data := range s.files {
-		if data == nil {
-			os.Remove(path)
-		} else {
-			os.WriteFile(path, data, 0o600)
+	for path, previous := range s.files {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		switch {
+		case previous.link != "":
+			if err := os.Symlink(previous.link, path); err != nil {
+				return err
+			}
+		case previous.mode != 0:
+			if err := writeFileAtomic(path, previous.data, previous.mode.Perm()); err != nil {
+				return err
+			}
 		}
 	}
-	l.systemctlRun("daemon-reload")
+	if err := l.systemctlRun("daemon-reload"); err != nil {
+		return err
+	}
+	for _, name := range s.enabled {
+		if err := l.systemctlRun("enable", name); err != nil {
+			return err
+		}
+	}
 	for _, name := range s.active {
-		l.systemctlRun("start", name)
+		if err := l.systemctlRun("start", name); err != nil {
+			return err
+		}
 	}
 	s.release()
+	return nil
 }

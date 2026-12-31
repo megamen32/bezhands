@@ -10,6 +10,8 @@ func TestNativeLifecycleReconcileOnlySystemNodeCgroup(t *testing.T) {
 		want  bool
 	}{
 		{"0::/system.slice/gptadmin-hub.service", true},
+		{"0::/system.slice/bezhands-full.service", true},
+		{"0::/system.slice/bezhands-client.service", false},
 		{"0::/system.slice/gptadmin-node@node-44.service", true},
 		{"0::/system.slice/gptadmin-node@admin-node-88.service", true},
 		{`0::/system.slice/system-gptadmin\x2dnode.slice/gptadmin-node@node-44.service`, true},

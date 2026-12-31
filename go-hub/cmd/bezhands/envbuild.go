@@ -22,6 +22,9 @@ func buildEnv(l layout, env map[string]string, o *setupOptions) map[string]strin
 	}
 	if o.update {
 		out["GPTADMIN_INSTALL_ROLE"] = o.role
+		if current := out["SHELLMCP_SERVICE_NAME"]; o.role == "executor" && (current == "" || current == legacyServiceNames[shellmcpUnit]) {
+			out["SHELLMCP_SERVICE_NAME"] = shellmcpUnit
+		}
 		return out
 	}
 	out["GPTADMIN_INSTALL_MODE"] = l.scope
