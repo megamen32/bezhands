@@ -33,10 +33,7 @@ func installRole(l layout, env map[string]string, o *setupOptions, stdout io.Wri
 		}
 		pkg = fmt.Sprintf("%s/releases/download/v%d/%s", releaseRepo, version, bundleName(edition))
 	}
-	freshHome := false
-	if _, err := os.Stat(l.home); os.IsNotExist(err) {
-		freshHome = true
-	}
+	created := l.missingDirs()
 	if err := os.MkdirAll(l.home, 0o755); err != nil {
 		return err
 	}
@@ -51,8 +48,8 @@ func installRole(l layout, env map[string]string, o *setupOptions, stdout io.Wri
 	// refuse leaves no trace of an attempt that stopped before changing anything.
 	refuse := func(err error) error {
 		os.RemoveAll(work)
-		if freshHome {
-			os.Remove(l.home)
+		for i := len(created) - 1; i >= 0; i-- {
+			os.Remove(created[i])
 		}
 		return err
 	}

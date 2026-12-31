@@ -381,6 +381,21 @@ func TestUnverifiedPackageIsRefused(t *testing.T) {
 	if _, err := os.Stat(f.home); !os.IsNotExist(err) || f.calls() != "" {
 		t.Fatal("a refused package must leave no trace")
 	}
+
+	t.Run("user scope takes back the directories it created", func(t *testing.T) {
+		f := newFixture(t)
+		pkg := f.bundle("bezhands-ubuntu-x64-full.tar.gz", map[string]string{"bin/gptadmin-node": "\x7fELFnode"})
+		f.publish(1281, pkg)
+		f.tamperMatrix(func(matrix map[string]any) {
+			matrix["artifacts"].([]any)[0].(map[string]any)["sha256"] = strings.Repeat("0", 64)
+		})
+		t.Setenv("GPTADMIN_HOME", "") // the default user layout: <home>/.local/share/gptadmin
+		code, out, errOut := f.bezhands("", "setup", "--user", "--silent", "--role", "full", "--pkg-all", pkg)
+		f.expect(code, out, errOut, 1, "SHA-256 mismatch")
+		if _, err := os.Stat(filepath.Join(f.home, ".local")); !os.IsNotExist(err) {
+			t.Fatal("a refused package must leave no empty skeleton in the user scope")
+		}
+	})
 }
 
 func TestIncompleteOrUnsafePackageIsRefused(t *testing.T) {

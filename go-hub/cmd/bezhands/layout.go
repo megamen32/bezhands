@@ -56,6 +56,23 @@ func newLayout(scope string) (layout, error) {
 	return layout{scope, userHome, home, configDir, cliPath, logDir}, nil
 }
 
+// missingDirs lists the directories MkdirAll(home) creates, outermost first,
+// so a refused attempt can take them back. Nothing above the user's home is
+// touched; os.Remove leaves a directory that received anything in the meantime.
+func (l layout) missingDirs() []string {
+	var missing []string
+	for dir := l.home; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(dir); err == nil {
+			break
+		}
+		missing = append([]string{dir}, missing...)
+		if dir == l.userHome || filepath.Dir(dir) == dir {
+			break
+		}
+	}
+	return missing
+}
+
 // invokingUserHome keeps `sudo ... --user` on the original user's files.
 func invokingUserHome(fallback string) string {
 	if value := os.Getenv("GPTADMIN_USER_HOME"); value != "" {
