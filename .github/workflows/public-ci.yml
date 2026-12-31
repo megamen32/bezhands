@@ -344,13 +344,11 @@ jobs:
         cache-dependency-path: admin-ui/package-lock.json
     - name: Install pinned Rust toolchain for MeshD
       if: matrix.platform == 'linux'
-      env:
-        MESH_TARGET: ${{ matrix.arch == 'amd64' && 'x86_64-unknown-linux-musl' || 'aarch64-unknown-linux-musl' }}
       run: |
         sudo find /etc/apt/sources.list.d -maxdepth 1 -iname '*microsoft*' -delete 2>/dev/null || true
         sudo apt-get update
         sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu libc6-dev-arm64-cross
-        rustup toolchain install 1.96.1 --profile minimal --target "$MESH_TARGET"
+        rustup toolchain install 1.96.1 --profile minimal --target x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
     - name: Build manifest-pinned production Node package
       env:
         PLATFORM: ${{ matrix.platform }}
