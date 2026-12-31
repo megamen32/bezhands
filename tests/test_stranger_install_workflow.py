@@ -310,7 +310,7 @@ def test_the_child_mcp_is_added_in_the_panel_when_the_cli_refuses_and_the_step_s
     assert asked['cli'][1:5] == ['mcp', 'add', scenario.CHILD, '--'] and asked['cli'][6:] == ['-u', str(tmp_path / 'child.py')]
     assert asked['panel'] == str(tmp_path / 'child.py') and world.child_target == 'c9f8e7d6c5b4a'
     assert failed.value.go_on and 'bezhands mcp add exited 1: ERROR: Installed Full owner credential' in str(failed.value)
-    assert 'Машины и MCP' in str(failed.value) and 'the panel' in world.guesses['add_child_mcp']
+    assert 'Машины и MCP' in str(failed.value) and 'панели' in world.guesses['add_child_mcp']
 
 
 def test_the_cli_alone_adds_the_child_mcp_when_it_answers(monkeypatch, tmp_path):
@@ -321,22 +321,29 @@ def test_the_cli_alone_adds_the_child_mcp_when_it_answers(monkeypatch, tmp_path)
 
 
 class FakePage:
-    """Writes down what the person clicks or waits for; every locator is this same page."""
+    """Writes down what the person clicks or waits for, in order."""
 
     def __init__(self):
         self.did = []
 
     def locator(self, selector, **options):
-        self.did.append(selector)
-        return self
+        return FakeTarget(self, selector)
 
     def get_by_role(self, role, name=None, **options):
-        self.did.append(f'{role}:{name}')
-        return self
+        return FakeTarget(self, f'{role}:{name}')
+
+
+class FakeTarget:
+    def __init__(self, page, selector):
+        self.did, self.selector = page.did, selector
 
     first = property(lambda self: self)
-    click = wait_for = lambda self, **options: None
-    inner_text = lambda self, selector: 'panel text'
+
+    def click(self, **options):
+        self.did.append('click ' + self.selector)
+
+    def wait_for(self, **options):
+        self.did.append('wait ' + self.selector)
 
 
 def test_disconnecting_means_the_row_goes_off_and_the_client_is_refused(monkeypatch):
@@ -347,8 +354,8 @@ def test_disconnecting_means_the_row_goes_off_and_the_client_is_refused(monkeypa
     world.origin, world.page = 'https://abc.t.example', lambda: page
     world.attempt = lambda tool, arguments: (3, '{"error": "unauthorized"}', '')
     assert scenario.revoke_and_verify(world) == 'client refused with exit 3; the row is marked off'
-    assert page.did == ['.v2-connection-row', '.v2-connection-row', 'button:Отключить подключение', 'button:Подтвердить отключение',
-                        '.v2-connection-row.is-off']
+    assert page.did == ['wait .v2-connection-row', 'click .v2-connection-row', 'click button:Отключить подключение',
+                        'click button:Подтвердить отключение', 'wait .v2-connection-row.is-off']
     world.attempt = lambda tool, arguments: (0, '{"result": {"structuredContent": {"result": {"returncode": 0}}}}', '')
     with pytest.raises(scenario.StepFailure, match='still works'):
         scenario.revoke_and_verify(world)

@@ -242,14 +242,24 @@ def perform(name, step, world, clock=time.monotonic):
 
 
 def run_scenario(steps, world, clock=time.monotonic):
-    """Steps run in order while each passes (a failure with a way round does not stop them); the last one always runs."""
+    """Steps run in order while what each needs passed (a failure with a way round counts as passed); the last one always runs."""
     rows = []
     for index, (name, step) in enumerate(steps):
-        if index < len(steps) - 1 and any(row['status'] != 'passed' and not row.get('go_on') for row in rows):
+        if index < len(steps) - 1 and not ready(rows, name):
             rows.append({'step': name, 'status': 'skipped', 'seconds': 0, 'evidence': '', 'error': 'an earlier step failed'})
             continue
         rows.append(perform(name, step, world, clock))
     return rows
+
+
+# The steps that name what they need; every other step needs all the earlier ones to pass.
+NEEDS = {'call_child_mcp': ('add_child_mcp',), 'revoke_and_verify': ('login_and_connect_mcp',)}
+
+
+def ready(rows, name):
+    """Pure: whether a step may run on the rows before it; a failure with a way round counts as passed."""
+    failed = {row['step'] for row in rows if row['status'] != 'passed' and not row.get('go_on')}
+    return not (failed & set(NEEDS[name]) if name in NEEDS else failed)
 
 
 def exit_code(rows):
@@ -676,18 +686,49 @@ def run_command(world):
 
 
 def add_child_mcp(world):
-    """Add a small stdio MCP server the way the CLI's help shows, then find it through the MCP client."""
+    """Add a small stdio MCP server with the command the CLI's help shows; when the CLI refuses, the panel's dialog, as a person would."""
     script = world.work / 'child.py'
     script.write_text(CHILD_SERVER)
+    script.chmod(0o755)   # the panel runs the file it is given by its path
     python3 = shutil.which('python3')
     # The published CLI strips «--» only as the first token after NAME: «NAME --status -- cmd» makes «--» the command (run 52890234508).
     code, output = run_text([world.cli, 'mcp', 'add', CHILD, '--', python3, '-u', str(script)], timeout=180)
-    if code != 0:
-        raise StepFailure(f'bezhands mcp add exited {code}: {tail(output)}')
+    refused = f'bezhands mcp add exited {code}: {tail(output, 300)}' if code != 0 else ''
+    if refused:
+        try:
+            added = add_child_in_panel(world, script)
+        except StepFailure as error:
+            raise StepFailure(f'{refused}; {error}') from error
     world.child_target = wait_for(lambda: find_child(facade(world.call, 'discover', {'detail': 'full'}), world.host, CHILD), 120)
-    world.guess('add_child_mcp', 'В документации для человека нет примера «bezhands mcp add»; формат «имя --status -- команда» '
-                'есть только в --help.')
+    if refused:
+        world.guess('add_child_mcp', 'В документации MCP на машину добавляют командой «bezhands mcp add», но на свежей установке она '
+                    'отказывает («owner credential is unavailable») и не говорит, что делать. Рабочий путь есть только в панели: '
+                    '«Машины и MCP» → «Добавить MCP» → «Программа на машине»; в документации он не назван.')
+        raise StepFailure(f'{refused}. The panel did it instead («Машины и MCP» → «Добавить MCP» → «Программа на машине»: {added}); '
+                          'the rest of this run took that', go_on=True)
+    world.guess('add_child_mcp', 'В документации для человека нет примера «bezhands mcp add»: формат «имя -- команда» есть только в --help, '
+                'а естественное «имя --status -- команда» CLI не принимает.')
     return f'{world.child_target}; {tail(output, 200)}'
+
+
+def add_child_in_panel(world, script):
+    """The panel's own dialog for the same thing: what a person tries after the CLI refused. Effect."""
+    page = world.page()
+    open_page(page, world.origin + '/admin/')
+    sign_in(page, world.password)
+    open_page(page, world.origin + '/admin/#agents')
+    try:
+        page.locator('.v2-machine-add').first.click(timeout=60000)
+        page.locator('dialog.v2-dialog button', has_text='Программа на машине').click()
+        form = page.locator('#attach-mcp')
+        form.get_by_placeholder('Например, Погода').fill(CHILD)
+        form.get_by_placeholder('Команда или путь к файлу').fill(str(script))
+        form.get_by_role('button', name='Проверить и подключить').click(timeout=60000)
+        form.get_by_role('button', name='Подтвердить', exact=True).click()
+        page.locator('#attach-mcp-title', has_text='Готово').wait_for(timeout=60000)
+        return cell(page.locator('ul[aria-label="Результаты подключения"] li').first.inner_text(), 200)
+    except Exception as error:
+        raise StepFailure('the panel did not add it either: ' + tail(page.inner_text('body'))) from error
 
 
 def call_child_mcp(world):
@@ -706,21 +747,21 @@ def revoke_and_verify(world):
     sign_in(page, world.password)
     open_page(page, world.origin + '/admin/#clients')
     row = page.locator('.v2-connection-row', has_text=CONNECTION).first
+    off = page.locator('.v2-connection-row.is-off', has_text=CONNECTION).first   # the screen shows no «Применено» after a disconnect
     try:
         row.wait_for(timeout=60000)
         row.click()
-        page.get_by_role('button', name='Отключить подключение').click()
-        page.get_by_role('button', name='Подтвердить отключение').click()
-        page.locator('.v2-applied', has_text='Применено').wait_for(timeout=60000)
+        page.get_by_role('button', name='Отключить подключение', exact=True).click()
+        page.get_by_role('button', name='Подтвердить отключение', exact=True).click()
+        off.wait_for(timeout=60000)
     except Exception as error:
         raise StepFailure('the panel did not disconnect «' + CONNECTION + '»: ' + tail(page.inner_text('body'))) from error
-    off = 'is-off' in (row.get_attribute('class') or '')
     code, out, err = world.attempt('exec', {'code': call_code(world.host, 'shell_exec', {'cmd': 'pwd'})})
     if code == 0 or 'returncode' in out:
         raise StepFailure(f'the disconnected connection still works (exit {code}): {tail(out, 200)}')
     world.guess('revoke_and_verify', 'Отзыв — в панели «Подключения»: строка → «Отключить подключение» → «Подтвердить отключение»; '
                 'на странице /connect об этом не сказано. Клиент об отказе узнаёт только при следующем обращении.')
-    return f'client refused with exit {code}; row marked off: {off}'
+    return f'client refused with exit {code}; the row is marked off'
 
 
 def uninstall(world):
