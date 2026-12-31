@@ -528,8 +528,21 @@ func TestRootPageShowsNothingBeforeSignIn(t *testing.T) {
 	if len(outputRows(phone.state()["requests"])) != 1 {
 		t.Fatal("the phone does not see the request")
 	}
+	if status, _ := f.http(phone.browser, http.MethodGet, "/admin/api/overview", "", nil); status != http.StatusOK {
+		t.Fatalf("one passkey sign-in did not open the panel: HTTP %d", status)
+	}
+	// The long sign-in shows requests; the panel wants a fresh one.
+	site, _ := url.Parse(f.web.URL + "/admin/root/")
+	jar.SetCookies(site, []*http.Cookie{{Name: adminSessionCookieName, Path: "/", MaxAge: -1}})
 	if status, _ := f.http(phone.browser, http.MethodGet, "/admin/api/overview", "", nil); status == http.StatusOK {
-		t.Fatal("the sign-in of the root page opened the whole panel")
+		t.Fatal("the sign-in for requests alone opened the panel")
+	}
+	if len(outputRows(phone.state()["requests"])) != 1 {
+		t.Fatal("the requests are gone together with the panel")
+	}
+	f.http(phone.browser, http.MethodGet, "/admin/logout", "", nil)
+	if status, _ := f.http(phone.browser, http.MethodGet, "/admin/root/state", "", nil); status != http.StatusUnauthorized {
+		t.Fatalf("the requests stay open after signing out: HTTP %d", status)
 	}
 	req, _ := http.NewRequest(http.MethodPost, f.web.URL+"/admin/root/deny", strings.NewReader(`{"request":"x"}`))
 	req.Header.Set("Origin", "https://evil.example")

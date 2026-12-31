@@ -233,6 +233,18 @@ def cancel_waiting(page, _site, _mcp):
     expect(waiting).to_contain_text("Ждут машину: 1 команда.")
 
 
+@scenario(15, "Найти разрешения root и вернуться")
+def root_and_back(page, _site, _mcp):
+    for viewport in (DESKTOP, PHONE):
+        page.set_viewport_size(viewport)
+        for name, heading in (("Разрешения root", "Запросов нет"), ("Обзор", "Обзор")):
+            if viewport == PHONE:
+                page.get_by_role("button", name="Открыть меню").click()
+            page.get_by_role("link", name=name, exact=True).click()
+            expect(page.get_by_role("heading", name=heading, exact=True).first).to_be_visible()
+            no_sideways_scroll(page)
+
+
 def no_sideways_scroll(page):
     extra = page.evaluate("Math.max(document.documentElement.scrollWidth, ...[...document.querySelectorAll('main')].map((m) => m.scrollWidth)) - innerWidth")
     assert extra <= 0, f"{page.url} is {extra} px wider than the screen"

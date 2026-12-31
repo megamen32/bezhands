@@ -139,7 +139,7 @@ HTTP	go-hub/internal/hub	* /admin/api/nodes/file-stream	s.acceptFileShareStream)
 HTTP	go-hub/internal/hub	* /admin/api/overview	s.requireCtl(s.adminOverview))	server.go:adminOverview	214e1b01f370af6c	related: local vs remote status
 HTTP	go-hub/internal/hub	* /admin/expose-auth	s.exposeAuthHTTP)	expose.go:exposeAuthHTTP	a0784879049fdc78	no verified counterpart
 HTTP	go-hub/internal/hub	* /admin/legacy/	s.adminLegacyStatic)	server.go:adminLegacyStatic	9059c674e41c704d	no verified counterpart
-HTTP	go-hub/internal/hub	* /admin/logout	s.adminLogout)	server.go:adminLogout	16a18f40e8187bb0	no verified counterpart
+HTTP	go-hub/internal/hub	* /admin/logout	s.adminLogout)	server.go:adminLogout	b20cfea8301473f4	no verified counterpart
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp-android-arm64.bin	s.requireArtifact(s.androidShellmcpArtifactDownload))	server.go:androidShellmcpArtifactDownload	f92df04bbb791391	no verified counterpart
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp-android-arm64.json	s.requireArtifact(s.androidShellmcpArtifactManifest))	server.go:androidShellmcpArtifactManifest	ce99ad2b1647d5ae	no verified counterpart
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp.json	s.requireArtifact(s.shellmcpArtifactManifest))	server.go:shellmcpArtifactManifest	d1940ba9e8963aba	alias: executor manifest

@@ -326,6 +326,8 @@ func (s *Server) rootDecisionFinish(w http.ResponseWriter, r *http.Request) {
 	if signed.Decision.Op == "login" {
 		expires := time.Now().Add(rootViewerTTL)
 		http.SetCookie(w, &http.Cookie{Name: rootViewerCookie, Value: s.signAdminProof(rootViewerProof, expires), Path: rootPagePath, MaxAge: int(rootViewerTTL.Seconds()), HttpOnly: true, Secure: isSecureRequest(r) || strings.HasPrefix(s.origin(r), "https://"), SameSite: http.SameSiteStrictMode})
+		s.startAdminSession(w, r)
+		s.authAudit("admin_login_ok", r, map[string]any{"auth_kind": "passkey"})
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
