@@ -30,6 +30,7 @@ import (
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/mcpclient"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/nodebudget"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/oauth"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/osuser"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/output"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/security"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/shell"
@@ -156,7 +157,7 @@ func FromEnv() Config {
 		}
 	}
 	outbox := env("SHELL_OUTBOX_DIR", env("SHELLMCP_OUTBOX_DIR", filepath.Join(spill, "outbox")))
-	defaultUser := env("SHELL_DEFAULT_USER", env("SHELLMCP_DEFAULT_USER", ""))
+	defaultUser := env("SHELL_DEFAULT_USER", env("SHELLMCP_DEFAULT_USER", osuser.Ordinary()))
 	defaultHome := env("SHELL_DEFAULT_HOME", env("SHELLMCP_DEFAULT_HOME", ""))
 	defaultCwd := env("SHELL_DEFAULT_CWD", env("SHELLMCP_DEFAULT_CWD", defaultHome))
 	inspectRoots := appendUniquePath(splitPathList(env("SHELLMCP_INSPECT_ROOTS", defaultCwd)), spill)

@@ -77,3 +77,28 @@ func TestRootSudoInACommandAsksOnce(t *testing.T) {
 		t.Fatalf("another chat got root: %s", text)
 	}
 }
+
+// Windows gives root only by run_as_user: the word sudo has nobody behind it.
+func TestRootIsAskedOnWindows(t *testing.T) {
+	f := newRootFixture(t, t.TempDir())
+	f.system, f.user = "windows", "signed-in-user"
+	agent := f.connect("agent-one")
+	readyOwner(f, "window")
+	f.mustRun("an ordinary command", agent, "a", map[string]any{"cmd": "dir"})
+	f.mustRun("the word sudo", agent, "a", map[string]any{"cmd": "sudo dir"})
+	f.mustWait("an administrator", agent, "a", map[string]any{"cmd": "net user", "run_as_user": "root"})
+}
+
+// A client that could not close its keys is not called protected, neither
+// before the owner turns the question on nor after.
+func TestRootPageSaysThatWindowsIsNotProtected(t *testing.T) {
+	f := newRootFixture(t, t.TempDir())
+	f.system, f.user = "windows", "signed-in-user"
+	o := readyOwner(f, "window")
+	f.door = "0"
+	f.poll()
+	row := mapValue(outputRows(o.state()["machines"])[0])
+	if row["can_ask"] != false || row["mode"] != "window" || !strings.Contains(firstString(row, "why"), "папку со своими ключами") {
+		t.Fatalf("the page calls an open machine protected: %v", row)
+	}
+}

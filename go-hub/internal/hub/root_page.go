@@ -156,9 +156,11 @@ type rootMachineView struct {
 
 // rootCanAsk tells whether an asking mode would really protect a machine.
 func rootCanAsk(meta map[string]any) (bool, string) {
-	switch ordinary := firstString(meta, "default_user"); {
-	case firstString(meta, "os") == "windows":
-		return false, "На Windows команды всегда идут с полными правами."
+	switch ordinary, runsAs := firstString(meta, "default_user"), firstString(meta, rootRunsAsMeta); {
+	case runsAs != "" && runsAs != "root":
+		return false, "BezHands здесь стоит без прав администратора, агентам их взять негде. Чтобы просить root, установи клиент от администратора."
+	case intFromAny(meta[rootDoorMeta]) < 1 && firstString(meta, "os") == "windows" && runsAs == "root":
+		return false, "Клиент не может закрыть от пользователей папку со своими ключами, причина в его журнале. Пока режим спрашивает, команды там идут только от root."
 	case intFromAny(meta[rootDoorMeta]) < 1:
 		return false, "Клиент на машине ещё не умеет спрашивать."
 	case ordinary == "" || ordinary == "root" || ordinary == "0":
