@@ -36,7 +36,19 @@ def test_job_runs_nightly_by_hand_and_when_its_own_files_change_in_a_pr():
     assert 'GITHUB_STEP_SUMMARY' in walk['run'] and 'pipefail' in walk['run']
     upload = next(step for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@'))
     assert upload['if'] == 'always()'
-    assert {'install.log', 'uninstall.log', 'inspector.log'} <= set(path.strip().split('/')[-1] for path in upload['with']['path'].splitlines())
+    assert {'install.log', 'uninstall.log', 'inspector.log', 'hub.log'} <= set(path.strip().split('/')[-1] for path in upload['with']['path'].splitlines())
+
+
+def test_the_hub_journal_is_kept_for_whoever_repairs_a_refused_step(monkeypatch):
+    run = lambda cmd, **options: scenario.subprocess.CompletedProcess(cmd, 0, 'token=abcdefghijklmnopqrstuvwxyz0123  answered', '')
+    monkeypatch.setattr(scenario.subprocess, 'run', run)
+    assert scenario.journal('gptadmin-hub.service') == 'token=abcdefghijklmnopqrstuvwxyz0123  answered'
+    assert 'abcdefghijklmnopqrstuvwxyz' not in scenario.public_log(scenario.journal('gptadmin-hub.service'))
+
+    def gone(cmd, **options):
+        raise FileNotFoundError('journalctl')
+    monkeypatch.setattr(scenario.subprocess, 'run', gone)
+    assert scenario.journal('gptadmin-hub.service') == ''
 
 
 def test_install_commands_are_the_ones_the_readme_shows_and_the_path_ends_with_uninstall():
