@@ -61,3 +61,30 @@ def test_installed_cli_reports_saved_version_offline(tmp_path):
                             env={**os.environ, 'HOME': str(home)},
                             text=True, capture_output=True, check=True)
     assert 'BezHands 1248' in result.stdout
+
+
+def test_full_cli_reports_selected_release_despite_legacy_version_marker(tmp_path):
+    home = tmp_path / 'home'
+    marker = home / '.local/share/gptadmin/gptadmin_installed_build.json'
+    marker.parent.mkdir(parents=True)
+    marker.write_text(json.dumps({'build_version': 1279}))
+    current = tmp_path / 'current'
+    cli = Path(__file__).resolve().parents[1] / 'cli.py'
+    for version in (1280, 1281):
+        slot = tmp_path / str(version)
+        slot.mkdir()
+        shutil.copyfile(cli, slot / 'cli.py')
+        (slot / 'manifest.json').write_text(json.dumps({
+            'schema': 'gptadmin.node-package/v1', 'build_version': version,
+        }))
+
+    for version in (1280, 1281, 1280):
+        pending = tmp_path / 'next'
+        pending.symlink_to(str(version))
+        os.replace(pending, current)
+        result = subprocess.check_output(
+            [sys.executable, str(current / 'cli.py'), '--user', 'version'],
+            env={**os.environ, 'HOME': str(home), 'GPTADMIN_HOME': str(marker.parent)},
+            text=True,
+        )
+        assert f'BezHands {version}' in result, result
