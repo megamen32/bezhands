@@ -14,7 +14,7 @@ except ImportError:
     from ci_newest_artifacts import newest
     from publish_node_release import digest, verify_package
 
-SUITES = ('general', 'ordered', 'restart-upgrade')
+SUITES = ('general', 'executor-authority', 'restart-upgrade')
 SCHEMA = 'gptadmin.node-acceptance/v1'
 
 

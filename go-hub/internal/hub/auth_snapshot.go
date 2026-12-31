@@ -104,11 +104,6 @@ func (s *Server) InitializeAuthContinuity() error {
 	}
 	s.mu.Lock()
 	err := s.initializeAuthContinuityLocked()
-	if err == nil {
-		s.publishAdmissionLocked()
-	} else {
-		s.admissionState.Store(nil)
-	}
 	s.mu.Unlock()
 	if err == nil && s.cfg.AuthMode == "writer" {
 		err = s.reconcileExistingMCPBearers()
@@ -275,15 +270,11 @@ func (s *Server) lockAuthRuntime() error {
 }
 
 func (s *Server) authWriteErrorLocked() error {
-	if s.ordered != nil {
-		if err := s.ordered.writable(); err != nil {
-			return err
-		}
-	}
+
 	if !s.authContinuityEnabled() {
 		return nil
 	}
-	if s.effectiveAuthMode() != "writer" && !s.confirmOwnRightsLocked() {
+	if s.effectiveAuthMode() != "writer" {
 		return errors.New("auth reader cannot mutate authority; use the explicit writer")
 	}
 	if !s.authInitialized || s.authState.Pending {
@@ -599,18 +590,12 @@ func excludeSnapshotControlCredentials(bundle *authSnapshot, ctlToken string) {
 // The pending marker is durable before touching the inactive slot. A crash
 // cannot silently fall back to an older, more permissive auth generation.
 func (s *Server) commitAuthSnapshotLocked(bundle authSnapshot, reader bool) error {
-	if !reader {
-		bundle.Generation = s.ownGenerationLocked(bundle.Generation)
-	}
+
 	if err := s.validateAuthSnapshot(bundle); err != nil {
 		return err
 	}
 	// The initial local import precedes publication of the first admission view.
-	if !reader && s.ordered != nil && s.authState.Generation != 0 {
-		if err := s.ordered.confirmImage("auth", bundle); err != nil {
-			return err
-		}
-	}
+
 	return s.writeAuthSnapshotLocked(bundle, reader)
 }
 
@@ -624,8 +609,7 @@ func (s *Server) writeAuthSnapshotLocked(bundle authSnapshot, reader bool) error
 			return err
 		}
 	}
-	commit, previous := s.startAuthorityChange(reader), s.authState
-	defer s.beginAuthCommitLocked()()
+	s.authState.Pending = true
 	if err := writeAccessStateJSON(s.authStatePath(), s.authState, 4096); err != nil {
 		return err
 	}
@@ -662,16 +646,12 @@ func (s *Server) writeAuthSnapshotLocked(bundle authSnapshot, reader bool) error
 			return err
 		}
 	}
-	next := authSnapshotState{WriterID: bundle.WriterID, Generation: bundle.Generation, Slot: slot, Digest: authSnapshotDigest(bundle), ReadOnly: reader, ProfilesPresent: bundle.Profiles != nil, ClientAccessPresent: bundle.ClientAccess != nil, ClientAccessDigest: clientAccessJournalDigest(bundle.ClientAccess), ToolSwitchDigest: toolSwitchDigest(bundle), ControlSource: s.networkSource()}
-	if !reader && s.orderedControlSourceID(bundle.WriterID) != bundle.WriterID {
-		bundle.WriterID = s.orderedControlSourceID(bundle.WriterID)
-		next.Digest = authSnapshotDigest(bundle)
-	}
-	if err := s.finishAuthorityChangeLocked(commit, previous, next); err != nil {
+	next := authSnapshotState{WriterID: bundle.WriterID, Generation: bundle.Generation, Slot: slot, Digest: authSnapshotDigest(bundle), ReadOnly: reader, ProfilesPresent: bundle.Profiles != nil, ClientAccessPresent: bundle.ClientAccess != nil, ClientAccessDigest: clientAccessJournalDigest(bundle.ClientAccess), ToolSwitchDigest: toolSwitchDigest(bundle)}
+
+	if err := s.writeAuthStateLocked(next); err != nil {
 		return err
 	}
 	s.installAuthMapsLocked(bundle)
-	s.publishAdmissionLocked()
 	return nil
 }
 
@@ -725,13 +705,12 @@ func (s *Server) authSnapshotHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		bundle.WriterID = s.authLocalID
-		bundle.Generation = s.ownGenerationLocked(bundle.Generation + 1)
+		bundle.Generation = bundle.Generation + 1
 		s.excludeSnapshotControlCredentials(&bundle)
 		if err := s.commitAuthSnapshotLocked(bundle, false); err != nil {
 			respond(409, map[string]any{"detail": err.Error()})
 			return
 		}
-		bundle.WriterID = s.orderedControlSourceID(bundle.WriterID)
 		// An earlier reader refuses the whole bundle over one unknown field.
 		respond(200, withoutToolSwitches(bundle))
 	case "/admin/api/auth-snapshot/apply":
@@ -772,4 +751,12 @@ func (s *Server) authSnapshotHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		respond(404, map[string]any{"detail": "unknown snapshot action"})
 	}
+}
+
+func (s *Server) writeAuthStateLocked(next authSnapshotState) error {
+	if err := writeAccessStateJSON(s.authStatePath(), next, 4096); err != nil {
+		return err
+	}
+	s.authState = next
+	return nil
 }

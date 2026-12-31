@@ -21,9 +21,8 @@ import (
 // first and an idle poll is then forwarded to the pinned writer origin.
 func TestMemberPollFallbackAfterEmptyLocalWindow(t *testing.T) {
 	dir := t.TempDir()
-	owner := newOrderedStandaloneHub(t, dir, "writer")
+	owner := membershipWriterNode(t, "fallback-owner")
 	defer owner.Close()
-	namedCoordinator(t, owner)
 	mux := http.NewServeMux()
 	mux.HandleFunc(memberQueuePrefix, owner.memberExecutorQueue)
 	mux.HandleFunc("/server/", owner.serverMCPEndpoint)

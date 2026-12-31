@@ -29,11 +29,9 @@ var errTaskConflict = errors.New("task changed in another Hub; reload and retry"
 var errTaskSchemaNeedsInit = errors.New("task database needs initialization")
 
 type taskTransaction struct {
-	vaultOutboxMax   int
-	ownerControl     *Server
-	afterOwnerCommit []ownerRequestUpdate
-	tx               *sql.Tx
-	revisions        map[string]int64
+	vaultOutboxMax int
+	tx             *sql.Tx
+	revisions      map[string]int64
 }
 
 func (s *Server) taskDatabasePath() string {
@@ -226,9 +224,7 @@ func (s *Server) withTaskDatabase(fn func(*taskTransaction) error) (failure erro
 	}
 	defer func() { finish(failure) }()
 	store := &taskTransaction{tx: tx}
-	if s.ordered != nil {
-		store.ownerControl = s
-	}
+
 	if err = s.initializeLocalTaskSchema(store); err != nil {
 		return err
 	}
@@ -242,7 +238,6 @@ func (s *Server) withTaskDatabase(fn func(*taskTransaction) error) (failure erro
 		return err
 	}
 	finish(nil) // what follows may change the same database
-	store.publishOwnerCompletions()
 	return nil
 }
 
@@ -289,11 +284,7 @@ func (t *taskTransaction) save(state persistedTaskState) error {
 				return err
 			}
 		}
-		if changed["relay:"+key] && p.DoneAt > 0 && p.RequestKey != "" {
-			if err := t.completeOwnerRequest(p.RequestKey, p.ID); err != nil {
-				return err
-			}
-		}
+
 	}
 	for key, p := range state.Shell {
 		if err := put("shell", key, persistedTaskUpdated(p.CreatedAt, p.StartedAt, p.DoneAt), p.DoneAt, p.Revision, p); err != nil {
@@ -311,11 +302,7 @@ func (t *taskTransaction) save(state persistedTaskState) error {
 				return err
 			}
 		}
-		if changed["shell:"+key] && p.DoneAt > 0 && p.RequestKey != "" && p.SequenceAdmissionSelector == "" {
-			if err := t.completeOwnerRequest(p.RequestKey, p.ID); err != nil {
-				return err
-			}
-		}
+
 		if changed["shell:"+key] && p.Status == "cancelled" && p.StartedAt > 0 && p.Server != "" {
 			result, err := t.tx.Exec(`INSERT OR IGNORE INTO task_controls(task_id,server) VALUES(?,?)`, p.ID, p.Server)
 			if err != nil {

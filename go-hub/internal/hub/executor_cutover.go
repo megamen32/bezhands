@@ -5,16 +5,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 var errRetainedOrderedAuthority = errors.New("retained ordered authority: prepare independent Node state and reauthorize clients; do not disable mesh on the old state")
 
-// CheckStandaloneNodeAuthority observes retained authority before a Node
+// CheckStandaloneAuthority observes retained authority before a Hub or Node
 // opens its listener or loads writable stores. Disabling mesh must not
 // promote the ordered writer's last image into an independent writer.
-func (cfg Config) CheckStandaloneNodeAuthority() error {
-	if cfg.MeshMode == "ordered" || cfg.MeshMode == "raft" {
-		return errors.New("ordered authority has been retired in Node: prepare an independent executor and move the public address; run the previous release for unconverted nodes")
+func (cfg Config) CheckStandaloneAuthority() error {
+	switch strings.ToLower(strings.TrimSpace(cfg.MeshMode)) {
+	case "ordered", "raft":
+		return errors.New("ordered authority has been retired in this release: prepare an independent executor and move the public address; run the previous release for unconverted nodes")
 	}
 	for _, path := range []string{
 		cfg.OrderedConfigFile,
@@ -41,7 +43,7 @@ func (cfg Config) CheckStandaloneNodeAuthority() error {
 	if err := readAccessStateJSON(path, 4096, &state); err != nil {
 		return fmt.Errorf("check retained authority snapshot: %w", err)
 	}
-	if state.ControlSource != "" {
+	if state.ControlSource != "" || state.TakenOver {
 		return errRetainedOrderedAuthority
 	}
 	return nil

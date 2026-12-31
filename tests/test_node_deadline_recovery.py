@@ -43,7 +43,7 @@ def test_preflight_timeout_no_replacement(tmp_path, capsys, case, stage):
         else:
             stack.enter_context(patch.object(m,'verify_and_extract',return_value={'git_commit':NEW,'build_version':1275,'files':{}}))
             stack.enter_context(patch.object(m,'verify_elf_binary'))
-            stack.enter_context(patch.object(m,'preflight_ordered_upgrade'))
+            stack.enter_context(patch.object(m,'preflight_executor_authority'))
             stack.enter_context(patch.object(m,'refresh_installed_helpers',side_effect=m.UpdateDeadlineExceeded('fixture deadline')))
         with pytest.raises(m.UpdateDeadlineExceeded):
             m.update_with_budget(args,layout,m.Runner(),budget)
@@ -262,7 +262,7 @@ def test_repeated_verified_rollback_reuses_exact_candidate_without_slot_growth(t
             for key,value in [('require_root',None),('resolve_instance_name','one'),
                               ('read_installed_env',{}),('read_admin_token','fixture'),
                               ('origin_from_env','http://unit.invalid'),('host_arch','amd64'),
-                              ('check_disk_floor',None),('preflight_ordered_upgrade',None),
+                              ('check_disk_floor',None),('preflight_executor_authority',None),
                               ('verify_ui_payload',None),('refresh_installed_helpers',None),
                               ('prepare_update_drain',True),('sync_cpu_budget',None),
                               ('wait_managed_healthy',{'git_commit':OLD}),

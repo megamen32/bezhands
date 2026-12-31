@@ -103,62 +103,11 @@ func diskWaiters(stacks string) []string {
 // takeStateLocks visits the locks that are held across a disk write and that
 // an ordinary request needs.
 func (s *Server) takeStateLocks() {
-	if s.ordered != nil {
-		s.stateLocks.wanted("records")
-		s.ordered.Settle()
-	}
+
 	s.stateLocks.wanted("rights")
 	s.authMu.RLock()
 	s.authMu.RUnlock() //nolint:staticcheck // only whether it can be taken matters
 	s.stateLocks.wanted("tasks")
 	s.mu.Lock()
 	s.mu.Unlock() //nolint:staticcheck
-}
-
-type stallAnswer int
-
-const (
-	stallPass stallAnswer = iota
-	stallHold
-	stallRefuse
-)
-
-// stallDecision answers a routed request that found the state locks held for
-// lockWait after waiting itself for spent. Nothing has run yet: a request that
-// would only wait for a stopped disk is refused while the caller can repeat it.
-func stallDecision(lockWait, spent, grace, patience time.Duration) stallAnswer {
-	switch {
-	case lockWait <= grace:
-		return stallPass
-	case spent >= patience:
-		return stallRefuse
-	default:
-		return stallHold
-	}
-}
-
-// writableDestination is the last check before a routed request runs here. It
-// uses only finished authority, so it outlasts a commit instead of refusing.
-func (s *Server) writableDestination(ctx context.Context) bool {
-	if s.requireSequencePromotion() != nil {
-		return false
-	}
-	started := time.Now()
-	ctx, cancel := context.WithDeadline(ctx, started.Add(orderedStatePatience))
-	defer cancel()
-	for {
-		now := time.Now()
-		switch stallDecision(s.stateLocks.waited(now), now.Sub(started), stateLockGrace, orderedStatePatience) {
-		case stallRefuse:
-			return false
-		case stallPass:
-			observation, _ := s.localAdmission(ctx)
-			return observation.Writable
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
 }

@@ -4,12 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	"github.com/megamen32/gptadmin/go-shellmcp/connectionrights"
 )
 
@@ -205,38 +203,26 @@ func TestPlannedStopKeepsDecisionWithCommand(t *testing.T) {
 	}
 }
 
-// A poll that finds nothing new must not make the leader ask its majority, and
-// a decision made a moment ago must still arrive with the very next poll.
-func TestUnchangedRightsNeedNoMajority(t *testing.T) {
+func TestRightsPollReflectsLocalRevocation(t *testing.T) {
 	writer, member, token, nodeKey := signedConnectionNodes(t)
-	store, err := controlstore.OpenOrderedLwwStore(filepath.Join(t.TempDir(), "ordered.json"), writer.authLocalID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var confirmed atomic.Int32
-	writer.ordered = &orderedControl{OrderedLwwStore: store, id: writer.authLocalID, sequencePromotion: func() error {
-		confirmed.Add(1)
-		return nil
-	}}
-	poll := func(known string) (connectionRightsBundle, int32) {
-		before := confirmed.Load()
+	poll := func(known string) connectionRightsBundle {
 		got := membershipHTTP(writer, http.MethodGet, connectionRightsPath+"?known="+known, nodeKey, nil)
 		var bundle connectionRightsBundle
 		if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &bundle) != nil {
 			t.Fatalf("poll: %d %s", got.Code, got.Body.String())
 		}
-		return bundle, confirmed.Load() - before
+		return bundle
 	}
-	first, asked := poll("")
-	if first.Unchanged || asked == 0 {
-		t.Fatalf("a full answer must be confirmed: unchanged=%v confirmations=%d", first.Unchanged, asked)
+	first := poll("")
+	if first.Unchanged {
+		t.Fatalf("expected a full answer: unchanged=%v", first.Unchanged)
 	}
-	if again, asked := poll(first.Revision); !again.Unchanged || asked != 0 {
-		t.Fatalf("an idle poll: unchanged=%v confirmations=%d", again.Unchanged, asked)
+	if again := poll(first.Revision); !again.Unchanged {
+		t.Fatalf("an idle poll: unchanged=%v", again.Unchanged)
 	}
 	revokeFixtureConnection(t, writer)
-	if after, asked := poll(first.Revision); after.Unchanged || asked == 0 || after.Generation <= first.Generation {
-		t.Fatalf("the poll after a revocation: unchanged=%v confirmations=%d generation=%d", after.Unchanged, asked, after.Generation)
+	if after := poll(first.Revision); after.Unchanged || after.Generation <= first.Generation {
+		t.Fatalf("the poll after a revocation: unchanged=%v generation=%d", after.Unchanged, after.Generation)
 	}
 	member.membershipMemberTick(&http.Client{Timeout: 5 * time.Second}, false)
 	if _, decision := member.verifySignedConnection(token); decision == admissionGranted {

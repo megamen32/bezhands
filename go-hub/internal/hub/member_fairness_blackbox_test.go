@@ -25,7 +25,6 @@ func TestFairMemberPollServesWriterAmongLocalJobs(t *testing.T) {
 	if err := member.RegisterLocalExecutor("local", identity, credential); err != nil {
 		t.Fatal(err)
 	}
-	orderedMemberFixtureView(t, member, "writer")
 	member.mu.Lock()
 	for _, id := range []string{"first", "second"} {
 		member.shellJobs[id] = &shellJob{ID: id, Server: "local", Status: "queued", CreatedAt: nowFloat(), ToolName: "shell_exec", Cmd: "true"}
@@ -76,7 +75,6 @@ func TestFairMemberPollDoesNotForwardWithoutWriterOrForStandalone(t *testing.T) 
 			if err := member.RegisterLocalExecutor("local", identity, credential); err != nil {
 				t.Fatal(err)
 			}
-			orderedMemberFixtureView(t, member, "writer")
 			member.mu.Lock()
 			if scenario == "standalone executor" {
 				delete(member.localExecutors, "shell:local")
@@ -134,7 +132,6 @@ func TestFairMemberPollFallsBackWhenWriterUnavailable(t *testing.T) {
 	if err := member.RegisterLocalExecutor("local", identity, credential); err != nil {
 		t.Fatal(err)
 	}
-	orderedMemberFixtureView(t, member, "writer")
 	member.mu.Lock()
 	for _, id := range []string{"first", "second", "third", "fourth"} {
 		job := &shellJob{ID: id, Server: "local", Status: "queued", CreatedAt: nowFloat(), ToolName: "shell_exec", Cmd: "true"}

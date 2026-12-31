@@ -35,7 +35,6 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/megamen32/gptadmin/bezhook/publisher"
 	"github.com/megamen32/gptadmin/go-hub/internal/cloudos"
-	"github.com/megamen32/gptadmin/go-hub/internal/meshlink"
 	"github.com/megamen32/gptadmin/go-hub/internal/meshroute"
 	"github.com/megamen32/gptadmin/go-shellmcp/effectschema"
 	"github.com/megamen32/gptadmin/go-shellmcp/machineid"
@@ -105,7 +104,6 @@ type Config struct {
 	ReaderOfflineSharedSigner bool
 	OfflineDurableBearer      bool
 	AuthSourceID              string
-	LegacyMemberControlSource string
 	AuthSnapshotReserveBytes  int64
 	AuthSnapshotBudget        int
 	DefaultTimeout            time.Duration
@@ -240,7 +238,6 @@ func FromEnv() Config {
 		StandaloneAutoTrust:        truthyString(env("GPTADMIN_STANDALONE", "0")),
 		OperationSequenceV1:        truthyString(env("GPTADMIN_OPERATION_SEQUENCE_V1", "0")),
 		AuthSourceID:               strings.TrimSpace(env("GPTADMIN_AUTH_SOURCE_ID", "")),
-		LegacyMemberControlSource:  strings.TrimSpace(env("GPTADMIN_LEGACY_MEMBER_CONTROL_SOURCE_ID", "")),
 		AuthSnapshotReserveBytes:   authSnapshotReserveFromEnv(),
 		AuthSnapshotBudget:         positiveIntEnv("GPTADMIN_AUTH_SNAPSHOT_MAX_BYTES", authSnapshotDefaultBudget),
 		DefaultTimeout:             time.Duration(defTimeout) * time.Second,
@@ -435,7 +432,6 @@ func intPtr(v int) *int { return &v }
 
 var hubSettingRegistry = []hubSettingDefinition{
 	{Key: "preferred_slots", Type: "object", Category: "mcp_registry", Title: "Кто выполняет возможности", Description: "Какой инструмент брать для браузера, экрана, секретов и памяти: общий выбор и отдельный для машины. Прав это не даёт.", Default: map[string]any{}, Order: 3},
-	{Key: meshCommandRoutesKey, Type: "object", Category: "transport", Title: "Команды через meshd", Description: "Соответствие shell:<имя> и mesh-идентификатора узла. Команды такому исполнителю идут через meshd (напрямую или через релей); если поток не открылся, используется прежний маршрут WebSocket или HTTPS. Пустой объект выключает маршрут.", Default: map[string]any{}, Advanced: true, Order: 45},
 	{Key: "public_app_bindings", Type: "object", Category: "mcp_registry", Title: "Public app bindings", Description: "Map public slugs to exact child MCP IDs; edit using the native settings_set API with expected_revision.", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 4},
 	{Key: connectionToolListsSetting, Type: "object", Category: "mcp_registry", Title: "Tool list per connection", Description: "Shorten tools/list for one connection: {\"<connection id from access_clients list>\": [\"discover\", \"schema\", \"exec\", \"job\"]}. Presentation only; permissions do not change. Edit with settings_set and expected_revision; {} restores the full list everywhere.", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 5},
 	{Key: "request_ttl_seconds", Type: "integer", Category: "jobs", Title: "Срок запроса", Description: "Максимальное время от постановки запроса, включая очередь и выполнение. После истечения — штатная отмена; история сохраняется. Перезапуск не продлевает срок.", Default: 10800, Minimum: intPtr(60), Maximum: intPtr(604800), Unit: "seconds", RestartRequired: false, Order: 15},
@@ -775,11 +771,8 @@ type Server struct {
 	fleetTransferAllowlistErr error
 	meshCore                  *meshroute.Verifier
 	meshCoreErr               error
-	ordered                   *orderedControl
 	peerTLS                   *peerTLS
 	nodePeerClient            *http.Client
-	meshRouter                *meshlink.Router
-	meshHubSocket             string
 	nodePeerPinnedClients     map[nodePeerRoute]*http.Client
 	nodeBearerAdmissionClient *http.Client
 	nodeBearerAdmissionSlots  chan struct{}
@@ -796,9 +789,9 @@ type Server struct {
 	membershipLoadErr         error
 	nodeIdentity              *nodeIdentity
 	memberProblem             atomic.Pointer[string]
-	memberCandidate           string // membership loop only
-	memberRoute               string // guarded by mu
-	writerAnswered            chan struct{} // after a failure, for the connection loop
+	memberCandidate           string                 // membership loop only
+	memberRoute               string                 // guarded by mu
+	writerAnswered            chan struct{}          // after a failure, for the connection loop
 	foundWriter               atomic.Pointer[string] // host:port that the writer's pin does not cover
 	membership                *nodeMembershipState
 	membershipView            *nodeMembershipView
@@ -808,12 +801,7 @@ type Server struct {
 	authState                 authSnapshotState
 	authSlotMemory            atomic.Pointer[authSlot]
 	accessFiles               accessFileCache
-	admissionState            atomic.Pointer[orderedObservation]
-	admissionCommitting       atomic.Pointer[orderedObservation]
-	rightsUnconfirmed         atomic.Bool
 	memberTroubles            memberTroubles
-	controlSource             atomic.Pointer[string]
-	followedSource            atomic.Pointer[string]
 	stateLocks                lockWatch
 	taskWriter                atomic.Pointer[taskWriter]
 	authInitialized           bool
@@ -1469,13 +1457,7 @@ func (s *Server) saveRegistryLocked(observed bool) error {
 		if err := mergeRegistryAgentsFromDisk(path, &state); err != nil {
 			return err
 		}
-		if s.ordered != nil {
-			ordered, err := s.orderEnrollments(path, state, observed)
-			if err != nil {
-				return err
-			}
-			state = ordered
-		}
+
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			return err
 		}
@@ -1686,9 +1668,7 @@ func validateHubSettingValue(key string, value any) (any, error) {
 		if key == connectionToolListsSetting {
 			return validateConnectionToolLists(value)
 		}
-		if key == meshCommandRoutesKey {
-			return validateMeshCommandRoutes(value)
-		}
+
 		bindings, ok := value.(map[string]any)
 		if !ok || key != "public_app_bindings" || len(bindings) > 256 {
 			return nil, fmt.Errorf("%s must be an object with at most 256 bindings", key)
@@ -1996,12 +1976,6 @@ func (s *Server) ServeWithReader(ctx context.Context, listener net.Listener, sta
 	if err := s.requireSequenceQueue(); err != nil {
 		return err
 	}
-	if err := s.startOrdered(ctx); err != nil {
-		return err
-	}
-	if err := s.requireSequenceQueue(); err != nil {
-		return err
-	}
 	// Local worker state belongs to this node. Provisioned queues also wait for
 	// the authority runtime lock and the verified local registration.
 	if s.sequenceAdmissionBindings != nil {
@@ -2055,8 +2029,6 @@ func (s *Server) ServeWithReader(ctx context.Context, listener net.Listener, sta
 		defer privateSrv.Close()
 		go func() { done <- privateSrv.Serve(privateListener) }()
 	}
-	meshSrv := s.serveMeshPeers(handler)
-	defer meshSrv.Close()
 	go func() { done <- srv.Serve(listener) }()
 	var stopExecutor func()
 	if start != nil {
@@ -2072,21 +2044,18 @@ func (s *Server) ServeWithReader(ctx context.Context, listener net.Listener, sta
 		}
 		return err
 	case <-ctx.Done():
-		s.stopServing(active, stopExecutor, meshSrv, privateSrv, srv)
+		s.stopServing(active, stopExecutor, privateSrv, srv)
 		return nil
 	}
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	if s.ordered != nil {
-		mux.HandleFunc(orderedSyncPath, s.orderedSync)
-	}
+
 	mux.HandleFunc("/admin/api/auth-snapshot/", s.authSnapshotHTTP)
 	mux.HandleFunc("/admin/api/nodes", s.nodeMembershipHTTP)
 	mux.HandleFunc("/admin/api/nodes/", s.nodeMembershipHTTP)
 	mux.HandleFunc(memberQueuePrefix, s.memberExecutorQueue)
-	mux.HandleFunc(meshCommandsPath, s.requireCtl(s.meshCommandsHTTP))
 	mux.HandleFunc("/admin/api/node/drain", s.requireCtl(s.nodeDrainHTTP))
 	mux.HandleFunc(plannedCapabilityPath, s.plannedCapabilityHTTP)
 	mux.HandleFunc("/admin/api/node/handoff", s.requireCtl(s.nodeHandoffHTTP))
@@ -2488,44 +2457,7 @@ func (s *Server) livez(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
-	if s.ordered != nil {
-		// The ordered identity is the mesh NodeId on every node: the
-		// coordinator's own id and the writer id the other nodes report are
-		// one value, so ingress and update admission compare one space.
-		nodeID := s.ordered.id
-		if nodeID == "" {
-			nodeID = s.orderedNodeID()
-		}
-		orderedHealth := s.ordered.healthContext(r.Context())
-		writerID, _ := orderedHealth["coordinator"].(string)
-		if writerID == "" && s.authSource() != "" {
-			// An enrolled reader may start before mesh-node has published its
-			// local owner view. The authenticated control source is still the
-			// authoritative writer identity for health and ingress routing.
-			writerID = s.authSource()
-		}
-		role := "reader"
-		// A legacy-auth node has no auth continuity to promote: it writes
-		// locally whenever the mesh does not fence it.
-		if orderedHealth["writable"] == true && (!s.authContinuityEnabled() || s.authModeForOwner(writerID) == "writer") {
-			role = "writer"
-			writerID = nodeID
-		}
-		response := map[string]any{"ok": true, "mesh_mode": "ordered", "node_id": nodeID, "role": role, "writer_id": writerID, "ordered": orderedHealth}
-		if source := s.networkSource(); role == "writer" && source != "" {
-			response["control_source"] = source
-		}
-		response["local_executor_gate_supported"] = true
-		// Task persistence can hold mu across disk I/O. This diagnostic is immutable.
-		if dangling := s.danglingAccessProfiles.Load(); dangling != nil && len(*dangling) > 0 {
-			response["access_profiles_dangling"] = *dangling
-		}
-		if rights := s.connectionRightsHealth(); rights != nil {
-			response["connection_rights"] = rights
-		}
-		writeJSON(w, http.StatusOK, response)
-		return
-	}
+
 	response := map[string]any{"ok": true}
 	if problem := s.memberProblem.Load(); problem != nil {
 		response["membership_problem"] = *problem
@@ -3891,7 +3823,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 		if s.takeParkedPollLocked(w, name, fallbackOrigin != "") {
 			return
 		}
-		if s.memberParkedPolls[name] == nil && memberFairRemoteTurn(len(s.shellQueues[name]) > 0, s.memberPollRemoteNext[name], fallbackOrigin != "", s.ordered != nil && s.ordered.coordinator(), remoteSeconds > 0) {
+		if s.memberParkedPolls[name] == nil && memberFairRemoteTurn(len(s.shellQueues[name]) > 0, s.memberPollRemoteNext[name], fallbackOrigin != "", false, remoteSeconds > 0) {
 			// Work that the writer already has goes first now. An idle writer
 			// keeps the poll and does not hold the local queue.
 			s.memberPollRemoteNext[name] = false
@@ -4019,7 +3951,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 		}
 		// The role can change while this poll waits on its local queue. A
 		// newly elected coordinator must not use the former writer snapshot.
-		if remaining <= 0 && fallbackOrigin != "" && !(s.ordered != nil && s.ordered.coordinator()) && s.localExecutors["shell:"+name] != nil && tokenMatches(r, s.localExecutorTokens["shell:"+name]) {
+		if remaining <= 0 && fallbackOrigin != "" && s.localExecutors["shell:"+name] != nil && tokenMatches(r, s.localExecutorTokens["shell:"+name]) {
 			// The local queue stayed empty for the whole local window: wait at
 			// the writer's member queue too, where remotely submitted work for
 			// this executor is queued. Local work still ends this wait.
@@ -6814,7 +6746,7 @@ func (s *Server) callHubToolForRequest(r *http.Request, name string, args map[st
 		if _, bindingChange := changed["public_app_bindings"]; !bindingChange && !changingToolLists {
 			removed = s.cleanupStaleMCPAgentsLocked()
 		}
-		if err, status := s.storeSettingsLocked(previousSettings, func() {
+		if err, status := s.storeSettingsLocked(func() {
 			s.settings.Values, s.settingsRevision, s.settingsHistory = previousSettings, previousRevision, previousHistory
 		}); err != nil {
 			return map[string]any{"error": err.Error()}, status
@@ -6846,7 +6778,7 @@ func (s *Server) callHubToolForRequest(r *http.Request, name string, args map[st
 		if err != nil {
 			return map[string]any{"error": err.Error()}, http.StatusNotFound
 		}
-		if err, status := s.storeSettingsLocked(previousSettings, func() {
+		if err, status := s.storeSettingsLocked(func() {
 			s.settings.Values, s.settingsRevision, s.settingsHistory = previousSettings, previousRevision, previousHistory
 		}); err != nil {
 			return map[string]any{"error": err.Error()}, status
@@ -7096,18 +7028,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		}
 	}
 	// A member polls only the coordinator. Read MeshD outside the task and membership locks.
-	if s.ordered != nil && s.ordered.id != "" {
-		s.mu.Lock()
-		local := s.localExecutors["shell:"+server] != nil
-		member, enrollmentErr := s.executorEnrollmentLocked("shell:" + server)
-		s.mu.Unlock()
-		if !local && enrollmentErr != nil {
-			return unavailableExecutorQueue(enrollmentErr.Error())
-		}
-		if !local && member != nil && !s.ordered.coordinator() {
-			return unavailableExecutorQueue("ordered writer changed before queue admission")
-		}
-	}
+
 	mark := s.takeCommandMark(r, job)
 	defer func() {
 		if mark != nil {
@@ -7115,7 +7036,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		}
 	}()
 	s.mu.Lock()
-	if problem := s.homeProblemLocked("shell:"+server); problem != "" {
+	if problem := s.homeProblemLocked("shell:" + server); problem != "" {
 		s.mu.Unlock()
 		return map[string]any{"server_id": target, "status": "failed", "error": problem, "executed": false}
 	}
@@ -7167,21 +7088,9 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 			return sequenceExecutorRefusal()
 		}
 	}
-	var fenced bool
-	var releaseMember func()
+	releaseMember := func() {}
 	if sequenced {
-		fenced = s.orderedMemberAdmissionFencedBothLocked("shell:" + server)
 		releaseMember = s.membershipMu.Unlock
-	} else {
-		fenced, releaseMember = s.lockOrderedMemberAdmissionLocked("shell:" + server)
-	}
-	if fenced {
-		releaseMember()
-		s.mu.Unlock()
-		failure := unavailableExecutorQueue(nodeDrainRetryDetail)
-		failure["detail"] = nodeDrainRetryDetail
-		failure["executed"] = false
-		return failure
 	}
 	question, rootErr := s.rootQuestionLocked(r, job)
 	if rootErr == nil && question != nil && sequenced {
@@ -7661,7 +7570,6 @@ func (s *Server) adminClientsRevokeAll(w http.ResponseWriter, r *http.Request) {
 	}
 	reply := map[string]any{"ok": true, "revoked_count": revoked}
 	if revoked > 0 {
-		s.revokeReply(reply)
 	}
 	writeJSON(w, http.StatusOK, reply)
 }
@@ -7706,7 +7614,7 @@ func (s *Server) adminClientDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.revokeReply(map[string]any{"ok": true, "revoked": true, "token_id": id}))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked": true, "token_id": id})
 }
 
 func (s *Server) adminMCPResourcesList(w http.ResponseWriter, r *http.Request) {
@@ -8541,9 +8449,7 @@ func (s *Server) adminClients(w http.ResponseWriter, r *http.Request) {
 	registered := registrationsOnly(s.oauthClients, s.managedMCP)
 	s.mu.Unlock()
 	response := map[string]any{"clients": inventory, "client_count": len(inventory)}
-	if notice := s.standbyNotice(); notice != "" {
-		response["standby_warning"] = notice
-	}
+
 	// Names are for a person in the panel. An agent reads the same list through
 	// exec, whose answer is limited in size, so it gets them only on request.
 	if r.URL.Query().Get("names") == "1" {
@@ -9867,9 +9773,7 @@ func (s *Server) lookupOAuthRefresh(token, clientID, resource string) (managedMC
 	if s.oauthClients[clientID].Revoked || s.oauthClients[clientID].FirstGrant {
 		return managedMCPToken{}, errOAuthConnectionInactive
 	}
-	if s.learnRefreshesLocked(clientID) != nil {
-		return managedMCPToken{}, errOAuthClientStateUnavailable
-	}
+
 	now := s.now().Unix()
 	record, ok := s.managedMCP[parts[1]]
 	if record.ID != parts[1] {
@@ -9924,7 +9828,6 @@ func (s *Server) commitOAuthRefresh(token string, oldRecord managedMCPToken, new
 	if err := s.saveManagedMCPStateLocked(); err != nil {
 		return errOAuthClientStateUnavailable
 	}
-	s.shareRefresh(*newRecord)
 	return nil
 }
 
@@ -10634,10 +10537,7 @@ func (s *Server) agentMCPJSONRPC(r *http.Request, agent Agent, body map[string]a
 		// The catalog binds this child to one physical owner; never
 		// accept a delayed child write on the writer after that owner
 		// has advertised its enrolled drain.
-		if s.orderedChildWriteFenced(agent) {
-			return nil, map[string]any{"code": -32000, "message": nodeDrainRetryDetail,
-				"data": map[string]any{"retryable": true, "executed": false, "owner_target": agent.AgentID}}, false
-		}
+
 		permit, admitted := s.beginNodeSubmissionPermit(agent.AgentID, name)
 		if !admitted {
 			return nil, map[string]any{"code": -32000, "message": nodeDrainRetryDetail, "data": map[string]any{"retryable": true, "executed": false, "owner_target": agent.AgentID}}, false

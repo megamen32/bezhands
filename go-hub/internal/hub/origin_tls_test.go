@@ -5,110 +5,15 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
-
-func TestOriginTLSEntry(t *testing.T) {
-	client := originTLSFixture(t)
-	t.Setenv("GPTADMIN_HTTPS_ENTRY", "1")
-	d := t.TempDir()
-	cfg := orderedConfig{MeshSocket: filepath.Join(d, "core.sock"), ObserverConfig: filepath.Join(d, "meshd.toml")}
-	if err := os.WriteFile(cfg.ObserverConfig, []byte("[stream_services]\nother = 'preserved'\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := registerMeshStreamService(cfg); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(cfg.ObserverConfig)
-	if err != nil || !strings.Contains(string(data), "preserved") || !strings.Contains(string(data), "bezhands-https = '"+filepath.Join(d, "entry.sock")+"'") {
-		t.Fatalf("registration: %s %v", data, err)
-	}
-	peer := strings.Repeat("a", 64)
-	s := &Server{meshHubSocket: filepath.Join(d, "hub.sock"), ordered: &orderedControl{id: "hub", signedRoster: func() (verifiedRoster, error) {
-		return verifiedRoster{Serial: 1, Issued: time.Now().Unix() - 1, Expires: time.Now().Unix() + 60, MaxStaleness: 60, members: map[string]bool{"hub": true}, nodes: map[string]rosterNode{peer: {ID: peer, Roles: []string{"leaf"}}}}, nil
-	}}}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, h := s.withOriginTLS(t.Context(), l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, r.RemoteAddr) }))
-	srv := &http.Server{Handler: h}
-	defer srv.Close()
-	go srv.Serve(l)
-	openClient := func(id string, probe bool, address string) net.Conn {
-		c, err := net.Dial("unix", filepath.Join(d, "entry.sock"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		c.SetDeadline(time.Now().Add(3 * time.Second))
-		fmt.Fprintf(c, "{\"peer\":%q,\"service\":\"bezhands-https\",\"site\":\"example.com\",\"client\":%q,\"probe\":%t}\n", id, address, probe)
-		return c
-	}
-	open := func(id string, probe bool) net.Conn { return openClient(id, probe, "192.0.2.10:1234") }
-	s.mu.Lock()
-	s.taskRuntimeClosed = true
-	s.mu.Unlock()
-	probe := open(peer, true)
-	defer probe.Close()
-	if reply, err := io.ReadAll(probe); err != nil || len(reply) != 0 {
-		t.Fatalf("unready probe: %q %v", reply, err)
-	}
-	s.mu.Lock()
-	s.taskRuntimeClosed = false
-	s.mu.Unlock()
-	good := open(peer, true)
-	defer good.Close()
-	if reply, err := io.ReadAll(good); err != nil || string(reply) != "OK\n" {
-		t.Fatalf("ready probe: %q %v", reply, err)
-	}
-	s.mu.Lock()
-	unlock := time.AfterFunc(300*time.Millisecond, s.mu.Unlock)
-	busyProbe := open(peer, true)
-	if reply, err := io.ReadAll(busyProbe); err != nil || string(reply) != "OK\n" {
-		t.Fatalf("probe during brief lock contention: %q %v", reply, err)
-	}
-	busyProbe.Close()
-	unlock.Stop()
-	s.mu.Lock()
-	unlock = time.AfterFunc(1600*time.Millisecond, s.mu.Unlock)
-	stalledProbe := open(peer, true)
-	if reply, err := io.ReadAll(stalledProbe); err != nil || len(reply) != 0 {
-		t.Fatalf("probe during prolonged lock contention: %q %v", reply, err)
-	}
-	stalledProbe.Close()
-	unlock.Stop()
-	bad := open(strings.Repeat("b", 64), false)
-	defer bad.Close()
-	if err := tls.Client(bad, client).Handshake(); err == nil {
-		t.Fatal("unknown peer admitted")
-	}
-	c := tls.Client(open(peer, false), client)
-	defer c.Close()
-	if _, err := io.WriteString(c, "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"); err != nil {
-		t.Fatal(err)
-	}
-	data, err = io.ReadAll(c)
-	if err != nil || !strings.HasSuffix(string(data), "192.0.2.10:1234") {
-		t.Fatalf("%s %v", data, err)
-	}
-	for _, address := range []string{"127.0.0.1:1234", "[::1]:1234", "[::ffff:127.0.0.1]:1234", "0.0.0.0:1234", ""} {
-		invalid := openClient(peer, false, address)
-		invalid.SetDeadline(time.Now().Add(500 * time.Millisecond))
-		if reply, err := io.ReadAll(invalid); err != nil || len(reply) != 0 {
-			t.Errorf("local client address %q was not closed: %q %v", address, reply, err)
-		}
-		invalid.Close()
-	}
-}
 
 func TestOriginTLSSettingsFailClosed(t *testing.T) {
 	base := map[string]string{"GPTADMIN_ORIGIN_TLS_HOSTS": "Home.example, two.example"}

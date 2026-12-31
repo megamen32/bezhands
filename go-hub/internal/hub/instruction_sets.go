@@ -193,10 +193,6 @@ func (s *Server) adminDefaultInstructionSet(w http.ResponseWriter, r *http.Reque
 			writeJSON(w, http.StatusPreconditionFailed, map[string]any{"detail": "instruction set version does not match"})
 			return
 		}
-		if err := s.confirmAuthorityImage("instruction_sets_default", InstructionSet{ID: defaultInstructionSetID, Content: content, Version: instructionSetVersion(content)}); err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "the members did not confirm the new startup instructions"})
-			return
-		}
 		writeResult, err := writeInstructionContentAtomic(s.cfg.StartupInstructionsFile, content)
 		if err != nil && !writeResult.Committed {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"detail": err.Error()})

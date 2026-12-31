@@ -82,8 +82,7 @@ def test_external_providers_real(tmp_path):
         thread = threading.Thread(target=provider.serve_forever, daemon=True); thread.start()
         stack.callback(provider.server_close); stack.callback(provider.shutdown)
         node = Hub(stack, tmp_path, 'external-fixture', binary)
-        ordered = node.path/'ordered.json'; ordered.write_text(json.dumps({'node_id':node.name})); ordered.chmod(0o600)
-        node.env.update(GPTADMIN_AUTH_MODE='writer', GPTADMIN_NODE_PEERS='{}', GPTADMIN_MESH_MODE='ordered', GPTADMIN_ORDERED_CONFIG_FILE=str(ordered), SHELL_HOST='127.0.0.1', SHELL_PORT='0', HB_INTERVAL_S='1', GPTADMIN_AUTO_UPDATE='false', npm_config_cache=str(tmp_path/'npm-cache'), UV_CACHE_DIR=str(tmp_path/'uv-cache'), UV_OFFLINE='1')
+        node.env.update(GPTADMIN_AUTH_MODE='writer', GPTADMIN_NODE_PEERS='{}', GPTADMIN_MESH_MODE='off', SHELL_HOST='127.0.0.1', SHELL_PORT='0', HB_INTERVAL_S='1', GPTADMIN_AUTO_UPDATE='false', npm_config_cache=str(tmp_path/'npm-cache'), UV_CACHE_DIR=str(tmp_path/'uv-cache'), UV_OFFLINE='1')
         node.start(); wait_for_writer(node)
         settings = tmp_path/'settings'; settings.mkdir(mode=0o700)
         envfile = settings/'gptadmin.env'

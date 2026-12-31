@@ -37,7 +37,7 @@ func TestBezHarnessNativeAdmissionLoopback(t *testing.T) {
 	}
 	for _, code := range []string{"0", "7"} {
 		t.Run("exit-"+code, func(t *testing.T) {
-			orderedCoordinatorQueueRetry(t, "com.gptadmin/operationID", true, true, driver, code)
+			enrolledExecutorQueueRetry(t, "com.gptadmin/operationID", true, true, driver, code)
 		})
 	}
 }

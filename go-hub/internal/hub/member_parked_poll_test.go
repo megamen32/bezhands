@@ -33,7 +33,6 @@ func parkedPollFixture(t *testing.T) (member *Server, answer chan string, polls 
 	if err := member.RegisterLocalExecutor("local", identity, credential); err != nil {
 		t.Fatal(err)
 	}
-	orderedMemberFixtureView(t, member, "writer")
 	hub := httptest.NewServer(member.Handler())
 	t.Cleanup(hub.Close)
 	return member, answer, polls, func() map[string]any {
@@ -129,21 +128,6 @@ func TestIdleWriterAnswerYieldsToLocalCommand(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if body := poll(); body["id"] != "second" {
 		t.Fatalf("a local command waited for an idle answer: %v", body)
-	}
-}
-
-// The command was leased by the former coordinator and only this member has it.
-func TestLeasedCommandOutlivesElection(t *testing.T) {
-	member, answer, polls, poll := parkedPollFixture(t)
-	served := make(chan map[string]any, 1)
-	go func() { served <- poll() }()
-	<-polls
-	queueLocalFixture(t, member, "here")
-	<-served
-	answer <- `{"id":"from-writer"}`
-	orderedMemberFixtureView(t, member, "member-mesh")
-	if body := poll(); body["id"] != "from-writer" {
-		t.Fatalf("the leased command was lost: %v", body)
 	}
 }
 

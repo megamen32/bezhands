@@ -193,15 +193,10 @@ def main(node, executor, scenario=run):
     with tempfile.TemporaryDirectory(prefix="machines-jobs-", dir=node.parent) as tmp, sync_playwright() as pw, ExitStack() as stack:
         root = Path(tmp)
         hub = Hub(stack, root, "jobs-primary", node)
-        config = hub.path / "ordered.json"
-        config.write_text(json.dumps({"node_id": hub.name}))
-        config.chmod(0o600)
-        password = secret()
-        hub.env.update(GPTADMIN_MESH_MODE="ordered", GPTADMIN_NODE_PEERS="{}", GPTADMIN_ORDERED_CONFIG_FILE=str(config),
+        hub.env.update(GPTADMIN_MESH_MODE="off", GPTADMIN_NODE_PEERS="{}",
                        ADMIN_PASSWORD=password, GPTADMIN_AUTH_MODE="writer",
                        GPTADMIN_PUBLIC_DIR=str(node.parent.parent / "public"), SHELLMCP_INSPECT_ROOTS=str(root))
         hub.start()
-        wait("standalone ordered writer", lambda: hub.api("/healthz").get("role") == "writer")
         worker = hub.worker(root, "jobs-worker", executor)
         browser = pw.chromium.launch(executable_path=os.environ.get("QA_CHROMIUM"))
         stack.callback(browser.close)

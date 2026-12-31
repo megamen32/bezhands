@@ -115,7 +115,7 @@ func (s *Server) executorEnrollmentBothLocked(target string) (*executorEnrollmen
 	if pin := s.localExecutors[target]; pin != nil {
 		id, fp := pin["server_id"], pin["fingerprint"]
 		if pin["public_key"] == "" || !selected.matches(id, fp) ||
-			owner.NodeID != s.selfNodeIDLocked() && !localExecutorSharesQueue(s.localExecutorAuthorityID(), owner.NodeID, id, selected.voter) {
+			owner.NodeID != s.selfNodeIDLocked() && (selected.voter || owner.NodeID != id) {
 			return nil, errExecutorConflict
 		}
 		// The original writer can have only its auto-created server UUID row.

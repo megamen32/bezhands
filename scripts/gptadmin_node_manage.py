@@ -3494,66 +3494,15 @@ def verified_membership(tool, path, pin):
         raise PreflightError('invalid verified ordered roster') from exc
 
 
-def preflight_ordered_upgrade(slot, config, env, invitation=None, supplied_pin=None):
-    if env.get('GPTADMIN_MESH_MODE', 'ordered') != 'ordered':
-        if invitation is not None:
-            raise PreflightError('ordered invitation requires ordered mode')
-        return
-    settings = Path(env.get('GPTADMIN_ORDERED_CONFIG_FILE') or config / 'ordered.json')
-    for variable, name in (('GPTADMIN_MESHD_BIN', 'meshd'), ('GPTADMIN_MESH_NODE_BIN', 'mesh-node'),
-                           ('GPTADMIN_MESH_ROSTER_BIN', 'mesh-roster')):
-        if env.get(variable) and Path(env[variable]) != slot.parent.parent / 'current' / 'bin' / name:
-            raise PreflightError(f'{variable} bypasses the managed Full release; remove the override')
-    if not os.path.lexists(settings) and not os.path.lexists(config / 'ordered-mesh') and invitation is None:
-        if env.get('GPTADMIN_ORDERED_CONFIG_FILE') or env.get('GPTADMIN_ORDERED_INVITATION'):
-            raise PreflightError('configured ordered installation is missing; restore it before upgrading')
-        return
-    for name in ORDERED_PACKAGE_FILES:
-        verify_elf_binary(slot / name)
-    tool = slot / 'bin/mesh-roster'
-    pin, key, node_id, installed = ordered_installation(config, supplied_pin, env)
-    if not pin or (installed is None and (invitation is None or os.path.lexists(settings))):
-        raise PreflightError('restore the installed ordered observer and independent domain pin before upgrading')
-    old = None
-    if installed:
-        cfg, source, observer = installed
-        if not cfg.get('observer_config'):
-            raise PreflightError('external ordered observer has no managed observer configuration')
-        if not all(isinstance(observer.get(k), str) and observer[k] for k in ('key_path', 'roster_file', 'roster_cache')):
-            raise PreflightError('ordered upgrade requires explicit key, signed roster and cache paths')
-        if installed_public_key(tool, key) != node_id:
-            raise PreflightError('installed ordered key differs from configured node identity')
-        path, cache = Path(observer['roster_file']), Path(observer['roster_cache'])
-        floor = source.with_name('roster.confirmed.json')
-        if len({p.resolve() for p in (path, cache, floor)}) != 3:
-            raise PreflightError('ordered roster, cache and confirmation must be distinct')
-        old = verified_membership(tool, path, pin)
-        if not any(row['node_id'] == node_id for row in old['nodes']) and invitation is None:
-            raise PreflightError('installed identity is absent from signed ordered membership')
-        for prior in (cache, floor):
-            if os.path.lexists(prior):
-                evidence = verified_membership(tool, prior, pin)
-                if evidence['domain_id'] != old['domain_id']:
-                    raise PreflightError('installed ordered cache belongs to a different domain')
-        # The Hub migrates under its publication lock. Readers recover the signed
-        # revision over enrolled transports; never publish a local candidate list.
-        signer = path.with_name('domain.key')
-        if 'version' in old and os.path.lexists(signer) and installed_public_key(tool, signer) != pin:
-            raise PreflightError('legacy ordered signer differs from independently pinned domain')
-    if invitation is not None:
-        try:
-            invite = json.loads(invitation)
-            if ordered_key(invite['domain_pubkey']) != pin:
-                raise PreflightError('ordered invitation differs from independently pinned domain')
-            with tempfile.TemporaryDirectory(prefix='node-invitation-') as tmp:
-                signed = Path(tmp) / 'signed.json'
-                signed.write_text(json.dumps(invite['envelope']))
-                new = verified_membership(tool, signed, pin)
-        except (ValueError, KeyError, TypeError) as exc:
-            raise PreflightError('invalid signed ordered invitation') from exc
-        if (new.get('format') != 'mesh-roster/2' or (old and old['domain_id'] != new['domain_id'])
-                or (node_id and not any(row['node_id'] == node_id for row in new['nodes']))):
-            raise PreflightError('expected a signed v2 invitation for this domain and identity')
+def preflight_executor_authority(config: Path, env: dict, invitation=None, supplied_pin=None):
+    if (env.get('GPTADMIN_MESH_MODE', '').strip().lower() in {'ordered', 'raft'}
+            or invitation is not None or supplied_pin is not None):
+        raise PreflightError('ordered authority is retired; migrate each executor with independent state')
+    paths = [config / name for name in ('ordered.json', 'ordered-mesh', 'ordered-control.json')]
+    if env.get('GPTADMIN_ORDERED_CONFIG_FILE'):
+        paths.append(Path(env['GPTADMIN_ORDERED_CONFIG_FILE']))
+    if any(os.path.lexists(path) for path in paths):
+        raise PreflightError('retained ordered authority; prepare independent executor state before upgrade')
 
 
 def save_ordered_pin(config: Path, pin: str) -> bool:
@@ -4005,7 +3954,7 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
 
     installed = read_installed_env(layout, args.name) if existing_env else None
     if installed:
-        preflight_ordered_upgrade(staging, Path(installed.get('GPTADMIN_CONFIG_DIR') or layout.config(args.name)), installed)
+        preflight_executor_authority(Path(installed.get('GPTADMIN_CONFIG_DIR') or layout.config(args.name)), installed)
     refresh_installed_helpers(staging)
     if not confirm(args.yes, f'Install BezHands Full {args.name!r} (commit {manifest.get("git_commit")})? [y/N] '):
         shutil.rmtree(staging, ignore_errors=True)
@@ -5039,7 +4988,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         extraction = {'staging_owner': staging_owner} if snapshot is not None else {}
         manifest = verify_and_extract(Path(args.package), arch, staging, layout=layout, **extraction)
         verify_elf_binary(staging / 'bin' / 'gptadmin-node')
-        preflight_ordered_upgrade(staging, config, env, ordered_invitation, supplied_pin)
+        preflight_executor_authority(config, env, ordered_invitation, supplied_pin)
         if getattr(args, 'site_reader_pending', False) and env.get('GPTADMIN_AUTH_MODE') == 'reader':
             env = {**env, '_SITE_READER_PENDING': True}
         new_commit = manifest['git_commit']
@@ -5277,7 +5226,7 @@ def rollback_locked(args, layout, runner):
     if target_manifest.get('schema') != PACKAGE_SCHEMA or not parse_build_version(target_manifest.get('build_version')):
         raise PreflightError('invalid rollback release identity')
     config = Path(env.get('GPTADMIN_CONFIG_DIR') or layout.config(name))
-    preflight_ordered_upgrade(target, config, env)
+    preflight_executor_authority(config, env)
     planned_profile = getattr(args, 'planned_profile', None)
     if planned_profile is not None:
         result = update_planned_process_owned(

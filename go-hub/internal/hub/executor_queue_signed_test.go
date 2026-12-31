@@ -19,7 +19,7 @@ import (
 
 const orderedFixtureDomain = "ordered-member-test"
 
-func orderedFixtureKey(t *testing.T) ed25519.PrivateKey {
+func executorFixtureKey(t *testing.T) ed25519.PrivateKey {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -29,7 +29,7 @@ func orderedFixtureKey(t *testing.T) ed25519.PrivateKey {
 }
 
 // Use the offline operator CLI against a new identity before starting the poller.
-func orderedSignedWorker(t *testing.T, dir string, cfg shell.Config, author ed25519.PublicKey) shell.Config {
+func signedExecutorWorker(t *testing.T, dir string, cfg shell.Config, author ed25519.PublicKey) shell.Config {
 	t.Helper()
 	if err := os.Mkdir(cfg.IdentityDir, 0700); err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ func orderedSignedWorker(t *testing.T, dir string, cfg shell.Config, author ed25
 		return out
 	}
 	run(exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), "build", "-o", bin, "github.com/megamen32/gptadmin/go-shellmcp/cmd/shellmcp-go"))
-	owner := orderedFixtureKey(t)
+	owner := executorFixtureKey(t)
 	seed, rights := filepath.Join(dir, "owner-seed"), filepath.Join(dir, "rights.json")
 	if err := os.WriteFile(seed, owner.Seed(), 0600); err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func orderedSignedWorker(t *testing.T, dir string, cfg shell.Config, author ed25
 	return cfg
 }
 
-func orderedSignedProof(t *testing.T, b SequenceBinding, author ed25519.PrivateKey) *sequenceAdmissionSnapshot {
+func signedExecutorProof(t *testing.T, b SequenceBinding, author ed25519.PrivateKey) *sequenceAdmissionSnapshot {
 	t.Helper()
 	image, err := os.Executable()
 	if err != nil {
@@ -86,7 +86,7 @@ func orderedSignedProof(t *testing.T, b SequenceBinding, author ed25519.PrivateK
 	m := SequenceManifest{Domain: orderedFixtureDomain, Generation: 1, RestoreEpoch: "fresh", IssuedAt: now, ExpiresAt: now + 300,
 		Owners:   []SequenceOwnerEvidence{{Role: "current", SequenceOwnerPath: path, Reachable: true, OfferEnforced: true}},
 		Bindings: []SequenceSignedBinding{{Binding: b, Signature: ed25519.Sign(author, []byte(b.Selector()))}}}
-	verifier := orderedFixtureKey(t)
+	verifier := executorFixtureKey(t)
 	fence := SequenceQueueFence{Domain: m.Domain, Generation: m.Generation, RestoreEpoch: m.RestoreEpoch,
 		LocalRole: "current", LocalPath: image, LocalMachine: path.Machine, ManifestSHA256: m.Digest(),
 		Verifier: verifier.Public().(ed25519.PublicKey), Inventory: map[string][]SequenceOwnerPath{
@@ -115,13 +115,13 @@ func orderedSignedProof(t *testing.T, b SequenceBinding, author ed25519.PrivateK
 	return proof
 }
 
-func TestOrderedSignedPendingSurvivesOwnerRestart(t *testing.T) {
+func TestSignedPendingSurvivesOwnerRestart(t *testing.T) {
 	dir := t.TempDir()
-	key := orderedFixtureKey(t)
+	key := executorFixtureKey(t)
 	b := SequenceBinding{Subject: "admin", Client: "client", Connection: "connection", Author: key.Public().(ed25519.PublicKey),
 		Target: "shell:mac", Machine: "h" + sha256Hex([]byte("mac"))}
-	proof := orderedSignedProof(t, b, key)
-	meta, args := orderedSignedArgs(t, key, "mac", b.Selector(), "printf restart-canary")
+	proof := signedExecutorProof(t, b, key)
+	meta, args := signedExecutorArgs(t, key, "mac", b.Selector(), "printf restart-canary")
 	original, err := base64.StdEncoding.DecodeString(firstString(args, "original_b64"))
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestOrderedSignedPendingSurvivesOwnerRestart(t *testing.T) {
 	}
 }
 
-func orderedSignedArgs(t *testing.T, author ed25519.PrivateKey, executor, selector, command string) (map[string]any, map[string]any) {
+func signedExecutorArgs(t *testing.T, author ed25519.PrivateKey, executor, selector, command string) (map[string]any, map[string]any) {
 	t.Helper()
 	journal := t.TempDir()
 	if err := os.Chmod(journal, 0700); err != nil {
@@ -192,7 +192,7 @@ func orderedSignedArgs(t *testing.T, author ed25519.PrivateKey, executor, select
 
 // The SDK deliberately never reuses an ID for a new operation. Re-sign the
 // SDK's canonical record to simulate a conflicting delivery from the same author.
-func orderedConflictArgs(t *testing.T, author ed25519.PrivateKey, args, meta map[string]any) map[string]any {
+func signedExecutorConflictArgs(t *testing.T, author ed25519.PrivateKey, args, meta map[string]any) map[string]any {
 	t.Helper()
 	raw, err := base64.StdEncoding.DecodeString(firstString(args, "original_b64"))
 	if err != nil {
@@ -222,4 +222,17 @@ func orderedConflictArgs(t *testing.T, author ed25519.PrivateKey, args, meta map
 		t.Fatal(err)
 	}
 	return map[string]any{"original_b64": base64.StdEncoding.EncodeToString(raw)}
+}
+
+func queueRestartFixture(t *testing.T, dir, label string) *Server {
+	t.Helper()
+	// FromEnv pins every state file to the configured root; isolate the root
+	// itself so nothing from this fixture reaches another test's files.
+	t.Setenv("GPTADMIN_ROOT", filepath.Join(dir, "queue-"+label))
+	t.Setenv("GPTADMIN_CONFIG_DIR", filepath.Join(dir, "queue-"+label, "config"))
+	cfg := FromEnv()
+
+	s := New(cfg)
+
+	return s
 }

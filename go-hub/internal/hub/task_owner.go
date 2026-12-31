@@ -94,7 +94,6 @@ func (s *Server) Close() error {
 	if s.taskRuntimeClosed {
 		return nil
 	}
-	s.admissionState.Store(nil)
 	s.taskRuntimeClosed = true
 	s.cancelParkedPollsLocked()
 	var closeErr error

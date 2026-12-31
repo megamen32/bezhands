@@ -11,7 +11,7 @@ import (
 )
 
 func TestDurableProbeLocalDiagnosticPreservesHTTP(t *testing.T) {
-	s := newOrderedStandaloneHub(t, t.TempDir(), "reader")
+	s := New(Config{ConfigDir: t.TempDir(), AuthMode: "reader"})
 	defer s.Close()
 	valid, shared := "fixture-bound-secret", "fixture-shared-secret"
 	s.cfg.ShellToken = shared

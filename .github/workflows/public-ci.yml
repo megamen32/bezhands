@@ -398,7 +398,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        suite: [general, ordered, restart-upgrade]
+        suite: [general, executor-authority, restart-upgrade]
     env:
       ACCEPTANCE_SUITE: ${{ matrix.suite }}
       NODE_ARCHIVE: .tmp/node-packages/bezhands-full-linux-amd64.tar.gz
@@ -464,7 +464,7 @@ jobs:
         (cd "$consumers/offline" && GOWORK=off GOPROXY=off go list -deps -mod=mod . >/dev/null)
         git diff --exit-code -- go.mod go.sum
     - name: Install native runtime acceptance dependencies
-      if: matrix.suite != 'ordered'
+      if: matrix.suite != 'executor-authority'
       timeout-minutes: 10
       run: |
         sudo find /etc/apt/sources.list.d -maxdepth 1 -iname '*microsoft*' -delete 2>/dev/null || true
@@ -497,31 +497,33 @@ jobs:
           'ip link set lo up; actor="$1"; shift; exec sudo -H -u "$actor" -- "$@"' \
           sh "$native_user" python3 "$GITHUB_WORKSPACE/tests/e2e/node/auth_availability_run.py" \
           "$fixture/bin/gptadmin-node"
-    - name: Install ordered recovery browser dependencies
-      if: matrix.suite == 'ordered'
-      timeout-minutes: 10
+    - name: Gate package on addressed authority through surviving gateways and 1280 cutover
+      if: matrix.suite == 'executor-authority'
+      timeout-minutes: 5
+      env:
+        GH_TOKEN: ${{ github.token }}
       run: |
-        # The runner image carries a Microsoft package source that at times answers 403; it is not needed here.
-        sudo find /etc/apt/sources.list.d -maxdepth 1 -iname '*microsoft*' -delete 2>/dev/null || true
-        sudo apt-get update -qq
-        sudo apt-get install -y --no-install-recommends nginx-light iproute2 iptables socat
-        venv="$RUNNER_TEMP/gptadmin-ordered-browser"
-        python3 -m venv "$venv"
-        "$venv/bin/python" -m pip install 'playwright==1.61.0'
-        PLAYWRIGHT_BROWSERS_PATH="$venv/browser" "$venv/bin/python" -m playwright install --with-deps chromium --only-shell
-    - name: Gate publication on ordered member outage, WebSocket recovery and restart
-      if: matrix.suite == 'ordered'
-      timeout-minutes: 8
+        tag=v1280-dev.1-03d9fef215cb
+        archive=bezhands-full-linux-amd64.tar.gz
+        old="$(mktemp -d)"
+        fixture="$(mktemp -d)"
+        trap 'rm -rf -- "$old" "$fixture"' EXIT
+        tar -xzf "$NODE_ARCHIVE" -C "$fixture" bin/gptadmin-node bin/gptadmin-hub
+        digest="$(gh release view "$tag" --json assets --jq '.assets[] | select(.name == "bezhands-full-linux-amd64.tar.gz") | .digest')"
+        [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+        gh release download "$tag" --pattern "$archive" --dir "$old"
+        printf '%s  %s\n' "${digest#sha256:}" "$old/$archive" | sha256sum --check
+        tar -xzf "$old/$archive" -C "$old" bin/gptadmin-node bin/meshd bin/mesh-roster
+        python3 -B tests/e2e/node/executor_oauth_relay.py "$fixture/bin/gptadmin-node" "$old/bin/gptadmin-node"
+        python3 -B tests/e2e/node/hub_authority_cutover.py "$fixture/bin/gptadmin-hub"
+    - name: Exercise packaged direct and guest MeshD transport without a Hub
+      if: matrix.suite == 'executor-authority'
       run: |
         fixture="$(mktemp -d)"
-        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
-        venv="$RUNNER_TEMP/gptadmin-ordered-browser"
+        trap 'rm -rf -- "$fixture"' EXIT
+        tar -xzf "$NODE_ARCHIVE" -C "$fixture"
         python3 -B tests/e2e/node/direct_stdio_mesh.py --node "$fixture/bin/gptadmin-node" --mesh "$fixture/bin"
         python3 -B tests/e2e/node/direct_stdio_mesh.py --node "$fixture/bin/gptadmin-node" --mesh "$fixture/bin" --guest
-        sudo unshare -n env PLAYWRIGHT_BROWSERS_PATH="$venv/browser" "$venv/bin/python" tests/e2e/node/ordered_mesh.py \
-          "$fixture/bin/gptadmin-node" "$fixture/bin" --member-recovery --ws-recovery --client-access
-        sudo unshare -n env PLAYWRIGHT_BROWSERS_PATH="$venv/browser" "$venv/bin/python" tests/e2e/node/oauth_writer_return.py \
-          "$fixture/bin/gptadmin-node" "$fixture/bin" --third-writer
     - name: Verify packaged CLI and SDK across two outbound-only NATs
       if: matrix.suite == 'general'
       timeout-minutes: 15
@@ -535,62 +537,6 @@ jobs:
         "${nat[@]}"
         "${nat[@]}" --guest --relay "$fixture/bin/iroh-relay"
         "${nat[@]}" --guest --relay "$fixture/bin/iroh-relay" --offline
-        # Commands between two Nodes: direct, relay, then HTTPS without meshd.
-        # Each command writes its own nonce, so a repeated run fails the step.
-        command -v nginx >/dev/null || sudo apt-get install -y --no-install-recommends nginx-light iproute2 iptables
-        mesh=(sudo unshare -n env GPTADMIN_QA_MESH_COMMANDS="$fixture/bin/iroh-relay")
-        "${mesh[@]}" python3 -B tests/e2e/node/ordered_mesh.py "$fixture/bin/gptadmin-node" "$fixture/bin" --member-recovery --ws-recovery
-        "${mesh[@]}" GPTADMIN_QA_TRANSPORT_ONLY=1 python3 -B tests/e2e/node/ordered_mesh.py "$fixture/bin/gptadmin-node" "$fixture/bin" --member-recovery --ws-recovery
-        # The writer restarts with its meshd, which comes back on another port.
-        "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario node --bound 4
-        "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario crash --bound 15
-        "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario node --bound 4 --direct
-        "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario crash --bound 15 --direct
-        sudo unshare -n python3 -B tests/e2e/node/ordered_entry.py "$fixture/bin/gptadmin-node" "$fixture/bin"
-        # A stopped member must not disturb the writer until it counts as lost.
-        "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario member
-        # Members renew the signed list of members twice a day without closing the entrance.
-        "${mesh[@]}" python3 -B tests/e2e/node/ordered_writer_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario renewal
-        # A command must survive the restart of the member that issued it. systemd is
-        # hidden: it would start the command outside the test network, and a node
-        # refuses a command that does not share its own limits.
-        "${mesh[@]}" unshare -m sh -ec 'mount -t tmpfs none /run/systemd; exec "$@"' sh \
-          python3 -B tests/e2e/node/ordered_member_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin"
-    - name: Verify ordered task transport isolation
-      if: matrix.suite == 'ordered'
-      timeout-minutes: 4
-      run: |
-        fixture="$(mktemp -d)"
-        trap 'rm -rf -- "$fixture"' EXIT
-        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
-        # This checks WS with direct peer HTTPS blocked and records the result
-        # of meshd-only delivery. An explicit pre-execution refusal is not
-        # evidence that meshd can transport a command.
-        sudo unshare -n env GPTADMIN_QA_TRANSPORT_ONLY=1 python3 -B tests/e2e/node/ordered_mesh.py \
-          "$fixture/bin/gptadmin-node" "$fixture/bin" --member-recovery --ws-recovery
-    - name: Gate publication on ordered writer restart recovery
-      if: matrix.suite == 'restart-upgrade'
-      timeout-minutes: 14
-      run: |
-        fixture="$(mktemp -d)"
-        trap 'rm -rf -- "$fixture"' EXIT
-        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
-        # Three roster members as in the fleet: the writer, a loopback-only member
-        # no ingress can route to, and the reader whose ingress resolver has one
-        # fixed peer, the writer. Each scenario must recover within 30 s and stay
-        # recovered; the Hub's resolver names why it refused.
-        for scenario in "autoheal" "held --outage-seconds 75" "partition"; do
-          sudo unshare -n python3 tests/e2e/node/ordered_writer_restart.py \
-            "$fixture/bin/gptadmin-node" "$fixture/bin" --scenario $scenario
-        done
-        # The role leaves the first coordinator and comes back; a plain client keeps its commands and gets the new rights,
-        # also when the shared address no longer answers, or every voter has an address of its own and one is tied to the first.
-        for client in "--observe 15" "--observe 15 --asleep" "--observe 25 --lost-entry" "--observe 20 --own-addresses"; do
-          sudo unshare -n python3 -B tests/e2e/node/ordered_source_change.py \
-            "$fixture/bin/gptadmin-node" "$fixture/bin" $client
-        done
-        # The coordinator, still running, loses the network and must catch up when it returns.
-        sudo unshare -n python3 -B tests/e2e/node/ordered_cut_off.py "$fixture/bin/gptadmin-node" "$fixture/bin"
     - name: Gate installed updater history selection through isolated HTTPS and package verification
       if: matrix.suite == 'restart-upgrade'
       timeout-minutes: 2

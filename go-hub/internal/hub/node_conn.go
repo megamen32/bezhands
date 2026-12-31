@@ -211,10 +211,7 @@ func (s *Server) nodeConnectHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// A replicated membership store does not make an ordered reader the
 	// connection owner. Ingress can temporarily route a member back to itself.
-	if s.ordered != nil && !s.ordered.coordinator() {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "ordered coordinator required"})
-		return
-	}
+
 	member := s.nodeMemberAuth(r)
 	if member == nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "node credential required"})
@@ -261,10 +258,7 @@ func (s *Server) nodeConnReadLoop(conn *nodeConn, name string) {
 			case <-conn.done:
 				return
 			case <-ticker.C:
-				if s.ordered != nil && !s.ordered.coordinator() {
-					conn.close()
-					return
-				}
+
 				if time.Since(time.Unix(conn.lastActive.Load(), 0)) > nodeConnIdleTimeout {
 					log.Printf("node connection idle timeout name=%s", name)
 					conn.close()
@@ -425,7 +419,7 @@ func (s *Server) writeNodePeerFailure(w http.ResponseWriter, target, origin, end
 // startNodeConnLoop launches the member's outbound dial loop. Writers and
 // standalone nodes have nothing to dial.
 func (s *Server) startNodeConnLoop() {
-	if s.nodeIdentity == nil || (s.ordered == nil && s.membership != nil) {
+	if s.nodeIdentity == nil || (s.membership != nil) {
 		return
 	}
 	s.membershipDone.Add(1)
@@ -440,18 +434,9 @@ func (s *Server) startNodeConnLoop() {
 // an exact, pinned HTTPS writer. The handshake still uses ordinary TLS and
 // authenticates the reader to the writer; it claims no execution authority.
 func (s *Server) initialNodeConnOrigin() string {
-	if s.ordered == nil || s.ordered.mesh == nil ||
-		s.effectiveAuthMode() != "reader" || !s.readerOfflineAuthReady() {
-		return ""
-	}
-	view := s.ordered.view()
-	owner := view.Roles["coordinator"].Owner
-	if _, signed := view.Candidates[owner]; !signed || owner == "" || owner == s.ordered.id {
-		return ""
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return pinnedNodeConnOrigin(s.nodeIdentity, s.authSource(), s.cfg.NodeWriterConnectTo)
+
+	return ""
+
 }
 
 func pinnedNodeConnOrigin(identity *nodeIdentity, source, pin string) string {

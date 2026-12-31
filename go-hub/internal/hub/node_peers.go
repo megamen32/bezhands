@@ -63,7 +63,6 @@ func (s *Server) forwardRememberedRemoteJob(w http.ResponseWriter, r *http.Reque
 	s.mu.Lock()
 	owner, ok := s.remoteJobOwners[jobID]
 	route, routed := s.nodePeerRouteLocked(owner.Target)
-	meshPeer := s.meshCommandPeerLocked(owner.Target)
 	if ok && time.Since(owner.Recorded) > remoteJobOwnerTTL {
 		delete(s.remoteJobOwners, jobID)
 		ok = false
@@ -92,14 +91,7 @@ func (s *Server) forwardRememberedRemoteJob(w http.ResponseWriter, r *http.Reque
 		request.Header.Set(nodePeerHopHeader, "1")
 		return request
 	}
-	if meshPeer != "" {
-		if request := newRequest(meshPeerOrigin); request != nil {
-			// A receipt read may be repeated over HTTPS after any mesh failure.
-			if response, err := s.meshRouter.Do(request, meshPeer, s.nodePeerClient.Timeout, func() {}); err == nil && writeRemoteJob(w, response) {
-				return true
-			}
-		}
-	}
+
 	request := newRequest(route.URL)
 	if request == nil {
 		return false
@@ -385,8 +377,7 @@ func (s *Server) forwardNodePeerRequest(w http.ResponseWriter, r *http.Request, 
 	// so the destination still authorizes and dispatches that exact surface.
 	target = queueTarget
 	route, routed := s.nodePeerRouteLocked(target)
-	meshPeer := s.meshCommandPeerLocked(target)
-	approved := local || routed || meshPeer != "" || s.nodeConns.get(target) != nil
+	approved := local || routed || s.nodeConns.get(target) != nil
 	if a := s.agents[target]; a != nil && truthy(a.Meta["approved"]) {
 		approved = true
 	}
@@ -433,7 +424,7 @@ func (s *Server) forwardNodePeerRequest(w http.ResponseWriter, r *http.Request, 
 	if local {
 		return false
 	}
-	if !routed && meshPeer == "" && s.nodeConns.get(target) == nil {
+	if !routed && s.nodeConns.get(target) == nil {
 		return false
 	}
 	if r.Header.Get("Authorization") == "" {
@@ -453,9 +444,7 @@ func (s *Server) forwardNodePeerRequest(w http.ResponseWriter, r *http.Request, 
 	defer releaseSubmission()
 	// The mesh route is tried first. It falls through only while the owner has
 	// not received a byte, so the routes below never repeat a command.
-	if meshPeer != "" && s.forwardOverMesh(w, r, meshPeer, target, origin, body, endpoint, readingJob) {
-		return true
-	}
+
 	// The live outbound connection wins over the advertised-origin dial:
 	// it reaches members behind NAT or with unreachable origins. A frame
 	// that was actually written is never retried over HTTP — the call may

@@ -48,22 +48,13 @@ func (s *Server) reserveDurableTaskRequest(key, fingerprint string) (durableRequ
 			return err
 		}
 		for _, expiredKey := range expired {
-			if t.ownerControl != nil {
-				ok, err := t.ownerRequestCanExpire(expiredKey)
-				if err != nil {
-					return err
-				}
-				if !ok {
-					continue
-				}
-			}
+
 			result, err := t.tx.Exec(`DELETE FROM task_requests WHERE key=?`, expiredKey)
 			if err != nil {
 				return err
 			}
-			if affected, err := result.RowsAffected(); err != nil {
+			if _, err := result.RowsAffected(); err != nil {
 				return err
-			} else if affected == 1 {
 			}
 		}
 		var storedFingerprint, storedOwner, jobID string
@@ -101,12 +92,7 @@ func (s *Server) reserveDurableTaskRequest(key, fingerprint string) (durableRequ
 				return nil
 			}
 			created := nowFloat()
-			if t.ownerControl != nil {
-				decision, err = s.claimOwnerRequest(key, fingerprint, owner, created, false)
-				if err != nil || decision.replay {
-					return err
-				}
-			}
+
 			_, err = t.tx.Exec(`INSERT INTO task_requests(key,fingerprint,owner,created,job_id,status) VALUES(?,?,?,?,?,0)`, key, fingerprint, owner, created, "")
 			if err != nil {
 				return err
@@ -120,12 +106,7 @@ func (s *Server) reserveDurableTaskRequest(key, fingerprint string) (durableRequ
 			decision = durableRequestConflict()
 			return nil
 		}
-		if t.ownerControl != nil {
-			decision, err = s.claimOwnerRequest(key, fingerprint, storedOwner, storedCreated, true)
-			if err != nil || decision.replay {
-				return err
-			}
-		}
+
 		decision.replay = true
 		if payload != nil {
 			if err = json.Unmarshal(payload, &decision.response); err != nil {
@@ -174,15 +155,7 @@ func (t *taskTransaction) finishRequest(key string, response map[string]any, sta
 	if affected, err := result.RowsAffected(); err != nil {
 		return err
 	} else if affected == 1 {
-		if t.ownerControl != nil {
-			var jobID string
-			if err := t.tx.QueryRow("SELECT job_id FROM task_requests WHERE key=?", key).Scan(&jobID); err != nil {
-				return err
-			}
-			if err := t.reconcileOwnerResponse(key, jobID); err != nil {
-				return err
-			}
-		}
+
 		return nil
 	}
 	return errors.New("request reservation is missing while finalizing")
@@ -202,9 +175,7 @@ func (t *taskTransaction) linkRequestTask(key, id string) error {
 	if rows != 1 {
 		return errors.New("request reservation is missing or already belongs to another task")
 	}
-	if err := t.bindOwnerRequest(key, id); err != nil {
-		return err
-	}
+
 	return nil
 }
 
@@ -265,32 +236,13 @@ func (s *Server) executeDurableTaskRequest(key, fingerprint string, operation fu
 		var released bool
 		s.mu.Lock()
 		err = s.withTaskDatabase(func(t *taskTransaction) error {
-			var u *ownerRequestUpdate
-			if t.ownerControl != nil {
-				var existingID string
-				if e := t.tx.QueryRow("SELECT job_id FROM task_requests WHERE key=?", key).Scan(&existingID); e != nil {
-					return e
-				}
-				if existingID == "" {
-					var e error
-					u, e = t.ownerRequest(key, "")
-					if e != nil {
-						return e
-					}
-				}
-			}
+
 			result, err := t.tx.Exec(`DELETE FROM task_requests WHERE key=? AND job_id='' AND response IS NULL`, key)
 			if err != nil {
 				return err
 			}
 			rows, err := result.RowsAffected()
 			released = rows == 1
-			if released {
-				if u != nil {
-					u.action = "release"
-					t.afterOwnerCommit = append(t.afterOwnerCommit, *u)
-				}
-			}
 			return err
 		})
 		s.mu.Unlock()

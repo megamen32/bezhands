@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -110,32 +109,7 @@ func TestPersonalCatalogOwnerEnrollment(t *testing.T) {
 	if beat() != 200 || pin("fixture-owner", "peer-identity", "owner-superuser") != 200 || pin("fixture-owner", "peer-identity", "other") == 200 || beat() != 200 {
 		t.Fatal("owner pin was not stable")
 	}
-	// Switch to a clean replica. Only the administrator's owner pin can
-	// authorize the next private heartbeat.
-	orderedMemberFixtureView(t, s, "member-mesh")
-	if err := s.seedOrderedFromLocal(); err != nil {
-		t.Fatal(err)
-	}
-	replica := membershipWriterNode(t, "replica")
-	orderedMemberFixtureView(t, replica, "member-mesh")
-	rows := append(s.ordered.Records("enrollment"), s.ordered.Records("member")...)
-	if err := replica.ordered.Merge(context.Background(), rows); err != nil {
-		t.Fatal(err)
-	}
-	if err := replica.projectOrdered(rows); err != nil {
-		t.Fatal(err)
-	}
-	parent := replica.agents["shell:peer"]
-	if parent == nil || len(sliceValue(parent.Meta["mcp_agents"])) != 0 {
-		t.Fatal("expected the enrollment without the local catalog")
-	}
-	if firstString(mapValue(parent.Meta["membership_catalog_owners"]), "UserIO") != "owner-superuser" {
-		t.Fatal("new coordinator lost the administrator's owner pin")
-	}
-	s = replica
-	if status := beat(); status != http.StatusOK {
-		t.Fatalf("personal heartbeat after failover: HTTP %d", status)
-	}
+
 }
 
 func TestMembershipExecutorCatalogValidation(t *testing.T) {

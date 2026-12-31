@@ -6,7 +6,6 @@ import (
 	"crypto/ed25519"
 	"crypto/tls"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,22 +20,18 @@ import (
 	shell "github.com/megamen32/gptadmin/go-shellmcp/runtime"
 )
 
-// An ordered coordinator owns the member executor queue:
-// a reader's embedded executor polls its own hub, the hub forwards the poll
-// with the node credential, and the command runs once on the reader.
-func TestOrderedCoordinatorServesMemberExecutorQueue(t *testing.T) {
+// One enrolled executor receives the operation and owns its physical effect.
+func TestEnrolledExecutorQueueRetry(t *testing.T) {
 	for _, field := range []string{"com.gptadmin/idempotencyKey", "com.gptadmin/operationID"} {
-		t.Run(field, func(t *testing.T) { orderedCoordinatorQueueRetry(t, field, false, false) })
+		t.Run(field, func(t *testing.T) { enrolledExecutorQueueRetry(t, field, false, false) })
 	}
-	t.Run("sequence-v1", func(t *testing.T) { orderedCoordinatorQueueRetry(t, "com.gptadmin/operationID", true, false) })
-	t.Run("sequence-v1-admission-binding", func(t *testing.T) { orderedCoordinatorQueueRetry(t, "com.gptadmin/operationID", true, true) })
+	t.Run("sequence-v1", func(t *testing.T) { enrolledExecutorQueueRetry(t, "com.gptadmin/operationID", true, false) })
+	t.Run("sequence-v1-admission-binding", func(t *testing.T) { enrolledExecutorQueueRetry(t, "com.gptadmin/operationID", true, true) })
 }
 
-func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced, bound bool, crossClient ...string) {
+func enrolledExecutorQueueRetry(t *testing.T, operationField string, sequenced, bound bool, crossClient ...string) {
 	dir := t.TempDir()
-	owner := newOrderedStandaloneHub(t, dir, "owner")
-	defer owner.Close()
-	namedCoordinator(t, owner)
+	owner := membershipWriterNode(t, "queue-owner")
 	owner.cfg.OperationSequenceV1 = sequenced
 
 	localKey := strings.Repeat("m", 32)
@@ -70,24 +65,14 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 	reader.nodePeerClient = cluster.Client()
 	reader.nodeIdentity = &nodeIdentity{NodeID: "mac", NodeKey: localKey, WriterURL: cluster.URL}
 
-	// Before the observer names a coordinator the same request must stay
-	// unanswered: a reader never keeps a queue of its own.
-	unnamed := newOrderedStandaloneHub(t, dir, "owner")
-	defer unnamed.Close()
-	response := httptest.NewRecorder()
-	unnamed.memberExecutorQueue(response, httptest.NewRequest(http.MethodGet, memberQueuePrefix+"mac", nil))
-	if response.Code != http.StatusServiceUnavailable {
-		t.Fatalf("ordered node without the coordinator role answered HTTP %d", response.Code)
-	}
-
 	workerConfig := shell.Config{OperationSequenceV1: sequenced, Name: "mac", Token: strings.Repeat("w", 32), HubURL: local.URL,
 		IdentityDir: filepath.Join(dir, "identity"), OutboxDir: filepath.Join(dir, "outbox"), SpillDir: filepath.Join(dir, "spill"),
 		DefaultCwd: dir, DefaultHome: dir, QueueEnabled: true, Mode: "long_poll", QueueTimeout: 1, QueueRetry: time.Second,
 		ExecTimeout: 10, LogLimit: 1024, DisableSelfUpdate: true}
 	var author ed25519.PrivateKey
 	if bound && len(crossClient) == 0 {
-		author = orderedFixtureKey(t)
-		workerConfig = orderedSignedWorker(t, dir, workerConfig, author.Public().(ed25519.PublicKey))
+		author = executorFixtureKey(t)
+		workerConfig = signedExecutorWorker(t, dir, workerConfig, author.Public().(ed25519.PublicKey))
 	}
 	worker := shell.New(workerConfig)
 	defer worker.Close()
@@ -144,7 +129,7 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 		}
 	}
 	if slug == "" {
-		t.Fatal("the reader's executor did not reach the ordered coordinator")
+		t.Fatal("the executor did not reach its enrolled Hub")
 	}
 	// The hub hands out its profile instructions once; the caller repeats the
 	// unexecuted call with the returned context, as every installed client does.
@@ -173,10 +158,10 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 				if signedArgs != nil {
 					args = signedArgs
 					if cmd != originalCommand {
-						_, args = orderedSignedArgs(t, author, identity["server_id"], fixtureBindingID, cmd)
+						_, args = signedExecutorArgs(t, author, identity["server_id"], fixtureBindingID, cmd)
 					}
 					if cmd != originalCommand || meta[nativeOperationSequenceField] != "1" {
-						args = orderedConflictArgs(t, author, args, meta)
+						args = signedExecutorConflictArgs(t, author, args, meta)
 					}
 				}
 			}
@@ -258,9 +243,9 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 			machine := owner.taskMachineIdentityLocked("shell:mac")
 			owner.mu.Unlock()
 			b := SequenceBinding{Subject: "admin", Client: clientID, Connection: stableManagedConnectionID(grant), Author: author.Public().(ed25519.PublicKey), Target: "shell:mac", Machine: machine}
-			proof = orderedSignedProof(t, b, author)
+			proof = signedExecutorProof(t, b, author)
 			fixtureBindingID = b.Selector()
-			meta, signedArgs = orderedSignedArgs(t, author, identity["server_id"], fixtureBindingID, originalCommand)
+			meta, signedArgs = signedExecutorArgs(t, author, identity["server_id"], fixtureBindingID, originalCommand)
 			body = makeBody(task.Context, originalCommand)
 			status, raw = call(body)
 		}
@@ -301,7 +286,7 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 	}
 	// The short command completes inside the call; the answer names the reader.
 	if status != 200 || !bytes.Contains(raw, []byte(`"server":"mac"`)) || !bytes.Contains(raw, []byte(`"stdout":"done"`)) {
-		t.Fatalf("ordered ingress did not run the command on the reader (HTTP %d): %.600s", status, strings.ReplaceAll(string(raw), "\n", " "))
+		t.Fatalf("enrolled command did not run (HTTP %d): %.600s", status, strings.ReplaceAll(string(raw), "\n", " "))
 	}
 	// The transport refreshes its authorization between deliveries. The bearer
 	// bytes change but the explicitly continued OAuth lineage and request do not.
@@ -316,7 +301,7 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 	caller = reissued
 	code, again := call(body)
 	if code != 200 || !bytes.Contains(again, []byte(`"server":"mac"`)) || !bytes.Contains(again, []byte(`"stdout":"done"`)) {
-		t.Fatalf("retry at ordered ingress lost the reader's answer (HTTP %d): %.600s", code, again)
+		t.Fatalf("retry lost the executor's answer (HTTP %d): %.600s", code, again)
 	}
 	if bound {
 		owner.mu.Lock()
@@ -334,20 +319,6 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 	_, conflict := call(makeBody(task.Context, "printf y >> invocations; printf changed"))
 	if !bytes.Contains(conflict, []byte("idempotency_conflict")) {
 		t.Fatalf("same request identity and different command must conflict: %.600s", conflict)
-	}
-	if !sequenced {
-		// A client can still reach the previous writer after polls have moved.
-		if err := writeOrderedStatus(owner.ordered.statusFile, []byte(`{"roles":{"coordinator":{"owner_node_id":"next"}}}`)); err != nil {
-			t.Fatal(err)
-		}
-		meta[operationField] = "after-demotion"
-		_, refused := call(makeBody(task.Context, "printf z >> invocations"))
-		owner.mu.Lock()
-		pending := len(owner.shellQueues["mac"])
-		owner.mu.Unlock()
-		if pending != 0 || !bytes.Contains(refused, []byte(`"executed":false`)) || !bytes.Contains(refused, []byte("ordered writer changed")) {
-			t.Fatalf("former writer retained %d routes; missing pre-dispatch refusal=%t", pending, !bytes.Contains(refused, []byte(`"executed":false`)))
-		}
 	}
 	if sequenced {
 		initialSequence := meta[nativeOperationSequenceField]
@@ -425,56 +396,6 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "invocations")); err != nil || string(data) != "x" {
 		t.Fatalf("expected one physical command on the reader, got %q (%v)", data, err)
-	}
-}
-
-func newOrderedStandaloneHub(t *testing.T, dir, label string) *Server {
-	t.Helper()
-	// FromEnv pins every state file to the configured root; isolate the root
-	// itself so nothing from this fixture reaches another test's files.
-	t.Setenv("GPTADMIN_ROOT", filepath.Join(dir, "coordinator-"+label))
-	t.Setenv("GPTADMIN_CONFIG_DIR", filepath.Join(dir, "coordinator-"+label, "config"))
-	cfg := FromEnv()
-	cfg.MeshMode = "ordered"
-	cfg.OrderedConfigFile = filepath.Join(cfg.ConfigDir, "missing-ordered.json")
-	s := New(cfg)
-	if err := s.startOrdered(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if s.ordered == nil {
-		t.Fatal("fixture is not an ordered node")
-	}
-	return s
-}
-
-func orderedCoordinatorHub(t *testing.T) *Server {
-	t.Helper()
-	s := newOrderedStandaloneHub(t, t.TempDir(), "owner")
-	t.Cleanup(func() { s.Close() })
-	s.ordered.statusFile = filepath.Join(s.cfg.ConfigDir, "owner-status.json")
-	view := fmt.Sprintf(`{"roles":{"coordinator":{"owner_node_id":%[1]q}},"alive_table":{%[1]q:{}}}`, s.ordered.id)
-	if err := os.WriteFile(s.ordered.statusFile, []byte(view), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return s
-}
-
-// namedCoordinator publishes what the mesh observer writes when it names
-// this node: the signed roster's coordinator role.
-func namedCoordinator(t *testing.T, s *Server) {
-	t.Helper()
-	s.ordered.statusFile = filepath.Join(s.cfg.ConfigDir, "owner-status.json")
-	view, err := json.Marshal(meshRoleView{Roles: map[string]struct {
-		Owner string `json:"owner_node_id"`
-	}{"coordinator": {Owner: s.ordered.id}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(s.ordered.statusFile, view, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !s.servesExecutorQueues() {
-		t.Fatal("named ordered coordinator does not own the executor queues")
 	}
 }
 

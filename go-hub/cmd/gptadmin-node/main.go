@@ -77,7 +77,7 @@ func main() {
 		return
 	}
 	cfg := hub.FromEnv()
-	if err := cfg.CheckStandaloneNodeAuthority(); err != nil {
+	if err := cfg.CheckStandaloneAuthority(); err != nil {
 		log.Fatal(err)
 	}
 	if err := shell.EnableNodeBudget(); err != nil {

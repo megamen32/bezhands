@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-var errFRPJoinLeader = errors.New("FRP relay enrollment requires the coordinator")
+var errFRPJoinWriter = errors.New("FRP relay enrollment requires the configured membership writer")
 
 // finishFRPRelayJoin takes ownership of membershipMu and releases it before DNS I/O.
 func (s *Server) finishFRPRelayJoin(w http.ResponseWriter, r *http.Request, grant *nodeJoinGrant, member, previous *nodeMember, now time.Time) {
@@ -20,7 +20,7 @@ func (s *Server) finishFRPRelayJoin(w http.ResponseWriter, r *http.Request, gran
 	firstJoin := !grant.Used
 	writerID, writerURL, revision := s.membership.WriterID, s.membership.WriterURL, s.membership.Revision
 	s.membershipMu.Unlock()
-	writerURL = s.sharedWriterURL(writerURL)
+
 	if member != nil {
 		if firstJoin {
 			s.rebuildMembershipRoutes()
@@ -43,7 +43,7 @@ func (s *Server) finishFRPRelayJoin(w http.ResponseWriter, r *http.Request, gran
 		writeJSON(w, code, map[string]any{"detail": err.Error()})
 		return
 	}
-	s.writeNodeJoinResponse(w, member, writerID, writerURL, revision, "")
+	s.writeNodeJoinResponse(w, member, writerID, writerURL, revision)
 }
 
 func (s *Server) enrollFRPRelayLocked(r *http.Request, grant *nodeJoinGrant, member, previous *nodeMember, now time.Time) (*nodeMember, frpDNSPublisher, int, error) {
@@ -60,8 +60,8 @@ func (s *Server) enrollFRPRelayLocked(r *http.Request, grant *nodeJoinGrant, mem
 	if !validFRPRelayIPv4(grant.FRPRelayIPv4) {
 		return nil, nil, http.StatusBadRequest, errors.New("invalid approved FRP relay IPv4 address")
 	}
-	if s.ordered == nil || !s.ordered.coordinator() {
-		return nil, nil, http.StatusServiceUnavailable, errFRPJoinLeader
+	if s.effectiveAuthMode() != "writer" {
+		return nil, nil, http.StatusServiceUnavailable, errFRPJoinWriter
 	}
 	publisher, err := frpDNSPublisherFromEnv(s.membership.FRPSpaceWebPool)
 	if err != nil {

@@ -268,11 +268,7 @@ func loadNodeMembershipView(path string) *nodeMembershipView {
 func (s *Server) persistMembershipStateLocked(state *nodeMembershipState) error {
 	// An unsuccessful transition must be retried even on an identical heartbeat.
 	state.UpdatedAt = time.Time{}
-	if s.ordered != nil {
-		if err := s.recordOrderedMembers(state); err != nil {
-			return err
-		}
-	}
+
 	return s.writeMembershipStateLocked(state)
 }
 
@@ -572,13 +568,9 @@ func (s *Server) nodeMemberAuth(r *http.Request) *nodeMember {
 		return nil
 	}
 	for _, member := range s.membership.Nodes {
-		if member != nil && member.OrderedRole != "leaf" && member.KeyHash != "" && member.KeyHash == digest {
+		if member != nil && member.OrderedRole == "" && member.KeyHash != "" && member.KeyHash == digest {
 			clone := *member
-			if (s.standbyListed() || clone.OrderedRole == standbyRole) && r.URL.Path != connectionRightsPath && r.URL.Path != "/admin/api/nodes/control-snapshot" {
-				if _, standby, allowed := s.rightsPeer(&clone); standby || !allowed {
-					return nil
-				}
-			}
+
 			return &clone
 		}
 	}
@@ -656,15 +648,7 @@ func staticNodePeersSummary(peers map[string]nodePeerRoute) map[string]nodePeerR
 func (s *Server) nodeMembershipHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	action := strings.TrimPrefix(r.URL.Path, "/admin/api/nodes")
-	if s.ordered != nil && r.Method == http.MethodPost {
-		switch action {
-		case "/join", "/join-preflight", "/join-user", "/grant", "/grant-user", "/disable", "/enable", "/heartbeat", "/catalog-owner":
-			if err := s.ordered.writable(); err != nil {
-				writeJSON(w, http.StatusConflict, map[string]any{"detail": err.Error()})
-				return
-			}
-		}
-	}
+
 	switch action {
 	case "", "/":
 		s.requireCtl(s.nodeMembershipList)(w, r)
@@ -674,8 +658,6 @@ func (s *Server) nodeMembershipHTTP(w http.ResponseWriter, r *http.Request) {
 		s.requireCtl(s.nodeCatalogOwner)(w, r)
 	case "/join", "/join-user":
 		s.nodeMembershipJoin(w, r)
-	case "/join-preflight":
-		s.orderedJoinPreflight(w, r)
 	case "/heartbeat":
 		s.nodeMembershipHeartbeat(w, r)
 	case "/connect":
@@ -961,7 +943,7 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 	staged := r.URL.Path == "/admin/api/nodes/join-user"
 	grant, ok := s.membership.Grants[nodeGrantIndex(bearer, staged)]
 	if !ok || grant == nil || (grant.Used && (grant.UsedBy != request.NodeID ||
-		(grant.FRPRelayIPv4 == "" && !pendingOrderedJoin(grant, s.membership.Nodes[request.NodeID], request)))) || !now.Before(grant.ExpiresAt) {
+		(grant.FRPRelayIPv4 == ""))) || !now.Before(grant.ExpiresAt) {
 		s.membershipMu.Unlock()
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "join grant is invalid, expired or already used"})
 		return
@@ -990,17 +972,9 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if request.OrderedNodeID != "" || request.OrderedRoot != "" || request.OrderedRole != "" {
-		if request.OrderedRole != "candidate" && request.OrderedRole != "leaf" && request.OrderedRole != standbyRole {
-			s.membershipMu.Unlock()
-			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "ordered_role must be explicitly set to candidate, leaf or standby"})
-			return
-		}
-		pin, err := s.orderedJoinRoot()
-		if err != nil || pin == "" || pin != request.OrderedRoot || !orderedJoinKey(request.OrderedNodeID) || staged || grant.FRPRelayIPv4 != "" {
-			s.membershipMu.Unlock()
-			writeJSON(w, http.StatusConflict, map[string]any{"detail": "ordered join requires a matching domain pin and node key"})
-			return
-		}
+		s.membershipMu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]any{"detail": "ordered enrollment has been retired"})
+		return
 	}
 	for _, member := range s.membership.Nodes {
 		if member.NodeID == request.NodeID {
@@ -1009,7 +983,7 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 		if member.State == nodeStateDisabled {
 			continue
 		}
-		if member.Name == request.Name || request.OrderedNodeID != "" && member.OrderedNodeID == request.OrderedNodeID {
+		if member.Name == request.Name {
 			s.membershipMu.Unlock()
 			writeJSON(w, http.StatusConflict, map[string]any{"detail": "node name already belongs to another member"})
 			return
@@ -1027,19 +1001,7 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "node identity differs from the enrolled member"})
 		return
 	}
-	if grant.Used && grant.FRPRelayIPv4 == "" {
-		saved := *previous
-		writerID, writerURL, revision := s.membership.WriterID, s.membership.WriterURL, s.membership.Revision
-		if err := s.setInvitationRetryLocked(grant, ""); err != nil {
-			s.membershipMu.Unlock()
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "cannot reserve invitation retry", "retryable": true})
-			return
-		}
-		s.membershipMu.Unlock()
-		s.finishOrderedJoin(w, r, request, &saved, writerID, s.sharedWriterURL(writerURL), revision, bearer)
-		return
-	}
-	member := &nodeMember{NodeID: request.NodeID, KeyHash: keyHash, Name: request.Name, OrderedRole: request.OrderedRole, OrderedNodeID: request.OrderedNodeID,
+	member := &nodeMember{NodeID: request.NodeID, KeyHash: keyHash, Name: request.Name,
 		Capabilities: normalizeNodeCapabilities(request.Capabilities), Endpoints: endpoints,
 		ConnectTo: connectTo, State: nodeStateJoining, LastSeen: now, LeaseExpires: now.Add(nodeLeaseTTL),
 		Build: strings.TrimSpace(request.Build.GitCommit), LocalID: strings.TrimSpace(request.LocalID)}
@@ -1077,18 +1039,17 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 	s.membership = &next
 	saved := *member
 	s.membershipMu.Unlock()
-	writerURL = s.sharedWriterURL(writerURL)
 	s.rebuildMembershipRoutes()
 	if staged {
 		writeJSON(w, http.StatusOK, map[string]any{"node_id": request.NodeID, "name": request.Name,
 			"state": nodeStateJoining, "membership_revision": revision, "writer_url": writerURL,
-			"writer_id": s.memberControlSourceID(writerID)})
+			"writer_id": writerID})
 		return
 	}
-	s.finishOrderedJoin(w, r, request, &saved, writerID, writerURL, revision, bearer)
+	s.writeNodeJoinResponse(w, &saved, writerID, writerURL, revision)
 }
 
-func (s *Server) writeNodeJoinResponse(w http.ResponseWriter, member *nodeMember, writerID, writerURL string, revision uint64, invitation string) {
+func (s *Server) writeNodeJoinResponse(w http.ResponseWriter, member *nodeMember, writerID, writerURL string, revision uint64) {
 	s.membershipMu.Lock()
 	var pool *frpSpaceWebPool
 	if s.membership != nil && s.membership.FRPSpaceWebPool != nil {
@@ -1098,12 +1059,10 @@ func (s *Server) writeNodeJoinResponse(w http.ResponseWriter, member *nodeMember
 	s.membershipMu.Unlock()
 	response := map[string]any{"node_id": member.NodeID, "name": member.Name,
 		"state": member.State, "generation": member.Generation, "membership_revision": revision,
-		"writer_id": s.memberControlSourceID(writerID), "writer_url": writerURL,
+		"writer_id": writerID, "writer_url": writerURL,
 		"auth_generation": s.writerAuthGeneration()}
-	if invitation != "" {
-		response["ordered_invitation"] = invitation
-	}
-	if pool != nil && member.OrderedRole != "leaf" && member.OrderedRole != standbyRole {
+
+	if pool != nil && member.OrderedRole == "" {
 		response["frp_spaceweb_pool"] = pool
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -1349,7 +1308,6 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 	revision := s.membership.Revision
 	writerID, writerURL := s.membership.WriterID, s.membership.WriterURL
 	s.membershipMu.Unlock()
-	writerURL = s.sharedWriterURL(writerURL)
 	// Liveness is independent of optional catalog acceptance. Publish committed
 	// routing transitions even if the descriptor update below is rejected.
 	if changed {
@@ -1393,22 +1351,12 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		s.refreshSearchCatalogHeartbeat(member.Name)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"revision": revision, "changed": revision != request.Revision,
-		"follower":  s.orderedVoter() && !s.ordered.coordinator(),
-		"writer_id": s.memberControlSourceID(writerID), "writer_url": writerURL, "writer_candidates": s.memberWriterCandidates(), "audit_recipient": s.authLocalID, "auth_generation": s.writerAuthGeneration(), "executor_catalog_status": request.ExecutorCatalogStatus})
+		"follower":  false,
+		"writer_id": writerID, "writer_url": writerURL, "audit_recipient": s.authLocalID, "auth_generation": s.writerAuthGeneration(), "executor_catalog_status": request.ExecutorCatalogStatus})
 }
 
 // Members pin the writer_id from enrollment in their reader auth store.
 // The physical coordinator remains visible in health and ingress observations.
-func (s *Server) orderedControlSourceID(writerID string) string {
-	if id := s.networkSource(); s.ordered != nil && id != "" {
-		return id
-	}
-	return writerID
-}
-
-func (s *Server) memberControlSourceID(writerID string) string {
-	return s.orderedControlSourceID(writerID)
-}
 
 func (s *Server) nodeMembershipGet(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -1424,7 +1372,6 @@ func (s *Server) nodeMembershipGet(w http.ResponseWriter, r *http.Request) {
 	}
 	s.membershipMu.Lock()
 	view := *s.membership
-	view.WriterID = s.orderedControlSourceID(view.WriterID)
 	raw, digest := membershipSnapshotJSON(&view)
 	revision := s.membership.Revision
 	s.membershipMu.Unlock()
@@ -1443,9 +1390,6 @@ func (s *Server) nodeMembershipControlSnapshot(w http.ResponseWriter, r *http.Re
 	if member := s.nodeMemberAuth(r); member == nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "node credential required", "next_step": secretCredentialHint})
 		return
-	} else if _, standby, allowed := s.rightsPeer(member); standby || !allowed && (s.standbyListed() || member.OrderedRole == standbyRole) {
-		writeJSON(w, 403, map[string]any{"detail": "full snapshot unavailable"})
-		return
 	}
 	if !s.authContinuityEnabled() {
 		writeJSON(w, http.StatusConflict, map[string]any{"detail": "control snapshots require auth continuity"})
@@ -1459,7 +1403,6 @@ func (s *Server) nodeMembershipControlSnapshot(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "auth store unavailable"})
 		return
 	}
-	bundle.WriterID = s.memberControlSourceID(bundle.WriterID)
 	snapshot := controlSnapshot{Revision: bundle.Generation, Generation: bundle.Generation, Bundle: bundle}
 	snapshot.InstructionSets = s.sharedInstructionSets()
 	snapshot.SHA256 = controlSnapshotChecksum(snapshot)
@@ -1515,10 +1458,7 @@ func (s *Server) nodeMembershipSetState(w http.ResponseWriter, r *http.Request, 
 func (s *Server) startMembershipLoops() {
 	s.membershipStop = make(chan struct{})
 	s.startNodeConnLoop()
-	if s.orderedVoter() {
-		s.membershipDone.Add(1)
-		go s.releaseMemberConns()
-	}
+
 	s.membershipDone.Add(1)
 	go s.connectionRightsLoop()
 	if s.membership != nil {
@@ -1528,7 +1468,7 @@ func (s *Server) startMembershipLoops() {
 	s.startBitwardenSync()
 	// Ordered readers also hold a replicated membership store. Its presence
 	// must not suppress their own authenticated lease and snapshot maintenance.
-	if s.nodeIdentity != nil && (s.ordered != nil || s.membership == nil) {
+	if s.nodeIdentity != nil && (s.membership == nil) {
 		s.membershipDone.Add(1)
 		go s.membershipMemberLoop()
 	}
@@ -1563,9 +1503,9 @@ func (s *Server) claimWriterMembership() {
 
 func (s *Server) membershipWriterLoop() {
 	defer s.membershipDone.Done()
-	if s.ordered == nil || s.effectiveAuthMode() == "writer" {
-		s.claimWriterMembership()
-	}
+
+	s.claimWriterMembership()
+
 	ticker := time.NewTicker(nodeHeartbeatInterval)
 	defer ticker.Stop()
 	for {
@@ -1731,7 +1671,7 @@ func (s *Server) memberHeartbeatInterval() time.Duration {
 func (s *Server) memberPollOriginFallback() string {
 	// Static reader configuration survives promotion. The current coordinator
 	// owns the queue locally even while its enrolled writer URL remains saved.
-	if s.cfg.AuthMode != "reader" && !s.orderedVoter() || (s.ordered != nil && s.ordered.coordinator()) {
+	if s.cfg.AuthMode != "reader" {
 		return ""
 	}
 	return s.memberWriterURL()
@@ -1948,10 +1888,7 @@ func (s *Server) memberLocalExecutorIdentity() (string, string, string) {
 }
 
 func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
-	if s.localStandby() {
-		s.pullStandby()
-		return
-	}
+
 	writer, client := s.memberWriterRoute(client)
 	if client == nil {
 		// This node leads now. It looked for the coordinator a moment ago.
@@ -2069,11 +2006,7 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 	}
 	if source := s.authSource(); source != "" && heartbeatResponse.WriterID != source {
 		s.memberTroubles.note(localName, troubleLogin, refusedWriter, 0, s.now())
-		if s.orderedVoter() {
-			// The snapshot itself proves whose it is, see takesControlSource.
-			s.membershipApplyControlSnapshot(client, writer)
-			return
-		}
+
 		log.Print("membership heartbeat rejected: control source differs from enrolled writer")
 		s.findMemberWriter(writer, "control source differs from enrolled writer")
 		return
@@ -2210,12 +2143,7 @@ func (s *Server) membershipApplyControlSnapshot(client *http.Client, writer stri
 }
 
 func (s *Server) membershipApplyControlSnapshotContext(ctx context.Context, client *http.Client, writer string) {
-	if s.localStandby() {
-		return
-	}
-	if s.ordered != nil && s.effectiveAuthMode() == "writer" {
-		return
-	}
+
 	limit := s.cfg.AuthSnapshotBudget + nodeControlEnvelopeHeadroom
 	response, err := doNodeJSONContext(ctx, client, http.MethodGet, writer+"/admin/api/nodes/control-snapshot",
 		"Bearer "+s.memberNodeKey(), nil, limit)
@@ -2232,15 +2160,13 @@ func (s *Server) membershipApplyControlSnapshotContext(ctx context.Context, clie
 		log.Printf("control snapshot malformed writer=%s", writer)
 		return
 	}
-	s.applyControlSnapshot(ctx, snapshot, writer, orderedObservation{})
+	s.applyControlSnapshot(snapshot, writer)
 }
 
 // applyControlSnapshot installs rights received from the writer, or from the
 // voter that stated held about them over the signed mesh.
-func (s *Server) applyControlSnapshot(ctx context.Context, snapshot controlSnapshot, writer string, held orderedObservation) {
-	if s.localStandby() {
-		return
-	}
+func (s *Server) applyControlSnapshot(snapshot controlSnapshot, writer string) {
+
 	if snapshot.SHA256 == "" || snapshot.SHA256 != controlSnapshotChecksum(snapshot) {
 		log.Printf("control snapshot checksum mismatch writer=%s", writer)
 		return
@@ -2249,7 +2175,7 @@ func (s *Server) applyControlSnapshot(ctx context.Context, snapshot controlSnaps
 		log.Printf("control snapshot generation mismatch writer=%s", writer)
 		return
 	}
-	if !s.takesControlSource(ctx, snapshot.Bundle, held) {
+	if !s.acceptsSnapshotSource(snapshot.Bundle.WriterID) {
 		log.Printf("control snapshot writer mismatch got=%s want=%s", snapshot.Bundle.WriterID, s.authSource())
 		return
 	}
@@ -2279,12 +2205,8 @@ func (s *Server) applyControlSnapshot(ctx context.Context, snapshot controlSnaps
 	s.authMu.Lock()
 	s.mu.Lock()
 	// A role can change while the authenticated snapshot is in flight.
-	if s.ordered != nil && s.effectiveAuthMode() == "writer" {
-		s.mu.Unlock()
-		s.authMu.Unlock()
-		return
-	}
-	if snapshot.Revision < s.authState.Generation || (snapshot.Revision == s.authState.Generation && s.authState.Generation != 0 && authSnapshotDigest(snapshot.Bundle) != s.authState.Digest && !s.replacesOwnRightsLocked()) {
+
+	if snapshot.Revision < s.authState.Generation || (snapshot.Revision == s.authState.Generation && s.authState.Generation != 0 && authSnapshotDigest(snapshot.Bundle) != s.authState.Digest) {
 		s.mu.Unlock()
 		s.authMu.Unlock()
 		log.Printf("control snapshot stale or inconsistent writer=%s", writer)
@@ -2305,7 +2227,7 @@ func (s *Server) applyControlSnapshot(ctx context.Context, snapshot controlSnaps
 	}
 	// Persist the fail-closed marker before changing either store. A crash or
 	// write failure leaves admission closed until the writer snapshot retries.
-	committed := s.beginAuthCommitLocked()
+	s.authState.Pending = true
 	err := writeAccessStateJSON(s.authStatePath(), s.authState, 4096)
 	if err == nil {
 		err = writeInstructionSetsStateAtomic(s.instructionSetsStatePath(), sets)
@@ -2316,7 +2238,6 @@ func (s *Server) applyControlSnapshot(ctx context.Context, snapshot controlSnaps
 		s.instructionSetsMu.Unlock()
 		err = s.commitAuthSnapshotLocked(snapshot.Bundle, true)
 	}
-	committed()
 	s.mu.Unlock()
 	s.authMu.Unlock()
 	if err != nil {
@@ -2402,4 +2323,12 @@ func doNodeJSONContext(ctx context.Context, client *http.Client, method, url, be
 		return nil, &nodeHTTPError{status: response.StatusCode, detail: strings.TrimSpace(string(detail))}
 	}
 	return io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
+}
+func (s *Server) sharedInstructionSets() *instructionSetsState {
+	s.instructionSetsMu.RLock()
+	defer s.instructionSetsMu.RUnlock()
+	if len(s.instructionSets) == 0 {
+		return nil
+	}
+	return &instructionSetsState{Sets: cloneInstructionSets(s.instructionSets)}
 }

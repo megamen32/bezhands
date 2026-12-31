@@ -111,9 +111,7 @@ func (s *Server) reserveInstallOwner(r *http.Request, target, tool string, args 
 	if local || parent == nil {
 		return http.StatusOK
 	}
-	if s.ordered != nil && s.ordered.writable() != nil {
-		return http.StatusConflict
-	}
+
 	if err := s.refreshAccessState(); err != nil {
 		return http.StatusServiceUnavailable
 	}
