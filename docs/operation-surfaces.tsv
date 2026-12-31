@@ -106,7 +106,6 @@ CLI	scripts/gptadmin_node_manage.py	full ui-publish	operator; installation scope
 CLI	scripts/gptadmin_node_manage.py	full uninstall	operator; installation scoped	--name! --purge --purge-and-delete-data	cmd_uninstall	no verified counterpart
 CLI	scripts/gptadmin_node_manage.py	full update	operator; installation scoped	--package --expected-revision --name --wait-secs --require-drain --node-public-url --legacy-public-origins --ordered-invitation --operation-deadline-secs --planned-profile --planned-receipt --ordered-domain-pubkey	cmd_update	no verified counterpart
 Catalog	control:hub	deployment	caller filtered	access_tools,authorization,id,installations,intents,references,title,topologies,writable	control_catalog.go	metadata: control_catalog
-Catalog	control:hub	failover	caller filtered	access,capabilities,id,notes,persistence,read_api,restart_required,schema,scope,title,writable,writer	control_catalog.go	metadata: control_catalog
 Catalog	control:hub	hub-shellmcp	caller filtered	access,capabilities,definitions,id,notes,persistence,read_api,restart_required,schema,scope,title,values,writable,writer	control_catalog.go	metadata: control_catalog
 Catalog	control:hub	network-proxy	caller filtered	access,capabilities,id,notes,persistence,read_api,restart_required,schema,scope,title,unavailable,values,writable,writer	control_catalog.go	metadata: control_catalog
 Catalog	control:hub	node-shellmcp	caller filtered	access,id,notes,persistence,read_api,restart_required,schema,scope,title,unavailable,writable,writer	control_catalog.go	metadata: control_catalog
@@ -179,9 +178,6 @@ HTTP	go-hub/internal/hub	GET /admin/api/connection-debug	s.requireCtl(s.connecti
 HTTP	go-hub/internal/hub	GET /admin/api/console	s.requireCtl(s.adminConsole))	admin_console.go:adminConsole	005f1b81c9eaae0d	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/diagnose	s.requireCtl(s.adminDiagnose))	server.go:adminDiagnose	f9af519b30a40901	related: diagnosis
 HTTP	go-hub/internal/hub	GET /admin/api/direct-mcp/pair-confirmation	s.requireCtl(s.adminPairConfirmation))	admin_pair_confirmation.go:adminPairConfirmation	8a3f14524d6f5573	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/failover	s.requireCtl(s.adminFailover))	failover.go:adminFailover	b14bbdda6b75d557	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/failover/reclaim	s.requireCtl(s.adminFailoverReclaim))	failover.go:adminFailoverReclaim	7806ecaa1916a7ec	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/failover/state	s.requireCtl(s.adminFailoverState))	failover.go:adminFailoverState	cdc569784cedb79b	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/handover	s.requireCtl(s.adminHandover))	server.go:adminHandover	1b47c6248cbed201	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/instruction-sets	s.requireCtl(s.adminInstructionSets))	named_instruction_sets.go:adminInstructionSets	5320f649e413e2e0	verified: instruction list
 HTTP	go-hub/internal/hub	GET /admin/api/instruction-sets/	s.requireCtl(s.adminInstructionSet))	named_instruction_sets.go:adminInstructionSet	bf80ef0456bd38da	verified: named non-default read
@@ -212,7 +208,6 @@ HTTP	go-hub/internal/hub	GET /admin/api/webhook-jobs	s.requireCtl(s.adminWebhook
 HTTP	go-hub/internal/hub	GET /admin/api/webhook-jobs/	s.requireCtl(s.adminWebhookJobEndpoint))	webhook_tools.go:adminWebhookJobEndpoint	cda28990c5eb582b	related: webhook job; published: GET /admin/api/webhook-jobs/{job_id}
 HTTP	go-hub/internal/hub	GET /admin/login	s.adminLogin)	server.go:adminLogin	ee72bb3878d01248	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
-HTTP	go-hub/internal/hub	GET /agent/	s.agentMCPEndpoint)	server.go:agentMCPEndpoint	f5e90a4c4ce0e0e8	no verified counterpart
 HTTP	go-hub/internal/hub	GET /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
 HTTP	go-hub/internal/hub	GET /api/v1/cloud-os/browser/connectors	s.cloudOSBrowserConnectors)	cloudos_shell.go:cloudOSBrowserConnectors	16df58ad2cfbcfbf	no verified counterpart
 HTTP	go-hub/internal/hub	GET /api/v1/cloud-os/shell/computers	s.cloudOSShellComputers)	cloudos_shell.go:cloudOSShellComputers	b3fedd2379414a4d	no verified counterpart
@@ -243,7 +238,6 @@ HTTP	go-hub/internal/hub	GET /webhook-routes/	s.requireCtl(s.webhookRoutesEndpoi
 HTTP	go-hub/internal/hub	HEAD /_file-share/	s.httpFileShare)	file_share.go:httpFileShare	804d556f762d3c26	no verified counterpart
 HTTP	go-hub/internal/hub	HEAD /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
 HTTP	go-hub/internal/hub	HEAD /bootstrap/	bootstrapNoStore(s.externalBootstrap))	external_bootstrap.go:externalBootstrap	294b9568bc754cbf	no verified counterpart
-HTTP	go-hub/internal/hub	OPTIONS /agent/	s.agentMCPEndpoint)	server.go:agentMCPEndpoint	f5e90a4c4ce0e0e8	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	5f89a7050d9ca5f2	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	f4cad1bdaf3d1b4c	no verified counterpart
@@ -257,8 +251,6 @@ HTTP	go-hub/internal/hub	POST /admin/api/auth/rotate-oauth	s.requireCtl(s.adminR
 HTTP	go-hub/internal/hub	POST /admin/api/bootstrap-links	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/bootstrap-links/	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/clients/revoke-all	s.requireCtl(s.adminClientsRevokeAll))	server.go:adminClientsRevokeAll	4f6ffdbdb4cf35d5	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/failover	s.requireCtl(s.adminFailover))	failover.go:adminFailover	b14bbdda6b75d557	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/failover/reclaim/accept	s.requireCtl(s.adminFailoverReclaimAccept))	failover.go:adminFailoverReclaimAccept	20c12272e873ad0c	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/handover	s.requireCtl(s.adminHandover))	server.go:adminHandover	1b47c6248cbed201	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/mcp/issue-token	s.requireCtl(s.trackAccessOperation(s.adminMCPIssueToken)))	server.go:adminMCPIssueToken	d25a43093003efbe	related: client issuance
 HTTP	go-hub/internal/hub	POST /admin/api/mcp/manage	s.requireCtl(s.handleAdminMCPManage))	mcp_manage_admin.go:handleAdminMCPManage	6538fd745b93e716	related: child config
@@ -299,7 +291,6 @@ HTTP	go-hub/internal/hub	POST /admin/api/telemetry/event	s.requireCtl(s.adminTel
 HTTP	go-hub/internal/hub	POST /admin/api/update	s.requireCtl(s.adminTriggerUpdate))	server.go:adminTriggerUpdate	a7287cecfec44135	partial: legacy launcher
 HTTP	go-hub/internal/hub	POST /admin/login	s.adminLogin)	server.go:adminLogin	ee72bb3878d01248	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
-HTTP	go-hub/internal/hub	POST /agent/	s.agentMCPEndpoint)	server.go:agentMCPEndpoint	f5e90a4c4ce0e0e8	no verified counterpart
 HTTP	go-hub/internal/hub	POST /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
 HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/browser/click	s.cloudOSBrowserClick)	cloudos_shell.go:cloudOSBrowserClick	2ff003371238c465	no verified counterpart
 HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/browser/navigate	s.cloudOSBrowserNavigate)	cloudos_shell.go:cloudOSBrowserNavigate	ab5935334ceb3936	no verified counterpart

@@ -48,10 +48,6 @@ func TestHandoverStatusSeparatesInspectionsFromActions(t *testing.T) {
 	if update["manual_update_action"] != "sudo gptadmin node autoupdate run" || update["manual_update_note"] == "" || update["hold_note"] == "" {
 		t.Fatalf("mutation and unknown-outcome guidance missing: %#v", update)
 	}
-	haos := hints["haos_failover"].(map[string]any)
-	if !strings.Contains(haos["note"].(string), "отдельный promotion controller") || !strings.Contains(haos["inspect"].(string), "failover.maintenance_until") {
-		t.Fatalf("HAOS ownership guidance missing: %#v", haos)
-	}
 	if !strings.Contains(hints["local_handover"].(string), "отсутствии файла") {
 		t.Fatal("missing-file idle caveat missing")
 	}
@@ -59,7 +55,9 @@ func TestHandoverStatusSeparatesInspectionsFromActions(t *testing.T) {
 
 func TestHandoverStatusNotAdvertised(t *testing.T) {
 	for _, tool := range hubTools() {
-		if tool["name"] == "handover_status" { t.Fatal("retired tool advertised") }
+		if tool["name"] == "handover_status" {
+			t.Fatal("retired tool advertised")
+		}
 	}
 }
 

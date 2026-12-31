@@ -50,42 +50,6 @@ func (s *Server) authSource() string {
 	return s.cfg.AuthSourceID
 }
 
-// recordedNetworkSource reads the id out of the state a node starts with. A
-// state of the previous version does not name it, but holds it: a reader keeps
-// the announced id, the first coordinator its own. pin is that version's
-// setting for a coordinator which had already changed.
-func recordedNetworkSource(state authSnapshotState, pin string) string {
-	switch {
-	case state.Generation == 0:
-		return ""
-	case state.ControlSource != "":
-		return state.ControlSource
-	case !state.ReadOnly && pin != "":
-		return pin
-	}
-	return state.WriterID
-}
-
-// adoptRecordedSource makes a voter go by the rights it holds. Its settings
-// and enrollment may still name a coordinator from before the ordered mode.
-func (s *Server) adoptRecordedSource() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	// REMOVE_AFTER(1279): from then on every state names the id itself.
-	pin := s.cfg.LegacyMemberControlSource
-	id := recordedNetworkSource(s.authState, pin)
-	if id == "" {
-		return
-	}
-	s.controlSource.Store(&id)
-	s.authState.ControlSource = id
-	if s.authState.ReadOnly {
-		s.followSourceLocked(s.authState.WriterID)
-	} else {
-		s.followSourceLocked(id)
-	}
-}
-
 func (s *Server) followSourceLocked(id string) {
 	if id == "" {
 		return
