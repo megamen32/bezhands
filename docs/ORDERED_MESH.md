@@ -174,6 +174,28 @@ the candidate with nginx config validation and isolated heartbeat, MCP, browser
 and lost-agreement checks. Coordinate activation via the managed ingress
 controller; retain the admission pause if rollback would select a reader.
 
+### Manual recovery with one of four candidates
+
+There is no supported root command to force a candidate to become writer.
+Three candidates returning with the same old signed roster can confirm writes
+without the fourth. The fourth cannot distinguish stopped peers from peers
+that are running but cut off from it. Its new signed roster, a higher serial,
+or a DNS change does not invalidate the old roster on those peers.
+
+Preparing safe manual recovery therefore requires a fence enforced by the old
+majority before the outage, or an independent fence the operator can verify
+during the outage. It must keep the old majority from authorizing shared
+writes until it has adopted the restored authority, including after process
+restart. A future rollback must restore the original ordering in a newer
+authorized revision, not reinstall the old revision or lift the fence before
+the writer handoff is complete.
+
+The roster signing key is not implied by candidate status: publishing uses
+`domain.key` alongside the signed roster (or `successor.key` after signer
+rotation). A public domain pin or node identity key cannot replace it.
+Do not generate a new domain key or copy an old roster over the installed one
+to recover writes.
+
 ## Record exchange
 
 One exchange runs per peer, over MeshD when it is configured and over the private
