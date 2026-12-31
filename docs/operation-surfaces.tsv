@@ -77,6 +77,8 @@ CLI	scripts/gptadmin_node_macos_manage.py	full autoupdate enable	operator; insta
 CLI	scripts/gptadmin_node_macos_manage.py	full autoupdate run	operator; installation scoped	<action>=status|enable|disable|run?	cmd_autoupdate	operator only: Full updater
 CLI	scripts/gptadmin_node_macos_manage.py	full autoupdate status	operator; installation scoped	<action>=status|enable|disable|run?	cmd_autoupdate	operator only: Full updater
 CLI	scripts/gptadmin_node_macos_manage.py	full install	operator; installation scoped	--package! --allow-dirty	cmd_install	no verified counterpart
+CLI	scripts/gptadmin_node_macos_manage.py	full root-service install	operator; installation scoped	<action>=install|remove!	cmd_root_service	no verified counterpart
+CLI	scripts/gptadmin_node_macos_manage.py	full root-service remove	operator; installation scoped	<action>=install|remove!	cmd_root_service	no verified counterpart
 CLI	scripts/gptadmin_node_macos_manage.py	full status	operator; installation scoped		cmd_status	related: local vs remote status
 CLI	scripts/gptadmin_node_macos_manage.py	full uninstall	operator; installation scoped	--purge	cmd_uninstall	no verified counterpart
 CLI	scripts/gptadmin_node_manage.py	full autoupdate disable	operator; installation scoped	<action>=status|enable|disable|run? --channel=stable|fleet|dev	cmd_autoupdate	operator only: Full updater

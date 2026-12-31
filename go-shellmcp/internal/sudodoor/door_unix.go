@@ -43,6 +43,7 @@ type Door struct {
 	mu      sync.Mutex
 	stopped bool
 	running map[*exec.Cmd]bool
+	left    sync.WaitGroup
 }
 
 type request struct {
@@ -119,6 +120,10 @@ func stop(cmd *exec.Cmd) {
 	time.AfterFunc(stopWait, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 }
 
+// Wait returns when its last program has ended. Close first: until then new
+// ones may come.
+func (d *Door) Wait() { d.left.Wait() }
+
 func (d *Door) serve() {
 	for {
 		conn, err := d.listener.AcceptUnix()
@@ -169,6 +174,7 @@ func (d *Door) answer(conn *net.UnixConn) reply {
 	d.mu.Lock()
 	delete(d.running, cmd)
 	d.mu.Unlock()
+	d.left.Done()
 	return exitReply(cmd, err)
 }
 
@@ -182,6 +188,7 @@ func (d *Door) start(cmd *exec.Cmd) error {
 		return err
 	}
 	d.running[cmd] = true
+	d.left.Add(1)
 	return nil
 }
 
@@ -307,7 +314,7 @@ func openNull(stream int) error {
 	if err != nil || null == stream {
 		return err
 	}
-	return dup(null, stream)
+	return Dup(null, stream)
 }
 
 const closedHint = `sudo: root on this machine is given by the owner, and this command did not ask for it.

@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/nodebudget"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/osuser"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/output"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/rootservice"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/sudodoor"
 	"github.com/megamen32/gptadmin/go-shellmcp/receiptredaction"
 )
@@ -53,6 +56,9 @@ type Request struct {
 	InheritedEnvironment []string                         `json:"-"` // protected worker bootstrap only
 	// Sudo says what the word sudo does in this command.
 	Sudo SudoRule `json:"-"`
+	// Root is the owner's permit for the root service, where this client has no
+	// root of its own.
+	Root rootservice.Permit `json:"-"`
 	// SealedSpill opens the encrypted file for a stream that outgrows the inline
 	// limit. The result then carries raw streams for FinishSealed, never for a
 	// client, and nothing reaches the disk in the clear.
@@ -196,6 +202,9 @@ func runInternal(ctx context.Context, req Request, limitBytes int64, emit func(E
 	if !throughSudo {
 		for k, v := range req.Env {
 			env = append(env, k+"="+v)
+		}
+		if door != nil {
+			env = append(env, "PATH="+door.Dir()+string(os.PathListSeparator)+lastValue(env, "PATH"))
 		}
 	}
 	cmd.Env = env
@@ -663,10 +672,30 @@ func runsThroughSudo(user string, explicit bool) bool {
 	return runtime.GOOS != "windows" && user != "" && user != "root" && (explicit || os.Geteuid() == 0)
 }
 
+type sudoDoor interface {
+	Dir() string     // goes first in PATH
+	Program() string // instead of sudo
+	Close()
+	Stop()
+}
+
 // openSudoDoor makes the word sudo work, or explain itself, in a command of the
-// ordinary user. The client has to be root to have something to give.
-func openSudoDoor(req Request) (*sudodoor.Door, error) {
+// ordinary user. The client has to be root to have something to give, or the
+// root service of the machine has.
+func openSudoDoor(req Request) (sudoDoor, error) {
 	target, explicit := targetRunUser(req)
+	if !osuser.Privileged() && rootservice.Present() {
+		if req.Root.Signed != "" {
+			door, err := rootservice.Open(req.Root)
+			if err != nil {
+				return nil, err
+			}
+			return door, nil
+		}
+		if explicit && target != req.DefaultUser {
+			return nil, errors.New("root on this machine is given by the owner, and they did not allow it for this command: send it through the Hub, or ask the owner to choose a mode for this machine on the page of root permissions")
+		}
+	}
 	if req.Sudo == "" || !runsThroughSudo(target, explicit) || os.Geteuid() != 0 {
 		return nil, nil
 	}
@@ -678,10 +707,14 @@ func openSudoDoor(req Request) (*sudodoor.Door, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sudodoor.Open(program, sudodoor.Caller{Name: target, UID: int(account.UID), GID: int(account.GID)}, req.Sudo == SudoAllowed)
+	door, err := sudodoor.Open(program, sudodoor.Caller{Name: target, UID: int(account.UID), GID: int(account.GID)}, req.Sudo == SudoAllowed)
+	if err != nil {
+		return nil, err
+	}
+	return door, nil
 }
 
-func buildCommand(ctx context.Context, req Request, door *sudodoor.Door) (*exec.Cmd, string) {
+func buildCommand(ctx context.Context, req Request, door sudoDoor) (*exec.Cmd, string) {
 	user, explicit := targetRunUser(req)
 	if useAndroidShizuku(req, user, explicit) {
 		return exec.CommandContext(ctx, shizukuRishPath(req), "-c", stripLeadingSudo(req.Cmd)), "shizuku"
@@ -710,10 +743,44 @@ func buildCommand(ctx context.Context, req Request, door *sudodoor.Door) (*exec.
 		}
 		return cmd, user
 	}
+	if door != nil {
+		return throughService(ctx, req, door, user, explicit)
+	}
 	if req.Argv != nil {
 		return exec.CommandContext(ctx, req.Argv[0], req.Argv[1:]...), ""
 	}
 	return exec.CommandContext(ctx, shellName(), shellArg(), req.Cmd), ""
+}
+
+// throughService runs a permitted command where only the root service has root:
+// the command itself as root when that was asked, else only its own sudo.
+func throughService(ctx context.Context, req Request, door sudoDoor, user string, explicit bool) (*exec.Cmd, string) {
+	program := req.Argv
+	if program == nil {
+		program = []string{shellName(), shellArg(), req.Cmd}
+	}
+	if explicit && user != req.DefaultUser {
+		sudo := []string{door.Program(), "-H", "-u", user}
+		if names := slices.Sorted(maps.Keys(req.Env)); len(names) > 0 {
+			sudo = append(sudo, "--preserve-env="+strings.Join(names, ","))
+		}
+		program = append(append(sudo, "--"), program...)
+	} else {
+		user = ""
+		if program[0] == "sudo" {
+			program = append([]string{door.Program()}, program[1:]...)
+		}
+	}
+	return exec.CommandContext(ctx, program[0], program[1:]...), user
+}
+
+func lastValue(env []string, name string) string {
+	for _, pair := range slices.Backward(env) {
+		if value, ok := strings.CutPrefix(pair, name+"="); ok {
+			return value
+		}
+	}
+	return ""
 }
 
 func validateEnvironment(environment map[string]string) error {

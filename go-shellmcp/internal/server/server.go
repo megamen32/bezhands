@@ -33,6 +33,7 @@ import (
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/osuser"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/output"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/security"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/rootservice"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/shell"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/sshexec"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/supervisor"
@@ -855,7 +856,7 @@ func (s *Server) applyDefaults(req *shell.Request) {
 		req.SpillDir = s.cfg.SpillDir
 	}
 	if req.DefaultUser == "" {
-		req.DefaultUser = s.cfg.DefaultUser
+		req.DefaultUser = s.ordinaryUser()
 	}
 	if req.DefaultCwd == "" {
 		req.DefaultCwd = s.cfg.DefaultCwd
@@ -1466,7 +1467,7 @@ func (s *Server) newBeat() hub.Beat {
 	beat := hub.NewBeat(s.identity, s.cfg.BaseURL, s.cfg.Mode, parseBuildVersion(BuildVersion))
 	beat.Hostname = s.displayHostname
 	beat.GitCommit = GitCommit
-	beat.DefaultUser = s.cfg.DefaultUser
+	beat.DefaultUser = s.ordinaryUser()
 	beat.RootDoor, beat.RunsAs, beat.RootChildren = s.rootFacts()
 	beat.DefaultHome = s.cfg.DefaultHome
 	beat.DefaultCwd = s.cfg.DefaultCwd
@@ -1659,6 +1660,9 @@ func (s *Server) startPolledJob(ctx context.Context, q hub.QueueJob) error {
 		req := shellRequestFromQueueJob(q, s.cfg.SpillDir)
 		s.applyDefaults(&req)
 		req.Sudo = s.sudoRule(q.RootAllowed)
+		if q.RootPermit != "" {
+			req.Root = rootservice.Permit{Job: q.ID, Signed: q.RootPermit}
+		}
 		run = s.operationShellCallback(q.OperationID, q.ID, req, q.ExecutionOrigin)
 	}
 	if q.Record != nil {
