@@ -7,10 +7,12 @@ the expected download URLs — without actually executing them.
 import fcntl
 import io
 import os
+import platform
 import pty
 import re
 import runpy
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -100,13 +102,38 @@ def _hermetic_managed_node_default(monkeypatch, tmp_path):
     monkeypatch.setenv('GPTADMIN_NODE_BIN', str(tmp_path / 'no-managed-node-here'))
 
 
+# The code of the stand-in for the native bezhands: x86-64 Linux assembly that prints its
+# arguments separated by single spaces, then a newline, and exits 0 (as --64):
+#   mov edi,1; mov ebx,1; 1: mov rsi,[rsp+rbx*8+8]; test rsi,rsi; jz 3f    # stdout; i = 1; argv[i]
+#   mov rdx,rsi; 2: cmp byte [rdx],0; je 4f; inc rdx; jmp 2b                # the end of the string
+#   4: sub rdx,rsi; mov eax,1; syscall                                       # write(1, argv[i], length)
+#   inc rbx; cmp rbx,[rsp]; je 3f                                            # that was the last argument
+#   mov byte [rsp-8],' '; lea rsi,[rsp-8]; mov edx,1; mov eax,1; syscall; jmp 1b
+#   3: mov byte [rsp-8],'\n'; lea rsi,[rsp-8]; mov edx,1; mov eax,1; syscall
+#   mov eax,60; xor edi,edi; syscall                                         # exit(0)
+STANDIN_CODE = bytes.fromhex(
+    'bf01000000bb01000000488b74dc084885f67438'
+    '4889f2803a00740548ffc2ebf6'
+    '4829f2b8010000000f05'
+    '48ffc3483b1c247418'
+    'c64424f820488d7424f8ba01000000b8010000000f05ebbe'
+    'c64424f80a488d7424f8ba01000000b8010000000f05'
+    'b83c00000031ff0f05')
+
+
 def _elf_cli():
-    """A real ELF that prints its arguments stands in for the native bezhands."""
-    echo = shutil.which('echo')
-    data = Path(echo).read_bytes() if echo else b''
-    if not data.startswith(b'\x7fELF'):
-        pytest.skip('no standalone echo binary to stand in for the native CLI')
-    return data
+    """A static x86-64 ELF that prints its arguments stands in for the native bezhands.
+
+    Copying /usr/bin/echo no longer works: Ubuntu 26.04 (the CI image) routes it to a multi-call
+    coreutils dispatcher that refuses to run under another name.
+    """
+    if sys.platform != 'linux' or platform.machine() != 'x86_64':
+        pytest.skip('the stand-in for the native CLI is an x86-64 Linux program')
+    base, code_at = 0x400000, 64 + 56  # the ELF header and one program header precede the code
+    size = code_at + len(STANDIN_CODE)
+    elf = struct.pack('<16sHHIQQQIHHHHHH', b'\x7fELF\x02\x01\x01' + b'\0' * 9, 2, 0x3e, 1, base + code_at, 64, 0, 0, 64, 56, 1, 64, 0, 0)
+    load = struct.pack('<IIQQQQQQ', 1, 5, 0, base, base, size, size, 0x1000)  # PT_LOAD, read and execute
+    return elf + load + STANDIN_CODE
 
 
 def _native_fixture(tmp_path, archive_members=None, with_native=True, **overrides):
