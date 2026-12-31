@@ -706,7 +706,9 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 	}
 	if string(request.Body) == `"ordered-admission-v1"` {
 		if s.ordered.currentPeer(context.Background(), request.Peer) {
-			_, _ = conn.Write(orderedJSON(s.orderedAdmission()))
+			observation := s.orderedAdmission()
+			observation.Turns = true
+			_, _ = conn.Write(orderedJSON(observation))
 		}
 		return
 	}
