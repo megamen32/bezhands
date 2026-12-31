@@ -18,7 +18,9 @@ func TestSkipReasonTable(t *testing.T) {
 		{"organisation login", cipherDoc{Type: 1, OrganizationID: "o", Login: login}, ""},
 		{"deleted", cipherDoc{Type: 1, OrganizationID: "o", Login: login, DeletedDate: strp("2026-01-01")}, skipDeleted},
 		{"empty deleted date is not deleted", cipherDoc{Type: 1, OrganizationID: "o", Login: login, DeletedDate: strp("")}, ""},
-		{"note", cipherDoc{Type: 2, OrganizationID: "o", Login: login}, skipType},
+		{"note outside the agents folder", cipherDoc{Type: 2, OrganizationID: "o", CollectionIDs: []string{"other"}}, skipType},
+		{"note in the agents folder", cipherDoc{Type: 2, OrganizationID: "o", CollectionIDs: []string{"other", "agents"}}, ""},
+		{"personal note", cipherDoc{Type: 2, CollectionIDs: []string{"agents"}}, skipPersonal},
 		{"card", cipherDoc{Type: 3, OrganizationID: "o", Login: login}, skipType},
 		{"personal vault", cipherDoc{Type: 1, Login: login}, skipPersonal},
 		{"no login object is not a login without a password", cipherDoc{Type: 1, OrganizationID: "o"}, ""},
@@ -27,7 +29,7 @@ func TestSkipReasonTable(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := skipReason(tt.c); got != tt.want {
+			if got := skipReason(tt.c, map[string]bool{"agents": true}); got != tt.want {
 				t.Errorf("skipReason = %q, want %q", got, tt.want)
 			}
 		})

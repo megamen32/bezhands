@@ -229,3 +229,26 @@ func TestUniqueNamesDoesNotChangeInput(t *testing.T) {
 		t.Error("UniqueNames changed its input")
 	}
 }
+
+func TestNoteMapsToAReadOnlySecret(t *testing.T) {
+	got := ToSecret(Login{ID: "1f", Name: "keen key", Password: "made-up", Note: true})
+	if got.External != "bitwarden:note:1f" || got.Name != "keen-key" || got.Value != "made-up" || !ReadOnly(got.External) {
+		t.Fatalf("note secret = %+v", got)
+	}
+	if ReadOnly(ToSecret(Login{ID: "1f"}).External) {
+		t.Fatal("a login is not read only")
+	}
+}
+
+func TestUnreadableNoteIsNotForgotten(t *testing.T) {
+	last := map[string]Copied{"bitwarden:note:n1": {ValueHash: "h", MissingReads: 1}}
+	actions, err := Plan([]byte("k"), last, nil, []string{"n1"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range actions {
+		if a.Kind != ActionNothing {
+			t.Fatalf("unreadable note: %+v", a)
+		}
+	}
+}
