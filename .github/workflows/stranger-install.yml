@@ -1,0 +1,56 @@
+name: BezHands stranger install path
+'on':
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: stranger-install-${{ github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  ubuntu:
+    name: A stranger on a plain Ubuntu machine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      # A desktop session starts the user's service manager by itself; a fresh
+      # virtual machine without an open session does not.
+      - name: Give the user the session a desktop has
+        run: |
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@$(id -u)"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Install the browser that plays the person
+        run: |
+          set -euo pipefail
+          venv="$RUNNER_TEMP/venv"
+          python3 -m venv "$venv"
+          "$venv/bin/python" -m pip install 'playwright==1.61.0'
+          PLAYWRIGHT_SKIP_BROWSER_GC=1 "$venv/bin/python" -m playwright install --with-deps chromium --only-shell
+      # The job is green only when the whole path works on the published
+      # release; the report names the broken step and what a newcomer guesses.
+      - name: Walk the path on the published release
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+          work="$RUNNER_TEMP/stranger"
+          mkdir -p "$work"
+          status=0
+          "$RUNNER_TEMP/venv/bin/python" tests/e2e/install/stranger_path.py --work "$work" | tee "$work/console.txt" || status=$?
+          if [ -f "$work/stranger-report.md" ]; then cat "$work/stranger-report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: stranger-report
+          path: |
+            ${{ runner.temp }}/stranger/stranger-report.md
+            ${{ runner.temp }}/stranger/stranger-report.json
+          if-no-files-found: warn
+          retention-days: 14

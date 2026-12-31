@@ -1,0 +1,668 @@
+#!/usr/bin/env python3
+"""A stranger's whole path through the latest published BezHands release.
+
+Everything below is what a person is told on the landing page and by the
+product itself: the site command exactly as written, the installer's questions
+answered with their defaults (Full, the automatic address, continue), the
+/connect page, the hub's own sign-in and consent screens, ``bezhands mcp
+add``, the «Подключения» screen and ``bezhands uninstall``. The MCP client is
+the official MCP Inspector, the machine has no domain of its own and the whole
+path runs as an ordinary user without sudo.
+
+The report (Markdown on stdout and ``stranger-report.json`` in the work
+directory) names the step that broke and lists what a newcomer has to guess.
+
+Usage: python3 stranger_path.py [--work DIR]
+Only the standard library is imported here; Playwright is imported when the
+first browser step runs.
+"""
+import argparse
+import datetime
+import fcntl
+import json
+import os
+import platform
+import pty
+import re
+import select
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import termios
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+INSPECTOR_VERSION = '2.21.0'
+INSPECTOR = ['npx', '--yes', '@modelcontextprotocol/inspector@' + INSPECTOR_VERSION, '--cli']
+README_COMMAND = 'curl -s https://became.bezrabotnyi.com/install.sh | bash'
+CONNECTION = 'inspector-stranger'   # the name a person types on the consent screen
+CHILD = 'stranger-child'
+CHILD_SERVER = '''#!/usr/bin/env python3
+# The smallest MCP server: one tool, one line of JSON per request.
+import json, sys
+TOOLS = [{"name": "hello", "description": "Answers with the text it was given.",
+          "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}]
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request.get("method")
+    if request.get("id") is None:
+        continue
+    if method == "initialize":
+        result = {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "stranger-child", "version": "1"}}
+    elif method == "tools/list":
+        result = {"tools": TOOLS}
+    elif method == "tools/call":
+        result = {"content": [{"type": "text", "text": "hello " + request["params"]["arguments"].get("text", "")}],
+                  "isError": False}
+    else:
+        result = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+'''
+
+
+class StepFailure(Exception):
+    """A step of the path did not do what the product promises a person."""
+
+
+class NotYet(LookupError):
+    """The thing is not there yet; it may appear in a moment."""
+
+
+# ===== Decisions (pure) =====
+
+def parse_public_url(text):
+    """The address the installer tells a person to open. Pure."""
+    found = re.search(r'Откройте (https://\S+)/connect', text)
+    if not found:
+        missing = ' (it says the server has no address yet)' if 'Готово, но адреса в интернете' in text else ''
+        raise StepFailure('the installer gave no public address' + missing)
+    return found.group(1).rstrip('.,;')
+
+
+def env_value(text, key, default=None):
+    """One value of the settings file, the way a person reads it with grep. Pure."""
+    for row in text.splitlines():
+        name, separator, value = row.partition('=')
+        if separator and name.strip() == key:
+            return value.strip().strip('"\'')
+    if default is None:
+        raise StepFailure(f'{key} is not in the settings file')
+    return default
+
+
+def redact(text):
+    """Hide credential values; a report is public. Pure."""
+    text = re.sub(r'(?i)((?:password|token|secret|key|verifier)["\']?\s*[=:]\s*["\']?)([^\s"\'`,;&|)]+)',
+                  r'\1[hidden]', str(text))
+    return re.sub(r'([?&]code=)([^&\s]+)', r'\1[hidden]', text)
+
+
+def tail(text, size=600):
+    """The end of a log, on one line. Pure."""
+    return redact(' ⏎ '.join(str(text).strip().splitlines()[-40:]))[-size:]
+
+
+def cell(text, size=400):
+    """One Markdown table cell. Pure."""
+    return redact(' '.join(str(text).split())).replace('|', '\\|').replace('⏎', '·')[:size]
+
+
+def result_of(envelope):
+    """The tool result inside an Inspector ``--format json`` envelope. Pure."""
+    return envelope.get('result', envelope) if isinstance(envelope, dict) else {}
+
+
+def facade(call, tool, arguments):
+    """Call a hub tool; once it may only ask for the instruction context. Pure."""
+    result = result_of(call(tool, arguments))
+    details = result.get('structuredContent') or {}
+    asked = details.get('executed') is False and details.get('context') \
+        and (details.get('error') or {}).get('code') == 'instructions_required'
+    if result.get('isError') and asked:
+        result = result_of(call(tool, {**arguments, 'context': details['context']}))
+        details = result.get('structuredContent') or {}
+    if result.get('isError'):
+        raise StepFailure(f'{tool} refused: {redact(json.dumps(details or result, ensure_ascii=False)[:400])}')
+    return details
+
+
+def call_code(target, tool, arguments):
+    """JavaScript for the hub's exec tool: one call to one target. Pure."""
+    return 'return await mcp.call(%s);' % ', '.join(json.dumps(part, ensure_ascii=False) for part in (target, tool, arguments))
+
+
+def rows_of(details):
+    return [row for row in (details.get('servers') or []) if isinstance(row, dict)]
+
+
+def find_host(details):
+    """This machine among the discover rows. Pure."""
+    for row in rows_of(details):
+        if str(row.get('server_id', '')).startswith('shell:') and row.get('status', 'online') == 'online':
+            return row['server_id']
+    raise StepFailure('discover lists no machine of this hub: ' + redact(json.dumps(details, ensure_ascii=False)[:300]))
+
+
+def find_child(details, host, name):
+    """The address of a child MCP server among the discover rows. Pure."""
+    wanted = f'mcp:{host}:{name}'
+    for row in rows_of(details):
+        if wanted in (row.get('server_id'), row.get('id'), row.get('target')) \
+                or ((row.get('meta') or {}).get('child_ref') == name and str(row.get('server_id', '')).startswith(f'mcp:{host}:')):
+            return row.get('server_id') or wanted
+    raise NotYet(f'discover does not list the child {wanted}')
+
+
+def command_result(details):
+    """What shell_exec answered, inside the exec answer. Pure."""
+    command = details.get('result') or {}
+    # A run that went well says so with ok and the exit code; only a refusal carries executed.
+    if details.get('ok') is not True or details.get('executed') is False or command.get('returncode') != 0:
+        raise StepFailure('the command did not run: ' + redact(json.dumps(details, ensure_ascii=False)[:400]))
+    return command
+
+
+def perform(name, step, world, clock=time.monotonic):
+    """One step with its verdict; the report survives any failure. Pure in its decisions."""
+    started = clock()
+    row = {'step': name, 'status': 'passed', 'evidence': ''}
+    try:
+        row['evidence'] = str(step(world) or '')
+    except Exception as error:
+        row['status'] = 'failed'
+        row['error'] = redact(str(error) if isinstance(error, StepFailure) else f'{type(error).__name__}: {error}')
+    row['seconds'] = round(clock() - started, 1)
+    return row
+
+
+def run_scenario(steps, world, clock=time.monotonic):
+    """Steps run in order while each passes; the last one always runs, because it cleans up."""
+    rows = []
+    for index, (name, step) in enumerate(steps):
+        if index < len(steps) - 1 and any(row['status'] != 'passed' for row in rows):
+            rows.append({'step': name, 'status': 'skipped', 'seconds': 0, 'evidence': '', 'error': 'an earlier step failed'})
+            continue
+        rows.append(perform(name, step, world, clock))
+    return rows
+
+
+def exit_code(rows):
+    return 0 if all(row['status'] == 'passed' for row in rows) else 1
+
+
+MARK = {'passed': '✅', 'failed': '🔴', 'skipped': '⏭'}
+
+
+def render_report(rows, guesses, meta):
+    """Markdown for the job summary. Pure."""
+    lines = [f"# Путь новичка через BezHands — {meta['date']}, {meta['platform']}", '',
+             f"Последний опубликованный выпуск ({meta['release']}), команда с сайта, без своего домена, "
+             'от обычного пользователя без sudo. Каждый шаг — то, что человек читает на сайте и в продукте.', '',
+             '| Шаг | Итог | Секунды | Что увидел новичок |', '|---|---|---|---|']
+    for row in rows:
+        lines.append(f"| {row['step']} | {MARK[row['status']]} {row['status']} | {row['seconds']} | {cell(row.get('error') or row.get('evidence'))} |")
+    lines += ['', '## О чём новичку приходится догадываться', '']
+    lines += [f'- **{step}**: {text}' for step, text in guesses.items()] or ['- в этом прогоне не обнаружено']
+    lines += ['', '## Как читать прогон', '',
+              '- `install` — команда из README под терминалом, на все вопросы нажат Enter (рекомендуемые ответы).',
+              '- MCP-клиент — официальный MCP Inspector (зависимость только этого теста, не продукта).',
+              '- Машина без открытой сессии: linger для пользователя включён заранее, на рабочем столе это делает сама сессия.']
+    return '\n'.join(lines) + '\n'
+
+
+# ===== Effects =====
+
+def run_text(argv, timeout=120, cwd=None):
+    """Run a command, return (exit code, its output). Effect."""
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, cwd=cwd)
+    except subprocess.TimeoutExpired as error:
+        raise StepFailure(f'{" ".join(map(str, argv))} did not finish in {timeout}s') from error
+    return done.returncode, (done.stdout or '') + (done.stderr or '')
+
+
+def under_terminal(command, cwd, timeout):
+    """Run the site command in a terminal, pressing Enter at every question (the recommended answer).
+    The terminal is the child's controlling one: the installer reads its answers from /dev/tty. Effect."""
+    pid, master = pty.fork()
+    if pid == 0:   # the new session leader
+        try:
+            os.close(master)   # the child keeps only its own side of the terminal
+        except OSError:
+            pass
+        try:
+            os.chdir(cwd)
+            os.execvp('bash', ['bash', '-c', command])
+        finally:
+            os._exit(127)
+    fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 45, 180, 0, 0))
+
+    def ended():
+        """The exit status once the child has ended, else None."""
+        done, status = os.waitpid(pid, os.WNOHANG)
+        return status if done else None
+
+    stop = threading.Event()
+
+    def press_enter():
+        while not stop.is_set():
+            try:
+                os.write(master, b'\n')
+            except OSError:
+                return
+            stop.wait(2)
+
+    presser = threading.Thread(target=press_enter, daemon=True)
+    presser.start()
+    deadline, last_data, chunks, status = time.monotonic() + timeout, time.monotonic(), [], None
+    while status is None or time.monotonic() < last_data + 3:
+        if status is None:
+            status = ended()
+            if status is None and time.monotonic() > deadline:
+                os.kill(pid, signal.SIGKILL)
+                status = os.waitpid(pid, 0)[1]
+                break
+        if not select.select([master], [], [], 1)[0]:
+            continue
+        try:
+            data = os.read(master, 65536)
+        except OSError:
+            break   # nobody holds the other side of the terminal any more
+        if not data:
+            break
+        chunks.append(data)
+        last_data = time.monotonic()
+    stop.set()
+    presser.join(timeout=5)
+    os.close(master)
+    while status is None and time.monotonic() < deadline:   # it let go of the terminal before ending
+        time.sleep(1)
+        status = ended()
+    if status is None:
+        os.kill(pid, signal.SIGKILL)
+        status = os.waitpid(pid, 0)[1]
+    return os.waitstatus_to_exitcode(status), b''.join(chunks).decode('utf-8', 'replace')
+
+
+def https_get(url, timeout=20):
+    """Status and text of a public page; a network failure raises. Effect."""
+    request = urllib.request.Request(url, headers={'User-Agent': 'bezhands-stranger-path'})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as answer:
+            return answer.status, answer.read().decode('utf-8', 'replace')
+    except urllib.error.HTTPError as error:
+        return error.code, error.read().decode('utf-8', 'replace')
+
+
+def wait_for(probe, seconds, every=5):
+    """Ask until the answer arrives; NotYet means "soon", anything else is final. Effect."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return probe()
+        except StepFailure:
+            raise
+        except LookupError as error:
+            if time.monotonic() > deadline:
+                raise StepFailure(f'{error} (waited {seconds}s)') from error
+            time.sleep(every)
+
+
+def use_stub_opener(directory):
+    """The Inspector "opens" the sign-in page with xdg-open; the browser here is the headless one. Effect."""
+    stub = Path(directory) / 'bin'
+    stub.mkdir(parents=True, exist_ok=True)
+    opener = stub / 'xdg-open'
+    opener.write_text('#!/bin/sh\n# The real browser is the headless one the script drives.\nprintf "%s\\n" "$*" >> "$STRANGER_OPENED"\n')
+    opener.chmod(0o755)
+    os.environ['PATH'] = f'{stub}{os.pathsep}{os.environ["PATH"]}'
+    os.environ.setdefault('STRANGER_OPENED', str(Path(directory) / 'opened.txt'))
+
+
+class Inspector:
+    """One run of the MCP Inspector CLI; stdout and stderr are read while it runs."""
+
+    def __init__(self, mcp_url, tool, arguments, login):
+        argv = [*INSPECTOR, '--transport', 'http', '--server-url', mcp_url, '--method', 'tools/call',
+                '--tool-name', tool, '--tool-args-json', json.dumps(arguments), '--format', 'json']
+        env = dict(os.environ)
+        if login:   # no terminal here: allow the sign-in anyway and trace the authorization address
+            env['MCP_AUTO_OPEN_ENABLED'] = 'true'
+            argv.append('--oauth-debug')
+        else:
+            argv.append('--stored-auth-only')
+        self.process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        self.out, self.err = [], []
+        self.readers = []
+        for stream, sink in ((self.process.stdout, self.out), (self.process.stderr, self.err)):
+            reader = threading.Thread(target=lambda stream=stream, sink=sink: sink.extend(stream), daemon=True)
+            reader.start()
+            self.readers.append(reader)
+
+    def wait_for(self, prefix, timeout):
+        """The first stderr line that starts with prefix, without the prefix. Effect."""
+        def found():
+            return next((line[len(prefix):].strip() for line in list(self.err) if line.startswith(prefix)), None)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and self.process.poll() is None and found() is None:
+            time.sleep(0.5)
+        answer = found()
+        if answer is None:
+            raise StepFailure(f'the MCP client did not print "{prefix}": {tail("".join(self.err))}')
+        return answer
+
+    def finish(self, timeout):
+        try:
+            code = self.process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            raise StepFailure(f'the MCP client did not finish in {timeout}s: {tail("".join(self.err))}')
+        for reader in self.readers:
+            reader.join(timeout=10)
+        return code, ''.join(self.out), ''.join(self.err)
+
+    def envelope(self, timeout=300):
+        """The parsed stdout envelope; exit 5 is a tool error whose payload is still read. Effect."""
+        code, out, err = self.finish(timeout)
+        if code not in (0, 5):
+            raise StepFailure(f'the MCP client exited {code}: {tail(err)}')
+        try:
+            envelope = json.loads(out)
+        except ValueError as error:
+            raise StepFailure(f'the MCP client printed no JSON (exit {code}): {tail(out or err)}') from error
+        if code == 5 and not result_of(envelope).get('isError'):
+            raise StepFailure(f'the MCP client refused the tool (exit 5): {tail(err)}')
+        return envelope
+
+
+class World:
+    """What the steps share: paths, the addresses, one browser and the guesses."""
+
+    def __init__(self, work):
+        self.work = Path(work).resolve()
+        self.home = Path.home()
+        self.cli = self.origin = self.mcp_url = self.password = self.host = self.child_target = None
+        self.port = 9001
+        self.release = 'unknown'
+        self.guesses = {}
+        self._playwright = self._page = None
+
+    def guess(self, step, text):
+        self.guesses[step] = text
+
+    def call(self, tool, arguments):
+        return Inspector(self.mcp_url, tool, arguments, login=False).envelope()
+
+    def attempt(self, tool, arguments):
+        """Raw exit code, stdout and stderr: for proving a call is refused."""
+        return Inspector(self.mcp_url, tool, arguments, login=False).finish(300)
+
+    def page(self):
+        """The person's browser: one headless page for every screen. Effect."""
+        if self._page is None:
+            from playwright.sync_api import sync_playwright   # imported here: the pure parts need no browser
+            self._playwright = sync_playwright().start()
+            self._page = self._playwright.chromium.launch().new_context().new_page()
+        return self._page
+
+    def close(self):
+        if self._playwright is not None:
+            self._playwright.stop()
+
+
+def sign_in(page, password):
+    """Enter the administrator password if the hub asks for it. Effect."""
+    field = page.locator('input[name="password"]')
+    try:
+        field.first.wait_for(timeout=15000)
+    except Exception:
+        return   # already signed in
+    field.first.fill(password)
+    page.locator('button[type="submit"]').first.click()
+    try:
+        field.first.wait_for(state='hidden', timeout=60000)
+    except Exception as error:
+        raise StepFailure('the password was not accepted: ' + tail(page.inner_text('body'))) from error
+
+
+def approve_in_browser(world, url):
+    """Sign in and confirm the new connection, as the person does. Effect."""
+    page = world.page()
+    page.goto(url, wait_until='domcontentloaded', timeout=60000)
+    sign_in(page, world.password)
+    confirm = page.locator('button[type="submit"]:has-text("Подтвердить и подключить")')
+    try:
+        confirm.wait_for(timeout=60000)
+        alias = page.locator('input[name="connection_alias"]')
+        if alias.count():
+            alias.fill(CONNECTION)
+        confirm.click()
+        page.wait_for_url(lambda address: '/oauth/callback' in address, timeout=60000)
+    except Exception as error:
+        raise StepFailure('the consent screen did not finish: ' + tail(page.inner_text('body'))) from error
+
+
+def leftover_services():
+    """BezHands services the service manager still knows. Effect."""
+    if sys.platform == 'linux':
+        code, output = run_text(['systemctl', '--user', 'list-units', '--all', '--no-legend', '--plain'], timeout=60)
+        if code != 0:
+            raise StepFailure('systemctl --user did not answer: ' + tail(output))
+        return [row.strip() for row in output.splitlines() if re.search(r'gptadmin|bezhands|shellmcp|frpc|cloudflared', row, re.I)]
+    if sys.platform == 'darwin':
+        return [row.strip() for row in run_text(['launchctl', 'list'], timeout=60)[1].splitlines() if re.search(r'gptadmin|bezhands', row, re.I)]
+    return []
+
+
+def port_open(port):
+    try:
+        socket.create_connection(('127.0.0.1', port), timeout=3).close()
+        return True
+    except OSError:
+        return False
+
+
+# ===== Steps =====
+
+def install(world):
+    """The landing-page command as written, answered with the recommended choices."""
+    code, output = under_terminal(README_COMMAND, cwd=world.work, timeout=15 * 60)
+    (world.work / 'install.log').write_text(output)
+    if code != 0:
+        raise StepFailure(f'the installer exited {code}: {tail(output)}')
+    try:
+        world.origin = parse_public_url(output)
+    except StepFailure as error:
+        raise StepFailure(f'{error}: {tail(output)}') from error
+    settings = (world.home / '.config/gptadmin/gptadmin.env').read_text()
+    world.password = env_value(settings, 'ADMIN_PASSWORD')
+    world.port = int(env_value(settings, 'HUB_PORT', '9001'))
+    world.cli = shutil.which('bezhands') or str(world.home / '.local/bin/bezhands')
+    if not Path(world.cli).is_file():
+        raise StepFailure('the bezhands command is not where the installer puts it')
+    version, output_version = run_text([world.cli, 'version', '--json'], timeout=120)
+    try:
+        world.release = 'v' + str(json.loads(output_version)['version']).lstrip('v')
+    except (ValueError, KeyError, TypeError):
+        world.release = next((f'v{found.lstrip("v")}' for found in re.findall(r'BezHands (\S+)', output_version)), f'exit {version}')
+    world.guess('install', 'Пароль администратора установщик не показывает: он пишет, в каком файле лежит строка '
+                'ADMIN_PASSWORD; без sudo установка идёт «для одного пользователя», и об этом говорит одна строка в начале.')
+    return f'{world.release}, адрес {world.origin}'
+
+
+def public_address(world):
+    """The address the installer promised answers from the internet, as the /connect page says."""
+
+    def answers():
+        try:
+            status, body = https_get(world.origin + '/connect')
+        except OSError as error:   # the tunnel is still coming up
+            raise NotYet(f'the public address does not answer yet: {error}') from error
+        if status != 200 or 'Подключите свой ИИ' not in body:
+            raise NotYet(f'the /connect page answered {status}')
+        return True
+
+    wait_for(answers, 180)
+    return f'{world.origin}/connect answers over the internet'
+
+
+def connect_page(world):
+    """Read the /connect page as a person does and take the MCP address it shows."""
+    page = world.page()
+    page.goto(world.origin + '/connect', wait_until='domcontentloaded', timeout=60000)
+    warning = page.locator('[data-reach="missing"]')
+    if warning.count():
+        raise StepFailure('the connect page says there is no public address: ' + tail(warning.inner_text()))
+    addresses = set(page.locator('button.copy[data-copy$="/mcp"]').evaluate_all('(nodes) => nodes.map((node) => node.dataset.copy)'))
+    if len(addresses) != 1:
+        raise StepFailure(f'the connect page shows {len(addresses)} different MCP addresses')
+    world.mcp_url = addresses.pop()
+    world.guess('connect_page', 'Страница /connect ведёт программу на компьютере в панель за токеном («+ Добавить подключение»); '
+                'голый адрес MCP, который нужен OAuth-клиенту вроде Inspector, спрятан в «Другая программа → Если программа спросит адрес отдельно».')
+    return world.mcp_url
+
+
+def login_and_connect_mcp(world):
+    """The MCP Inspector meets the hub's sign-in and consent screens in the person's browser."""
+    run = Inspector(world.mcp_url, 'discover', {}, login=True)
+    approve_in_browser(world, run.wait_for('[oauth] authorization: open ', 300))
+    first = []
+
+    def call(tool, arguments):
+        if first:
+            return world.call(tool, arguments)
+        first.append(True)
+        return run.envelope()
+
+    world.host = find_host(facade(call, 'discover', {}))
+    world.guess('login_and_connect_mcp', 'Один пароль назван тремя способами: «пароль администратора» на /connect, «Пароль владельца» '
+                'в окне входа и ADMIN_PASSWORD в файле настроек. Название подключения вводится на экране прав, а не в клиенте.')
+    return f'signed in, connection «{CONNECTION}», machine {world.host}'
+
+
+def run_command(world):
+    """A harmless command on this machine through the hub."""
+    command = command_result(facade(world.call, 'exec', {'code': call_code(world.host, 'shell_exec', {'cmd': 'pwd'})}))
+    if not str(command.get('stdout', '')).strip().startswith('/'):
+        raise StepFailure('pwd printed no directory: ' + redact(json.dumps(command)[:300]))
+    return 'pwd → ' + command['stdout'].strip()
+
+
+def add_child_mcp(world):
+    """Add a small stdio MCP server the way the CLI's help shows, then find it through the MCP client."""
+    script = world.work / 'child.py'
+    script.write_text(CHILD_SERVER)
+    python3 = shutil.which('python3')
+    code, output = run_text([world.cli, 'mcp', 'add', CHILD, '--status', '--', python3, '-u', str(script)], timeout=180)
+    if code != 0:
+        raise StepFailure(f'bezhands mcp add exited {code}: {tail(output)}')
+    world.child_target = wait_for(lambda: find_child(facade(world.call, 'discover', {'detail': 'full'}), world.host, CHILD), 120)
+    world.guess('add_child_mcp', 'В документации для человека нет примера «bezhands mcp add»; формат «имя --status -- команда» '
+                'есть только в --help.')
+    return f'{world.child_target}; {tail(output, 200)}'
+
+
+def call_child_mcp(world):
+    """Call the child's tool through the hub."""
+    details = facade(world.call, 'exec', {'code': call_code(world.child_target, 'hello', {'text': 'stranger'})})
+    text = json.dumps(details, ensure_ascii=False)
+    if 'hello stranger' not in text:
+        raise StepFailure('the child MCP did not answer through the hub: ' + redact(text[:400]))
+    return 'hello → hello stranger'
+
+
+def revoke_and_verify(world):
+    """Disconnect the MCP connection in the panel, then prove the client is shut out."""
+    page = world.page()
+    page.goto(world.origin + '/admin/', wait_until='domcontentloaded', timeout=60000)
+    sign_in(page, world.password)
+    page.goto(world.origin + '/admin/#clients', wait_until='domcontentloaded', timeout=60000)
+    row = page.locator('.v2-connection-row', has_text=CONNECTION).first
+    try:
+        row.wait_for(timeout=60000)
+        row.click()
+        page.get_by_role('button', name='Отключить подключение').click()
+        page.get_by_role('button', name='Подтвердить отключение').click()
+        page.locator('.v2-applied', has_text='Применено').wait_for(timeout=60000)
+    except Exception as error:
+        raise StepFailure('the panel did not disconnect «' + CONNECTION + '»: ' + tail(page.inner_text('body'))) from error
+    off = 'is-off' in (row.get_attribute('class') or '')
+    code, out, err = world.attempt('exec', {'code': call_code(world.host, 'shell_exec', {'cmd': 'pwd'})})
+    if code == 0 or 'returncode' in out:
+        raise StepFailure(f'the disconnected connection still works (exit {code}): {tail(out, 200)}')
+    world.guess('revoke_and_verify', 'Отзыв — в панели «Подключения»: строка → «Отключить подключение» → «Подтвердить отключение»; '
+                'на странице /connect об этом не сказано. Клиент об отказе узнаёт только при следующем обращении.')
+    return f'client refused with exit {code}; row marked off: {off}'
+
+
+def uninstall(world):
+    """Remove BezHands with the command the installer named, then prove nothing is left."""
+    cli = world.cli or shutil.which('bezhands') or str(world.home / '.local/bin/bezhands')
+    if Path(cli).is_file():
+        code, output = run_text([cli, 'uninstall'], timeout=300)
+        if code != 0:
+            raise StepFailure(f'bezhands uninstall exited {code}: {tail(output)}')
+    leftovers = [str(path) for path in (Path(cli), world.home / '.local/share/gptadmin', world.home / '.config/gptadmin') if path.exists()]
+    units = leftover_services()
+    port = port_open(world.port)
+    public = False
+    if world.origin:   # the address must die with the installation, not stay serving
+        for _ in range(7):
+            try:
+                public = https_get(world.origin + '/healthz', timeout=10)[0] == 200
+            except OSError:
+                public = False
+            if not public:
+                break
+            time.sleep(5)
+    if leftovers or units or port or public:
+        raise StepFailure(f'left after uninstall: files {leftovers}, services {units}, port open {port}, public answers {public}')
+    world.guess('uninstall', 'Удаление — «bezhands uninstall» без подтверждения (команда названа в начале установки). '
+                'Linger (службы живут без открытой сессии) установщик включает, а удаление не выключает.')
+    return 'command, files, services, local port and public address are gone'
+
+
+STEPS = [
+    ('install', install),
+    ('public_address', public_address),
+    ('connect_page', connect_page),
+    ('login_and_connect_mcp', login_and_connect_mcp),
+    ('run_command', run_command),
+    ('add_child_mcp', add_child_mcp),
+    ('call_child_mcp', call_child_mcp),
+    ('revoke_and_verify', revoke_and_verify),
+    ('uninstall', uninstall),
+]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--work', default=os.getcwd(), help='where the installer log and the report are written')
+    args = parser.parse_args(argv)
+    work = Path(args.work)
+    work.mkdir(parents=True, exist_ok=True)
+    use_stub_opener(work)
+    world = World(work)
+    try:
+        rows = run_scenario(STEPS, world)
+    finally:
+        world.close()
+    meta = {'date': datetime.datetime.now(datetime.timezone.utc).date().isoformat(), 'platform': platform.platform(),
+            'release': world.release, 'inspector': INSPECTOR_VERSION}
+    report = render_report(rows, world.guesses, meta)
+    (work / 'stranger-report.md').write_text(report)
+    (work / 'stranger-report.json').write_text(json.dumps({'meta': meta, 'steps': rows, 'guesses': world.guesses},
+                                                          ensure_ascii=False, indent=2))
+    sys.stdout.write(report)
+    return exit_code(rows)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
