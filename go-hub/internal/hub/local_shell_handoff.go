@@ -125,7 +125,7 @@ func (s *Server) encodeShellQueueJobLocked(job *shellJob, r *http.Request) ([]by
 	if job.RequestKey != "" {
 		operationID := sha256Hex([]byte(job.RequestKey))
 		if strings.HasPrefix(job.RequestKey, operationwire.Prefix) {
-			if r == nil || !s.cfg.OperationSequenceV1 || r.URL.Query().Get(operationwire.Capability) != "1" || r.URL.Query().Get("durable_accept") != "1" {
+			if r == nil || r.URL.Query().Get(operationwire.Capability) != "1" || r.URL.Query().Get("durable_accept") != "1" {
 				return nil, errDurableAcceptanceCapability
 			}
 			target := "shell:" + job.Server

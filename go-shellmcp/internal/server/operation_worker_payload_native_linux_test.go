@@ -31,7 +31,7 @@ func TestNativeDetachedAuditedWorkerPersistsReceipt(t *testing.T) {
 		storage = "shellmcp-sequence-workers"
 	}
 	cfg := func(d string) Config {
-		return Config{OperationSequenceV1: sequenced, Name: "fixture", IdentityDir: filepath.Join(d, "identity"), OutboxDir: filepath.Join(d, "out"), LogLimit: 1024}
+		return Config{Name: "fixture", IdentityDir: filepath.Join(d, "identity"), OutboxDir: filepath.Join(d, "out"), LogLimit: 1024}
 	}
 	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {

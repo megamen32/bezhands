@@ -37,7 +37,6 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 	owner := newOrderedStandaloneHub(t, dir, "owner")
 	defer owner.Close()
 	namedCoordinator(t, owner)
-	owner.cfg.OperationSequenceV1 = sequenced
 
 	localKey := strings.Repeat("m", 32)
 	owner.membership = &nodeMembershipState{Nodes: map[string]*nodeMember{
@@ -80,7 +79,7 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 		t.Fatalf("ordered node without the coordinator role answered HTTP %d", response.Code)
 	}
 
-	workerConfig := shell.Config{OperationSequenceV1: sequenced, Name: "mac", Token: strings.Repeat("w", 32), HubURL: local.URL,
+	workerConfig := shell.Config{Name: "mac", Token: strings.Repeat("w", 32), HubURL: local.URL,
 		IdentityDir: filepath.Join(dir, "identity"), OutboxDir: filepath.Join(dir, "outbox"), SpillDir: filepath.Join(dir, "spill"),
 		DefaultCwd: dir, DefaultHome: dir, QueueEnabled: true, Mode: "long_poll", QueueTimeout: 1, QueueRetry: time.Second,
 		ExecTimeout: 10, LogLimit: 1024, DisableSelfUpdate: true}
@@ -364,7 +363,7 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 		if bound {
 			claims["connection_id"] = stableManagedConnectionID(grant)
 		}
-		binding, err := nativeOperationSequence(meta, claims, true, "shell:mac", before)
+		binding, err := nativeOperationSequence(meta, claims, "shell:mac", before)
 		if err != nil {
 			t.Fatal(err)
 		}

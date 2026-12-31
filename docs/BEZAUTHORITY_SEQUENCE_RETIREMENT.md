@@ -101,8 +101,9 @@ sequence support in BezHarness.
 ### Release 1281 cutover criteria
 
 - Make every supported command client preserve a sequence and operation ID
-  across retries and restarts. Then remove the unsequenced execution path and
-  the remaining internal enablement fields. Reject an incompatible request
+  across retries and restarts, then remove the unsequenced execution path.
+  The internal enablement fields are gone; this is not yet a sequence-only
+  execution path. Reject an incompatible request
   without executing it; handle old executors by updating, not by resending
   their jobs as legacy commands.
 - Use authoritative node enrollment and executor-side admission for the

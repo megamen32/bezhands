@@ -127,11 +127,11 @@ func TestOrderedSignedPendingSurvivesOwnerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	claims := map[string]any{"sub": b.Subject, "client_id": b.Client, "connection_id": b.Connection}
-	binding, err := nativeOperationSequence(meta, claims, true, b.Target, b.Machine)
+	binding, err := nativeOperationSequence(meta, claims, b.Target, b.Machine)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{ConfigDir: dir, OperationSequenceV1: true}
+	cfg := Config{ConfigDir: dir}
 	s := New(cfg)
 	defer s.Close()
 	s.sequenceAdmissionBindings = proof

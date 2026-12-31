@@ -24,7 +24,7 @@ func TestLocalV06RightsAndDurableClaimOrderAcrossRestart(t *testing.T) {
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{IdentityDir: dir, OutboxDir: filepath.Join(dir, "out"), OperationSequenceV1: true, ReplayWindow: time.Minute, DisableSelfUpdate: true}
+	cfg := Config{IdentityDir: dir, OutboxDir: filepath.Join(dir, "out"), ReplayWindow: time.Minute, DisableSelfUpdate: true}
 	s := New(cfg)
 	defer func() { s.Close() }()
 	ownerPub, ownerKey, err := ed25519.GenerateKey(rand.Reader)

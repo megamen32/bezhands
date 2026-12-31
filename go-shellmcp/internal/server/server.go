@@ -44,10 +44,9 @@ var BuildVersion = "3"
 var GitCommit = "go-shellmcp"
 
 type Config struct {
-	OriginalTransport   OriginalTransportConfig
-	OperationSequenceV1 bool
-	V06AuthorityAnchor  string
-	V06RightsSync       string
+	OriginalTransport  OriginalTransportConfig
+	V06AuthorityAnchor string
+	V06RightsSync      string
 	// ConnectionRightsKey is the pinned public key that signs access decisions
 	// for ordinary queued commands to a separate executor. Empty keeps the
 	// previous admission.
@@ -183,7 +182,7 @@ func FromEnv() Config {
 	if sshKeyPath == "" {
 		sshKeyPath = os.Getenv("SSH_KEY")
 	}
-	return Config{OperationSequenceV1: true, OriginalTransport: transport, LocalAuthorityConfig: os.Getenv("SHELLMCP_LOCAL_AUTHORITY_CONFIG"), outputLimitInvalid: limitErr != nil || limit <= 0, childLimitInvalid: childErr != nil || childLimit <= 0, ChildResponseLimit: childLimit, Addr: host + ":" + port, Token: env("SHELL_TOKEN", env("SHELLMCP_TOKEN", "srv_secret")), LogLimit: limit, ExecTimeout: timeout, SpillDir: spill, Name: name, BaseURL: baseURL, HubURL: strings.TrimRight(env("HUB_URL", ""), "/"), HubDNSServer: env("SHELLMCP_HUB_DNS_SERVER", ""), HubResolveTo: env("SHELLMCP_HUB_RESOLVE_TO", ""), IdentityDir: env("SHELL_IDENTITY_DIR", env("SHELLMCP_IDENTITY_DIR", "/etc/gptadmin")), HeartbeatEnabled: truthy(env("SHELL_HEARTBEAT", env("SHELLMCP_HEARTBEAT", "0"))), HeartbeatInterval: normalizeHeartbeatInterval(hbInt), QueueEnabled: queueEnabled, QueueTimeout: qTimeout, Mode: mode, OutboxDir: outbox, ChildTaskWait: parseSecondsEnvWithDefault("SHELLMCP_CHILD_TASK_WAIT_S", 25), ChildInteractionTTL: parseSecondsEnvWithDefault("SHELLMCP_CHILD_INTERACTION_TTL_S", 24*3600), ChildInteractionsMax: parseIntEnv("SHELLMCP_CHILD_INTERACTIONS_MAX", defaultChildInteractionLimit), PartialInterval: time.Duration(parseIntEnv("SHELLMCP_PARTIAL_INTERVAL_MS", 500)) * time.Millisecond, PartialBytes: parseIntEnv("SHELLMCP_PARTIAL_BYTES", defaultPartialBytes), DefaultUser: defaultUser, DefaultHome: defaultHome, DefaultCwd: defaultCwd, InspectRoots: inspectRoots, HubPublicKeyFile: env("HUB_PUBLIC_KEY_FILE", filepath.Join(env("SHELL_IDENTITY_DIR", env("SHELLMCP_IDENTITY_DIR", "/etc/gptadmin")), "hub_ed25519.pub")), HubPublicKey: env("HUB_PUBLIC_KEY", ""), AuditLog: auditLogPath, CallJournal: callJournalFromEnv(os.Getenv), NonceTTL: nonceTTL, PreserveFileMetadata: preserve, PreserveMetadataMaxFiles: preserveMax, MCPConfig: mcpConfig, PollInterval: pollInterval, QueueRetry: queueRetry, SpoolRetention: spoolRetention, OutboxBackoffBase: outboxBase, OutboxBackoffCap: outboxCap, SSHHost: sshHost, SSHPort: sshPort, SSHUser: sshUser, SSHPassword: sshPassword, SSHKeyPath: sshKeyPath, SSHKnownHosts: os.Getenv("SSH_KNOWN_HOSTS_FILE"), ShutdownGrace: parseSecondsEnvWithDefault("GPTADMIN_SHUTDOWN_GRACE_SECS", 0)}
+	return Config{OriginalTransport: transport, LocalAuthorityConfig: os.Getenv("SHELLMCP_LOCAL_AUTHORITY_CONFIG"), outputLimitInvalid: limitErr != nil || limit <= 0, childLimitInvalid: childErr != nil || childLimit <= 0, ChildResponseLimit: childLimit, Addr: host + ":" + port, Token: env("SHELL_TOKEN", env("SHELLMCP_TOKEN", "srv_secret")), LogLimit: limit, ExecTimeout: timeout, SpillDir: spill, Name: name, BaseURL: baseURL, HubURL: strings.TrimRight(env("HUB_URL", ""), "/"), HubDNSServer: env("SHELLMCP_HUB_DNS_SERVER", ""), HubResolveTo: env("SHELLMCP_HUB_RESOLVE_TO", ""), IdentityDir: env("SHELL_IDENTITY_DIR", env("SHELLMCP_IDENTITY_DIR", "/etc/gptadmin")), HeartbeatEnabled: truthy(env("SHELL_HEARTBEAT", env("SHELLMCP_HEARTBEAT", "0"))), HeartbeatInterval: normalizeHeartbeatInterval(hbInt), QueueEnabled: queueEnabled, QueueTimeout: qTimeout, Mode: mode, OutboxDir: outbox, ChildTaskWait: parseSecondsEnvWithDefault("SHELLMCP_CHILD_TASK_WAIT_S", 25), ChildInteractionTTL: parseSecondsEnvWithDefault("SHELLMCP_CHILD_INTERACTION_TTL_S", 24*3600), ChildInteractionsMax: parseIntEnv("SHELLMCP_CHILD_INTERACTIONS_MAX", defaultChildInteractionLimit), PartialInterval: time.Duration(parseIntEnv("SHELLMCP_PARTIAL_INTERVAL_MS", 500)) * time.Millisecond, PartialBytes: parseIntEnv("SHELLMCP_PARTIAL_BYTES", defaultPartialBytes), DefaultUser: defaultUser, DefaultHome: defaultHome, DefaultCwd: defaultCwd, InspectRoots: inspectRoots, HubPublicKeyFile: env("HUB_PUBLIC_KEY_FILE", filepath.Join(env("SHELL_IDENTITY_DIR", env("SHELLMCP_IDENTITY_DIR", "/etc/gptadmin")), "hub_ed25519.pub")), HubPublicKey: env("HUB_PUBLIC_KEY", ""), AuditLog: auditLogPath, CallJournal: callJournalFromEnv(os.Getenv), NonceTTL: nonceTTL, PreserveFileMetadata: preserve, PreserveMetadataMaxFiles: preserveMax, MCPConfig: mcpConfig, PollInterval: pollInterval, QueueRetry: queueRetry, SpoolRetention: spoolRetention, OutboxBackoffBase: outboxBase, OutboxBackoffCap: outboxCap, SSHHost: sshHost, SSHPort: sshPort, SSHUser: sshUser, SSHPassword: sshPassword, SSHKeyPath: sshKeyPath, SSHKnownHosts: os.Getenv("SSH_KNOWN_HOSTS_FILE"), ShutdownGrace: parseSecondsEnvWithDefault("GPTADMIN_SHUTDOWN_GRACE_SECS", 0)}
 }
 func (c Config) Validate() error {
 	if c.OriginalTransport.Enabled {
@@ -436,7 +435,6 @@ func New(cfg Config) *Server {
 	var hc *hub.Client
 	if cfg.HubURL != "" {
 		hc = hub.New(cfg.HubURL, ident, cfg.Token, cfg.HubDNSServer, cfg.HubResolveTo)
-		hc.OperationSequenceV1 = cfg.OperationSequenceV1
 		hc.LocalFilter = cfg.OutputFilter != nil && !cfg.sshConfigured()
 	}
 
@@ -542,7 +540,7 @@ func New(cfg Config) *Server {
 		callbackStopping:   make(chan struct{}),
 		storage:            storageKeeper{changed: make(chan struct{}, 1), urgent: make(chan struct{}, 1)},
 	}
-	if cfg.V06AuthorityAnchor != "" && cfg.LocalAuthorityConfig == "" && (cfg.OperationSequenceV1 || cfg.V06RightsSync != "") && !server.usesSSH() {
+	if cfg.V06AuthorityAnchor != "" && cfg.LocalAuthorityConfig == "" && !server.usesSSH() {
 		store, err := server.openExplicitV06Rights(cfg.V06AuthorityAnchor)
 		if err != nil {
 			log.Print("native original admission disabled: invalid executor authority anchor or Rights store")

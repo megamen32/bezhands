@@ -60,17 +60,16 @@ type Config struct {
 	OriginalRoutesFile            string
 	OperationSequenceExecutorPins map[string]string
 
-	OperationSequenceV1 bool
-	BezHookEnabled      string
-	Addr                string
-	ConfigDir           string
-	MeshMode            string
-	OrderedConfigFile   string
-	PublicDir           string
-	ArtifactDir         string
-	CtlToken            string
-	RelayAgentToken     string
-	ShellToken          string
+	BezHookEnabled    string
+	Addr              string
+	ConfigDir         string
+	MeshMode          string
+	OrderedConfigFile string
+	PublicDir         string
+	ArtifactDir       string
+	CtlToken          string
+	RelayAgentToken   string
+	ShellToken        string
 	// StandaloneAutoTrust marks a single-computer install (installer-set
 	// GPTADMIN_STANDALONE=1): the agent installed alongside this Hub shares
 	// the Hub's own shell credential, so it is trusted without a pending
@@ -238,7 +237,6 @@ func FromEnv() Config {
 		ReaderOfflineSharedSigner:  truthyString(env("GPTADMIN_READER_OFFLINE_SHARED_SIGNER", "0")),
 		OfflineDurableBearer:       truthyString(env("GPTADMIN_OFFLINE_DURABLE_BEARER", "0")),
 		StandaloneAutoTrust:        truthyString(env("GPTADMIN_STANDALONE", "0")),
-		OperationSequenceV1:        true,
 		AuthSourceID:               strings.TrimSpace(env("GPTADMIN_AUTH_SOURCE_ID", "")),
 		LegacyMemberControlSource:  strings.TrimSpace(env("GPTADMIN_LEGACY_MEMBER_CONTROL_SOURCE_ID", "")),
 		AuthSnapshotReserveBytes:   authSnapshotReserveFromEnv(),
@@ -796,9 +794,9 @@ type Server struct {
 	membershipLoadErr         error
 	nodeIdentity              *nodeIdentity
 	memberProblem             atomic.Pointer[string]
-	memberCandidate           string // membership loop only
-	memberRoute               string // guarded by mu
-	writerAnswered            chan struct{} // after a failure, for the connection loop
+	memberCandidate           string                 // membership loop only
+	memberRoute               string                 // guarded by mu
+	writerAnswered            chan struct{}          // after a failure, for the connection loop
 	foundWriter               atomic.Pointer[string] // host:port that the writer's pin does not cover
 	membership                *nodeMembershipState
 	membershipView            *nodeMembershipView
@@ -7115,7 +7113,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		}
 	}()
 	s.mu.Lock()
-	if problem := s.homeProblemLocked("shell:"+server); problem != "" {
+	if problem := s.homeProblemLocked("shell:" + server); problem != "" {
 		s.mu.Unlock()
 		return map[string]any{"server_id": target, "status": "failed", "error": problem, "executed": false}
 	}
@@ -10663,7 +10661,7 @@ func (s *Server) agentMCPJSONRPC(r *http.Request, agent Agent, body map[string]a
 			if verified == "" || !selectorAllowed {
 				return nil, map[string]any{"code": -32000, "message": "sequenced operation executor is not verified for admission", "data": map[string]any{"code": sequenceExecutorUnverified, "executed": false}}, false
 			}
-			binding, err := nativeOperationSequence(meta, claims, s.cfg.OperationSequenceV1, agent.AgentID, machine)
+			binding, err := nativeOperationSequence(meta, claims, agent.AgentID, machine)
 			if err != nil {
 				return nil, map[string]any{"code": -32602, "message": err.Error(), "data": map[string]any{"executed": false}}, false
 			}

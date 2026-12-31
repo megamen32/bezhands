@@ -15,7 +15,7 @@ func TestNativeOperationSequenceBindsVerifiedPrincipalAndExecutor(t *testing.T) 
 	}
 	claims := map[string]any{"sub": "owner", "client_id": "client", "connection_id": "lineage"}
 	target, machine := "shell:node", "enrolled-machine-pin"
-	primary, err := nativeOperationSequence(meta, claims, true, target, machine)
+	primary, err := nativeOperationSequence(meta, claims, target, machine)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,27 +26,27 @@ func TestNativeOperationSequenceBindsVerifiedPrincipalAndExecutor(t *testing.T) 
 	for _, k := range []string{"sub", "client_id", "connection_id"} {
 		sibling := cloneMap(claims)
 		sibling[k] = "unrelated"
-		other, err := nativeOperationSequence(meta, sibling, true, target, machine)
+		other, err := nativeOperationSequence(meta, sibling, target, machine)
 		got, ok := operationwire.Parse(other.operation)
 		if err != nil || !ok || got.Stream == first.Stream {
 			t.Fatalf("scope %s shared an authenticated stream", k)
 		}
 	}
-	other, err := nativeOperationSequence(meta, claims, true, target, "other-enrolled-machine")
+	other, err := nativeOperationSequence(meta, claims, target, "other-enrolled-machine")
 	got, ok := operationwire.Parse(other.operation)
 	if err != nil || !ok || got.Stream == first.Stream {
 		t.Fatal("different physical pins share operation lineage")
 	}
-	if _, err := nativeOperationSequence(meta, claims, false, target, machine); err == nil {
-		t.Fatal("disabled route accepted sequenced metadata")
+	if _, err := nativeOperationSequence(meta, claims, "file:node", machine); err == nil {
+		t.Fatal("non-shell route accepted sequenced metadata")
 	}
-	if _, err := nativeOperationSequence(meta, claims, true, target, ""); err == nil {
+	if _, err := nativeOperationSequence(meta, claims, target, ""); err == nil {
 		t.Fatal("unverified executor accepted")
 	}
 	for _, bad := range []any{9., "01", " 1", "0", ""} {
 		in := cloneMap(meta)
 		in[nativeOperationSequenceField] = bad
-		if _, err := nativeOperationSequence(in, claims, true, target, machine); err == nil {
+		if _, err := nativeOperationSequence(in, claims, target, machine); err == nil {
 			t.Errorf("accepted sequence %#v", bad)
 		}
 	}

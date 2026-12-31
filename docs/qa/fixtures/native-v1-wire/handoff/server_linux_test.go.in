@@ -36,7 +36,7 @@ func TestNativeV1QARightsGateExactAuthorAndOneProcessReceipt(t *testing.T) {
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Name: "native-v1-qa", IdentityDir: dir, OutboxDir: filepath.Join(dir, "out"), OperationSequenceV1: true, DisableSelfUpdate: true}
+	cfg := Config{Name: "native-v1-qa", IdentityDir: dir, OutboxDir: filepath.Join(dir, "out"), DisableSelfUpdate: true}
 	s := New(cfg)
 	defer func() { s.Close() }()
 	owner, ownerSK, e := ed25519.GenerateKey(rand.Reader)

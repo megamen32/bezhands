@@ -72,8 +72,8 @@ func loadOriginalSenders(cfg Config) (map[string]*originalSender, error) {
 	d := json.NewDecoder(f)
 	d.DisallowUnknownFields()
 	var entries []originalRouteConfig
-	if d.Decode(&entries) != nil || d.Decode(new(any)) != io.EOF || len(entries) == 0 || !cfg.OperationSequenceV1 {
-		return nil, errors.New("invalid original delivery configuration or operation sequence disabled")
+	if d.Decode(&entries) != nil || d.Decode(new(any)) != io.EOF || len(entries) == 0 {
+		return nil, errors.New("invalid original delivery configuration")
 	}
 	senders := make(map[string]*originalSender, len(entries))
 	for _, c := range entries {

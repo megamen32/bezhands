@@ -22,13 +22,13 @@ type nativeOperationSequenceBinding struct {
 
 // This receives authenticated claims and an enrolled machine binding from the
 // caller. Client metadata can supply a counter and operation ID, not a scope.
-func nativeOperationSequence(meta, claims map[string]any, enabled bool, target, machine string) (nativeOperationSequenceBinding, error) {
+func nativeOperationSequence(meta, claims map[string]any, target, machine string) (nativeOperationSequenceBinding, error) {
 	raw, present := meta[nativeOperationSequenceField]
 	if !present {
 		return nativeOperationSequenceBinding{}, nil
 	}
-	if !enabled || !strings.HasPrefix(target, "shell:") || machine == "" {
-		return nativeOperationSequenceBinding{}, errors.New("sequenced operations require an enabled native ShellMCP route and verified executor")
+	if !strings.HasPrefix(target, "shell:") || machine == "" {
+		return nativeOperationSequenceBinding{}, errors.New("sequenced operations require a native ShellMCP route and verified executor")
 	}
 	if _, supplied := meta["com.gptadmin/operationID"]; !supplied {
 		return nativeOperationSequenceBinding{}, errors.New("operationSequence requires operationID")
@@ -102,7 +102,7 @@ func (s *Server) sequenceExecutorIdentityBothLocked(target, machine string) stri
 			pinMachine = expected
 		}
 	}
-	if !s.cfg.OperationSequenceV1 || machine == "" || pinMachine != machine {
+	if machine == "" || pinMachine != machine {
 		return ""
 	}
 	owner, err := s.executorEnrollmentBothLocked(target)
