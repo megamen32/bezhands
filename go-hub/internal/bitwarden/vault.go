@@ -188,7 +188,7 @@ func agentFolderIDs(docs []collectionDoc, orgKeys map[string]Key) map[string]boo
 		if !ok || d.ID == "" {
 			continue
 		}
-		if name, err := decryptOptional(key, d.Name); err == nil && name == AgentsFolder {
+		if name, err := decryptOptional(key, d.Name); err == nil && isAgentsFolder(name) {
 			out[d.ID] = true
 		}
 	}
