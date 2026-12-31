@@ -1,0 +1,132 @@
+"""The stranger-path job: it exists, runs nightly and by hand on a plain Ubuntu
+machine, installs with the command the README shows, always uninstalls, and
+names the step that broke."""
+import importlib.util
+import itertools
+from pathlib import Path
+
+import pytest
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / '.github/workflows/stranger-install.yml'
+SCRIPT = ROOT / 'tests/e2e/install/stranger_path.py'
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+scenario = load('stranger_path', SCRIPT)
+STEP_NAMES = [name for name, _ in scenario.STEPS]
+
+
+def test_job_runs_nightly_and_by_hand_on_a_plain_ubuntu_machine():
+    workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    assert set(workflow['on']) == {'schedule', 'workflow_dispatch'}
+    assert workflow['permissions'] == {'contents': 'read'}
+    (job,) = workflow['jobs'].values()
+    assert job['runs-on'] == 'ubuntu-24.04'
+    walk = next(step for step in job['steps'] if 'stranger_path.py' in step.get('run', ''))
+    assert 'GITHUB_STEP_SUMMARY' in walk['run'] and 'pipefail' in walk['run']
+    upload = next(step for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@'))
+    assert upload['if'] == 'always()'
+
+
+def test_install_command_is_the_one_the_readme_shows_and_the_path_ends_with_uninstall():
+    assert scenario.README_COMMAND in (ROOT / 'README.md').read_text()
+    assert STEP_NAMES[0] == 'install' and STEP_NAMES[-1] == 'uninstall'
+
+
+def test_public_address_is_read_from_the_installers_last_line():
+    line = 'Готово. Откройте https://abc.t.example/connect, там показано, как подключить ChatGPT'
+    assert scenario.parse_public_url(line) == 'https://abc.t.example'
+    for text in ('Готово, но адреса в интернете у этого сервера пока нет', 'nothing here'):
+        with pytest.raises(scenario.StepFailure):
+            scenario.parse_public_url(text)
+
+
+def test_targets_are_found_by_the_names_discover_gives():
+    payload = {'servers': [
+        {'server_id': 'hub', 'status': 'online'},
+        {'server_id': 'shell:box', 'status': 'online'},
+        {'server_id': 'mcp:shell:box:stranger-child', 'status': 'online', 'meta': {'child_ref': 'stranger-child'}},
+    ]}
+    assert scenario.find_host(payload) == 'shell:box'
+    assert scenario.find_child(payload, 'shell:box', 'stranger-child') == 'mcp:shell:box:stranger-child'
+    with pytest.raises(scenario.NotYet):
+        scenario.find_child({'servers': payload['servers'][:2]}, 'shell:box', 'stranger-child')
+
+
+def test_facade_tool_is_asked_once_for_the_instruction_context():
+    asks = {'isError': True, 'structuredContent': {
+        'executed': False, 'error': {'code': 'instructions_required'}, 'context': 'ctx'}}
+    done = {'isError': False, 'structuredContent': {'executed': True}}
+    refused = {'isError': True, 'structuredContent': {'executed': False, 'error': {'code': 'other'}}}
+    calls = []
+
+    def call(tool, arguments):
+        calls.append((tool, arguments))
+        return {'result': [asks, done, refused][len(calls) - 1]}
+
+    assert scenario.facade(call, 'exec', {'code': 'x'}) == {'executed': True}
+    assert calls == [('exec', {'code': 'x'}), ('exec', {'code': 'x', 'context': 'ctx'})]
+    with pytest.raises(scenario.StepFailure):
+        scenario.facade(lambda tool, arguments: {'result': refused}, 'exec', {'code': 'x'})
+
+
+def test_a_command_counts_as_run_only_when_the_hub_says_ok_and_the_exit_code_is_zero():
+    ran = {'ok': True, 'status': 'completed', 'target': 'shell:box', 'tool': 'shell_exec',
+           'result': {'returncode': 0, 'exit_code': 0, 'ok': True, 'stdout': '/home/stranger\n'}}
+    assert scenario.command_result(ran)['stdout'].strip() == '/home/stranger'
+    for broken in ({**ran, 'result': {**ran['result'], 'returncode': 1, 'ok': False}},
+                   {**ran, 'ok': False, 'result': None},
+                   {**ran, 'executed': False, 'error': {'code': 'instructions_required'}, 'context': 'ctx'}):
+        with pytest.raises(scenario.StepFailure):
+            scenario.command_result(broken)
+
+
+def test_scenario_passes_only_when_every_step_passes():
+    ran, steps = [], []
+    for name in STEP_NAMES:
+        steps.append((name, lambda world, name=name: ran.append(name)))
+    rows = scenario.run_scenario(steps, world=None, clock=itertools.count(0.0, 0.5).__next__)
+    assert ran == STEP_NAMES
+    assert [row['status'] for row in rows] == ['passed'] * len(STEP_NAMES)
+    assert rows[0]['seconds'] == 0.5
+    assert scenario.exit_code(rows) == 0
+
+
+@pytest.mark.parametrize('broken', STEP_NAMES)
+def test_a_broken_step_fails_the_run_by_name_and_uninstall_still_runs(broken):
+    ran, steps = [], []
+
+    def step(name):
+        def run(world):
+            ran.append(name)
+            if name == broken:
+                raise scenario.StepFailure('the tunnel did not open')
+        return run
+
+    steps = [(name, step(name)) for name in STEP_NAMES]
+    rows = scenario.run_scenario(steps, world=None)
+    failed = [row for row in rows if row['status'] == 'failed']
+    assert [row['step'] for row in failed] == [broken]
+    assert failed[0]['error'] == 'the tunnel did not open'
+    assert rows[-1]['step'] == 'uninstall' and ran[-1] == 'uninstall'
+    assert scenario.exit_code(rows) == 1
+
+
+def test_report_names_the_broken_step_and_never_shows_a_secret():
+    rows = [{'step': 'install', 'status': 'passed', 'seconds': 3, 'evidence': 'https://a.t.example'},
+            {'step': 'login', 'status': 'failed', 'seconds': 1, 'error': 'ADMIN_PASSWORD=hush-hush-123 refused | bye'},
+            {'step': 'uninstall', 'status': 'skipped', 'seconds': 0, 'evidence': ''}]
+    text = scenario.render_report(rows, {'install': 'the address is in the last line'},
+                                  {'date': '2026-12-31', 'platform': 'Linux', 'release': 'v1'})
+    assert '| install | ✅ passed |' in text and '| login | 🔴 failed |' in text
+    assert 'hush-hush-123' not in text and 'refused \\| bye |' in text
+    assert '## О чём новичку приходится догадываться' in text and 'the address is in the last line' in text
