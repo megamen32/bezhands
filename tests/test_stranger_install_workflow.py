@@ -25,9 +25,10 @@ scenario = load('stranger_path', SCRIPT)
 STEP_NAMES = [name for name, _ in scenario.STEPS]
 
 
-def test_job_runs_nightly_and_by_hand_on_a_plain_ubuntu_machine():
+def test_job_runs_nightly_by_hand_and_when_its_own_files_change_in_a_pr():
     workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
-    assert set(workflow['on']) == {'schedule', 'workflow_dispatch'}
+    assert set(workflow['on']) == {'schedule', 'workflow_dispatch', 'pull_request'}
+    assert workflow['on']['pull_request'] == {'paths': ['.github/workflows/stranger-install.yml', 'tests/e2e/install/stranger_path.py']}
     assert workflow['permissions'] == {'contents': 'read'}
     (job,) = workflow['jobs'].values()
     assert job['runs-on'] == 'ubuntu-24.04'

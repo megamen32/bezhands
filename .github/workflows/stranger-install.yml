@@ -3,6 +3,10 @@ name: BezHands stranger install path
   schedule:
     - cron: '41 4 * * *'
   workflow_dispatch: {}
+  pull_request:
+    paths:
+      - .github/workflows/stranger-install.yml
+      - tests/e2e/install/stranger_path.py
 permissions:
   contents: read
 concurrency:
