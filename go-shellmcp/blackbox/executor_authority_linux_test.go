@@ -291,36 +291,26 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 	ca, caPEM, _ := authorityFixtureCert(t, caKey, 1, 0, nil, nil)
 	caFile := authorityFixturePut(t, filepath.Join(root, "ca"), caPEM)
 	seed := authorityFixturePut(t, filepath.Join(root, "owner"), owner.Seed())
-	roots := x509.NewCertPool()
-	roots.AppendCertsFromPEM(caPEM)
+	authorSeed := authorityFixturePut(t, filepath.Join(root, "author-seed"), author.Seed())
 	_, certPEM, keyPEM := authorityFixtureCert(t, author, 2, x509.ExtKeyUsageClientAuth, ca, caKey)
-	clientKey, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The signer may courier an owner-signed revocation; it does not hold the owner's key on the network.
-	makeClient := func(name string, pin []byte) *http.Client {
-		return &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
-			TLSClientConfig: &tls.Config{
-				RootCAs: roots, ServerName: name, Certificates: []tls.Certificate{clientKey}, MinVersion: tls.VersionTLS13,
-				VerifyConnection: func(state tls.ConnectionState) error {
-					if !bytes.Equal(state.PeerCertificates[0].Raw, pin) {
-						return fmt.Errorf("gateway did not reach the pinned executor")
-					}
-					return nil
-				},
-			}}}
-	}
-	do := func(client *http.Client, addr, path string, body []byte, want int) []byte {
+	certFile := authorityFixturePut(t, filepath.Join(root, "courier-cert"), certPEM)
+	keyFile := authorityFixturePut(t, filepath.Join(root, "courier-key"), keyPEM)
+	// The courier does not need the owner's key to deliver a signed revocation.
+	do := func(certFileOfExecutor, addr, action string, body []byte, want int) []byte {
 		t.Helper()
-		resp, err := client.Post("https://"+addr+path, "application/json", bytes.NewReader(body))
-		if err != nil {
-			t.Fatalf("%s via gateway: %v", path, err)
-		}
-		raw, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil || resp.StatusCode != want {
-			t.Fatalf("%s: status = %d, want %d; reply %s (%v)", path, resp.StatusCode, want, raw, err)
+		frame := authorityFixturePut(t, filepath.Join(root, "send-frame"), body)
+		cmd := exec.CommandContext(t.Context(), shell, "send-v06", "--gateway", addr,
+			"--executor-cert", certFileOfExecutor, "--client-cert", certFile, "--client-key", keyFile,
+			"--frame", frame, "--timeout", "8s", action)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		raw, err := cmd.Output()
+		if want == 403 {
+			if err == nil || !strings.Contains(stderr.String(), "HTTP 403") || !bytes.Contains(raw, []byte(`"code":"access_denied"`)) {
+				t.Fatalf("%s: expected explicit executor refusal, got %v: %s %s", action, err, raw, &stderr)
+			}
+		} else if err != nil {
+			t.Fatalf("%s via gateway: %v: %s %s", action, err, raw, &stderr)
 		}
 		return raw
 	}
@@ -329,7 +319,7 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 		relayAddr, name                string
 		env                            []string
 		stop                           func()
-		client                         *http.Client
+		certPath                       string
 	}
 	var reserved []net.Listener
 	reserve := func() string {
@@ -381,11 +371,11 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 		anchor := strings.TrimSpace(string(authorityFixtureRun(t, shell, m.env, "install-v06-rights", "--identity-dir", identity,
 			"--domain", "fixture-domain", "--owner-public-key", base64.RawURLEncoding.EncodeToString(owner.Public().(ed25519.PublicKey)),
 			"--signed-rights", prior)))
-		cert, ownCert, ownKey := authorityFixtureCert(t, authorityFixtureKey(t), int64(3+i), x509.ExtKeyUsageServerAuth, ca, caKey, m.name)
-		m.client = makeClient(m.name, cert.Raw)
+		_, ownCert, ownKey := authorityFixtureCert(t, authorityFixtureKey(t), int64(3+i), x509.ExtKeyUsageServerAuth, ca, caKey, m.name)
+		m.certPath = authorityFixturePut(t, filepath.Join(m.dir, "cert"), ownCert)
 		m.env = append(m.env, "SHELLMCP_V06_AUTHORITY_ANCHOR="+anchor, "SHELLMCP_ORIGINAL_ENABLED=1",
 			"SHELLMCP_ORIGINAL_ADDRESSED=1", "SHELLMCP_ORIGINAL_LISTEN="+m.executorAddr, "SHELLMCP_ORIGINAL_MAX_FRAME_BYTES=131072",
-			"SHELLMCP_ORIGINAL_TIMEOUT=4s", "SHELLMCP_ORIGINAL_CERT_FILE="+authorityFixturePut(t, filepath.Join(m.dir, "cert"), ownCert),
+			"SHELLMCP_ORIGINAL_TIMEOUT=4s", "SHELLMCP_ORIGINAL_CERT_FILE="+m.certPath,
 			"SHELLMCP_ORIGINAL_KEY_FILE="+authorityFixturePut(t, filepath.Join(m.dir, "key"), ownKey), "SHELLMCP_ORIGINAL_CLIENT_CA_FILE="+caFile)
 	}
 	for _, ln := range reserved {
@@ -403,6 +393,11 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 		}
 		m.env = append(m.env, "BEZHANDS_EXECUTOR_RELAYS="+string(settings))
 		m.stop = authorityFixtureStart(t, node, m.executorAddr, m.env)
+	}
+	signCommand := func(executor, effect string, sequence int) []byte {
+		return authorityFixtureRun(t, shell, os.Environ(), "sign-v06-command", "--author-seed-file", authorSeed,
+			"--domain", "fixture-domain", "--executor", executor, "--operation-id", fmt.Sprintf("%032x", sequence),
+			"--sequence", strconv.Itoa(sequence), "--", "/bin/sh", "-c", `printf x >> "$1"; printf addressed`, "fixture", effect)
 	}
 	nextSequence := 0
 	through := 0
@@ -428,15 +423,15 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 				for _, gw := range gateways {
 					nextSequence++
 					effect := filepath.Join(target.dir, fmt.Sprintf("effect-%d", nextSequence))
-					command := authorityFixtureCommand(t, author, target.id, effect, nextSequence)
-					out := do(target.client, gw, "/v06/command", command, 200)
+					command := signCommand(target.id, effect, nextSequence)
+					out := do(target.certPath, gw, "command", command, 200)
 					if !bytes.Contains(out, []byte(`"stdout":"addressed"`)) || !bytes.Contains(out, []byte(`"returncode":0`)) {
 						t.Fatalf("no successful executor receipt: %s", out)
 					}
-					if receipt := do(target.client, gw, "/v06/receipt", command, 200); !bytes.Equal(receipt, out) {
+					if receipt := do(target.certPath, gw, "receipt", command, 200); !bytes.Equal(receipt, out) {
 						t.Fatalf("read-only receipt does not match the execution result: %s", receipt)
 					}
-					do(target.client, gw, "/v06/receipt/ack", command, 204)
+					do(target.certPath, gw, "ack", command, 204)
 					if got, err := os.ReadFile(effect); string(got) != "x" || err != nil {
 						t.Fatalf("expected one effect on the addressed executor: %q, %v", got, err)
 					}
@@ -451,16 +446,16 @@ func runAddressedPairOutages(t *testing.T, node, shell string, size int) {
 						authorityFixturePut(t, filepath.Join(target.dir, fmt.Sprintf("rights-%d", versions[i])), raw)
 						return raw
 					}
-					do(target.client, gw, "/v06/rights", sign("revoke-v06-rights"), 204)
+					do(target.certPath, gw, "rights", sign("revoke-v06-rights"), 204)
 					nextSequence++
 					forbidden := filepath.Join(target.dir, fmt.Sprintf("effect-%d", nextSequence))
 					for _, hop := range gateways {
-						do(target.client, hop, "/v06/command", authorityFixtureCommand(t, author, target.id, forbidden, nextSequence), 403)
+						do(target.certPath, hop, "command", signCommand(target.id, forbidden, nextSequence), 403)
 					}
 					if _, err := os.Stat(forbidden); !os.IsNotExist(err) {
 						t.Fatalf("revoked command produced an effect: %v", err)
 					}
-					do(target.client, gw, "/v06/rights", sign("issue-v06-rights", "--allow", "shell_exec/bza-native-v1:literal_argv",
+					do(target.certPath, gw, "rights", sign("issue-v06-rights", "--allow", "shell_exec/bza-native-v1:literal_argv",
 						"--effect-class", "unknown"), 204)
 				}
 			}
