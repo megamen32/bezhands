@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="372" viewBox="0 0 720 372" role="img" aria-labelledby="title description" xml:lang="zh-Hans">
+  <title id="title">在 AI 对话中使用 BezHands</title>
+  <desc id="description">虚构示例：用户询问 Paper Moon 上的工作目录。BezHands 通过 shell_exec 运行 pwd，助手把返回的路径告诉用户。</desc>
+  <defs>
+    <linearGradient id="backdrop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop stop-color="#122038"/>
+      <stop offset="1" stop-color="#24576a"/>
+    </linearGradient>
+    <linearGradient id="surface" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#edf6fa"/>
+    </linearGradient>
+    <linearGradient id="mark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop stop-color="#207267"/>
+      <stop offset="1" stop-color="#163956"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="720" height="372" rx="26"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="720" height="372" fill="url(#backdrop)"/>
+    <g fill="none" stroke="#91dacb" stroke-opacity=".23" stroke-width="2">
+      <circle cx="26" cy="331" r="95"/>
+      <circle cx="26" cy="331" r="113"/>
+      <circle cx="695" cy="38" r="83"/>
+      <circle cx="695" cy="38" r="101"/>
+    </g>
+    <circle cx="34" cy="221" r="4" fill="#7beacb"/>
+    <circle cx="691" cy="139" r="4" fill="#7beacb"/>
+    <rect x="28" y="24" width="664" height="336" rx="23" fill="#0b182c" fill-opacity=".49"/>
+    <rect x="24" y="16" width="672" height="336" rx="23" fill="url(#surface)" stroke="#fff" stroke-opacity=".6"/>
+  </g>
+  <g font-family="system-ui, 'Noto Sans CJK SC', sans-serif" fill="#152942">
+    <g>
+      <rect x="44" y="32" width="34" height="29" rx="9" fill="#e1eff9"/>
+      <path d="M53 39h16v11H60l-4 4v-4h-3z" fill="none" stroke="#285477" stroke-width="1.7" stroke-linejoin="round"/>
+      <text x="89" y="54" font-size="21" font-weight="700">AI 对话</text>
+      <rect x="463" y="32" width="209" height="29" rx="14.5" fill="#e8eef5"/>
+      <text x="567.5" y="53" font-size="17" text-anchor="middle" fill="#465a72">虚构演示</text>
+      <path d="M44 69h628" stroke="#d3dfeb"/>
+    </g>
+    <g>
+      <path d="M207 81h449a16 16 0 0 1 16 16v13a16 16 0 0 1-16 16h-4v8l-11-8H207a16 16 0 0 1-16-16V97a16 16 0 0 1 16-16z" fill="#deebff"/>
+      <text x="649" y="110" font-size="23" text-anchor="end">Paper Moon 上的工作目录是什么？</text>
+    </g>
+    <g>
+      <rect x="88" y="144" width="584" height="139" rx="17" fill="#fff" stroke="#cddce7"/>
+      <rect x="105" y="157" width="27" height="27" rx="7" fill="url(#mark)"/>
+      <path d="m112 165 5 5-5 5m8 0h5" fill="none" stroke="#e4fff9" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="142" y="178" font-size="22" font-weight="700">BezHands</text>
+      <text x="259" y="178" font-size="19" font-family="ui-monospace, monospace" fill="#42627a">shell_exec</text>
+      <rect x="523" y="155" width="132" height="30" rx="15" fill="#dcf7ed"/>
+      <path d="m537 170 4 4 7-8" fill="none" stroke="#216451" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="601" y="176" font-size="16" font-weight="600" text-anchor="middle" fill="#216451">已完成</text>
+      <g font-family="ui-monospace, monospace">
+        <text x="105" y="210" font-size="20" fill="#2b4a66">shell:paper-moon</text>
+        <text x="373" y="210" font-size="20" fill="#2b4a66">{"cmd":"pwd"}</text>
+        <rect x="105" y="224" width="550" height="43" rx="9" fill="#17283c"/>
+        <text x="122" y="252" font-size="17" fill="#9cb6cb">stdout</text>
+        <path d="M195 235v21" stroke="#4c657d"/>
+        <text x="212" y="252" font-size="22" fill="#abf4dc">/workspace/paper-moon</text>
+      </g>
+    </g>
+    <g>
+      <circle cx="61" cy="316" r="17" fill="#d5efe9"/>
+      <path d="M61 306c0 6 4 10 10 10-6 0-10 4-10 10 0-6-4-10-10-10 6 0 10-4 10-10z" fill="#2c776d"/>
+      <rect x="88" y="294" width="584" height="44" rx="15" fill="#e1f4ef"/>
+      <text x="105" y="324" font-size="21">工作目录：<tspan dx="7" font-family="ui-monospace, monospace" font-size="19" font-weight="600">/workspace/paper-moon</tspan></text>
+    </g>
+  </g>
+</svg>
