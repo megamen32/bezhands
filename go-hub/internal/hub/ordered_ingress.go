@@ -57,6 +57,9 @@ func (o *orderedControl) liveElection(ctx context.Context) (orderedElectorate, s
 		return group, "", "roster_limited"
 	case reason != "":
 		return group, "", reason
+	case o.settling.Load() && writer == o.id:
+		// Following another node's lead needs no settle: that node was asked too.
+		return group, "", "roster_settle"
 	case err != nil || !o.matchesRoster(group, roster) || !slices.Contains(group.ids, o.id) || !slices.Contains(group.ids, writer):
 		return group, "", "invalid_roster"
 	}
