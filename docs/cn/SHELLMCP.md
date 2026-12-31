@@ -24,7 +24,7 @@ hub，在本地执行命令，并返回真实的输出。
 
 ```bash
 # Linux / macOS：将 https://hub.example 替换为管理 Server 的地址
-curl -fsSL https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh | GPTADMIN_INSTALL_SILENT=1 GPTADMIN_INSTALL_MODE=user GPTADMIN_INSTALL_ROLE=client GPTADMIN_SETUP_HUB_URL=https://hub.example bash
+curl -fsSL https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | GPTADMIN_INSTALL_SILENT=1 GPTADMIN_INSTALL_MODE=user GPTADMIN_INSTALL_ROLE=client GPTADMIN_SETUP_HUB_URL=https://hub.example bash
 ```
 
 此命令将 Client 安装为用户服务。批准设备前，请核对 Server 和安装程序显示的设备指纹。
