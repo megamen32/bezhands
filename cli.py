@@ -3490,6 +3490,9 @@ def setup_interactive(args):
     if install_hub:
         if fresh_desktop:
             env['GPTADMIN_INSTRUCTION_EDITION'] = 'bezhands'
+            if IS_USER_INSTALL and role == 'node':
+                # The panel's conditional revoke needs a committed local authorization snapshot.
+                env['GPTADMIN_AUTH_MODE'] = os.environ.get('GPTADMIN_AUTH_MODE') or 'writer'
         _set_server_install_defaults(env, INSTALL_DIR, INSTALL_SCOPE)
     env.setdefault('SHELLMCP_MCP_CONFIG', str(MCP_SUPERVISOR_CONFIG))
     env.setdefault('GPTADMIN_AUDIT_LOG', str((globals().get('LOG_DIR', Path('/var/log/gptadmin'))) / 'audit.log'))
