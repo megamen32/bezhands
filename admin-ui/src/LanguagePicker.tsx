@@ -9,14 +9,15 @@ export function usePanelLanguage() {
 
 export default function LanguagePicker() {
   const language = usePanelLanguage();
-  return <label className="v2-language-picker">
-    <span>{t("language.label")}</span>
-    <select value={language} onChange={(event) => {
+  // A label of its own, like on the sign-in page: a label wrapping the select reads as "LanguageEnglishRussian".
+  return <div className="v2-language-picker">
+    <label htmlFor="panel-language">{t("language.label")}</label>
+    <select id="panel-language" value={language} onChange={(event) => {
       const next = event.target.value;
       if (isLanguage(next)) setLanguage(next);
     }}>
       <option value="en">{t("language.en")}</option>
       <option value="ru">{t("language.ru")}</option>
     </select>
-  </label>;
+  </div>;
 }
