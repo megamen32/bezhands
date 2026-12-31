@@ -58,6 +58,7 @@ auth.token = "local-fixture"
 	startFRPS(bind, https, plain)
 	publicURL := "https://" + host + ":" + proxy.port
 	ready := fmt.Sprintf(`{"url":%q,"ready":true}`, publicURL)
+	home := t.TempDir()
 	start := func(bind, port int, sub string) *proc {
 		t.Helper()
 		args := []string{"tls", "--config", filepath.Join(t.TempDir(), "absent.toml"),
@@ -69,7 +70,7 @@ auth.token = "local-fixture"
 				env = append(env, kv)
 			}
 		}
-		return launch(t, cli, args, append(env, "HOME="+t.TempDir()))
+		return launch(t, cli, args, append(env, "HOME="+home))
 	}
 	local := origin.Listener.Addr().(*net.TCPAddr).Port
 	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}, DisableKeepAlives: true}
