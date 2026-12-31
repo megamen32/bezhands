@@ -5,12 +5,14 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/authority"
@@ -23,10 +25,11 @@ import (
 const (
 	addressedCommand = "/v06/command"
 	addressedRights  = "/v06/rights"
+	addressedReceipt = "/v06/receipt"
 	addressedAck     = "/v06/receipt/ack"
 )
 
-var errAddressedTransport = errors.New("addressed original transport requires a standalone local executor with installed v0.6 owner trust, operation sequences, a TLS certificate/key and CLIENT_CA_FILE, a frame limit (1..1048576 bytes) and timeout (0..1m]; do not combine it with leasing transport")
+var errAddressedTransport = errors.New("addressed original transport requires a local executor with installed v0.6 owner trust, operation sequences, a TLS certificate/key and CLIENT_CA_FILE, a frame limit (1..1048576 bytes) and timeout (0..1m]; do not combine it with leasing transport")
 
 func (c OriginalTransportConfig) validateAddressed() error {
 	if !c.validListener() || c.ServiceSocket != "" || c.MeshDSocket != "" || c.HubPeer != "" ||
@@ -43,7 +46,8 @@ func (c OriginalTransportConfig) validateAddressed() error {
 
 func (s *Server) addressedExecutorReady() bool {
 	c := s.cfg.OriginalTransport
-	return c.Enabled && c.Addressed && s.OriginalCommandReady() && s.hub == nil && s.cfg.HubURL == "" &&
+	return c.Enabled && c.Addressed && s.OriginalCommandReady() &&
+		(s.cfg.EmbeddedAddressed || s.hub == nil && s.cfg.HubURL == "") &&
 		s.cfg.LocalAuthorityConfig == "" && s.cfg.V06RightsSync == ""
 }
 
@@ -63,22 +67,32 @@ func (s *Server) serveAddressedExecutor(parent context.Context, c OriginalTransp
 		return err
 	}
 	defer ln.Close()
-	defer s.keepStorage(parent)()
+	ctx, stop := context.WithCancel(parent)
+	defer stop()
 	in := addressedIngress{s, time.Now, c, make(chan struct{}, maxOperationCallbacks), make(chan struct{}, 1)}
 	srv := &http.Server{Handler: in, ReadHeaderTimeout: c.Timeout, ReadTimeout: c.Timeout, WriteTimeout: 2 * c.Timeout,
 		IdleTimeout: c.Timeout, MaxHeaderBytes: 16 << 10}
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(ln) }()
+	done := make(chan error, 2)
+	var running sync.WaitGroup
+	running.Go(func() { done <- srv.Serve(ln) })
+	if s.cfg.EmbeddedAddressed {
+		// The embedded queue retains its own admission policy and lifecycle.
+		running.Go(func() { done <- s.serveExecutor(ctx) })
+	} else {
+		defer s.keepStorage(ctx)()
+	}
 	select {
 	case err = <-done:
 	case <-parent.Done():
 	}
+	stop()
 	s.StopCallbacks()
 	shutdown, cancel := context.WithTimeout(context.Background(), c.Timeout)
 	defer cancel()
 	if srv.Shutdown(shutdown) != nil {
 		srv.Close()
 	}
+	running.Wait()
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -101,7 +115,7 @@ func (in addressedIngress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost || r.URL.RawQuery != "" ||
-		(r.URL.Path != addressedRights && r.URL.Path != addressedCommand && r.URL.Path != addressedAck) {
+		(r.URL.Path != addressedRights && r.URL.Path != addressedCommand && r.URL.Path != addressedReceipt && r.URL.Path != addressedAck) {
 		http.NotFound(w, r)
 		return
 	}
@@ -131,11 +145,12 @@ func (in addressedIngress) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeAddressedRefusal(w, http.StatusForbidden, "access_denied")
 		return
 	}
-	if r.URL.Path == addressedAck {
-		in.ack(w, n)
-		return
+	switch r.URL.Path {
+	case addressedReceipt, addressedAck:
+		in.receipt(w, n, r.URL.Path == addressedAck)
+	case addressedCommand:
+		in.execute(w, r, n)
 	}
-	in.execute(w, r, n)
 }
 
 func addressedPeer(state *tls.ConnectionState) (originalenvelope.PublicKey, bool) {
@@ -219,7 +234,7 @@ func (in addressedIngress) execute(w http.ResponseWriter, r *http.Request, n nat
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (in addressedIngress) ack(w http.ResponseWriter, n nativeAdmission) {
+func (in addressedIngress) receipt(w http.ResponseWriter, n nativeAdmission, acknowledge bool) {
 	s := in.executor
 	address := v06OperationAddress(n.command.Operation())
 	location, _, ok := operationAddress(address)
@@ -228,12 +243,19 @@ func (in addressedIngress) ack(w http.ResponseWriter, n nativeAdmission) {
 		return
 	}
 	input := nativeJournalInput{ReceiptID: n.job, OriginalSHA256: n.digest}
+	var result hub.TaskResult
 	err := s.nativeRights.WithNativeClaim(s.identity.ServerID, in.now, n.command, func(originalenvelope.Verified) error {
 		return s.operationLocationShard(location, false, func(_ string, b *operationShard) (bool, error) {
 			for i, record := range b.Slots {
 				if record.Key == address && record.Job == n.job && record.Expires != 0 && len(record.Receipt) != 0 && input.matches(record) {
-					b.Slots[i].Delivered = true
-					return !record.Delivered, nil
+					if json.Unmarshal(record.Receipt, &result) != nil || result.ID != n.job || result.OperationID != address {
+						return false, errV06OutcomeUnverified
+					}
+					if acknowledge && !record.Delivered {
+						b.Slots[i].Delivered = true
+						return true, nil
+					}
+					return false, nil
 				}
 			}
 			return false, errV06OutcomeUnverified
@@ -243,7 +265,11 @@ func (in addressedIngress) ack(w http.ResponseWriter, n nativeAdmission) {
 		addressedError(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	if acknowledge {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func addressedError(w http.ResponseWriter, err error) {

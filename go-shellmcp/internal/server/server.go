@@ -45,6 +45,7 @@ var GitCommit = "go-shellmcp"
 
 type Config struct {
 	OriginalTransport   OriginalTransportConfig
+	EmbeddedAddressed   bool // Set by Node composition, not by shellmcp-go settings.
 	OperationSequenceV1 bool
 	V06AuthorityAnchor  string
 	V06RightsSync       string
