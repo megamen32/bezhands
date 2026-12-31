@@ -4997,8 +4997,6 @@ def _mcp_extract_tail_options(args):
     # argparse.REMAINDER preserves the conventional command separator.  It is
     # syntax, not the executable; accepting it keeps `mcp add NAME -- npx ...`
     # consistent with the documented examples and mcp-add helper.
-    if tail and tail[0] == '--':
-        tail.pop(0)
     if not tail:
         return
     cleaned = []
@@ -5018,6 +5016,11 @@ def _mcp_extract_tail_options(args):
     }
     while i < len(tail):
         item = tail[i]
+        # REMAINDER may place the conventional separator after recognized
+        # options. Drop it only until the executable has been collected.
+        if item == '--' and not cleaned:
+            i += 1
+            continue
         if item in known_value_opts and i + 1 < len(tail):
             setattr(args, known_value_opts[item], tail[i + 1])
             i += 2
