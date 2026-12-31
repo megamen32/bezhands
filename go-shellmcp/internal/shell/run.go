@@ -66,7 +66,13 @@ type SudoRule string
 const (
 	SudoClosed  SudoRule = "closed"
 	SudoAllowed SudoRule = "allowed"
+	// SudoKeysOpen: the machine asks, but its client could not close its keys
+	// to the ordinary user. Nothing runs as that user then, see ErrKeysOpen.
+	SudoKeysOpen SudoRule = "keys-open"
 )
+
+// ErrKeysOpen refuses to run anything as the ordinary user of the machine.
+var ErrKeysOpen = errors.New("this machine asks its owner for root, but its client could not close the folder with its keys to ordinary users, so nothing runs as them")
 
 type Result struct {
 	ProtectedStreams map[string][]byte `json:"-"`
@@ -156,6 +162,9 @@ func runInternal(ctx context.Context, req Request, limitBytes int64, emit func(E
 	if err := ImplicitRootExecutionError(req); err != nil {
 		return Result{ReturnCode: -1, Error: err.Error(), DurationMS: time.Since(started).Milliseconds()}, err
 	}
+	if target, _ := targetRunUser(req); req.Sudo == SudoKeysOpen && target != "root" {
+		return Result{ReturnCode: -1, Error: ErrKeysOpen.Error(), DurationMS: time.Since(started).Milliseconds()}, ErrKeysOpen
+	}
 
 	if req.Argv != nil {
 		user, explicit := targetRunUser(req)
@@ -190,6 +199,13 @@ func runInternal(ctx context.Context, req Request, limitBytes int64, emit func(E
 		}
 	}
 	cmd.Env = env
+	ordinary, err := asOrdinary(cmd, req)
+	if err != nil {
+		return Result{ReturnCode: -1, Error: err.Error(), DurationMS: time.Since(started).Milliseconds()}, err
+	}
+	if ordinary != "" {
+		runAsUser = ordinary
+	}
 	if req.Stdin != "" && !throughSudo {
 		// Source/data is passed as standard input; never interpolated into a shell command.
 		cmd.Stdin = strings.NewReader(req.Stdin)

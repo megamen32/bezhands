@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/shell"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/supervisor"
 )
 
@@ -287,6 +289,54 @@ func TestRootDoorIsOfferedOnlyWithAnOrdinaryUser(t *testing.T) {
 			t.Errorf("ordinary user %q: the client promises what it cannot keep", user)
 		}
 		_ = s.Close()
+	}
+}
+
+// On Windows the keys of the client lie in a folder that users may open. The
+// machine is ready only when that folder is really closed.
+func TestRootDoorIsNotReadyWhileTheKeysStayOpen(t *testing.T) {
+	f := newRootDoorFixture(t)
+	refused, tries := errors.New("access denied"), 0
+	f.root.canCloseKeys = func() error { return refused }
+	if door, _, _ := f.rootFacts(); door != 0 {
+		t.Error("the client promises to close a folder that refuses it")
+	}
+	f.root.canCloseKeys = func() error { return nil }
+	if door, _, _ := f.rootFacts(); door != 1 {
+		t.Error("a folder that can be closed is not enough to offer the question")
+	}
+
+	f.root.closeKeys = func() error { tries++; return refused }
+	f.hubSays(true)
+	if door, _, _ := f.rootFacts(); door != 0 {
+		t.Error("the machine looks protected although its keys stay open")
+	}
+	if code, body := f.post("/exec", map[string]any{"cmd": "echo ran"}); strings.Contains(body, "ran\\n") || !strings.Contains(body, "folder with its keys") {
+		t.Errorf("a command ran as the user while the keys were open: %d %s", code, body)
+	}
+	if err := f.withFileRights(func() { t.Error("a file step ran while the keys were open") }); !errors.Is(err, shell.ErrKeysOpen) {
+		t.Errorf("file step: %v", err)
+	}
+	if err := f.childNeedsOwner(context.Background(), supervisor.Agent{Command: "node", User: "nobody"}); !errors.Is(err, shell.ErrKeysOpen) {
+		t.Errorf("child server: %v", err)
+	}
+
+	f.root.closeKeys = func() error { tries++; return nil }
+	if door, _, _ := f.rootFacts(); door != 1 {
+		t.Error("the machine is not ready after its keys were closed")
+	}
+	if _, body := f.post("/exec", map[string]any{"cmd": "echo ran"}); !strings.Contains(body, "ran\\n") {
+		t.Errorf("after closing: %s", body)
+	}
+	done := tries
+	f.rootFacts()
+	if tries != done {
+		t.Error("the folder is closed again at every heartbeat")
+	}
+	f.hubSays(false)
+	f.hubSays(true)
+	if tries == done {
+		t.Error("asking again does not look at the folder again")
 	}
 }
 
