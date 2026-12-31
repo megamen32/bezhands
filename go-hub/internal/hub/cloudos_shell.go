@@ -666,3 +666,26 @@ func (s *Server) cloudOSBrowserClick(w http.ResponseWriter, r *http.Request) {
         writeJSON(w, http.StatusOK, map[string]any{"ok": true, "clicked": selector})
 }
 
+
+// cloudOSShellTerminal is the terminal window of CloudOS: one endpoint for
+// open, write, read, resize, close and list. It carries the rights of
+// shell_exec, because a live terminal runs commands.
+func (s *Server) cloudOSShellTerminal(w http.ResponseWriter, r *http.Request) {
+	req, ok := cloudOSReadReq(w, r)
+	if !ok {
+		return
+	}
+	target, tool := firstString(req, "target", "computer"), "terminal_"+firstString(req, "action")
+	if !strings.HasPrefix(target, "shell:") || !isTerminalTool(tool) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "target must be a ShellMCP computer and action one of open, write, read, resize, close, list"})
+		return
+	}
+	args := map[string]any{}
+	for key, value := range req {
+		if key != "target" && key != "computer" && key != "action" && key != "timeout" {
+			args[key] = value
+		}
+	}
+	resp, status := s.executeMCPTool(r, target, tool, args, false, cloudOSWaitTimeout(req, s.cfg.DefaultTimeout, 45*time.Second), "")
+	writeJSON(w, status, resp)
+}

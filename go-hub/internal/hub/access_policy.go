@@ -165,6 +165,9 @@ func profileAllowsTargetTool(r *http.Request, target, toolName string) bool {
 }
 
 func authorizeToolCall(r *http.Request, target, toolName string) error {
+	if isTerminalTool(toolName) {
+		toolName = "shell_exec" // a live terminal runs commands: it needs exactly the rights of shell_exec
+	}
 	if !profileAllowsTarget(r, target) || !profileAllowsTargetTool(r, target, toolName) {
 		return errors.New("access profile denies this target or tool")
 	}
@@ -342,6 +345,9 @@ func isCodeModeContainer(target, tool string) bool {
 func authorizeToolAction(r *http.Request, target, tool string, args map[string]any) error {
 	if target == "" || tool == "" {
 		return errors.New("an explicit target and tool are required")
+	}
+	if isTerminalTool(tool) {
+		tool = "shell_exec" // a live terminal is authorized exactly like the command it runs
 	}
 	if err := authorizeToolCall(r, target, tool); err != nil {
 		return err

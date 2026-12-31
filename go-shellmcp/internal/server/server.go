@@ -109,6 +109,8 @@ type Config struct {
 	NonceTTL                 time.Duration
 	PreserveFileMetadata     bool
 	PreserveMetadataMaxFiles int
+	TerminalIdle             time.Duration // how long a terminal waits without a call before it is closed
+	TerminalIdleSet          bool          // the machine itself chose the value; the Hub does not override it
 
 	// ShutdownGrace bounds how long a planned stop waits for already-running
 	// commands to finish before cancelling them (GPTADMIN_SHUTDOWN_GRACE_SECS;
@@ -183,7 +185,7 @@ func FromEnv() Config {
 	if sshKeyPath == "" {
 		sshKeyPath = os.Getenv("SSH_KEY")
 	}
-	return Config{OriginalTransport: transport, LocalAuthorityConfig: os.Getenv("SHELLMCP_LOCAL_AUTHORITY_CONFIG"), outputLimitInvalid: limitErr != nil || limit <= 0, childLimitInvalid: childErr != nil || childLimit <= 0, ChildResponseLimit: childLimit, Addr: host + ":" + port, Token: env("SHELL_TOKEN", env("SHELLMCP_TOKEN", "srv_secret")), LogLimit: limit, ExecTimeout: timeout, SpillDir: spill, Name: name, BaseURL: baseURL, HubURL: strings.TrimRight(env("HUB_URL", ""), "/"), HubDNSServer: env("SHELLMCP_HUB_DNS_SERVER", ""), HubResolveTo: env("SHELLMCP_HUB_RESOLVE_TO", ""), IdentityDir: env("SHELL_IDENTITY_DIR", env("SHELLMCP_IDENTITY_DIR", "/etc/gptadmin")), HeartbeatEnabled: truthy(env("SHELL_HEARTBEAT", env("SHELLMCP_HEARTBEAT", "0"))), HeartbeatInterval: normalizeHeartbeatInterval(hbInt), QueueEnabled: queueEnabled, QueueTimeout: qTimeout, Mode: mode, OutboxDir: outbox, ChildTaskWait: parseSecondsEnvWithDefault("SHELLMCP_CHILD_TASK_WAIT_S", 25), ChildInteractionTTL: parseSecondsEnvWithDefault("SHELLMCP_CHILD_INTERACTION_TTL_S", 24*3600), ChildInteractionsMax: parseIntEnv("SHELLMCP_CHILD_INTERACTIONS_MAX", defaultChildInteractionLimit), PartialInterval: time.Duration(parseIntEnv("SHELLMCP_PARTIAL_INTERVAL_MS", 500)) * time.Millisecond, PartialBytes: parseIntEnv("SHELLMCP_PARTIAL_BYTES", defaultPartialBytes), DefaultUser: defaultUser, DefaultHome: defaultHome, DefaultCwd: defaultCwd, InspectRoots: inspectRoots, HubPublicKeyFile: env("HUB_PUBLIC_KEY_FILE", filepath.Join(env("SHELL_IDENTITY_DIR", env("SHELLMCP_IDENTITY_DIR", "/etc/gptadmin")), "hub_ed25519.pub")), HubPublicKey: env("HUB_PUBLIC_KEY", ""), AuditLog: auditLogPath, CallJournal: callJournalFromEnv(os.Getenv), NonceTTL: nonceTTL, PreserveFileMetadata: preserve, PreserveMetadataMaxFiles: preserveMax, MCPConfig: mcpConfig, PollInterval: pollInterval, QueueRetry: queueRetry, SpoolRetention: spoolRetention, OutboxBackoffBase: outboxBase, OutboxBackoffCap: outboxCap, SSHHost: sshHost, SSHPort: sshPort, SSHUser: sshUser, SSHPassword: sshPassword, SSHKeyPath: sshKeyPath, SSHKnownHosts: os.Getenv("SSH_KNOWN_HOSTS_FILE"), ShutdownGrace: parseSecondsEnvWithDefault("GPTADMIN_SHUTDOWN_GRACE_SECS", 0)}
+	return Config{OriginalTransport: transport, LocalAuthorityConfig: os.Getenv("SHELLMCP_LOCAL_AUTHORITY_CONFIG"), outputLimitInvalid: limitErr != nil || limit <= 0, childLimitInvalid: childErr != nil || childLimit <= 0, ChildResponseLimit: childLimit, Addr: host + ":" + port, Token: env("SHELL_TOKEN", env("SHELLMCP_TOKEN", "srv_secret")), LogLimit: limit, ExecTimeout: timeout, SpillDir: spill, Name: name, BaseURL: baseURL, HubURL: strings.TrimRight(env("HUB_URL", ""), "/"), HubDNSServer: env("SHELLMCP_HUB_DNS_SERVER", ""), HubResolveTo: env("SHELLMCP_HUB_RESOLVE_TO", ""), IdentityDir: env("SHELL_IDENTITY_DIR", env("SHELLMCP_IDENTITY_DIR", "/etc/gptadmin")), HeartbeatEnabled: truthy(env("SHELL_HEARTBEAT", env("SHELLMCP_HEARTBEAT", "0"))), HeartbeatInterval: normalizeHeartbeatInterval(hbInt), QueueEnabled: queueEnabled, QueueTimeout: qTimeout, Mode: mode, OutboxDir: outbox, ChildTaskWait: parseSecondsEnvWithDefault("SHELLMCP_CHILD_TASK_WAIT_S", 25), ChildInteractionTTL: parseSecondsEnvWithDefault("SHELLMCP_CHILD_INTERACTION_TTL_S", 24*3600), ChildInteractionsMax: parseIntEnv("SHELLMCP_CHILD_INTERACTIONS_MAX", defaultChildInteractionLimit), PartialInterval: time.Duration(parseIntEnv("SHELLMCP_PARTIAL_INTERVAL_MS", 500)) * time.Millisecond, PartialBytes: parseIntEnv("SHELLMCP_PARTIAL_BYTES", defaultPartialBytes), DefaultUser: defaultUser, DefaultHome: defaultHome, DefaultCwd: defaultCwd, InspectRoots: inspectRoots, HubPublicKeyFile: env("HUB_PUBLIC_KEY_FILE", filepath.Join(env("SHELL_IDENTITY_DIR", env("SHELLMCP_IDENTITY_DIR", "/etc/gptadmin")), "hub_ed25519.pub")), HubPublicKey: env("HUB_PUBLIC_KEY", ""), AuditLog: auditLogPath, CallJournal: callJournalFromEnv(os.Getenv), NonceTTL: nonceTTL, PreserveFileMetadata: preserve, PreserveMetadataMaxFiles: preserveMax, MCPConfig: mcpConfig, PollInterval: pollInterval, QueueRetry: queueRetry, SpoolRetention: spoolRetention, OutboxBackoffBase: outboxBase, OutboxBackoffCap: outboxCap, SSHHost: sshHost, SSHPort: sshPort, SSHUser: sshUser, SSHPassword: sshPassword, SSHKeyPath: sshKeyPath, SSHKnownHosts: os.Getenv("SSH_KNOWN_HOSTS_FILE"), ShutdownGrace: parseSecondsEnvWithDefault("GPTADMIN_SHUTDOWN_GRACE_SECS", 0), TerminalIdle: parseSecondsEnvWithDefault("SHELLMCP_TERMINAL_IDLE_S", int(terminalDefaultIdle/time.Second)), TerminalIdleSet: os.Getenv("SHELLMCP_TERMINAL_IDLE_S") != ""}
 }
 func (c Config) Validate() error {
 	if c.OriginalTransport.Enabled {
@@ -351,6 +353,11 @@ type Server struct {
 
 	callbackCancels       map[string]context.CancelFunc
 	callbackDetached      map[string]bool // callbacks that only follow a separate worker
+	terminals             map[string]*terminalSession
+	terminalMu            sync.Mutex
+	terminalIdle          atomic.Int64 // seconds a terminal waits without a call
+	terminalStop          chan struct{}
+	terminalStopOnce      sync.Once
 	childInteractions     childInteractionTable
 	operationCallbacks    int
 	pendingClaim          *pendingDispatchClaim
@@ -556,6 +563,14 @@ func New(cfg Config) *Server {
 	server.openRootDoor()
 	server.openConnectionAccess()
 	server.openCallJournal()
+	server.terminals = map[string]*terminalSession{}
+	server.terminalStop = make(chan struct{})
+	if idle := cfg.TerminalIdle; idle >= terminalMinIdle {
+		server.terminalIdle.Store(int64(idle / time.Second))
+	} else {
+		server.terminalIdle.Store(int64(terminalDefaultIdle / time.Second))
+	}
+	go server.reapIdleTerminals()
 	if server.hub != nil {
 		server.hub.CallJournal = server.calls != nil
 		server.hub.OriginalCommandReady = server.OriginalCommandReady
@@ -575,6 +590,7 @@ func New(cfg Config) *Server {
 // Close releases server resources and active child MCP protocol sessions.
 // Safe to call multiple times and idempotent w.r.t. nil resources.
 func (s *Server) Close() error {
+	s.closeTerminals()
 	s.closeBinaryTransfers()
 	var closeErr error
 	s.healthMu.Lock()
@@ -1541,6 +1557,12 @@ func (s *Server) queueLoop(ctx context.Context) {
 			continue
 		}
 		if ok {
+			if strings.HasPrefix(q.ID, terminalCallIDPrefix) {
+				// A terminal call is answered directly and leaves no task behind.
+				go s.answerTerminalCall(ctx, q)
+				s.endQueuePoll()
+				continue
+			}
 			if originalOffer(q) {
 				if err := s.acceptNativeOffer(ctx, q, 0); err != nil && ctx.Err() == nil {
 					log.Print("native original offer refused")
@@ -1939,6 +1961,11 @@ func (s *Server) applyHubRuntimeSettings(v map[string]any) {
 	s.applyRootDoor(v)
 	s.applyConnectionRevocations(v[connectionrights.UpdatesField])
 	s.applyCallJournalSettings(v)
+	if !s.cfg.TerminalIdleSet {
+		if n := intAny(v["terminal_idle_seconds"]); n >= int(terminalMinIdle/time.Second) && n <= 86400 {
+			s.terminalIdle.Store(int64(n))
+		}
+	}
 	s.transfers.Lock()
 	limits := transferlimits.Resolve(transferlimits.Settings{ChunkBytes: s.transfers.chunkBytes, Concurrency: s.transfers.concurrency, ExpirySeconds: s.transfers.expirySeconds}, v)
 	s.transfers.chunkBytes, s.transfers.concurrency, s.transfers.expirySeconds = limits.ChunkBytes, limits.Concurrency, limits.ExpirySeconds

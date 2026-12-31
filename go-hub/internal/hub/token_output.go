@@ -523,7 +523,10 @@ func (s *Server) presentTokenOutput(r *http.Request, name string, args map[strin
 		previewLimit = rawExecutionResultBytes
 	}
 	// A job has its own budget, applied above.
-	preview := !nodePeerJobTool(name) && name != "search" && name != "exec" && !disclosure && !readableGrepMesh && len(encoded) > previewLimit && name != "discover" && name != "list_mcp_servers" && name != "listMcpServers" && name != "schema" && name != "list_mcp_tools" && name != "listMcpTools" && name != "ui" && name != "render_gptadmin_dashboard" && name != "renderGptadminDashboard" && !hasMediaOrFailure(out)
+	preview := !nodePeerJobTool(name) && name != "search" && name != "exec" && !disclosure && !readableGrepMesh && len(encoded) > previewLimit && name != "discover" && name != "list_mcp_servers" && name != "listMcpServers" && name != "schema" && name != "list_mcp_tools" && name != "listMcpTools" && name != "ui" && name != "render_gptadmin_dashboard" && name != "renderGptadminDashboard" && !hasMediaOrFailure(out) &&
+		// A terminal is a stream its caller reads by offset: its output is
+		// returned as it is and is never cut and saved in the Hub.
+		!isTerminalTool(firstString(args, "tool", "tool_name", "name"))
 	changed := !reflect.DeepEqual(payload, out)
 	if (execution || nodePeerJobTool(name)) && !preview && !readableGrepMesh && firstString(out, "job_id") != "" {
 		return out

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -248,6 +249,7 @@ func TestLiveTerminalThroughTheHub(t *testing.T) {
 		t.Fatalf("top showed %d frames in 20 seconds", strings.Count(frames.String(), "load average"))
 	}
 	ok("terminal_close", map[string]any{"session_id": top})
+	ok("terminal_close", map[string]any{"session_id": id})
 
 	// A terminal nobody uses is closed by the setting.
 	s.mu.Lock()
@@ -262,33 +264,57 @@ func TestLiveTerminalThroughTheHub(t *testing.T) {
 	s.mu.Lock()
 	s.settings.Values["terminal_idle_seconds"] = 900
 	s.mu.Unlock()
+	time.Sleep(3 * time.Second) // the machine reads the setting from its next poll
 
 	// A dropped client connection and a 30 second break of the executor's link
 	// do not lose the session.
+	resumed := open("sh")
+	var resumedOffset int64
+	write(resumed, "echo before\r")
+	until(resumed, &resumedOffset, "before", 20*time.Second)
 	dropped, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(300 * time.Millisecond); cancel() }()
-	if status, body := call(dropped, token, "terminal_read", map[string]any{"session_id": id, "offset": offset, "wait_ms": 10000}); status != 0 {
+	if status, body := call(dropped, token, "terminal_read", map[string]any{"session_id": resumed, "offset": resumedOffset, "wait_ms": 10000}); status != 0 {
 		t.Fatalf("a dropped client connection was answered: %d %v", status, body)
 	}
 	cut.Store(true)
 	time.Sleep(30 * time.Second)
 	cut.Store(false)
-	write(id, "echo alive\r")
-	until(id, &offset, "alive", 30*time.Second)
-	ok("terminal_close", map[string]any{"session_id": id})
+	write(resumed, "echo alive\r")
+	until(resumed, &resumedOffset, "alive", 30*time.Second)
+	ok("terminal_close", map[string]any{"session_id": resumed})
 
 	// The output buffer is bounded: a flood keeps only its last part.
 	flood := open("sh", "-c", "head -c 400000 /dev/zero | tr '\\0' x")
 	var floodOffset int64
 	closed(flood, &floodOffset, 30*time.Second)
-	_, next, floodResponse := read(flood, 0, 0)
-	if skipped := number(floodResponse["skipped_bytes"]); skipped <= 0 || next < 400000 || next-skipped > 262144 {
+	floodResponse := ok("terminal_read", map[string]any{"session_id": flood, "offset": 0, "wait_ms": 0, "max_bytes": 262144})
+	if next, skipped := number(floodResponse["next_offset"]), number(floodResponse["skipped_bytes"]); skipped <= 0 || next < 400000 || next-skipped > 262144 {
 		t.Fatalf("flood: next=%d skipped=%d, want skipped>0, next>=400000 and at most 262144 bytes kept", next, skipped)
 	}
 
 	// Without the right to run commands there is no terminal.
 	if status, body := call(context.Background(), reader, "terminal_open", map[string]any{"argv": []string{"sh"}}); status != http.StatusForbidden {
 		t.Fatalf("a profile without shell_exec got %d %v, want 403", status, body)
+	}
+
+	// The terminal window of CloudOS reaches the same calls through its own
+	// endpoint.
+	cloudRaw, _ := json.Marshal(map[string]any{"target": "shell:test", "action": "list"})
+	cloudRequest, err := http.NewRequest(http.MethodPost, web.URL+"/api/v1/cloud-os/shell/terminal", bytes.NewReader(cloudRaw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloudRequest.Header.Set("Authorization", "Bearer "+token)
+	cloudRequest.Header.Set("Content-Type", "application/json")
+	cloudAnswer, err := (&http.Client{Timeout: 60 * time.Second}).Do(cloudRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cloudAnswer.Body.Close()
+	cloudBody, _ := io.ReadAll(cloudAnswer.Body)
+	if cloudAnswer.StatusCode != 200 || !strings.Contains(string(cloudBody), `"status":"completed"`) {
+		t.Fatalf("the CloudOS terminal endpoint answered %d %s", cloudAnswer.StatusCode, cloudBody)
 	}
 
 	// The Hub keeps no task record of terminal traffic.
@@ -303,7 +329,7 @@ func TestLiveTerminalThroughTheHub(t *testing.T) {
 	// keystroke.
 	time.Sleep(3 * time.Second)
 	journal := terminalJournalText(t, journalDir)
-	for _, session := range []string{id, vim, top, idle, flood} {
+	for _, session := range []string{id, vim, top, idle, resumed, flood} {
 		if !strings.Contains(journal, `"id":"`+session+`"`) {
 			t.Fatalf("the journal has no start record for %s", session)
 		}
@@ -345,7 +371,8 @@ func terminalJournalText(t *testing.T, dir string) string {
 		raw, err := io.ReadAll(reader)
 		reader.Close()
 		file.Close()
-		if err != nil {
+		// The executor is still running: its last gzip member may be open.
+		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatalf("call journal segment %s: %v", entry.Name(), err)
 		}
 		text.Write(raw)
