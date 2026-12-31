@@ -218,8 +218,10 @@ def find_child(details, host, name):
 def command_result(details):
     """What shell_exec answered, inside the exec answer. Pure."""
     command = details.get('result') or {}
-    # A run that went well says so with ok and the exit code; only a refusal carries executed.
-    if details.get('ok') is not True or details.get('executed') is False or command.get('returncode') != 0:
+    # A run that went well says so with status completed (a receipt says ok) and the exit code; only a refusal carries executed.
+    done = details.get('status') == 'completed' or details.get('ok') is True
+    if not done or details.get('ok') is False or details.get('executed') is False \
+            or command.get('returncode') != 0 or command.get('ok') is False:
         raise StepFailure('the command did not run: ' + redact(json.dumps(details, ensure_ascii=False)[:400]))
     return command
 
