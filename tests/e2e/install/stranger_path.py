@@ -122,6 +122,15 @@ def public_log(text):
     return redact(re.sub(r'[A-Za-z0-9_-]{32,}', '[hidden]', str(text)))
 
 
+EXCHANGES = []   # every MCP client exchange of this run: (tool, exit code, stdout, stderr)
+
+
+def exchanges_log(exchanges):
+    """The MCP client's exchanges as one text that may be published. Pure."""
+    blocks = [f'$ inspector → {tool} (exit {code})\n{out.strip()}\n{err.strip()}' for tool, code, out, err in exchanges]
+    return public_log('\n\n'.join(blocks)) + '\n'
+
+
 def env_value(text, key, default=None):
     """One value of the settings file, the way a person reads it with grep. Pure."""
     for row in text.splitlines():
@@ -178,22 +187,32 @@ def rows_of(details):
     return [row for row in (details.get('servers') or []) if isinstance(row, dict)]
 
 
+def machine_name(row):
+    """The machine's own name behind a discover row. Pure."""
+    return str(row.get('target_title') or row.get('name') or '').removeprefix('Shell: ')
+
+
 def find_host(details):
-    """This machine among the discover rows. Pure."""
-    for row in rows_of(details):
-        if str(row.get('server_id', '')).startswith('shell:') and row.get('status', 'online') == 'online':
-            return row['server_id']
-    raise StepFailure('discover lists no machine of this hub: ' + redact(json.dumps(details, ensure_ascii=False)[:300]))
+    """This machine among the discover rows, online: by its full id or by the short route hint the hub gives. Pure."""
+    rows = rows_of(details)
+    seen = ', '.join(f"{row.get('server_id')} {row.get('status')}" for row in rows) or 'no rows'
+    for row in rows:
+        server_id = str(row.get('server_id', ''))
+        if (server_id.startswith('shell:') or re.fullmatch(r'h[0-9a-f]{12}', server_id)) and row.get('status', 'online') == 'online':
+            return server_id
+    raise StepFailure('discover lists no online machine of this hub; rows: ' + redact(seen))
 
 
 def find_child(details, host, name):
-    """The address of a child MCP server among the discover rows. Pure."""
+    """The address of a child MCP server among the discover rows: its full id or the hint the hub gives. Pure."""
     wanted = f'mcp:{host}:{name}'
+    machine = next((row for row in rows_of(details) if row.get('server_id') == host), {})
     for row in rows_of(details):
-        if wanted in (row.get('server_id'), row.get('id'), row.get('target')) \
-                or ((row.get('meta') or {}).get('child_ref') == name and str(row.get('server_id', '')).startswith(f'mcp:{host}:')):
-            return row.get('server_id') or wanted
-    raise NotYet(f'discover does not list the child {wanted}')
+        on_machine = wanted in (row.get('server_id'), row.get('id'), row.get('target')) \
+            or str(row.get('server_id', '')).startswith(f'mcp:{host}:') or row.get('host') == machine_name(machine) != ''
+        if on_machine and name in (row.get('name'), row.get('label'), row.get('target_title'), (row.get('meta') or {}).get('child_ref')):
+            return row['server_id'] or wanted
+    raise NotYet(f'discover does not list the child {name} on {host}')
 
 
 def command_result(details):
@@ -376,6 +395,7 @@ class Inspector:
             argv.append('--oauth-debug')
         else:
             argv.append('--stored-auth-only')
+        self.tool = tool
         self.process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
         self.out, self.err = [], []
         self.readers = []
@@ -404,7 +424,9 @@ class Inspector:
             raise StepFailure(f'the MCP client did not finish in {timeout}s: {tail("".join(self.err))}')
         for reader in self.readers:
             reader.join(timeout=10)
-        return code, ''.join(self.out), ''.join(self.err)
+        out, err = ''.join(self.out), ''.join(self.err)
+        EXCHANGES.append((self.tool, code, out, err))
+        return code, out, err
 
     def envelope(self, timeout=300):
         """The parsed stdout envelope; exit 5 is a tool error whose payload is still read. Effect."""
@@ -627,7 +649,8 @@ def login_and_connect_mcp(world):
 
     world.host = find_host(facade(call, 'discover', {}))
     world.guess('login_and_connect_mcp', 'Один пароль назван тремя способами: «пароль администратора» на /connect, «Пароль владельца» '
-                'в окне входа и ADMIN_PASSWORD в файле настроек. Название подключения вводится на экране прав, а не в клиенте.')
+                'в окне входа и ADMIN_PASSWORD в файле настроек. Название подключения вводится на экране прав, а не в клиенте. Экран прав '
+                'спрашивает «Что сделать» и оставляет выбранным «Оставить как есть»; что даст «Полный доступ владельца» — не сказано.')
     return f'signed in, connection «{CONNECTION}», machine {world.host}'
 
 
@@ -743,6 +766,7 @@ def main(argv=None):
         world.close()
     meta = {'date': datetime.datetime.now(datetime.timezone.utc).date().isoformat(), 'platform': platform.platform(),
             'release': world.release, 'route': world.route, 'inspector': INSPECTOR_VERSION}
+    (work / 'inspector.log').write_text(exchanges_log(EXCHANGES))
     report = render_report(rows, world.guesses, meta)
     (work / 'stranger-report.md').write_text(report)
     (work / 'stranger-report.json').write_text(json.dumps({'meta': meta, 'steps': rows, 'guesses': world.guesses},
