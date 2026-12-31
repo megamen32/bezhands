@@ -67,3 +67,36 @@ it("requires a new explicit click before resubmitting after an instruction chall
   expect(calls).toHaveLength(2);
   expect(calls[1]?.context).toBe("approved-context");
 });
+
+it("lists and calls the Hub's own tools under the fixed hub target", async () => {
+  const calls: Record<string, unknown>[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path === "/admin/api/overview?limit=1") return success({ servers: [{ server_id: "shell:test", status: "online" }] });
+    if (path === "/admin/api/mcp/tool") {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      calls.push(body);
+      if (body.method === "tools/list") return success({ result: { tools: [{ name: "status" }] } });
+      return success({ result: { server_id: "hub", status: "completed", response: { ok: true } } });
+    }
+    throw new Error("unexpected request " + path);
+  });
+  render(<ToolsScreen />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Получить список действий" })).toBeEnabled());
+  fireEvent.change(screen.getByRole("combobox", { name: /Сервер/ }), { target: { value: "hub" } });
+  fireEvent.click(screen.getByRole("button", { name: "Получить список действий" }));
+  await waitFor(() => expect(screen.getByRole("option", { name: "status" })).toBeInTheDocument());
+  fireEvent.click(screen.getByRole("button", { name: "Вызвать" }));
+  expect(await screen.findByText(/"ok": true/)).toBeInTheDocument();
+  expect(calls.map((call) => [call.target, call.method])).toEqual([["hub", "tools/list"], ["hub", "tools/call"]]);
+});
+
+it("shows the hub target once even when the overview lists the Hub as a server", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    if (String(input) === "/admin/api/overview?limit=1") return success({ servers: [{ server_id: "shell:test", status: "online" }, { server_id: "hub", status: "online" }] });
+    throw new Error("unexpected request " + String(input));
+  });
+  render(<ToolsScreen />);
+  await waitFor(() => expect(screen.getByRole("option", { name: /^hub \(/ })).toBeInTheDocument());
+  expect(screen.getAllByRole("option", { name: /hub/ })).toHaveLength(1);
+});

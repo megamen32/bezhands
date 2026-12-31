@@ -5,7 +5,7 @@ import { parseMachineOverview, type Machine, type MachineMcp } from "./machineDa
 type Slots = Record<string, Record<string, string>>;
 const slots = [
   { key: "browser_use", name: "Браузер", providers: ["bezbrowser"] },
-  { key: "computer_use", name: "Управление экраном", providers: ["agent-desktop"] },
+  { key: "computer_use", name: "Управление экраном", providers: ["agent-desktop", "agent-device"] },
   { key: "secrets", name: "Секреты", providers: ["builtin", "edge-autofill", "windows-credential-manager", "windows-hello"] },
   { key: "memory", name: "Память", providers: ["GrepMesh"] },
   { key: "publish", name: "Публикация ссылок", providers: ["bezhook", "cloudflared", "ngrok"] },

@@ -142,7 +142,7 @@ type nodeExecutorDescriptor struct {
 }
 
 func slotProbe(ref, probe string) string {
-	if (ref == "bezbrowser" && probe == "browser_status") || (ref == "agent-desktop" && probe == "desktop_status") {
+	if (ref == "bezbrowser" && probe == "browser_status") || (ref == "agent-desktop" && probe == "desktop_status") || (ref == agentDeviceProvider && probe == "devices") {
 		return probe
 	}
 	return ""

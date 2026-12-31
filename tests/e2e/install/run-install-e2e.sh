@@ -36,6 +36,7 @@ docker exec "$CID" systemctl is-system-running
 # The served bootstrap pins its own published CLI, installer and packages.
 docker exec \
   -e GPTADMIN_INSTALL_SILENT=1 \
+  -e GPTADMIN_INSTALL_ROLE=full \
   -e GPTADMIN_SETUP_TUNNEL=none \
   -e GPTADMIN_SETUP_GREPMESH=0 \
   -e GPTADMIN_INSTALL_MODE=system \
