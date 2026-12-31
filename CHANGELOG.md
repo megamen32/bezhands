@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.8.1] — не выпущен
 
+- Подготовлены нагрузочная проверка памяти standalone-сайта и отдельный патч Kubernetes для восстановления после длительного зависания.
+
 ## [1.2.7.9] — 2026-12-29
 
 ### Добавлено

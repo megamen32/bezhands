@@ -1,0 +1,20 @@
+# Strategic merge patch for the website Deployment's pod template.
+spec:
+  template:
+    spec:
+      containers:
+        - name: website
+          startupProbe:
+            httpGet:
+              path: /
+              port: 30255
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 30255
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
