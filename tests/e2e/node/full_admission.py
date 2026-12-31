@@ -84,9 +84,18 @@ def exercise(root, origin, ctl, env):
     assert request_id and len(fingerprint) == 64
     advertised = rpc("tools/list")["tools"]
     assert "full_admission" in {tool["name"] for tool in advertised}, "owner discovery"
-    before = call("list")
-    assert len(before["requests"]) == 1
-    row = before["requests"][0]
+    def composition():
+        page = call("list")
+        if "next_call" not in page:
+            return page
+        next_call = page["next_call"]
+        assert next_call["name"] == "expand", "composition recovery is a read"
+        expanded = rpc("tools/call", next_call)["structuredContent"]
+        assert "data" in expanded, "composition did not fit the recovery page"
+        return expanded["data"]
+
+    before = composition()
+    row, = [item for item in before["requests"] if item["request_id"] == request_id]
     assert (row["request_id"], row["name"], row["fingerprint"], row["role"], row["position"], row["status"]) == (
         request_id, "shell:new-full", fingerprint, "candidate", "last", "pending")
     assert before["leader"] and before["roster"]["serial"] and before["roster"]["fresh"]
@@ -109,18 +118,6 @@ def exercise(root, origin, ctl, env):
         refused = join(name, invite=invitation["invitation_url"])
         assert refused.returncode != 0 and "HTTP 403" in refused.stderr, name
 
-    admitted = join("new-full")
-    assert admitted.returncode == 0, ("approved install join", admitted.stderr.strip())
-    assert json.loads(admitted.stdout)["status"] == "admitted"
-    replay = join("new-full")
-    assert replay.returncode != 0 and "HTTP 403" in replay.stderr, "redemption replay"
-    assert (root / "new-full" / "ordered-invitation.json").is_file()
-    after = call("list")
-    assert after["candidates"][:-1] == before["candidates"]
-    assert after["candidates"][-1]["fingerprint"] == fingerprint
-    assert after["candidates"][-1]["priority"] > max(x["priority"] for x in before["candidates"])
-    assert after["roster"]["serial"] == before["roster"]["serial"] + 1
-
     invitation = call("invite", name="shell:invited", ttl_seconds=120, operation_key=secrets.token_hex(16))
     assert invitation["status"] == "invited"
     link = invitation["invitation_url"]
@@ -131,6 +128,19 @@ def exercise(root, origin, ctl, env):
     assert json.loads(invited.stdout)["status"] == "admitted"
     reused = join("invited", invite=link, identity_dir="invitation-replay")
     assert reused.returncode != 0 and "HTTP 403" in reused.stderr, "invitation reuse"
+
+    before = composition()
+    admitted = join("new-full")
+    assert admitted.returncode == 0, ("approved install join", admitted.stderr.strip())
+    assert json.loads(admitted.stdout)["status"] == "admitted"
+    replay = join("new-full")
+    assert replay.returncode != 0 and "HTTP 403" in replay.stderr, "redemption replay"
+    assert (root / "new-full" / "ordered-invitation.json").is_file()
+    after = composition()
+    assert after["candidates"][:-1] == before["candidates"]
+    assert after["candidates"][-1]["fingerprint"] == fingerprint
+    assert after["candidates"][-1]["priority"] > max(x["priority"] for x in before["candidates"])
+    assert after["roster"]["serial"] == before["roster"]["serial"] + 1
 
     print("Full admission: pending identity, owner only, single approval, candidate last, one-use invitation; replay/revoked/expired/wrong identity refused")
 
