@@ -119,12 +119,12 @@ func rootRefuse(w http.ResponseWriter, status int, detail string) {
 func (s *Server) rootPageFile(w http.ResponseWriter, r *http.Request, name string) {
 	kind, known := rootPageTypes[name]
 	if !known {
-		writeBrowserNotFound(w, r)
+		s.writeBrowserNotFound(w, r)
 		return
 	}
 	data, err := rootPageFiles.ReadFile(path.Join("rootpage", name))
 	if err != nil {
-		writeBrowserNotFound(w, r)
+		s.writeBrowserNotFound(w, r)
 		return
 	}
 	if name == "index.html" || name == "app.webmanifest" {
