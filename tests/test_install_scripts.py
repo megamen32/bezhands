@@ -958,6 +958,60 @@ case "$*" in *api.github.com*)
         (tmp_path / 'requests').read_text().splitlines()[-1]
 
 
+def test_android_install_registers_agent_device_without_replacing_slot(tmp_path):
+    import json
+    import tarfile
+
+    prefix = tmp_path / "termux"
+    bin_dir = prefix / "bin"
+    bin_dir.mkdir(parents=True)
+    provider = bin_dir / "agent-device"
+    provider.write_text("#!/bin/sh\nexit 0\n")
+    provider.chmod(0o755)
+    bundle = tmp_path / "android-client.tar.gz"
+    with tarfile.open(bundle, "w:gz") as archive:
+        archive.add(provider, arcname="bin/shellmcp")
+
+    home = tmp_path / "home"
+    config = home / ".config/gptadmin"
+    env_file = config / "shellmcp.env"
+    env = {
+        "HOME": str(home), "PREFIX": str(prefix),
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "PACKAGE_URL": bundle.as_uri(), "HUB_URL": "https://hub.example",
+        "SHELLMCP_NAME": "phone", "SHELLMCP_TOKEN": "fixture-token-0123456789",
+        "SHELLMCP_AUTO_START": "0",
+    }
+
+    def install():
+        result = subprocess.run(
+            ["bash", str(DEPLOY / "install_android.sh")],
+            env=env, capture_output=True, text=True, timeout=30,
+        )
+        assert result.returncode == 0, result.stderr
+        return dict(line.split("=", 1) for line in env_file.read_text().splitlines()
+                    if line and not line.startswith("#"))
+
+    settings = install()
+    assert settings.get("GPTADMIN_SLOT_COMPUTER_USE") == "agent-device"
+    assert settings.get("SHELLMCP_HEARTBEAT") == "1"
+    registry = Path(settings["SHELLMCP_MCP_CONFIG"])
+    children = json.loads(registry.read_text())
+    child, = children
+    assert (child["ref"], child["transport"], child["enabled"]) == ("agent-device", "stdio", True)
+    assert (Path(child["command"]), child["args"]) == (provider, ["mcp"])
+
+    child.update(enabled=False, owner_profile_id="owner-fixture")
+    registry.write_text(json.dumps(children))
+    env_file.write_text(env_file.read_text().replace(
+        "GPTADMIN_SLOT_COMPUTER_USE=agent-device", "GPTADMIN_SLOT_COMPUTER_USE=disabled",
+    ))
+    settings = install()
+    assert settings["GPTADMIN_SLOT_COMPUTER_USE"] == "disabled"
+    assert Path(settings["SHELLMCP_MCP_CONFIG"]) == registry
+    assert json.loads(registry.read_text()) == children
+
+
 def test_android_installer_recreates_termux_service_parent_before_autostart():
     source = (DEPLOY / "install_android.sh").read_text(encoding="utf-8")
     marker = 'if command -v sv-enable >/dev/null 2>&1; then\n  mkdir -p "${PREFIX:-/data/data/com.termux/files/usr}/var/service"'
