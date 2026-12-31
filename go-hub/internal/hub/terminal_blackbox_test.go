@@ -211,7 +211,7 @@ func TestLiveTerminalThroughTheHub(t *testing.T) {
 	until(id, &offset, "40 120", 20*time.Second)
 	write(id, "echo hunter2\r")
 	until(id, &offset, "hunter2", 20*time.Second)
-	if listed := ok("terminal_list", map[string]any{}); !strings.Contains(string(mustJSON(t, listed)), id) {
+	if listed := ok("terminal_list", map[string]any{}); !strings.Contains(string(terminalJSON(t, listed)), id) {
 		t.Fatalf("terminal_list does not show the open session: %v", listed)
 	}
 
@@ -302,7 +302,7 @@ func TestLiveTerminalThroughTheHub(t *testing.T) {
 	// The call journal records the start and the end of every session and no
 	// keystroke.
 	time.Sleep(3 * time.Second)
-	journal := journalText(t, journalDir)
+	journal := terminalJournalText(t, journalDir)
 	for _, session := range []string{id, vim, top, idle, flood} {
 		if !strings.Contains(journal, `"id":"`+session+`"`) {
 			t.Fatalf("the journal has no start record for %s", session)
@@ -316,7 +316,7 @@ func TestLiveTerminalThroughTheHub(t *testing.T) {
 	}
 }
 
-func mustJSON(t *testing.T, value any) []byte {
+func terminalJSON(t *testing.T, value any) []byte {
 	t.Helper()
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -325,7 +325,7 @@ func mustJSON(t *testing.T, value any) []byte {
 	return raw
 }
 
-func journalText(t *testing.T, dir string) string {
+func terminalJournalText(t *testing.T, dir string) string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
