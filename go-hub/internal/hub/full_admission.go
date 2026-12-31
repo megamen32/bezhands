@@ -151,7 +151,7 @@ func (s *Server) fullAdmissionHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	o := s.ordered
-	if o == nil || o.signedRoster == nil || s.membershipLoadErr != nil {
+	if !s.fullAdmissionAvailable() {
 		reply(http.StatusServiceUnavailable, "Full admission requires the current ordered writer")
 		return
 	}
@@ -234,6 +234,10 @@ func fullAdmissionDefinition() map[string]any {
 			}}}
 }
 
+func (s *Server) fullAdmissionAvailable() bool {
+	return s.ordered != nil && s.ordered.signedRoster != nil && s.membershipLoadErr == nil
+}
+
 func (s *Server) fullAdmissionOwner(r *http.Request) bool {
 	if !s.requestHasAdminRole(r) {
 		return false
@@ -294,7 +298,7 @@ func (s *Server) fullAdmissionList(r *http.Request, now time.Time) (map[string]a
 	})
 	return map[string]any{"status": "ok", "requests": requests, "candidates": candidates, "leader": view.Roles["coordinator"].Owner,
 		"roster": map[string]any{"serial": roster.Serial, "issued_at": roster.Issued, "expires_at": roster.Expires,
-			"fresh": !roster.state(o.id, now.Unix()).Limited}}, nil
+			"fresh": roster.fresh(now.Unix())}}, nil
 }
 
 func fullAdmissionInvitation(args map[string]any, origin string, now time.Time, secret string) (*nodeJoinGrant, string, error) {
@@ -319,7 +323,7 @@ func (s *Server) callFullAdmission(r *http.Request, args map[string]any) map[str
 		return fail("Full admission requires a current unrestricted owner connection")
 	}
 	o := s.ordered
-	if o == nil || o.signedRoster == nil || s.membershipLoadErr != nil {
+	if !s.fullAdmissionAvailable() {
 		return fail("ordered Full admission unavailable")
 	}
 	now := s.now()

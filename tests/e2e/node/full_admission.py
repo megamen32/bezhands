@@ -17,8 +17,10 @@ sys.path.insert(0, str(REPO / "scripts"))
 from live_canary_native import CanaryFailure, native_rpc
 
 
-def http(origin, path, token=None, body=None, method=None):
+def http(origin, path, token=None, body=None, method=None, *, match=None):
     headers = {"Content-Type": "application/json"}
+    if match is not None:
+        headers["If-Match"] = match
     if token:
         headers["Authorization"] = "Bearer " + token
     req = urllib.request.Request(origin + path, json.dumps(body).encode() if body is not None else None,
@@ -39,7 +41,13 @@ def exercise(root, origin, ctl, env):
 
     owner, _ = issue("owner", "owner")
     client, _ = issue("client", "client")
-    limited, _ = issue("owner", "readonly", access_mode="readonly")
+    profile_id = "stand-restricted"
+    status, _ = http(origin, "/admin/api/access-profiles/" + profile_id, ctl, {
+        "access_mode": "full", "approval_mode": "unrestricted",
+        "allowed_targets": ["hub"], "allowed_tools": ["full_admission"],
+    }, method="PUT", match="*")
+    assert status == 200, ("create restricted profile", status)
+    limited, _ = issue("owner", "restricted", profile_id=profile_id)
     revoked, token_id = issue("owner", "revoked")
     status, _ = http(origin, "/admin/api/clients/" + token_id, ctl, method="DELETE")
     assert status == 200, ("revoke owner credential", status)
@@ -57,10 +65,10 @@ def exercise(root, origin, ctl, env):
         except CanaryFailure as exc:
             assert str(exc) in ("native MCP RPC failure -32003", "native MCP HTTP 401", "native MCP HTTP 403")
 
-    def join(name, invite=None):
-        cmd = [sys.executable, str(REPO / "scripts/gptadmin_node_manage.py"), "join",
+    def join(name, invite=None, *, identity_dir=None):
+        cmd = [sys.executable, str(REPO / "cli.py"), "full", "join",
                "--request-admission", "--name", name, "--url", origin, "--endpoint", "http://127.0.0.1:19000",
-               "--identity-file", str(root / name / "identity.json")]
+               "--identity-file", str(root / (identity_dir or name) / "identity.json")]
         if invite:
             cmd += ["--invitation-stdin"]
         proc = sp.run(cmd, input=invite, text=True, capture_output=True, env=env, timeout=25)
@@ -113,7 +121,18 @@ def exercise(root, origin, ctl, env):
     assert after["candidates"][-1]["priority"] > max(x["priority"] for x in before["candidates"])
     assert after["roster"]["serial"] == before["roster"]["serial"] + 1
 
-    print("Full admission: pending identity, owner only, single approval, candidate last, replay/revoked/expired/wrong identity refused")
+    invitation = call("invite", name="shell:invited", ttl_seconds=120, operation_key=secrets.token_hex(16))
+    assert invitation["status"] == "invited"
+    link = invitation["invitation_url"]
+    wrong_name = join("not-invited", invite=link)
+    assert wrong_name.returncode != 0 and "HTTP 403" in wrong_name.stderr, "invitation name"
+    invited = join("invited", invite=link)
+    assert invited.returncode == 0, ("preapproved install join", invited.stderr.strip())
+    assert json.loads(invited.stdout)["status"] == "admitted"
+    reused = join("invited", invite=link, identity_dir="invitation-replay")
+    assert reused.returncode != 0 and "HTTP 403" in reused.stderr, "invitation reuse"
+
+    print("Full admission: pending identity, owner only, single approval, candidate last, one-use invitation; replay/revoked/expired/wrong identity refused")
 
 
 def main():
@@ -132,6 +151,7 @@ def main():
         node_root.mkdir()
         ctl = secrets.token_hex(32)
         env = dict(PATH=str(tools) + ":" + os.environ["PATH"], HOME=str(root), NO_PROXY="*",
+                   GPTADMIN_INSTALL_MODE="user",
                    SSL_CERT_FILE=str(cert), GPTADMIN_ROOT=str(node_root), GPTADMIN_CONFIG_DIR=str(node_root),
                    GPTADMIN_ENV_FILE=str(root / "absent"), GPTADMIN_MESH_MODE="ordered",
                    GPTADMIN_MESH_ROSTER_BIN=str(tools / "mesh-roster"), GPTADMIN_MESHD_BIN=str(tools / "meshd"),
