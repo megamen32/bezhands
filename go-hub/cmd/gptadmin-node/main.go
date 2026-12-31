@@ -104,6 +104,13 @@ func main() {
 	}
 	executor := shell.FromEnv()
 	executor = applyExecutorDefaults(cfg, executor)
+	startRelays := func() func() {
+		closeRelays, err := node.StartExecutorRelays(ctx, os.Getenv("BEZHANDS_EXECUTOR_RELAYS"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		return closeRelays
+	}
 	if socket, err := hub.StartOrderedLeaf(ctx, cfg); err != nil {
 		log.Fatal(err)
 	} else if socket != "" {
@@ -114,6 +121,7 @@ func main() {
 			log.Fatal(err)
 		}
 		defer closeDirect()
+		defer startRelays()()
 		<-ctx.Done()
 		return
 	}
@@ -139,6 +147,7 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	defer startRelays()()
 	log.Printf("gptadmin-node listening addr=%s", listener.Addr())
 	var start func(context.Context, *shell.Server) (func(), error)
 	if service := os.Getenv("GPTADMIN_DIRECT_SERVICE"); service != "" {
