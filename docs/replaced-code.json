@@ -1,0 +1,25 @@
+{
+  "paths": [
+    {
+      "old": "go-hub/internal/hub/ordered_majority.go",
+      "replacement": "the sequenced Rust authority implementation",
+      "remove_after": "2027-06-30"
+    },
+    {
+      "old": "go-hub/internal/hub/operations.go",
+      "replacement": "the sequenced authority operation interface",
+      "remove_after": "2027-06-30"
+    },
+    {
+      "old": "meshd",
+      "replacement": "the sequenced mesh command path",
+      "remove_after": "2027-06-30"
+    }
+  ],
+  "disabled_features": [
+    {
+      "setting": "new_feature_enabled",
+      "replacement": "the existing implementation or a removal entry"
+    }
+  ]
+}
