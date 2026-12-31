@@ -88,3 +88,29 @@ def test_full_cli_reports_selected_release_despite_legacy_version_marker(tmp_pat
             text=True,
         )
         assert f'BezHands {version}' in result, result
+
+
+
+def test_doctor_names_home_cli_only_when_it_wins_path_lookup(tmp_path):
+    if not sys.platform.startswith('linux'):
+        return
+    cli = Path(__file__).resolve().parents[1] / 'cli.py'
+    home = tmp_path / 'home'
+    legacy = home / '.local/bin/gptadmin'
+    managed = tmp_path / 'system/bin/gptadmin'
+    for entry in (legacy, managed):
+        entry.parent.mkdir(parents=True)
+        entry.write_text('#!/bin/sh\nexit 0\n')
+        entry.chmod(0o755)
+    original = legacy.read_bytes()
+    for dirs in ((legacy.parent, managed.parent), (managed.parent, legacy.parent)):
+        path = os.pathsep.join(map(str, (*dirs, '/usr/bin', '/bin')))
+        result = subprocess.run(
+            [sys.executable, str(cli), 'doctor'],
+            env={**os.environ, 'GPTADMIN_USER_HOME': str(home),
+                 'GPTADMIN_INSTALL_MODE': 'user', 'GPTADMIN_HOME': str(home / 'data'),
+                 'GPTADMIN_CONFIG_DIR': str(home / 'config'), 'PATH': path},
+            text=True, capture_output=True, check=True,
+        )
+        assert (f'{legacy} is selected first on PATH' in result.stderr) == (dirs[0] == legacy.parent)
+    assert legacy.read_bytes() == original

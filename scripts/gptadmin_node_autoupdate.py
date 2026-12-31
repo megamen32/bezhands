@@ -1456,6 +1456,14 @@ def verify_deadline_recovery(manager, name, source, receipt):
     return verify_completed_manager_runtime(manager,name,source,receipt)
 
 
+def cli_warning_fields(result):
+    warnings = result.get('cli_warnings')
+    if (isinstance(warnings, list) and 0 < len(warnings) <= 4
+            and all(isinstance(item, str) and len(item) <= 256 for item in warnings)):
+        return {'cli_warnings': warnings}
+    return {}
+
+
 def completed_manager_receipt(raw, name, source):
     """Keep only the bounded terminal proof emitted after the native manager succeeds."""
     if not isinstance(raw, bytes) or len(raw)>2*1024**2:
@@ -1478,7 +1486,8 @@ def completed_manager_receipt(raw, name, source):
     slot=result.get('version_dir')
     if not isinstance(slot,str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,160}',slot):
         return None
-    return {k:result[k] for k in ('ok','mode','command','name','git_commit','version_dir') if k in result}
+    return {**{k:result[k] for k in ('ok','mode','command','name','git_commit','version_dir') if k in result},
+            **cli_warning_fields(result)}
 
 
 def verify_completed_manager_runtime(manager, name, source, receipt):
@@ -1665,7 +1674,8 @@ def site_upgrade_receipt(raw,source):
             or result.get('command')!='site-upgrade' or result.get('target_revision')!=source
             or not isinstance(result.get('readers'),list) or not result['readers']):
         return None
-    return {k:result[k] for k in ('ok','command','target_revision','readers','writers') if k in result}
+    return {**{k:result[k] for k in ('ok','command','target_revision','readers','writers') if k in result},
+            **cli_warning_fields(result)}
 
 
 def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
@@ -1874,7 +1884,7 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
                     raise RuntimeError('site-upgrade terminal receipt invalid; review required')
                 receipt={'updated':True,'complete':True,'mode':'site-upgrade','source':source,
                          'tag':release['tag_name'],'instances':names,'verified_instances':names,
-                         'sha256':sha,'manager_receipt':terminal}
+                         'sha256':sha,'manager_receipt':terminal,**cli_warning_fields(terminal)}
                 try:
                     refresh_installed_helpers(root/'verify')
                 except Exception:
@@ -1888,6 +1898,7 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
             # Reuse the supported drain/update/verify/rollback lifecycle. No
             # role, profile, token, service limit or consumer config is changed.
             results=[]
+            cli_warnings=set()
             for name in names:
                 if live_matches(manager,name,source):
                     results.append(name);continue
@@ -1968,6 +1979,7 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
                 if not confirm_live_matches(manager,name,source,deadline):
                     raise RuntimeError('manager completed; live readback pending; next native run will reconcile')
                 results.append(name)
+                cli_warnings.update(terminal.get('cli_warnings', ()))
                 # Preserve successful slices even if a later peer refuses.
                 record(STATE/'partial-update.json',{'source':source,'verified_instances':results,'complete':False})
                 clear_hold()
@@ -1976,6 +1988,8 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
                     'verified_instances':results,'reason':'manager_cleanup_unverified'})
                 raise RuntimeError('one managed instance did not load accepted Node source; hold retained')
             receipt={'updated':True,'tag':release['tag_name'],'source':manifest['git_commit'],'instances':results,'sha256':sha}
+            if cli_warnings:
+                receipt['cli_warnings']=sorted(cli_warnings)
             try:
                 refresh_installed_helpers(root/'verify')
             except Exception:

@@ -50,9 +50,30 @@ class Systemd:
     units = Path('/etc/systemd/system')
     service = 'gptadmin-node-autoupdate.service'
     timer = 'gptadmin-node-autoupdate.timer'
+    cli = Path('/usr/local/bin/bezhands')
+    alias = cli.with_name('gptadmin')
+    current = Path('/opt/gptadmin-node/current')
+
+    def legacy_cli(self, old_source):
+        self.alias.write_bytes(old_source.read_bytes())
+        self.alias.chmod(0o755)
+
+    def cli_version(self, version):
+        assert self.cli.is_file(), f'Full {version} did not install {self.cli}'
+        assert self.alias.is_symlink() and self.alias.resolve() == self.cli
+        for command in (self.cli, self.alias):
+            assert f'BezHands {version}' in run(command, 'version')
+
+    def update_finished(self, source):
+        try:
+            receipt = json.loads(self.check.with_name('last-update.json').read_text())
+        except (OSError, ValueError):
+            return None
+        return receipt if receipt.get('source') == source and receipt.get('updated') is True else None
 
     def fresh(self):
-        return not os.geteuid() and not self.config.exists() and not Path('/opt/gptadmin-node').exists()
+        return not os.geteuid() and not self.config.exists() and not self.current.parent.exists() \
+            and not os.path.lexists(self.cli) and not os.path.lexists(self.alias)
 
     def install(self, unpacked, package, certificate):
         # Start with a new, root-owned installation directory. Hosted runners
@@ -195,6 +216,9 @@ class Releases:
             'node_artifacts': [{'file': name, 'sha256': digest, 'size': package.stat().st_size}]}).encode()
         self.rows.insert(0, tag)
 
+    def withdraw(self, version):
+        self.rows.remove(f'v{version}')
+
     def answer(self, host, path):
         if host != 'github.com':
             return None  # An update must not need the API with its hourly limit.
@@ -224,6 +248,11 @@ def main(packages):
         archive.extractall(folder / 'first', filter='data')
     release(first, installed)
     SYSTEM.install(folder / 'first', first, releases.certificate)
+    if not MAC:
+        if installed['build_version'] < STARTS_ITSELF:
+            SYSTEM.legacy_cli(folder / 'first/cli.py')
+        else:
+            SYSTEM.cli_version(installed['build_version'])
 
     def api(path):
         try:
@@ -240,8 +269,17 @@ def main(packages):
         return next((row for row in api('/admin/api/machines').get('machines', []) if row.get('client_update')), {})
 
     until('the first start', 60, lambda: running() == str(installed['build_version']))
-    for package, row in steps[1:]:
+    previous = None
+    for index, (package, row) in enumerate(steps[1:], start=1):
         version, before = row['build_version'], installed['build_version']
+        protect_alias = not MAC and index >= 2
+        if protect_alias:
+            link = SYSTEM.alias.readlink()
+            SYSTEM.alias.unlink()
+            foreign = '#!/bin/sh\necho independently managed\n'
+            SYSTEM.alias.write_text(foreign)
+            SYSTEM.alias.chmod(0o755)
+            foreign_inode = SYSTEM.alias.stat().st_ino
         release(package, row)
         if before < STARTS_ITSELF:
             assert SYSTEM.scheduled()
@@ -251,7 +289,16 @@ def main(packages):
             SYSTEM.restart()
         until(f'{before} -> {version}', 240, lambda: running() == str(version))
         print(f'PASS {before} took {version}' + (' by itself' if before >= STARTS_ITSELF else ' from the former schedule'), flush=True)
-        installed = row
+        if not MAC and version >= STARTS_ITSELF:
+            receipt = until('the update receipt', 90, lambda: SYSTEM.update_finished(row['git_commit']))
+            if protect_alias:
+                assert SYSTEM.alias.stat().st_ino == foreign_inode and SYSTEM.alias.read_text() == foreign
+                assert any(str(SYSTEM.alias) in warning for warning in receipt.get('cli_warnings', [])), receipt
+                SYSTEM.alias.unlink()
+                SYSTEM.alias.symlink_to(link)
+                print('PASS a foreign gptadmin is reported and left untouched', flush=True)
+            SYSTEM.cli_version(version)
+        previous, installed = installed, row
     if installed['build_version'] < STARTS_ITSELF:
         return
     seen = until('a good check in the machine list', 180, lambda: (machine().get('client_update') or {}).get('state') == 'checked' and machine())
@@ -265,6 +312,17 @@ def main(packages):
     assert re.search('digest', reason) and running() == str(installed['build_version']), reason
     print('PASS a damaged release changes nothing and is named:', reason)
     assert not [row for row in releases.seen if row.startswith('api.')], releases.seen
+
+    if not MAC:
+        # Keep the updater from repromoting the withdrawn successor on restart.
+        releases.withdraw(broken)
+        releases.withdraw(installed['build_version'])
+        manager = SYSTEM.current / 'scripts/gptadmin_node_manage.py'
+        run(sys.executable, manager, 'rollback', '--name', SYSTEM.name,
+            '--expected-revision', installed['git_commit'])
+        until('rollback', 120, lambda: running() == str(previous['build_version']))
+        SYSTEM.cli_version(previous['build_version'])
+        print('PASS both Linux commands follow rollback', flush=True)
 
 
 if __name__ == '__main__':
