@@ -71,6 +71,9 @@ func shellQueuePayload(job *shellJob, settings any) map[string]any {
 	if job.RootAllowed {
 		payload["root_allowed"] = true
 	}
+	if job.TransferShellParity {
+		payload["transfer_shell_parity"] = true
+	}
 	return payload
 }
 

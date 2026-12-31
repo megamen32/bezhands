@@ -13,6 +13,20 @@ import (
 
 type filesystemACLContextKey struct{}
 
+// transferShellParityKey marks a queue job whose caller transfers files with
+// the shell's coverage: full access without a bound filesystem policy (owner
+// decision 31.12, "Да, как терминал").
+type transferShellParityKey struct{}
+
+func withTransferShellParity(ctx context.Context) context.Context {
+	return context.WithValue(ctx, transferShellParityKey{}, true)
+}
+
+func transferShellParityFromContext(ctx context.Context) bool {
+	parity, _ := ctx.Value(transferShellParityKey{}).(bool)
+	return parity
+}
+
 func withFilesystemACL(ctx context.Context, policy *hub.FilesystemACL) context.Context {
 	return context.WithValue(ctx, filesystemACLContextKey{}, policy)
 }

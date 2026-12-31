@@ -82,37 +82,43 @@ func TestRealPrivateBinaryTransferThroughHub(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- executor.ListenAndServeContext(ctx) }()
 	defer func() { cancel(); <-done }()
-	invoke := func(token, tool string, args map[string]any) (map[string]any, string) {
-		t.Helper()
+	// current is the test the helpers report to: this test, or the subtest that runs now.
+	current := t
+	run := func(container, token, tool string, args map[string]any) (map[string]any, string) {
+		current.Helper()
 		a, _ := json.Marshal(args)
 		code := fmt.Sprintf("return await mcp.call(%q,%q,%s);", "file:"+name, tool, a)
-		payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "exec", "arguments": map[string]any{"code": code, "max_output_bytes": 65536, "timeout_ms": 30000}}})
+		payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": container, "arguments": map[string]any{"code": code, "max_output_bytes": 65536, "timeout_ms": 30000}}})
 		request, _ := http.NewRequest("POST", web.URL+"/mcp", bytes.NewReader(payload))
 		request.Header.Set("Authorization", "Bearer "+token)
 		request.Header.Set("Content-Type", "application/json")
 		response, e := http.DefaultClient.Do(request)
 		if e != nil {
-			t.Fatal(e)
+			current.Fatal(e)
 		}
 		raw, _ := io.ReadAll(response.Body)
 		response.Body.Close()
 		if response.StatusCode != 200 {
-			t.Fatalf("MCP status=%d body=%s", response.StatusCode, raw)
+			current.Fatalf("MCP status=%d body=%s", response.StatusCode, raw)
 		}
 		var value any
 		if e = json.Unmarshal(raw, &value); e != nil {
-			t.Fatalf("response=%s error=%v", raw, e)
+			current.Fatalf("response=%s error=%v", raw, e)
 		}
 		return findTransfer(value), string(raw)
+	}
+	// A read-only client is shown the `ro` container instead of `exec`.
+	invoke := func(token, tool string, args map[string]any) (map[string]any, string) {
+		return run("exec", token, tool, args)
 	}
 	call := func(args map[string]any) (map[string]any, string) {
 		return invoke("binary-test-control-token", "file_transfer", args)
 	}
 	must := func(args map[string]any) map[string]any {
-		t.Helper()
+		current.Helper()
 		r, raw := call(args)
 		if r == nil {
-			t.Fatalf("transfer missing: %s", raw)
+			current.Fatalf("transfer missing: %s", raw)
 		}
 		return r
 	}
@@ -172,12 +178,91 @@ func TestRealPrivateBinaryTransferThroughHub(t *testing.T) {
 	if !bytes.Equal(downloaded, data) {
 		t.Fatal("real downloaded bytes differ")
 	}
-	r, raw := call(map[string]any{"action": "download_begin", "path": "/etc/hosts"})
-	if r != nil || !strings.Contains(raw, "outside configured filesystem ACL roots") {
-		t.Fatalf("outside-root result: %s", raw)
-	}
 	must(map[string]any{"action": "download_abort", "path": path, "transfer_id": snap["transfer_id"]})
+	outside, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Owner decision 31.12 ("Да, как терминал"): the full-access control caller
+	// transfers files outside the executor's configured roots exactly like its
+	// shell. The download digest must equal a direct OS read.
+	t.Run("owner transfer parity outside executor roots", func(t *testing.T) {
+		current = t
+		for _, folder := range []string{"/tmp", outside} {
+			if stat := must(map[string]any{"action": "stat", "path": folder}); stat["is_dir"] != true {
+				t.Fatalf("parity stat %s: %v", folder, stat)
+			}
+		}
+		hosts, e := os.ReadFile("/etc/hosts")
+		if e != nil {
+			t.Fatal(e)
+		}
+		hostsSum := sha256.Sum256(hosts)
+		hostsSnap := must(map[string]any{"action": "download_begin", "path": "/etc/hosts"})
+		if hostsSnap["sha256"] != hex.EncodeToString(hostsSum[:]) {
+			t.Fatalf("/etc/hosts digest mismatch: %v", hostsSnap)
+		}
+		must(map[string]any{"action": "download_abort", "path": "/etc/hosts", "transfer_id": hostsSnap["transfer_id"]})
+		payload := []byte("parity-payload")
+		sum := sha256.Sum256(payload)
+		uploaded := filepath.Join(outside, "parity.bin")
+		opened := must(map[string]any{"action": "upload_begin", "path": uploaded, "size": len(payload), "sha256": hex.EncodeToString(sum[:])})
+		must(map[string]any{"action": "upload_chunk", "path": uploaded, "transfer_id": opened["transfer_id"], "offset": 0, "data_base64": base64.StdEncoding.EncodeToString(payload)})
+		must(map[string]any{"action": "upload_commit", "path": uploaded, "transfer_id": opened["transfer_id"]})
+		if disk, e := os.ReadFile(uploaded); e != nil || !bytes.Equal(disk, payload) {
+			t.Fatal("parity upload did not land", e)
+		}
+	})
+	// Read-only and root-bound callers are outside the decision: both keep the
+	// refusal of paths beyond their roots, inside the roots both still work.
+	t.Run("readonly and root-bound callers keep the refusal", func(t *testing.T) {
+		current = t
+		admin := func(method, route string, body any) map[string]any {
+			t.Helper()
+			encoded, _ := json.Marshal(body)
+			req, _ := http.NewRequest(method, web.URL+route, bytes.NewReader(encoded))
+			req.Header.Set("Authorization", "Bearer binary-test-control-token")
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("If-Match", "*")
+			resp, e := http.DefaultClient.Do(req)
+			if e != nil {
+				t.Fatal(e)
+			}
+			var out map[string]any
+			e = json.NewDecoder(resp.Body).Decode(&out)
+			resp.Body.Close()
+			if e != nil || resp.StatusCode != http.StatusOK {
+				t.Fatalf("%s %s: %d %v", method, route, resp.StatusCode, e)
+			}
+			return out
+		}
+		refused := func(container, token, action, target string) {
+			t.Helper()
+			if r, raw := run(container, token, "file_transfer", map[string]any{"action": action, "path": target}); r != nil || !strings.Contains(raw, "outside configured filesystem ACL roots") {
+				t.Fatalf("%s left the configured roots: %s", action, raw)
+			}
+		}
+		within := func(container, token string) {
+			t.Helper()
+			if r, raw := run(container, token, "file_transfer", map[string]any{"action": "stat", "path": path, "hash": true}); r == nil || r["sha256"] != digest {
+				t.Fatalf("caller lost the path inside its own roots: %s", raw)
+			}
+		}
+		reader := admin(http.MethodPost, "/admin/api/mcp/issue-token", map[string]any{"client_id": "transfer-reader", "role": "client", "access_mode": "readonly", "ttl_days": 1})["access_token"].(string)
+		within("ro", reader)
+		refused("ro", reader, "stat", outside)
+		refused("ro", reader, "download_begin", "/etc/hosts")
+		bound := admin(http.MethodPost, "/admin/api/mcp/issue-token", map[string]any{"client_id": "transfer-bound", "role": "client", "access_mode": "full", "ttl_days": 1})
+		admin(http.MethodPut, "/admin/api/access-profiles/transfer-bound", map[string]any{"access_mode": "full", "approval_mode": "unrestricted", "allowed_targets": []string{"*"}, "allowed_tools": []string{"*"}, "read_roots": []string{dir}, "write_roots": []string{dir}})
+		admin(http.MethodPut, "/admin/api/client-bindings/"+bound["token_id"].(string), map[string]any{"profile_id": "transfer-bound", "profile_version": 1, "binding_revision": 0, "confirm": true})
+		scoped := bound["access_token"].(string)
+		within("exec", scoped)
+		refused("exec", scoped, "stat", outside)
+		refused("exec", scoped, "download_begin", "/etc/hosts")
+		refused("exec", scoped, "upload_begin", filepath.Join(outside, "scoped.bin"))
+	})
 	t.Run("owner inspection outside executor default folders", func(t *testing.T) {
+		current = t
 		outside, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
 			t.Fatal(err)

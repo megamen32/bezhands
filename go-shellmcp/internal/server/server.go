@@ -1652,6 +1652,9 @@ func (s *Server) startPolledJob(ctx context.Context, q hub.QueueJob) error {
 		run = func(ctx context.Context) {
 			ctx = withExecutionTask(ctx, q.ID, q.TraceID, q.ExecutionOrigin)
 			ctx = context.WithValue(ctx, rootAllowedKey{}, q.RootAllowed)
+			if q.TransferShellParity {
+				ctx = withTransferShellParity(ctx)
+			}
 			s.runCallbackTool(ctx, q.ID, q.TraceID, q.TraceParent, q.ToolName, q.Arguments, q.FilesystemACL, q.OperationID)
 		}
 	} else {
