@@ -558,6 +558,14 @@ jobs:
         # Three candidates, the entry, a standby outside home and a machine
         # outside home. All candidates go away, then return under load.
         sudo unshare -n python3 -B tests/e2e/node/home_loss.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+    - name: Verify the entry watcher probes on default settings
+      if: ${{ !cancelled() && matrix.suite == 'general' }}
+      timeout-minutes: 3
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'sudo rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        sudo unshare -n python3 -B tests/e2e/node/entry_watch_default.py "$fixture/bin/gptadmin-node"
     - name: Update three voters one after another
       if: matrix.suite == 'ordered'
       timeout-minutes: 15
