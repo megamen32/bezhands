@@ -38,8 +38,12 @@ def test_job_runs_nightly_by_hand_and_when_its_own_files_change_in_a_pr():
     assert upload['if'] == 'always()'
 
 
-def test_install_command_is_the_one_the_readme_shows_and_the_path_ends_with_uninstall():
-    assert scenario.README_COMMAND in (ROOT / 'README.md').read_text()
+def test_install_commands_are_the_ones_the_readme_shows_and_the_path_ends_with_uninstall():
+    readme = (ROOT / 'README.md').read_text()
+    assert scenario.README_COMMAND in readme
+    # The README's way round "if the landing host is unavailable": a link, written here like the site command.
+    way_round = scenario.GITHUB_COMMAND.split()[1]
+    assert way_round in readme and scenario.GITHUB_COMMAND == f'curl -s {way_round} | bash'
     assert STEP_NAMES[0] == 'install' and STEP_NAMES[-1] == 'uninstall'
 
 
@@ -102,6 +106,19 @@ def test_scenario_passes_only_when_every_step_passes():
     assert scenario.exit_code(rows) == 0
 
 
+def test_a_failure_the_readme_has_a_way_round_lets_the_next_steps_run_but_keeps_the_run_red():
+    ran = []
+
+    def install(world):
+        raise scenario.StepFailure('the landing host did not answer', go_on=True)
+
+    steps = [('install', install)] + [(name, lambda world, name=name: ran.append(name)) for name in STEP_NAMES[1:]]
+    rows = scenario.run_scenario(steps, world=None)
+    assert ran == STEP_NAMES[1:]
+    assert [row['status'] for row in rows] == ['failed'] + ['passed'] * (len(STEPS) - 1)
+    assert scenario.exit_code(rows) == 1
+
+
 @pytest.mark.parametrize('broken', STEP_NAMES)
 def test_a_broken_step_fails_the_run_by_name_and_uninstall_still_runs(broken):
     ran, steps = [], []
@@ -122,12 +139,58 @@ def test_a_broken_step_fails_the_run_by_name_and_uninstall_still_runs(broken):
     assert scenario.exit_code(rows) == 1
 
 
-def test_report_names_the_broken_step_and_never_shows_a_secret():
+DONE = 'Готово. Откройте https://abc.t.example/connect, там показано, как подключить ChatGPT'
+
+
+def installer_answers(monkeypatch, answers):
+    """The installer commands answer in turn with (exit code, output); returns the commands asked."""
+    runs = []
+
+    def terminal(command, cwd, timeout):
+        runs.append(command)
+        return answers[len(runs) - 1]
+
+    monkeypatch.setattr(scenario, 'under_terminal', terminal)
+    monkeypatch.setattr(scenario, 'learn_installation', lambda world, output: None)
+    return runs
+
+
+def test_install_takes_the_readme_way_round_when_the_landing_host_is_away_and_stays_a_failed_step(monkeypatch, tmp_path):
+    runs = installer_answers(monkeypatch, [(0, ''), (0, DONE)])
+    monkeypatch.setattr(scenario, 'site_answer', lambda: 'the site address does not answer: curl exit 28')
+    world = scenario.World(tmp_path)
+    with pytest.raises(scenario.StepFailure) as failed:
+        scenario.install(world)
+    assert runs == [scenario.README_COMMAND, scenario.GITHUB_COMMAND]
+    assert failed.value.go_on and world.route == 'github'
+    assert 'printed 0 characters; the site address does not answer: curl exit 28' in str(failed.value)
+    assert (tmp_path / 'install-github.log').read_text() == DONE
+
+
+def test_install_asks_only_the_site_command_when_the_landing_host_answers(monkeypatch, tmp_path):
+    runs = installer_answers(monkeypatch, [(0, DONE)])
+    monkeypatch.setattr(scenario, 'site_answer', lambda: pytest.fail('nothing to ask: the site answered'))
+    scenario.install(scenario.World(tmp_path))
+    assert runs == [scenario.README_COMMAND] and scenario.World(tmp_path).route == 'site'
+
+
+def test_when_neither_command_installs_anything_the_rest_of_the_path_is_skipped(monkeypatch, tmp_path):
+    runs = installer_answers(monkeypatch, [(0, ''), (0, 'Терминала нет')])
+    monkeypatch.setattr(scenario, 'site_answer', lambda: 'the site address does not answer: curl exit 28')
+    with pytest.raises(scenario.StepFailure) as failed:
+        scenario.install(scenario.World(tmp_path))
+    assert runs == [scenario.README_COMMAND, scenario.GITHUB_COMMAND] and not failed.value.go_on
+    assert 'curl exit 28' in str(failed.value) and 'Терминала нет' in str(failed.value)
+
+
+def test_report_names_the_broken_step_the_way_taken_and_never_shows_a_secret():
     rows = [{'step': 'install', 'status': 'passed', 'seconds': 3, 'evidence': 'https://a.t.example'},
             {'step': 'login', 'status': 'failed', 'seconds': 1, 'error': 'ADMIN_PASSWORD=hush-hush-123 refused | bye'},
             {'step': 'uninstall', 'status': 'skipped', 'seconds': 0, 'evidence': ''}]
     text = scenario.render_report(rows, {'install': 'the address is in the last line'},
-                                  {'date': '2026-12-31', 'platform': 'Linux', 'release': 'v1'})
-    assert '| install | ✅ passed |' in text and '| login | 🔴 failed |' in text
+                                  {'date': '2026-12-31', 'platform': 'Linux', 'release': 'v1', 'route': 'site'})
+    assert 'команда с сайта' in text and '| install | ✅ passed |' in text and '| login | 🔴 failed |' in text
+    away = scenario.render_report(rows, {}, {'date': '2026-12-31', 'platform': 'Linux', 'release': 'v1', 'route': 'github'})
+    assert 'команда с сайта' not in away and 'GitHub' in away
     assert 'hush-hush-123' not in text and 'refused \\| bye |' in text
     assert '## О чём новичку приходится догадываться' in text and 'the address is in the last line' in text
