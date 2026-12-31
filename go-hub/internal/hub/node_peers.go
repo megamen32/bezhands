@@ -436,6 +436,10 @@ func (s *Server) forwardNodePeerRequest(w http.ResponseWriter, r *http.Request, 
 	if local {
 		return false
 	}
+	meshPeer := ""
+	if approved {
+		meshPeer = s.meshCommandPeer(target, route.OrderedNodeID, legacyPeer)
+	}
 	if !routed && meshPeer == "" && s.nodeConns.get(target) == nil {
 		return false
 	}
@@ -456,10 +460,6 @@ func (s *Server) forwardNodePeerRequest(w http.ResponseWriter, r *http.Request, 
 	defer releaseSubmission()
 	// The mesh route is tried first. It falls through only while the owner has
 	// not received a byte, so the routes below never repeat a command.
-	meshPeer := ""
-	if approved {
-		meshPeer = s.meshCommandPeer(target, route.OrderedNodeID, legacyPeer)
-	}
 	if meshPeer != "" && s.forwardOverMesh(w, r, meshPeer, target, origin, body, endpoint, readingJob) {
 		return true
 	}
