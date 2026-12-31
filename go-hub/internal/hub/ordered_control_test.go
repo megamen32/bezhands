@@ -18,10 +18,10 @@ func TestRaftModeRefusesToStartAndSaysWhatToDo(t *testing.T) {
 	}
 }
 
-func TestFromEnvDefaultsToOrdered(t *testing.T) {
+func TestFromEnvDoesNotJoinOrderedByDefault(t *testing.T) {
 	t.Setenv("GPTADMIN_MESH_MODE", "")
-	if got := FromEnv().MeshMode; got != "ordered" {
-		t.Fatalf("default mesh mode = %q, want ordered", got)
+	if got := FromEnv().MeshMode; got != "off" {
+		t.Fatalf("default mesh mode = %q, want off", got)
 	}
 }
 

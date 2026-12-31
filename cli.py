@@ -3370,7 +3370,7 @@ def setup_interactive(args):
         env.setdefault('GPTADMIN_SECURITY_MODE', 'normal')
     env.setdefault('SHELLMCP_TOKEN', gen_hex())
     if install_hub:
-        env.setdefault('GPTADMIN_MESH_MODE', 'ordered')
+        env.setdefault('GPTADMIN_MESH_MODE', 'off')
         env.setdefault('ADMIN_PASSWORD', gen_hex())
         env.setdefault('OAUTH_CLIENT_SECRET', gen_hex(32))
     if role == 'node':
@@ -3408,7 +3408,6 @@ def setup_interactive(args):
     env.setdefault('SHELLMCP_PORT', '25900')
 
     if install_hub:
-        env.setdefault('GPTADMIN_MESH_MODE', 'ordered')
         if silent:
             mode = (getattr(args, 'tunnel', None) or 'frp').strip().lower()
         else:
@@ -8532,7 +8531,7 @@ def cmd_update(args):
     env.setdefault('SHELLMCP_TOKEN', gen_hex())
     if install_hub:
         _set_server_install_defaults(env, INSTALL_DIR, INSTALL_SCOPE)
-        env.setdefault('GPTADMIN_MESH_MODE', 'ordered')
+        env.setdefault('GPTADMIN_MESH_MODE', 'off')
         env.setdefault('ADMIN_PASSWORD', gen_hex())
         env.setdefault('OAUTH_CLIENT_SECRET', gen_hex(32))
     else:

@@ -42,22 +42,14 @@ func (s *Server) performLocalV06Claim(ctx context.Context, store *authority.V06R
 	var input any = command.CommandHash
 	if len(native) == 1 {
 		n := native[0]
-		if store != s.nativeRights || s.usesSSH() || n.version == 0 || n.job != job {
+		if store != s.nativeRights || s.usesSSH() || n.job != job ||
+			(n.addressed && !s.addressedExecutorReady()) || (!n.addressed && n.version == 0) {
 			return hub.TaskResult{}, authority.ErrDenied
 		}
 		command = n.command.Operation()
 		input = nativeJournalInput{ReceiptID: job, OriginalSHA256: n.digest, replayScope: n.replayScope}
 	}
-	// Use the existing seq1 journal. The private stream namespace is bound to
-	// the domain/executor/public subject and never the revision of its Rights.
-	scope, err := json.Marshal([]any{"bza/local-v06/operation-stream-v1", command.Domain, command.Executor, command.Subject})
-	if err != nil {
-		return hub.TaskResult{}, authority.ErrDenied
-	}
-	stream, request := sha256.Sum256(scope), sha256.Sum256(command.ID[:])
-	address := operationwire.Envelope{
-		Stream: hex.EncodeToString(stream[:]), Sequence: command.ClientSequence, Request: hex.EncodeToString(request[:]),
-	}.String()
+	address := v06OperationAddress(command)
 	if _, ok := operationwire.Parse(address); !ok {
 		return hub.TaskResult{}, authority.ErrDenied
 	}
@@ -70,7 +62,7 @@ func (s *Server) performLocalV06Claim(ctx context.Context, store *authority.V06R
 			if err := ctx.Err(); err != nil && len(native) == 0 {
 				return err
 			}
-			if len(native) == 1 && v.RightsVersion != native[0].version {
+			if len(native) == 1 && !native[0].addressed && v.RightsVersion != native[0].version {
 				return authority.ErrDenied
 			}
 			verified = v
@@ -108,6 +100,9 @@ func (s *Server) performLocalV06Claim(ctx context.Context, store *authority.V06R
 		return hub.TaskResult{}, authority.ErrDenied
 	}
 	if refusal.Error != nil {
+		if len(native) == 1 && native[0].addressed {
+			return refusal, nil
+		}
 		if len(native) == 1 {
 			s.deliverOperationReplay(refusal, "")
 		}
@@ -170,12 +165,27 @@ func (s *Server) performLocalV06Claim(ctx context.Context, store *authority.V06R
 		if out.ID != job || out.OperationID != address {
 			return hub.TaskResult{}, errV06OutcomeUnverified
 		}
-		if err := s.deliverNativeReceipt(ctx, native[0], receipt); err != nil {
-			return out, err
+		if !native[0].addressed {
+			if err := s.deliverNativeReceipt(ctx, native[0], receipt); err != nil {
+				return out, err
+			}
 		}
 	}
 	if detail, ok := out.Error.(map[string]any); ok && detail["code"] == "task_outcome_unknown" {
 		return out, errV06OutcomeUnverified
 	}
 	return out, nil
+}
+
+func v06OperationAddress(command originalenvelope.Operation) string {
+	// Use the existing seq1 journal. The private stream namespace is bound to
+	// the domain/executor/public subject and never the revision of its Rights.
+	scope, err := json.Marshal([]any{"bza/local-v06/operation-stream-v1", command.Domain, command.Executor, command.Subject})
+	if err != nil {
+		return ""
+	}
+	stream, request := sha256.Sum256(scope), sha256.Sum256(command.ID[:])
+	return operationwire.Envelope{
+		Stream: hex.EncodeToString(stream[:]), Sequence: command.ClientSequence, Request: hex.EncodeToString(request[:]),
+	}.String()
 }

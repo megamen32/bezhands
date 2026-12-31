@@ -20,10 +20,11 @@ import (
 	"github.com/megamen32/gptadmin/go-shellmcp/sdk/operation/transport"
 )
 
-// OriginalTransportConfig enables both routes together. MeshD must forward
-// bezhands-original-v1 to ServiceSocket, not to its own control socket.
+// OriginalTransportConfig serves leased offers by default. Addressed serves
+// end-to-end TLS for independently addressed commands and signed rights instead.
 type OriginalTransportConfig struct {
-	Enabled                             bool
+	Enabled, Addressed                  bool
+	ClientCA                            string
 	ServiceSocket, MeshDSocket, HubPeer string
 	Listen, Certificate, Key, HubCA     string
 	HubCertificateSHA256                string
@@ -40,7 +41,7 @@ func originalTransportFromEnv(get func(string) string) OriginalTransportConfig {
 	limit, _ := strconv.ParseInt(value("MAX_FRAME_BYTES"), 10, 64)
 	timeout, _ := time.ParseDuration(value("TIMEOUT"))
 	return OriginalTransportConfig{
-		Enabled: true, MaxFrameBytes: limit, Timeout: timeout,
+		Enabled: true, Addressed: value("ADDRESSED") == "1", ClientCA: value("CLIENT_CA_FILE"), MaxFrameBytes: limit, Timeout: timeout,
 		ServiceSocket: value("SERVICE_SOCKET"), MeshDSocket: value("MESHD_SOCKET"), HubPeer: value("HUB_PEER"),
 		Listen: value("LISTEN"), Certificate: value("CERT_FILE"), Key: value("KEY_FILE"),
 		HubCA: value("HUB_CA_FILE"), HubCertificateSHA256: value("HUB_CERT_SHA256"),
@@ -62,9 +63,10 @@ func originalPin(value string) ([32]byte, error) {
 }
 
 func (c OriginalTransportConfig) validate() error {
-	addr, err := netip.ParseAddrPort(c.Listen)
-	if err != nil || addr.Port() == 0 || c.MaxFrameBytes <= 0 || c.MaxFrameBytes > 1<<20 ||
-		c.Timeout <= 0 || c.Timeout > time.Minute || c.ServiceSocket == c.MeshDSocket {
+	if c.Addressed {
+		return c.validateAddressed()
+	}
+	if !c.validListener() || c.ServiceSocket == c.MeshDSocket || c.ClientCA != "" {
 		return errOriginalTransport
 	}
 	for _, path := range []string{c.ServiceSocket, c.MeshDSocket, c.Certificate, c.Key, c.HubCA, c.OfferPrivateKeyFile} {
@@ -72,19 +74,39 @@ func (c OriginalTransportConfig) validate() error {
 			return errOriginalTransport
 		}
 	}
-	if _, err = originalPin(c.HubPeer); err != nil {
+	if _, err := originalPin(c.HubPeer); err != nil {
 		return err
 	}
-	_, err = originalPin(c.HubCertificateSHA256)
+	_, err := originalPin(c.HubCertificateSHA256)
 	return err
 }
 
+func (c OriginalTransportConfig) validListener() bool {
+	addr, err := netip.ParseAddrPort(c.Listen)
+	return err == nil && addr.Port() != 0 && c.MaxFrameBytes > 0 && c.MaxFrameBytes <= 1<<20 &&
+		c.Timeout > 0 && c.Timeout <= time.Minute
+}
+
 func (c OriginalTransportConfig) serverTLS(pin [32]byte) (*tls.Config, error) {
-	pair, err := tls.LoadX509KeyPair(c.Certificate, c.Key)
+	cfg, err := originalTLS(c.Certificate, c.Key, c.HubCA)
 	if err != nil {
 		return nil, err
 	}
-	pem, err := os.ReadFile(c.HubCA)
+	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+		if len(cs.VerifiedChains) == 0 || len(cs.PeerCertificates) == 0 || sha256.Sum256(cs.PeerCertificates[0].Raw) != pin {
+			return errOriginalTransport
+		}
+		return nil
+	}
+	return cfg, nil
+}
+
+func originalTLS(certFile, keyFile, caFile string) (*tls.Config, error) {
+	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, err
+	}
+	pem, err := os.ReadFile(caFile)
 	if err != nil {
 		return nil, err
 	}
@@ -95,12 +117,6 @@ func (c OriginalTransportConfig) serverTLS(pin [32]byte) (*tls.Config, error) {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair},
 		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			if len(cs.VerifiedChains) == 0 || len(cs.PeerCertificates) == 0 || sha256.Sum256(cs.PeerCertificates[0].Raw) != pin {
-				return errOriginalTransport
-			}
-			return nil
-		},
 	}, nil
 }
 
