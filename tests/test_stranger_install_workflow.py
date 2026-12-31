@@ -155,6 +155,26 @@ def test_a_command_counts_as_run_only_when_the_hub_says_ok_and_the_exit_code_is_
             scenario.command_result(broken)
 
 
+def test_a_slow_public_address_is_waited_for_and_reloaded_like_a_person_does(monkeypatch):
+    monkeypatch.setattr(scenario.time, 'sleep', lambda seconds: None)
+
+    class Page:
+        def __init__(self, failures):
+            self.failures, self.opens = failures, 0
+
+        def goto(self, url, **options):
+            self.opens += 1
+            if self.opens <= self.failures:
+                raise TimeoutError('Page.goto: Timeout')
+            return url
+
+    patient = Page(2)
+    assert scenario.open_page(patient, 'https://abc.t.example/connect') == 'https://abc.t.example/connect'
+    assert patient.opens == 3
+    with pytest.raises(TimeoutError):
+        scenario.open_page(Page(9), 'https://abc.t.example/connect')
+
+
 def test_scenario_passes_only_when_every_step_passes():
     ran, steps = [], []
     for name in STEP_NAMES:

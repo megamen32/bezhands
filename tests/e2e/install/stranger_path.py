@@ -480,6 +480,17 @@ class World:
             self._playwright.stop()
 
 
+def open_page(page, url, attempts=3):
+    """Open a page as a person who waits and reloads when the public address is slow. Effect."""
+    for attempt in range(attempts):
+        try:
+            return page.goto(url, wait_until='domcontentloaded', timeout=90000)
+        except Exception:   # the relay route answers slowly from some runners; the last attempt re-raises
+            if attempt == attempts - 1:
+                raise
+            time.sleep(10)
+
+
 def sign_in(page, password):
     """Enter the administrator password if the hub asks for it. Effect."""
     field = page.locator('input[name="password"]')
@@ -498,7 +509,7 @@ def sign_in(page, password):
 def approve_in_browser(world, url):
     """Sign in and confirm the new connection, as the person does. Effect."""
     page = world.page()
-    page.goto(url, wait_until='domcontentloaded', timeout=60000)
+    open_page(page, url)
     sign_in(page, world.password)
     confirm = page.locator('button[type="submit"]:has-text("Подтвердить и подключить")')
     try:
@@ -622,7 +633,7 @@ def public_address(world):
 def connect_page(world):
     """Read the /connect page as a person does and take the MCP address it shows."""
     page = world.page()
-    page.goto(world.origin + '/connect', wait_until='domcontentloaded', timeout=60000)
+    open_page(page, world.origin + '/connect')
     warning = page.locator('[data-reach="missing"]')
     if warning.count():
         raise StepFailure('the connect page says there is no public address: ' + tail(warning.inner_text()))
@@ -691,9 +702,9 @@ def call_child_mcp(world):
 def revoke_and_verify(world):
     """Disconnect the MCP connection in the panel, then prove the client is shut out."""
     page = world.page()
-    page.goto(world.origin + '/admin/', wait_until='domcontentloaded', timeout=60000)
+    open_page(page, world.origin + '/admin/')
     sign_in(page, world.password)
-    page.goto(world.origin + '/admin/#clients', wait_until='domcontentloaded', timeout=60000)
+    open_page(page, world.origin + '/admin/#clients')
     row = page.locator('.v2-connection-row', has_text=CONNECTION).first
     try:
         row.wait_for(timeout=60000)
