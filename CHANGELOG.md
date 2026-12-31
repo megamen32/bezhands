@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.8.1] — не выпущен
 
+- Живой терминал на машине: `terminal_open`, `terminal_write`, `terminal_read`, `terminal_resize`, `terminal_close`, `terminal_list` с теми же правами, что у `shell_exec`. Сеанс переживает обрыв связи, вывод читается по смещению из ограниченного буфера, простой закрывается по настройке `terminal_idle_seconds`, в журнал пишутся только начало и конец. Окно терминала Cloud OS: `POST /api/v1/cloud-os/shell/terminal`.
 - CI не даёт добавлять строки в код, который заменяется, и показывает путь замены.
 
 ## [1.2.7.9] — 2026-12-29

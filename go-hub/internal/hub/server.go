@@ -471,6 +471,7 @@ var hubSettingRegistry = []hubSettingDefinition{
 	{Key: "shell_storage_max_mb", Type: "integer", Category: "storage", Title: "Максимум ShellMCP storage", Description: "Общий лимит spool/outbox/audit/backups. 0 = автоматически min(5% filesystem, 500 MB). Пятая часть всегда остаётся резервным копиям файлов, две пятых истории команд. Журнал вызовов считается отдельно.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(10240), Unit: "MB", RestartRequired: false, Advanced: true, Order: 20},
 	{Key: "call_journal_enabled", Type: "boolean", Category: "storage", Title: "Журнал вызовов", Description: "Каждая машина хранит у себя, что её просили выполнить: команду или аргументы, кто, когда и чем кончилось. Выключение не удаляет уже записанное. Переменная SHELLMCP_CALL_JOURNAL на машине важнее.", Default: true, RestartRequired: false, Order: 21},
 	{Key: "call_journal_max_mb", Type: "integer", Category: "storage", Title: "Размер журнала вызовов на машине", Description: "Сжатые файлы сверх этого размера удаляются, начиная со старых. 0 = автоматически 250 MB, на маленьком диске 2,5% его объёма. Своя папка и размер для одной машины: SHELLMCP_CALL_JOURNAL_DIR и SHELLMCP_CALL_JOURNAL_MAX_MB.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(1 << 20), Unit: "MB", RestartRequired: false, Order: 22},
+	{Key: "terminal_idle_seconds", Type: "integer", Category: "jobs", Title: "Простой живого терминала", Description: "Сколько секунд живой терминал на машине ждёт без обращений, прежде чем машина его закроет. Переменная SHELLMCP_TERMINAL_IDLE_S на машине важнее.", Default: 900, Minimum: intPtr(5), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 30},
 	{Key: "shell_outbox_backoff_base_seconds", Type: "integer", Category: "transport", Title: "Outbox backoff base", Description: "Базовая задержка экспоненциального retry отправки результатов ShellMCP.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(600), Unit: "seconds", RestartRequired: false, Advanced: true, Order: 30},
 	{Key: "shell_outbox_backoff_cap_seconds", Type: "integer", Category: "transport", Title: "Outbox backoff cap", Description: "Максимальная задержка retry outbox ShellMCP.", Default: 600, Minimum: intPtr(1), Maximum: intPtr(3600), Unit: "seconds", RestartRequired: false, Advanced: true, Order: 40},
 	{Key: "fleet_auto_update_enabled", Type: "boolean", Category: "self_repair", Title: "Обновлять машины вместе с хабом", Description: "Клиенты на машинах сами ставят ту же версию, что и у хаба.", Default: true, RestartRequired: false, Order: 10},
@@ -823,6 +824,8 @@ type Server struct {
 	historyReads              map[string]*historyRead
 	pendingShellRefreshes     map[string]*pendingShellRefresh
 	shellJobs                 map[string]*shellJob
+	terminalCalls             map[string]*terminalCall
+	terminalQueues            map[string][]string
 	drainRoutes               map[string]string
 	taskOwner                 *taskOwner
 	taskRuntimeClosed         bool
@@ -970,6 +973,8 @@ func New(cfg Config) *Server {
 		shellQueues:       map[string][]string{},
 		shellControls:     map[string][]shellControl{},
 		shellJobs:         map[string]*shellJob{},
+		terminalCalls:     map[string]*terminalCall{},
+		terminalQueues:    map[string][]string{},
 		idempotency:       map[string]*idempotencyEntry{},
 		oauthCodes:        map[string]oauthCode{},
 		oauthSubmissions:  map[string]*oauthSubmission{},
@@ -2101,6 +2106,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/cloud-os/shell/inspect", s.cloudOSShellInspect)
 	mux.HandleFunc("/api/v1/cloud-os/shell/read", s.cloudOSShellRead)
 	mux.HandleFunc("/api/v1/cloud-os/shell/write", s.cloudOSShellWrite)
+	mux.HandleFunc("/api/v1/cloud-os/shell/terminal", s.cloudOSShellTerminal)
 	mux.HandleFunc("/api/v1/cloud-os/browser/connectors", s.cloudOSBrowserConnectors)
 	mux.HandleFunc("/api/v1/cloud-os/browser/tabs", s.cloudOSBrowserTabs)
 	mux.HandleFunc("/api/v1/cloud-os/browser/navigate", s.cloudOSBrowserNavigate)
@@ -3765,6 +3771,7 @@ func (s *Server) shellRuntimeSettingsLocked() map[string]any {
 		"spool_retention_hours":        s.hubSettingIntLocked("shell_spool_retention_hours"),
 		"storage_max_mb":               s.hubSettingIntLocked("shell_storage_max_mb"),
 		"call_journal_enabled":         s.hubSettingBoolLocked("call_journal_enabled"),
+		"terminal_idle_seconds":        s.hubSettingIntLocked("terminal_idle_seconds"),
 		"call_journal_max_mb":          s.hubSettingIntLocked("call_journal_max_mb"),
 		"outbox_backoff_base_seconds":  s.hubSettingIntLocked("shell_outbox_backoff_base_seconds"),
 		"outbox_backoff_cap_seconds":   s.hubSettingIntLocked("shell_outbox_backoff_cap_seconds"),
@@ -3889,6 +3896,9 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 			return
 		}
 		if s.takeParkedPollLocked(w, name, fallbackOrigin != "") {
+			return
+		}
+		if s.offerTerminalCallLocked(w, name) {
 			return
 		}
 		if s.memberParkedPolls[name] == nil && memberFairRemoteTurn(len(s.shellQueues[name]) > 0, s.memberPollRemoteNext[name], fallbackOrigin != "", s.ordered != nil && s.ordered.coordinator(), remoteSeconds > 0) {
@@ -4233,6 +4243,10 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 	}
 	if err := readJSON(r, &res); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": err.Error()})
+		return
+	}
+	if strings.HasPrefix(res.ID, terminalCallIDPrefix) {
+		s.terminalQueueResult(w, r, name, res.ID, res.Result, res.Error)
 		return
 	}
 	owner, scoped, handleErr := decodeOwnerHandle(res.ID)
@@ -5646,6 +5660,16 @@ func (s *Server) executeMCPTool(r *http.Request, target, toolName string, args m
 		return response, http.StatusTooManyRequests
 	}
 	args = callArgs
+	if isTerminalTool(toolName) {
+		// A terminal call is not a task: it is forwarded to the executor and
+		// answered by it, with no record kept here.
+		if !strings.HasPrefix(target, "shell:") {
+			return map[string]any{"server_id": target, "status": "failed", "error": "a live terminal exists only on a shell target"}, http.StatusBadRequest
+		}
+		response, status := s.callTerminal(r, target, toolName, args)
+		s.auditToolDecision(r, target, toolName, terminalAuditArguments(args), "allow", "", response, status)
+		return response, status
+	}
 	filesystemACL, err := s.toolFilesystemACL(r, target, toolName, args)
 	if err != nil {
 		return map[string]any{"status": "failed", "error": err.Error()}, http.StatusForbidden
@@ -7372,7 +7396,7 @@ func hubTools() []map[string]any {
 func shellTools() []map[string]any {
 	return append([]map[string]any{
 		{"name": "shell_exec", "description": "Run exactly one of cmd (shell source) or argv (direct executable and literal arguments, without Bash parsing) on this ShellMCP host. Use run_as_user=root only when intentionally privileged; the paired file:<host> target handles file operations.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"cmd": map[string]any{"type": "string", "description": "Legacy shell source"}, "command": map[string]any{"type": "string", "description": "Legacy Hub queue alias for cmd"}, "argv": map[string]any{"type": "array", "minItems": 1, "maxItems": 256, "items": map[string]any{"type": "string"}, "description": "Direct program and literal arguments, no Bash expansion; only on native local ShellMCP agents"}, "stdin": map[string]any{"type": "string", "description": "Multiline source/data sent as process stdin, not placed in shell command; max 1048576 UTF-8 bytes, requires ShellMCP build 1074+; send larger data with file_share. Prefer argv=[python3,-], stdin=<source>; for Docker use exec -i. No nested quoting, heredoc or base64."}, "cwd": map[string]any{"type": []string{"string", "null"}}, "timeout": map[string]any{"type": []string{"integer", "null"}, "description": "Command timeout in seconds; pass 15 for a 15-second timeout. Omit or use null for the executor default."}, "run_as_user": map[string]any{"type": []string{"string", "null"}, "description": "Use root only when intentional"}, "secret_env": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Map environment names to opaque secret_ref values. A node before 1278 may write them to its system log when the command runs as another user"}}, "oneOf": []any{map[string]any{"required": []string{"cmd"}}, map[string]any{"required": []string{"argv"}}, map[string]any{"required": []string{"command"}}}}},
-	}, childMCPToolDefinitions()...)
+	}, append(childMCPToolDefinitions(), terminalToolDefinitions()...)...)
 }
 
 // childMCPToolDefinitions are the tools a ShellMCP host exposes for the child

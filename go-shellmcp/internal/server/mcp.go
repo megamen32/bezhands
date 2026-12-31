@@ -506,6 +506,18 @@ func (s *Server) runMCPTool(ctx context.Context, name string, args map[string]an
 			return nil, err
 		}
 		return s.mcpShellExec(ctx, args)
+	case "terminal_open":
+		return s.terminalOpen(ctx, args)
+	case "terminal_write":
+		return s.terminalWrite(args)
+	case "terminal_read":
+		return s.terminalRead(ctx, args)
+	case "terminal_resize":
+		return s.terminalResize(args)
+	case "terminal_close":
+		return s.terminalClose(args)
+	case "terminal_list":
+		return s.terminalList(), nil
 	case "system_inspect":
 		policy, _ := filesystemScopeFromContext(ctx)
 		return s.mcpSystemInspectWithACL(args, policy)
