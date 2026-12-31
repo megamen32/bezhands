@@ -116,6 +116,9 @@ func main() {
 	if os.Getenv("BEZHANDS_EXECUTOR_RELAYS") != "" {
 		log.Fatal("BEZHANDS_EXECUTOR_RELAYS belongs to the dedicated gptadmin-node executor-relay process")
 	}
+	if err := cfg.CheckStandaloneNodeAuthority(); err != nil {
+		log.Fatal(err)
+	}
 	if socket, err := hub.StartOrderedLeaf(ctx, cfg); err != nil {
 		log.Fatal(err)
 	} else if socket != "" {

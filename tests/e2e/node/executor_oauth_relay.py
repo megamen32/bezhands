@@ -8,6 +8,7 @@ from http.client import HTTPSConnection
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import ssl
 import subprocess
@@ -15,16 +16,17 @@ import sys
 import tempfile
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from topology_fixture import Hub, secret, wait
+from executor_predecessor import start_ordered_1280
+from topology_fixture import Hub, Service, secret, wait
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from live_canary_native import PROTOCOL, exact_stdout, metadata, unexecuted_context
 
 
-def free_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+def reserve_listener(stack):
+    sock = stack.enter_context(socket.socket())
+    sock.bind(("127.0.0.1", 0))
+    return sock, sock.getsockname()[1]
 
 
 class Gateway:
@@ -32,18 +34,20 @@ class Gateway:
         self.binary = binary
         self.path = root / f"gateway-{number}"
         self.path.mkdir()
-        self.port = free_port()
+        self.reservation, self.port = reserve_listener(stack)
         self.cfg = json.dumps({
             "listen": f"127.0.0.1:{self.port}", "max_streams": 16, "stream_timeout": "30s",
-            "routes": [{"server_name": node.hostname, "executor": urlsplit(node.origin).netloc}
+            "routes": [{"server_name": node.hostname, "executor": f"127.0.0.1:{node.port}"}
                        for node in nodes],
         })
+        self.log_path = root / f"gateway-{number}.log"
+        self.log = stack.enter_context(self.log_path.open("ab"))
         stack.callback(self.stop)
-        self.log = stack.enter_context((root / f"gateway-{number}.log").open("ab"))
         self.proc = None
 
     def start(self):
         assert self.proc is None
+        self.reservation.close()
         self.proc = subprocess.Popen([self.binary, "executor-relay"], cwd=self.path,
                                      env={"BEZHANDS_EXECUTOR_RELAYS": self.cfg, "HOME": str(self.path)},
                                      stdout=self.log, stderr=self.log)
@@ -61,7 +65,9 @@ class Gateway:
         if self.proc is not None:
             self.proc.terminate()
             try:
-                assert self.proc.wait(timeout=8) == 0, "executor-relay did not exit cleanly"
+                exit_code = self.proc.wait(timeout=8)
+                assert exit_code == 0, ("executor-relay did not exit cleanly", exit_code,
+                                        self.log_path.read_text()[-500:])
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
@@ -74,6 +80,9 @@ class Gateway:
 class Origin(Hub):
     def __init__(self, stack, root, name, binary, cert, key, hostname):
         super().__init__(stack, root, name, binary)
+        self.reservation, self.port = reserve_listener(stack)
+        self.origin = f"http://127.0.0.1:{self.port}"
+        self.env["GPTADMIN_HUB_PORT"] = str(self.port)
         self.hostname = hostname
         self.issuer = f"https://{hostname}"
         self.callback = self.issuer + "/connect/callback"
@@ -85,6 +94,29 @@ class Origin(Hub):
                         GPTADMIN_AUTH_MODE="writer", GPTADMIN_MESH_MODE="off")
         self.clients = {}
         self.profile_version = None
+
+    def start(self, wait_for_registry=True):
+        self.reservation.close()
+        if wait_for_registry:
+            super().start()
+        else:
+            Service.start(self)
+
+    def reject_retained_authority(self, candidate, *, state_only=False):
+        directory = self.path
+        if state_only:
+            directory = self.path.with_name(self.name + "-snapshot")
+            directory.mkdir()
+            shutil.copytree(self.path / "auth-continuity", directory / "auth-continuity")
+            shutil.copy2(self.path / "shellmcp_identity.json", directory)
+        env = {**self.env, "GPTADMIN_MESH_MODE": "off", "GPTADMIN_ROOT": str(directory),
+               "GPTADMIN_CONFIG_DIR": str(directory), "SHELL_IDENTITY_DIR": str(directory)}
+        try:
+            refused = subprocess.run([candidate], env=env, cwd=directory, capture_output=True, timeout=4)
+        except subprocess.TimeoutExpired as exc:
+            raise AssertionError("candidate remained running with retained ordered authority") from exc
+        assert refused.returncode != 0 and b"retained ordered authority" in refused.stderr, (
+            "candidate did not identify retained ordered authority", refused.returncode)
 
     def prepare_clients(self, count):
         for _ in range(count):
@@ -124,7 +156,7 @@ class Origin(Hub):
     def connect(self, port, client):
         profile = {"id": "executor-application", "name": "Executor application",
                    "instruction_set_id": "default", "access_mode": "full", "approval_mode": "unrestricted",
-                   "allowed_targets": [self.target], "allowed_tools": ["*"]}
+                   "allowed_targets": ["hub", self.target], "allowed_tools": ["*"]}
         if self.profile_version is None:
             self.admin(port, "access-profiles/" + profile["id"], method="PUT", body=profile,
                        extra={"If-Match": "*"})
@@ -177,7 +209,7 @@ class Origin(Hub):
             return status
         if context := unexecuted_context({"structuredContent": reply}):
             status, reply = rpc("tools/call", params, context)
-        assert status == 200 and reply.get("status") == "completed", ("start", self.name, reply.get("status"))
+        assert status == 200 and reply.get("status") == "completed", ("start", self.name, reply)
         identity = reply["result"]["taskId"]
 
         def finished():
@@ -218,21 +250,22 @@ def exercise(binary, previous, size):
             gateway.start()
 
         if previous:
-            # Exercise actual mixed binaries. The prior installation uses its
-            # own state and independent addresses; its listener is stopped
-            # before the successor takes the executor's public origin.
+            # A real signed 1280 cohort, with shared authority and live peers.
+            # Prepare separate addressed endpoints; never put the old writer
+            # behind a new executor's name or run two processes on one store.
             old = [Origin(stack, root, "previous-" + name, previous, *identity)
                    for name, identity in zip(names, identities)]
-            for node in old:
-                node.prepare_clients(1)
-                node.start()
+            old[0].prepare_clients(1)
+            start_ordered_1280(stack, root, old, previous, secret())
+            former_writer = old[0]
+            bearer = former_writer.connect(former_writer.port, next(iter(former_writer.clients)))
+            assert former_writer.execute(former_writer.port, bearer, former_writer.path / "before") == 200
             converted = []
             for node, former in zip(nodes, old):
-                prior_port = urlsplit(former.origin).port
-                prior_client = next(iter(former.clients))
-                bearer = former.connect(prior_port, prior_client)
-                assert former.execute(prior_port, bearer, former.path / "before") == 200
                 former.stop()
+                if former is former_writer:
+                    former.reject_retained_authority(binary)
+                    former.reject_retained_authority(binary, state_only=True)
                 node.start()
                 assert node.execute(gateways[0].port, bearer, node.path / "former-credential") == 401
                 for other, credential in converted:
@@ -247,6 +280,7 @@ def exercise(binary, previous, size):
                 node.start()
 
         cases = 0
+        last_revoked = None
         available_clients = {node: iter(list(node.clients)[1:]) for node in nodes}
         for a in range(size):
             for b in range(a + 1, size):
@@ -262,16 +296,34 @@ def exercise(binary, previous, size):
                         client = next(available_clients[node])
                         credential = node.connect(hop.port, client)
                         assert node.execute(hop.port, credential, node.path / f"effect-{cases}") == 200
-                        node.admin(hop.port, "clients/" + client, method="DELETE",
-                                   body={"request_key": "revoke-" + client, "confirm": True})
+                        access = node.admin(hop.port, "client-access/" + client)["access"]
+                        receipt = node.admin(hop.port, "clients/" + client, method="DELETE", body={
+                            "binding_revision": access["binding_revision"],
+                            "request_key": "revoke-" + client, "confirm": True,
+                        })
+                        assert receipt.get("outcome") == "applied" and receipt.get("operation_id")
                         for observer in live:
                             marker = node.path / f"denied-{cases}-{observer.port}"
                             assert node.execute(observer.port, credential, marker) == 401
+                        last_revoked = node, credential
                         cases += 1
                 for i in down:
                     nodes[i].start()
                     gateways[i].start()
-        print(f"{size} nodes, {cases} OAuth/MCP execution and revocation paths through live gateways")
+        assert cases == size * (size - 1) // 2 * (size - 2) ** 2
+        if previous:
+            # Switch only the program back, not the authority image. Leave
+            # the other executors and all relays on the new binary.
+            node, revoked = last_revoked
+            active = next(token for executor, token in converted if executor is node)
+            node.stop()
+            node.binary = previous
+            node.start()
+            for gateway in gateways:
+                assert node.execute(gateway.port, revoked, node.path / f"rollback-denied-{gateway.port}") == 401
+            assert node.execute(gateways[0].port, active, node.path / "rollback-active") == 200
+        print(f"{size} nodes, {cases} OAuth/MCP execution and revocation paths through live gateways"
+              + (", plus fenced 1280 transition and rollback" if previous else ""), flush=True)
 
 
 if __name__ == "__main__":

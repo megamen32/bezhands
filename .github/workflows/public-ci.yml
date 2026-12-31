@@ -267,8 +267,8 @@ jobs:
         digest="$(gh release view "$tag" --json assets --jq '.assets[] | select(.name == "bezhands-full-linux-amd64.tar.gz") | .digest')"
         [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
         gh release download "$tag" --pattern "$archive" --dir "$old"
-        printf '%s  %s\n' "\${digest#sha256:}" "$old/$archive" | sha256sum --check
-        tar -xzf "$old/$archive" -C "$old" bin/gptadmin-node
+        printf '%s  %s\n' "${digest#sha256:}" "$old/$archive" | sha256sum --check
+        tar -xzf "$old/$archive" -C "$old" bin/gptadmin-node bin/meshd bin/mesh-roster
         python3 -B tests/e2e/node/executor_oauth_relay.py "$RUNNER_TEMP/gptadmin-node" "$old/bin/gptadmin-node"
     - name: Run every test in its deterministic shard
       env:
