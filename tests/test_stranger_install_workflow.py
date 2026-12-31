@@ -58,6 +58,29 @@ def test_public_address_is_read_from_the_installers_last_line():
             scenario.parse_public_url(text)
 
 
+PUBLISHED_CONNECT = ('<title>Connect to BezHands</title><h1>Connect your MCP client</h1>'
+                     '<p><code>https://abc.t.example</code></p>'
+                     '<script type="application/json" id="connection-data">{&#34;mcp_endpoint&#34;: &#34;https://abc.t.example/mcp&#34;,'
+                     ' &#34;hub_url&#34;: &#34;https://abc.t.example&#34;}</script>')
+GUIDE_CONNECT = ('<title>Подключить ИИ к BezHands</title><h1>Подключите свой ИИ к BezHands</h1>'
+                 '<button class="copy" type="button" data-copy="BezHands">Скопировать</button>'
+                 '<span class="field">Поле «URL сервера» (Server URL)</span><code>https://abc.t.example/mcp</code>'
+                 '<button class="copy" type="button" data-copy="https://abc.t.example/mcp">Скопировать</button>')
+
+
+def test_the_connect_page_is_read_as_published_and_as_the_new_guide():
+    # The published page is English and shows only the Hub URL: the MCP address sits in its data block.
+    assert scenario.is_connect_page(PUBLISHED_CONNECT) and not scenario.is_connect_page('<title>Sign in</title>')
+    assert scenario.mcp_address_of(PUBLISHED_CONNECT) == ('https://abc.t.example/mcp', True)
+    # The guide from 1280 has a copy button for the address.
+    assert scenario.is_connect_page(GUIDE_CONNECT)
+    assert scenario.mcp_address_of(GUIDE_CONNECT) == ('https://abc.t.example/mcp', False)
+    with pytest.raises(scenario.StepFailure):
+        scenario.mcp_address_of('<h1>nothing here</h1>')
+    with pytest.raises(scenario.StepFailure):
+        scenario.mcp_address_of(GUIDE_CONNECT + '<button class="copy" data-copy="https://other.t.example/mcp"></button>')
+
+
 def test_an_installer_log_may_be_published():
     log = 'FRP_TOKEN=abc123 SECRET: "xyz"\nHub URL: https://abc.t.example\nfingerprint 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n?code=zz9'
     shown = scenario.public_log(log)
