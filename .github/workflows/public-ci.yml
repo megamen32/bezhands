@@ -486,6 +486,17 @@ jobs:
           'ip link set lo up; actor="$1"; shift; exec sudo -H -u "$actor" -- "$@"' \
           sh "$native_user" python3 "$GITHUB_WORKSPACE/tests/e2e/node/auth_availability_run.py" \
           "$fixture/bin/gptadmin-node"
+    - name: Gate publication on the owner-switch auth fence (active A over retained stale B)
+      if: matrix.suite == 'general'
+      timeout-minutes: 3
+      run: |
+        fixture="$(mktemp -d)"
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        native_user="$(id -un)"
+        sudo unshare -n -- /bin/sh -eu -c \
+          'ip link set lo up; actor="$1"; shift; exec sudo -H -u "$actor" -- "$@"' \
+          sh "$native_user" python3 -B "$GITHUB_WORKSPACE/tests/e2e/node/owner_switch_auth_run.py" \
+          "$fixture/bin/gptadmin-node"
     - name: Install ordered recovery browser dependencies
       if: matrix.suite == 'ordered'
       timeout-minutes: 10
