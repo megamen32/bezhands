@@ -11,6 +11,8 @@ import (
 )
 
 func TestManualLeaderParsesTheOwnersArguments(t *testing.T) {
+	manualLeaderEuid = func() int { return 0 }
+	defer func() { manualLeaderEuid = os.Geteuid }()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "ordered.json"), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)

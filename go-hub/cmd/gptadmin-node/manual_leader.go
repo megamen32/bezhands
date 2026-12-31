@@ -24,6 +24,9 @@ const manualLeaderUsage = `Запускают от root на самом узле
 // touching a roster.
 type manualLeaderRun func(context.Context, string, bool, func(string) bool, io.Writer) error
 
+// manualLeaderEuid is who runs the command; a test answers root.
+var manualLeaderEuid = os.Geteuid
+
 // manualLeader parses the owner's arguments and hands the node to run.
 func manualLeader(args []string, run manualLeaderRun, in io.Reader, out io.Writer) error {
 	var restore, yes bool
@@ -47,7 +50,7 @@ func manualLeader(args []string, run manualLeaderRun, in io.Reader, out io.Write
 		}
 		args = args[1:]
 	}
-	if os.Geteuid() != 0 {
+	if manualLeaderEuid() != 0 {
 		return errors.New("нужен root: эту команду запускают от root на самом узле")
 	}
 	config, err := hub.FindManualLeaderConfig(configDir)

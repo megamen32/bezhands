@@ -254,9 +254,28 @@ func (s *Server) maintainOrderedRoster(ctx context.Context) {
 // manualLeaderShared counts the roster members that state holding exactly the
 // rights of this node. This node counts when it may write them.
 func (s *Server) manualLeaderShared(ctx context.Context, current verifiedRoster) (int, error) {
-	local, reason := s.localAdmission(ctx)
-	if !local.Writable {
-		return 0, fmt.Errorf("права этого узла не подтверждены: %s", reason)
+	stated := func() (orderedObservation, error) {
+		local, reason := s.localAdmission(ctx)
+		if !local.Writable {
+			if reason == "" {
+				reason = "нет большинства кандидатов на связи"
+			}
+			return local, fmt.Errorf("права этого узла не подтверждены: %s", reason)
+		}
+		return local, nil
+	}
+	local, err := stated()
+	if err != nil {
+		return 0, err
+	}
+	// A right written as the only candidate gets its generation when someone
+	// asks for it. The saved candidates left with the rights before it: number
+	// it now, so they count once they state this one and not that one.
+	if _, err = s.reviseWriterControlBundle(); err != nil {
+		return 0, fmt.Errorf("права этого узла не подтверждены: %v", err)
+	}
+	if local, err = stated(); err != nil {
+		return 0, err
 	}
 	group, _, _ := s.ordered.liveElection(ctx)
 	ask, cancel := context.WithTimeout(ctx, orderedWitnessTimeout)

@@ -125,7 +125,7 @@ func TestManualLeaderRefusesWhatCannotLead(t *testing.T) {
 		refusal string
 	}{
 		"already alone":      {onlyFourth(), "id-fourth", false, 33, nil, "уже единственный кандидат"},
-		"relay cannot lead":  {map[string][]string{"first": {"candidate"}, "fourth": {"relay"}}, "id-fourth", false, 33, nil, "не кандидат"},
+		"relay cannot lead":  {map[string][]string{"first": {"candidate"}, "second": {"candidate"}, "third": {"candidate"}, "fourth": {"relay"}}, "id-fourth", false, 33, nil, "не кандидат"},
 		"legacy roster":      {allCandidates(), "id-fourth", false, 0, nil, "mesh-roster/2"},
 		"nothing to restore": {allCandidates(), "id-fourth", true, 33, nil, "возвращать нечего"},
 		"other domain":       {allCandidates(), "id-fourth", true, 33, &verifiedRoster{Domain: "other", Serial: 3}, "другому домену"},
@@ -153,7 +153,7 @@ func TestRestoreBringsTheCandidatesBackUnderThisNode(t *testing.T) {
 	saved := manualRoster(t, 33, now, allCandidates())
 	// The lone leader renewed twice and listed one more relay since.
 	current := manualRoster(t, 1035, now, onlyFourth())
-	extra := orderedJSON(map[string]any{"name": "edge", "node_id": "id-edge", "priority": 9, "roles": []string{"relay"})
+	extra := orderedJSON(map[string]any{"name": "edge", "node_id": "id-edge", "priority": 9, "roles": []string{"relay"}})
 	current.Nodes = append(current.Nodes, json.RawMessage(extra))
 	current.nodes["id-edge"] = rosterNode{ID: "id-edge", Roles: []string{"relay"}}
 	plan, err := planManualLeader(current, saved, "id-fourth", true, now)
@@ -460,16 +460,16 @@ func TestNodeRemovesTheSavedOrderItSigned(t *testing.T) {
 		t.Fatal(err)
 	}
 	node := &Server{ordered: &orderedControl{rosterFiles: rosterFiles{Pin: "pin", Path: s.roster, Cache: filepath.Join(s.dir, "ordered-mesh", "cache.json")}}}
-	var back wayBack
+	var way wayBack
 	// While the takeover order stands, the node waits for --restore.
-	if err := back.run(node, context.Background(), s.installed(t)); err != nil {
+	if err := way.run(node, context.Background(), s.installed(t)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(s.roster + manualLeaderSaved); err != nil {
 		t.Fatalf("the node acted before --restore: %v", err)
 	}
 	s.writeRoster(t, s.sign(t, back.payload))
-	if err := back.run(node, context.Background(), s.installed(t)); err != nil {
+	if err := way.run(node, context.Background(), s.installed(t)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(s.roster + manualLeaderSaved); !errors.Is(err, os.ErrNotExist) {
@@ -549,7 +549,13 @@ func TestReturningNodeAsksEveryMemberBeforeItLeads(t *testing.T) {
 	// The member that just started leads in its own view, as a returning node
 	// does on the order the others left behind.
 	s := ingressServer(t, mesh, "b", 7)
-	r, err := decodeVerifiedRoster(mesh.signedView())
+	// The status view names no revocations; a verified roster lists them.
+	var view map[string]any
+	if err := json.Unmarshal(mesh.signedView(), &view); err != nil {
+		t.Fatal(err)
+	}
+	view["revoked_nodes"] = []string{}
+	r, err := decodeVerifiedRoster(orderedJSON(view))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,6 +598,49 @@ func TestReturningNodeAsksEveryMemberBeforeItLeads(t *testing.T) {
 	go reader.followRosterMesh(ctx)
 	if _, writer, reason := reader.ordered.liveElection(context.Background()); reason != "" || writer != "b" {
 		t.Fatalf("a returning member could not name its writer: %q", reason)
+	}
+}
+
+// A right written as the only candidate gets its generation when someone asks
+// for it. The saved candidates left with the rights before it and state those:
+// they hold this node's rights only once they state the numbered one.
+func TestWayBackCountsOnlyTheNumberedRight(t *testing.T) {
+	holder, _, _, _ := bearerAdmissionNodes(t)
+	mesh := &ingressMesh{coordinator: "b", roster: ingressRoster, observations: map[string]orderedObservation{}}
+	holder.ordered = ingressServer(t, mesh, "b", 1).ordered
+	holder.ordered.admission = holder.admissionState.Load
+	// states makes both other members state the rights of state.
+	states := func(state authSnapshotState) {
+		for _, peer := range []string{"a", "c"} {
+			mesh.observations[peer] = orderedObservation{Node: peer, Writer: "b", Generation: state.Generation, Digest: state.Digest, Receipts: state.ClientAccessDigest}
+		}
+	}
+	holder.mu.Lock()
+	before := holder.authState
+	holder.mu.Unlock()
+	states(before)
+	holder.mu.Lock()
+	holder.managedMCP["alone"] = managedMCPToken{ID: "alone", ClientID: "alone", TokenKind: "client", TokenDigest: sha256Hex([]byte("alone")), IssuedAt: time.Now().Unix()}
+	err := holder.saveManagedMCPStateLocked() // saved; its generation comes when someone asks
+	holder.publishAdmissionLocked()
+	holder.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := verifiedRoster{members: map[string]bool{"a": true, "b": true, "c": true}}
+	held, err := holder.manualLeaderShared(context.Background(), members)
+	if err != nil || held != 1 {
+		t.Fatalf("the rights from before the write counted as held: held=%d err=%v", held, err)
+	}
+	holder.mu.Lock()
+	numbered := holder.authState
+	holder.mu.Unlock()
+	if numbered.Digest == before.Digest {
+		t.Fatal("the right written alone was not numbered")
+	}
+	states(numbered)
+	if held, err = holder.manualLeaderShared(context.Background(), members); err != nil || held != 3 {
+		t.Fatalf("the members holding the numbered right were not counted: held=%d err=%v", held, err)
 	}
 }
 
