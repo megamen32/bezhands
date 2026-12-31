@@ -71,17 +71,18 @@ const (
 )
 
 type nodeJoinGrant struct {
-	PendingInvitation string    `json:"pending_invitation,omitempty"`
-	LocalID           string    `json:"local_id,omitempty"`
-	LocalFingerprint  string    `json:"local_fingerprint,omitempty"`
-	Name              string    `json:"name"`
-	SecretHash        string    `json:"secret_hash"`
-	IssuedAt          time.Time `json:"issued_at"`
-	ExpiresAt         time.Time `json:"expires_at"`
-	Used              bool      `json:"used"`
-	UsedBy            string    `json:"used_by,omitempty"`
-	UsedAt            time.Time `json:"used_at,omitempty"`
-	FRPRelayIPv4      string    `json:"frp_relay_ipv4,omitempty"`
+	Admission         *fullAdmission `json:"full_admission,omitempty"`
+	PendingInvitation string         `json:"pending_invitation,omitempty"`
+	LocalID           string         `json:"local_id,omitempty"`
+	LocalFingerprint  string         `json:"local_fingerprint,omitempty"`
+	Name              string         `json:"name"`
+	SecretHash        string         `json:"secret_hash"`
+	IssuedAt          time.Time      `json:"issued_at"`
+	ExpiresAt         time.Time      `json:"expires_at"`
+	Used              bool           `json:"used"`
+	UsedBy            string         `json:"used_by,omitempty"`
+	UsedAt            time.Time      `json:"used_at,omitempty"`
+	FRPRelayIPv4      string         `json:"frp_relay_ipv4,omitempty"`
 }
 
 type nodeMember struct {
@@ -674,6 +675,8 @@ func (s *Server) nodeMembershipHTTP(w http.ResponseWriter, r *http.Request) {
 		s.requireCtl(s.nodeCatalogOwner)(w, r)
 	case "/join", "/join-user":
 		s.nodeMembershipJoin(w, r)
+	case strings.TrimPrefix(fullAdmissionPath, "/admin/api/nodes"):
+		s.fullAdmissionHTTP(w, r)
 	case "/join-preflight":
 		s.orderedJoinPreflight(w, r)
 	case "/heartbeat":
@@ -756,6 +759,9 @@ func (s *Server) nodeMembershipList(w http.ResponseWriter, r *http.Request) {
 func nodeGrantIndex(secret string, staged bool) string {
 	if staged {
 		return "user:" + hashNodeSecret(secret)
+	}
+	if strings.HasPrefix(secret, fullAdmissionBearer) {
+		return fullAdmissionBearer + hashNodeSecret(secret)
 	}
 	return hashNodeSecret(secret)
 }
@@ -964,6 +970,11 @@ func (s *Server) nodeMembershipJoin(w http.ResponseWriter, r *http.Request) {
 		(grant.FRPRelayIPv4 == "" && !pendingOrderedJoin(grant, s.membership.Nodes[request.NodeID], request)))) || !now.Before(grant.ExpiresAt) {
 		s.membershipMu.Unlock()
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "join grant is invalid, expired or already used"})
+		return
+	}
+	if strings.HasPrefix(bearer, fullAdmissionBearer) && (!grant.Admission.allows(request) || bearer != fullAdmissionBearer+request.NodeKey || (s.membership.Nodes[request.NodeID] != nil && !grant.Used)) {
+		s.membershipMu.Unlock()
+		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "Full approval does not match this device"})
 		return
 	}
 	if staged {

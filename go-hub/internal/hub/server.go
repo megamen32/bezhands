@@ -12479,6 +12479,9 @@ func (s *Server) appsSDKCallRawForRequest(r *http.Request, name string, args map
 		result, _ := s.callHubToolForRequest(r, name, args)
 		return result
 	}
+	if name == fullAdmissionTool {
+		return s.callFullAdmission(r, args)
+	}
 	if name == fleetTransferToolName || name == fileShareToolName || name == exposeToolName || name == publishPortTool {
 		result, _ := s.callHubToolForRequest(r, name, args)
 		return result
