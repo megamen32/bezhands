@@ -1,0 +1,21 @@
+name: Full CLI version regression RED
+on:
+  push:
+    branches: ['qa/bh-121-cli-follows-node-red']
+permissions:
+  contents: read
+jobs:
+  cli-version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from runpy import run_path
+          from tempfile import TemporaryDirectory
+          test = run_path('tests/test_cli_installed_version_blackbox.py')
+          with TemporaryDirectory() as folder:
+              test['test_full_cli_reports_selected_release_despite_legacy_version_marker'](Path(folder))
+          PY
