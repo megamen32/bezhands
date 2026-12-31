@@ -280,17 +280,23 @@ var (
 
 func feedVersions(body []byte) ([]int, error) {
 	lower := bytes.ToLower(body)
+	notAtom := errors.New("invalid release feed: not an Atom feed")
 	if bytes.Contains(lower, []byte("<!doctype")) || bytes.Contains(lower, []byte("<!entity")) {
-		return nil, errors.New("invalid release feed")
+		return nil, notAtom
 	}
 	decoder := xml.NewDecoder(bytes.NewReader(body))
-	token, err := decoder.Token()
-	if err != nil {
-		return nil, errors.New("invalid release feed")
+	var start xml.StartElement
+	for start.Name.Local == "" {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, fmt.Errorf("invalid release feed: %w", err)
+		}
+		if element, ok := token.(xml.StartElement); ok {
+			start = element
+		}
 	}
-	start, ok := token.(xml.StartElement)
-	if !ok || start.Name.Local != "feed" || start.Name.Space != "http://www.w3.org/2005/Atom" {
-		return nil, errors.New("invalid release feed")
+	if start.Name.Local != "feed" || start.Name.Space != "http://www.w3.org/2005/Atom" {
+		return nil, notAtom
 	}
 	var feed struct {
 		Entries []struct {
@@ -298,7 +304,7 @@ func feedVersions(body []byte) ([]int, error) {
 		} `xml:"entry"`
 	}
 	if err := decoder.DecodeElement(&feed, &start); err != nil {
-		return nil, errors.New("invalid release feed")
+		return nil, fmt.Errorf("invalid release feed: %w", err)
 	}
 	seen := map[int]bool{}
 	var versions []int
@@ -372,7 +378,8 @@ func releaseComplete(repo string, version int) bool {
 		return false
 	}
 	for _, name := range requiredReleaseAssets() {
-		if !strings.Contains(string(assets), `"/releases/download/`+tag+`/`+name+`"`) {
+		// GitHub writes href="/<owner>/<repo>/releases/download/<tag>/<name>": only the closing quote is fixed.
+		if !strings.Contains(string(assets), `/releases/download/`+tag+`/`+name+`"`) {
 			return false
 		}
 	}

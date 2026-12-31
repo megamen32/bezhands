@@ -263,8 +263,7 @@ file_url(){ case "$1" in /*) printf 'file://%s\n' "$1" ;; *) printf '%s\n' "$1" 
 
 # Linux: the native path. One Go program installs, configures, checks and
 # updates; Python is not needed. The role is asked before the first download.
-# An explicit CLI_URL (the Python CLI) keeps the Python path, and so does a
-# package that carries no native program: an older release installs as before.
+# An explicit CLI_URL (the Python CLI) keeps the Python path.
 linux_native_install() {
 local _action="${GPTADMIN_INSTALL_ACTION:-}" _role="${GPTADMIN_INSTALL_ROLE:-}" _silent=0 _interactive=0 _native_cli=0 _choice
 if [ "${GPTADMIN_INSTALL_SILENT:-0}" = "1" ] || [ "${GPTADMIN_INSTALL_SILENT:-}" = "true" ]; then _silent=1; fi
@@ -341,15 +340,8 @@ if [ "$_native_cli" = 0 ]; then
   [ "$_expected_sum" = "$_actual_sum" ] || err "sha256 mismatch for $_pkg (expected $_expected_sum, got $_actual_sum)"
   [ "$_expected_size" = "$(wc -c <"$TMP_DIR/$_pkg_name")" ] || err "size mismatch for $_pkg (expected $_expected_size)"
   mv "$TMP_DIR/matrix.json" "$TMP_DIR/bezhands-release-matrix.json"
-  if ! { tar -xzOf "$TMP_DIR/$_pkg_name" ./bin/bezhands > "$TMP_DIR/bezhands" 2>/dev/null || tar -xzOf "$TMP_DIR/$_pkg_name" bin/bezhands > "$TMP_DIR/bezhands" 2>/dev/null; }; then
-    # An older release carries no native program: the Python path reuses the verified package.
-    [ -n "${PKG_ALL_URL:-}" ] || export PKG_ALL_URL="file://$TMP_DIR/$_pkg_name"
-    [ -n "${PKG_HUB_URL:-}" ] || export PKG_HUB_URL="file://$TMP_DIR/$_pkg_name"
-    [ -n "${PKG_SHELLMCP_URL:-}" ] || export PKG_SHELLMCP_URL="file://$TMP_DIR/$_pkg_name"
-    export GPTADMIN_INSTALL_ACTION="$_action"
-    echo "В пакете $_pkg_name нет нативной программы: ставлю через Python CLI, как раньше."
-    return 75
-  fi
+  tar -xzOf "$TMP_DIR/$_pkg_name" ./bin/bezhands > "$TMP_DIR/bezhands" 2>/dev/null || tar -xzOf "$TMP_DIR/$_pkg_name" bin/bezhands > "$TMP_DIR/bezhands" 2>/dev/null \
+    || err "$_pkg_name carries no native bezhands: this release predates the native installer, install the current release"
   [ "$(head -c 4 "$TMP_DIR/bezhands")" = "$(printf '\177ELF')" ] || err "$_pkg_name has no native bezhands for $GPTADMIN_PLATFORM/$GPTADMIN_ARCH"
   # Rename over an existing symlink, never overwrite its version-slot target.
   _cli_tmp="$(mktemp "${CLI_PATH}.new.XXXXXX")"
@@ -394,12 +386,9 @@ if [ "$_interactive" = 1 ]; then "$CLI_PATH" "${_args[@]}" < /dev/tty; else "$CL
 exit $?
 }
 
-# The call is a condition: a package without the native program returns 75
-# and the Python path continues below instead of ending the script.
 if [ "$_os" = linux ] && [ -z "$_custom_cli" ]; then
-  _rc=0
-  linux_native_install || _rc=$?
-  [ "$_rc" = 75 ] || exit "$_rc"
+  linux_native_install
+  exit $?
 fi
 
 have python3 || err "python3 required"

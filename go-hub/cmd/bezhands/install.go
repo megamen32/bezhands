@@ -33,6 +33,10 @@ func installRole(l layout, env map[string]string, o *setupOptions, stdout io.Wri
 		}
 		pkg = fmt.Sprintf("%s/releases/download/v%d/%s", releaseRepo, version, bundleName(edition))
 	}
+	freshHome := false
+	if _, err := os.Stat(l.home); os.IsNotExist(err) {
+		freshHome = true
+	}
 	if err := os.MkdirAll(l.home, 0o755); err != nil {
 		return err
 	}
@@ -44,13 +48,21 @@ func installRole(l layout, env map[string]string, o *setupOptions, stdout io.Wri
 		return err
 	}
 	defer os.RemoveAll(work)
+	// refuse leaves no trace of an attempt that stopped before changing anything.
+	refuse := func(err error) error {
+		os.RemoveAll(work)
+		if freshHome {
+			os.Remove(l.home)
+		}
+		return err
+	}
 	matrix, err := verifiedPackage(pkg, filepath.Join(work, "package.tar.gz"), edition)
 	if err != nil {
-		return err
+		return refuse(err)
 	}
 	unpacked := filepath.Join(work, "unpacked")
 	if err := extractTar(filepath.Join(work, "package.tar.gz"), unpacked); err != nil {
-		return err
+		return refuse(err)
 	}
 	main := "gptadmin-node"
 	if o.role == "executor" {
@@ -58,7 +70,7 @@ func installRole(l layout, env map[string]string, o *setupOptions, stdout io.Wri
 	}
 	for _, name := range []string{main, "bezhands"} {
 		if !isELF(filepath.Join(unpacked, "bin", name)) {
-			return fmt.Errorf("the %s package has no native bin/%s for this platform", edition, name)
+			return refuse(fmt.Errorf("the %s package has no native bin/%s for this platform", edition, name))
 		}
 	}
 	roleEnv := buildEnv(l, env, o)

@@ -321,14 +321,13 @@ def test_bundle_without_the_native_cli_is_refused(tmp_path):
     assert not _cli(tmp_path).exists() and not (tmp_path / 'python3-was-called').exists()
 
 
-def test_older_bundle_without_the_native_program_keeps_the_python_path(tmp_path):
-    """A release that carries no bin/bezhands installs through the Python CLI exactly as before."""
+def test_older_bundle_without_the_native_program_is_refused(tmp_path):
+    """A release that predates the native program is refused; nothing falls back to Python."""
     env, _ = _native_fixture(tmp_path, GPTADMIN_INSTALL_ROLE='client', with_native=False,
                              archive_members={'./bin/shellmcp': b'#!/bin/sh\n', './cli/gptadmin.py': b'#!/usr/bin/env python3\n'})
     result, out = _install(env)
-    assert 'ставлю через Python CLI, как раньше' in result.stdout and '--pkg-shellmcp' not in result.stdout, out
-    assert (tmp_path / 'python3-was-called').exists() and result.returncode == 99, out
-    assert not _cli(tmp_path).exists()
+    assert result.returncode != 0 and 'carries no native bezhands' in out, out
+    assert not (tmp_path / 'python3-was-called').exists() and not _cli(tmp_path).exists()
 
 
 def test_explicit_cli_url_keeps_the_python_installer(tmp_path):

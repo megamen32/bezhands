@@ -41,7 +41,7 @@ func releaseServer(t *testing.T, f *fixture, pages []releasePage, packages map[i
 		mux.HandleFunc("/releases/expanded_assets/"+tag, func(w http.ResponseWriter, r *http.Request) {
 			for _, name := range requiredReleaseAssets() {
 				if name != page.missing {
-					fmt.Fprintf(w, `"/releases/download/%s/%s"`, tag, name)
+					fmt.Fprintf(w, `<a href="/megamen32/bezhands/releases/download/%s/%s">`, tag, name)
 				}
 			}
 		})
@@ -74,7 +74,8 @@ func TestFeedVersionsReadsOnlyNumberedTags(t *testing.T) {
 			t.Errorf("accepted %q", body)
 		}
 	}
-	versions, err := feedVersions([]byte(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>tag:github.com,2008:Repository/9/v7</id></entry><entry><id>tag:github.com,2008:Repository/9/node-v1188-bf482efe9972</id></entry><entry><id>tag:github.com,2008:Repository/9/v7</id></entry></feed>`))
+	// The published feed starts with an XML declaration and its own title, links and media tags.
+	versions, err := feedVersions([]byte(`<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/"><id>tag:github.com,2008:https://github.com/megamen32/bezhands/releases</id><title>Releases</title><link type="text/html" rel="alternate" href="https://github.com/megamen32/bezhands/releases"/><entry><id>tag:github.com,2008:Repository/9/v7</id><media:thumbnail url="https://example/x.png"/></entry><entry><id>tag:github.com,2008:Repository/9/node-v1188-bf482efe9972</id></entry><entry><id>tag:github.com,2008:Repository/9/v7</id></entry></feed>`))
 	if err != nil || len(versions) != 1 || versions[0] != 7 {
 		t.Errorf("versions %v (%v)", versions, err)
 	}

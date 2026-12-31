@@ -344,12 +344,18 @@ func TestInstallLinkGrantsOnceAndRefusesForeignLinks(t *testing.T) {
 	f.expect(code, out, errOut, 0, "уже хранится разрешение")
 
 	foreign := newFixture(t)
+	otherUsed := false // a real link is single-use: the refused fetch consumed it all the same
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if otherUsed {
+			http.NotFound(w, r)
+			return
+		}
+		otherUsed = true
 		fmt.Fprint(w, `{"mcp_url":"https://elsewhere.example/mcp","access_token":"stolen"}`)
 	}))
 	t.Cleanup(other.Close)
 	code, out, errOut = foreign.bezhands("", "setup", "--silent", "--role", "client", "--install-link", other.URL+"/bootstrap/abc."+strings.Repeat("s", 43), "--pkg-shellmcp", pkg)
-	foreign.expect(code, out, errOut, 1, "другому Server")
+	foreign.expect(code, out, errOut, 1, "другим Server")
 	if _, err := os.Stat(foreign.config); !os.IsNotExist(err) {
 		t.Error("a foreign link must grant nothing")
 	}
