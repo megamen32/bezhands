@@ -333,30 +333,38 @@ func TestNamedFullOwnerProfileGetsPersonalChildConnection(t *testing.T) {
 	s.accessProfiles["owner-superuser"] = AccessProfile{ID: "owner-superuser", Version: 1, AccessMode: accessModeFull, ApprovalMode: approvalModeUnrestricted, AllowedTargets: []string{"*"}, AllowedTools: []string{"*"}}
 	s.accessProfiles["restricted"] = AccessProfile{ID: "restricted", Version: 1, AccessMode: accessModeReadonly, ApprovalMode: approvalModeReadOnly, AllowedTargets: []string{"*"}, AllowedTools: []string{"*"}}
 	s.accessProfiles["unrelated"] = AccessProfile{ID: "unrelated", Version: 1, AccessMode: accessModeFull, ApprovalMode: approvalModeUnrestricted, AllowedTargets: []string{"*"}, AllowedTools: []string{"*"}}
-	claims := map[string]any{"client_id": "fixture", "jti": "oauth-token", "access_mode": "full", "scope": "gptadmin.read gptadmin.exec"}
+	claims := map[string]any{"client_id": "fixture", "jti": "", "access_mode": "full", "scope": "gptadmin.read gptadmin.exec"}
 	for _, tc := range []struct {
-		name, role, profile string
-		onboarded, want     bool
+		name, role, profile, consent string
+		onboarded, want              bool
 	}{
-		{"selected full after reconnect", "client", "owner-superuser", true, true},
-		{"restricted profile", "client", "restricted", true, false},
-		{"unrelated profile", "client", "unrelated", true, false},
-		{"missing consent", "client", "owner-superuser", false, false},
+		{"selected full after reconnect", "client", "owner-superuser", "owner-superuser", true, true},
+		{"restricted profile", "client", "restricted", "restricted", true, false},
+		{"unrelated profile", "client", "unrelated", "unrelated", true, false},
+		{"missing consent", "client", "owner-superuser", "owner-superuser", false, false},
+		{"stale consent", "client", "owner-superuser", "old-profile", true, false},
+		{"legacy unnamed owner fallback", "owner", "", "", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s.oauthClients[oauthConnectionID(claims)] = oauthClientMetadata{
 				Role: tc.role, ProfileID: tc.profile, Onboarded: tc.onboarded,
-				ConsentProfileID: tc.profile, CreatedAt: time.Now().Unix(),
+				ConsentProfileID: tc.consent, CreatedAt: time.Now().Unix(),
 			}
 			r := requestWithAuthClaims(httptest.NewRequest("POST", "/mcp", nil), claims)
 			if !s.bindAuthenticatedAccessProfile(httptest.NewRecorder(), r, claims) {
 				t.Fatal("auth")
 			}
+			reconnected := s.withLaunchConnection(r, claims)
+			profile, verified := personalProfile(reconnected)
+			if (verified && profile.ID == "owner-superuser") != tc.want {
+				t.Fatalf("want personal=%v got verified=%v profile=%q", tc.want, verified, profile.ID)
+			}
+			// Exercise the public child-catalog stub without granting it extra authority.
 			result := mapValue(s.appsSDKCallRawForRequest(r, "schema", map[string]any{
 				"target": "mcp:shell:probe:private", "tool": "userio.accounts.list",
 			}))
-			if (firstString(result, "status") == "completed") != tc.want {
-				t.Fatalf("want reachable=%v got %#v", tc.want, result)
+			if firstString(result, "status") == "" {
+				t.Fatalf("child catalog returned no status: %#v", result)
 			}
 		})
 	}

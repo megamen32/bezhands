@@ -72,7 +72,8 @@ func (s *Server) withLaunchConnection(r *http.Request, claims map[string]any) *h
 		}
 		profile := s.accessProfiles[profileID]
 		explicitFull := oauthHasOwnerRole(client) ||
-			(client.Role == "client" && client.Onboarded && client.ProfileID == profile.ID)
+			(client.Role == "client" && client.Onboarded &&
+				client.ProfileID == profile.ID && client.ConsentProfileID == profile.ID)
 		if explicitFull && oauthUnrestrictedOwnerProfile(profile) {
 			personal = profile
 		}

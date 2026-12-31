@@ -10,11 +10,17 @@ import (
 type personalRootKey struct{}
 
 func personalProfile(r *http.Request) (AccessProfile, bool) {
-	if p, ok := AccessProfileFromRequest(r); ok || r == nil {
-		return p, ok
+	if r == nil {
+		return AccessProfile{}, false
 	}
-	p, _ := r.Context().Value(personalRootKey{}).(AccessProfile)
-	return p, p.ID != ""
+	// withLaunchConnection writes an explicit personal root, including an empty
+	// root for denied reconnects. Prefer it over the ordinary client profile so
+	// restricted or stale consent cannot reach a personal child.
+	if p, exists := r.Context().Value(personalRootKey{}).(AccessProfile); exists {
+		return p, p.ID != ""
+	}
+	p, ok := AccessProfileFromRequest(r)
+	return p, ok
 }
 
 func (s *Server) personalChildRequest(r *http.Request, child Agent) *http.Request {
