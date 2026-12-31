@@ -76,7 +76,7 @@ func buildEnv(l layout, env map[string]string, o *setupOptions) map[string]strin
 	set("SHELLMCP_UPDATE_INTERVAL_S", "3600")
 	set("SHELLMCP_UPDATE_TOKEN", out["SHELLMCP_TOKEN"])
 	out["SHELLMCP_UPDATE_MANIFEST_URL"] = o.hubURL + "/artifacts/shellmcp.json"
-	out["SHELLMCP_SERVICE_NAME"], out["SHELLMCP_SERVICE_SCOPE"] = shellmcpUnit, l.scope
+	out["SHELLMCP_SERVICE_NAME"], out["SHELLMCP_SERVICE_SCOPE"] = clientUnit, l.scope
 	out["FRP_ENABLE"] = "false"
 	if l.scope == "system" {
 		set("SHELLMCP_FILE_CHECKPOINT_ROOT", "/var/lib/gptadmin/file-checkpoints")
