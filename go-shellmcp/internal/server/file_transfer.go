@@ -70,7 +70,16 @@ func (s *Server) transferScope(ctx context.Context) (*fsacl.Policy, string) {
 		return &fsacl.Policy{ReadRoots: p.ReadRoots, WriteRoots: p.WriteRoots, RequireCanonicalRoots: true},
 			fmt.Sprintf("%s:%d:%s", p.ProfileID, p.ProfileVersion, p.RootsDigest)
 	}
-	// A job without a filesystem policy keeps the executor's configured roots:
+	// Shell parity, owner decision 31.12 ("Да, как терминал"): a full-access
+	// caller without a filesystem policy transfers with the shell's coverage,
+	// under the OS permissions alone, as fileStreamPolicy lets an owner-class
+	// stream. Readonly callers and bound profiles never receive the marker
+	// and keep the roots below. Like a queued shell command, it is decided
+	// when the job is queued, not when it runs.
+	if transferShellParityFromContext(ctx) {
+		return nil, "shell-parity-owner"
+	}
+	// A job without the marker keeps the executor's configured roots:
 	// fine-grained transfers stay contained, while owner-class file_share and
 	// fleet_transfer streams run unrestricted (see fileStreamPolicy).
 	roots := append([]string(nil), s.cfg.InspectRoots...)
@@ -710,7 +719,7 @@ func (s *Server) transferList(policy *fsacl.Policy, req transferArgs) (map[strin
 }
 
 func fileTransferToolDefinition() map[string]any {
-	return map[string]any{"name": "file_transfer", "_meta": effectschema.NativeFileTransfer(), "description": "Private binary file exchange through existing authenticated MCP, without public URLs. Paths must stay in configured roots. File size is bounded by available disk space; concurrency and expiry are configurable, and the begin receipt gives the effective chunk size. Upload begin declares size and SHA256; chunk retries are idempotent; commit atomically creates a NEW file (never overwrites). upload_replace instead atomically replaces an existing file at commit, and only while its digest still equals expected_sha256. Download begin snapshots and hashes the file. stat and list are stateless metadata reads within the same roots; stat can hash with hash=true. Resume after transport loss using transfer_id and offsets, not after node restart. Abort to release disk space. Binary data is base64; do not print it into chat.",
+	return map[string]any{"name": "file_transfer", "_meta": effectschema.NativeFileTransfer(), "description": "Private binary file exchange through existing authenticated MCP, without public URLs. Paths stay in the caller's configured roots; a connection with full access and no roots of its own has the reach of its shell. File size is bounded by available disk space; concurrency and expiry are configurable, and the begin receipt gives the effective chunk size. Upload begin declares size and SHA256; chunk retries are idempotent; commit atomically creates a NEW file (never overwrites). upload_replace instead atomically replaces an existing file at commit, and only while its digest still equals expected_sha256. Download begin snapshots and hashes the file. stat and list are stateless metadata reads within the same roots; stat can hash with hash=true. Resume after transport loss using transfer_id and offsets, not after node restart. Abort to release disk space. Binary data is base64; do not print it into chat.",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 			"action":                map[string]any{"type": "string", "enum": []string{"upload_begin", "upload_replace", "upload_chunk", "upload_status", "upload_commit", "upload_abort", "download_begin", "download_chunk", "download_abort", "stat", "list"}},
 			"path":                  map[string]any{"type": "string"},

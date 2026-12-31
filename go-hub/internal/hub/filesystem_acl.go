@@ -260,6 +260,14 @@ func filesystemACLForRequest(r *http.Request, target, tool string, args map[stri
 	}, nil
 }
 
+// transferShellParity is pure: the owner's decision of 31.12 ("Да, как
+// терминал"). A full-access caller without a filesystem policy of its own
+// transfers files with the shell's coverage; readonly callers and bound
+// profiles keep their roots.
+func transferShellParity(tool string, policy *filesystemACLPolicy, accessMode string) bool {
+	return tool == "file_transfer" && policy == nil && accessMode == accessModeFull
+}
+
 func filesystemACLSearchCall(target string, args map[string]any) bool {
 	ref := strings.ToLower(strings.TrimSpace(firstString(args, "ref")))
 	name := strings.ToLower(strings.TrimSpace(firstString(args, "name")))

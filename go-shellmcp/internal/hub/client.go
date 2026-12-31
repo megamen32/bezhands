@@ -221,6 +221,11 @@ type QueueJob struct {
 	RuntimeSettings   map[string]any           `json:"runtime_settings,omitempty"`
 	RootAllowed       bool                     `json:"root_allowed,omitempty"` // the owner stands behind root in this command
 	FilesystemACL     *FilesystemACL           `json:"filesystem_acl,omitempty"`
+	// TransferShellParity marks a job of a full-access caller without a
+	// filesystem policy: file_transfer runs with the shell's coverage (owner
+	// decision 31.12). Trusted like FilesystemACL: only from the authenticated
+	// Hub queue response.
+	TransferShellParity bool `json:"transfer_shell_parity,omitempty"`
 }
 
 // FilesystemACL is trusted only when received in an authenticated Hub queue
