@@ -348,6 +348,8 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	}
 	if cfg.MeshSocket != "" {
 		s.meshRouter, s.meshHubSocket = meshlink.NewRouter(cfg.MeshSocket), meshPeerSocket(cfg)
+	} else {
+		log.Print("mesh commands: no meshd socket configured; using WebSocket or HTTPS")
 	}
 	if err := registerMeshStreamService(cfg); err != nil {
 		log.Printf("mesh command service was not registered: %v", err)

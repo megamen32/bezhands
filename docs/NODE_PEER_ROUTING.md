@@ -38,20 +38,19 @@ or the checks on member credentials and the applied control snapshot.
 
 ## Commands over meshd
 
-Two Nodes of one ordered mesh can send commands to each other through their
-local `meshd` instead of the public tunnel. The route is off by default and is
-switched on per executor, on the Node that sends the commands:
+Nodes in the same ordered mesh use their local \`meshd\` by default for a
+known remote executor. The route uses the executor's enrolled mesh identity,
+or a unique matching name in the signed roster for older connections.
+No manual opt-in or restart is required after updating.
 
-```sh
-bezhands mesh-commands enable home-pc    # checks the peer first, no restart
-bezhands mesh-commands status              # direct or relay, delivered, fallback
-bezhands mesh-commands disable home-pc   # back to WebSocket and HTTPS
-```
+\`\`\`sh
+bezhands mesh-commands status  # direct or relay, delivered, fallback
+\`\`\`
 
-`enable` finds the peer by its name in the signed roster; use `--peer NODE_ID`
-if the names differ. The setting is `mesh_command_routes` of this Hub only, so
-enable the opposite direction on the other Node. Both need release 1277 or
-later: an older `meshd` refuses the stream and commands keep their former route.
+If the route cannot be identified, opened, or served by an older \`meshd\`,
+the previous WebSocket and HTTPS routes remain available. Existing
+\`mesh_command_routes\` aliases are retained in 1280 for older enrollments
+that lack a mesh identity binding.
 
 - **Order:** meshd first, then the member WebSocket, then the HTTPS origin. iroh
   chooses between the direct path and the relay and can move a running command

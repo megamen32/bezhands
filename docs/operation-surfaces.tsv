@@ -42,9 +42,7 @@ CLI	cli.py	mcp render	operator; installation scoped	--json --user --system <name
 CLI	cli.py	mcp status	operator; installation scoped	--json --user --system <name>? --backend=systemd|launchd|windows-task	cmd_mcp_status	related: local vs relay discovery
 CLI	cli.py	mcp sync	operator; installation scoped	--json --user --system <format>=claude-desktop|claude-code|codex! --path	cmd_mcp_sync	no verified counterpart
 CLI	cli.py	mcp token	operator; installation scoped	--json --user --system <name>? --ttl-days --env-key --no-save --save --readonly	cmd_mcp_token	related: client issuance
-CLI	cli.py	mesh-commands disable	operator; installation scoped	--json --user --system <action>=status|enable|disable! <target>? --peer	cmd_mesh_commands	pair: commands over meshd
-CLI	cli.py	mesh-commands enable	operator; installation scoped	--json --user --system <action>=status|enable|disable! <target>? --peer	cmd_mesh_commands	pair: commands over meshd
-CLI	cli.py	mesh-commands status	operator; installation scoped	--json --user --system <action>=status|enable|disable! <target>? --peer	cmd_mesh_commands	pair: commands over meshd
+CLI	cli.py	mesh-commands status	operator; installation scoped	--json --user --system <action>=status!	cmd_mesh_commands	pair: commands over meshd
 CLI	cli.py	notice-place install	operator; installation scoped	--json --user --system --client=opencode|codex|hermes|zcode|fast-agent --dry-run --refresh-plugin	cmd_notice_place	no verified counterpart
 CLI	cli.py	notice-place status	operator; installation scoped	--json --user --system --client=opencode|codex|hermes|zcode|fast-agent	cmd_notice_place	no verified counterpart
 CLI	cli.py	oauth-registration-status	operator; installation scoped	--json --user --system <client_id>!	cmd_oauth_registration_status	pair: owner OAuth registration status

@@ -78,7 +78,7 @@ func (p *meshPair) call(t *testing.T, code int, text string, mesh, https int64) 
 	}
 }
 
-func TestMeshCommandRouteIsOptInAndRollsBack(t *testing.T) {
+func TestLegacyMeshCommandAliasWorksWithoutRoster(t *testing.T) {
 	pair := newMeshPair(t, false)
 	pair.call(t, 200, `"via":"https"`, 0, 1)
 	pair.set(t, `{"mesh_command_routes":{"shell:nodeB":"`+strings.Repeat("b", 64)+`"}}`)

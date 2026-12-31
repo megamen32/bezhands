@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"sync"
@@ -17,6 +18,12 @@ const (
 	// The next attempt runs beside a command, never in front of it.
 	RetryAfter = 5 * time.Second
 )
+
+func (r *Router) update(peer string, change func(peerState) peerState) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.peers[peer] = change(r.peers[peer])
+}
 
 // Stats counts what happened to the requests offered to one peer.
 type Stats struct {
@@ -63,10 +70,18 @@ func NewRouter(socket string) *Router {
 	return &Router{socket: socket, peers: map[string]peerState{}}
 }
 
-func (r *Router) update(peer string, change func(peerState) peerState) {
+func (r *Router) recordOpen(peer string, now time.Time, err error, request bool) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.peers[peer] = change(r.peers[peer])
+	before := r.peers[peer]
+	after := opened(before, now, err)
+	if request && err != nil {
+		after.Fallback++
+	}
+	r.peers[peer] = after
+	r.mu.Unlock()
+	if after.Down && !before.Down {
+		log.Printf("mesh commands: stream unavailable (%v); using WebSocket or HTTPS", err)
+	}
 }
 
 // Stats returns the counters of every peer that was offered a request.
@@ -88,7 +103,7 @@ func (r *Router) Path(ctx context.Context, peer string) (*Path, error) {
 // Probe opens and closes one stream, and records the result.
 func (r *Router) Probe(ctx context.Context, peer string) error {
 	conn, err := Dial(ctx, r.socket, peer, OpenBudget)
-	r.update(peer, func(state peerState) peerState { return opened(state, time.Now(), err) })
+	r.recordOpen(peer, time.Now(), err, false)
 	if err == nil {
 		_ = conn.Close()
 	}
@@ -115,12 +130,7 @@ func (r *Router) open(ctx context.Context, peer string) (net.Conn, error) {
 	if err != nil && ctx.Err() != nil {
 		return nil, err // The caller left; that says nothing about the peer.
 	}
-	r.update(peer, func(state peerState) peerState {
-		if err != nil {
-			state.Fallback++
-		}
-		return opened(state, time.Now(), err)
-	})
+	r.recordOpen(peer, time.Now(), err, true)
 	return conn, err
 }
 

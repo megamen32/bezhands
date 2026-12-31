@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	// meshCommandRoutesKey maps an executor to the mesh identity of its Hub.
-	// An absent entry keeps the executor on its WebSocket or HTTPS route.
+	// REMOVE_AFTER(1280): remove explicit aliases after older installations
+	// have a roster name or enrollment binding for each executor.
 	meshCommandRoutesKey = "mesh_command_routes"
 	meshCommandsPath     = "/admin/api/mesh-commands"
 	maxMeshCommandRoutes = 256
@@ -45,14 +45,66 @@ func validateMeshCommandRoutes(value any) (any, error) {
 	return clean, nil
 }
 
-// meshCommandPeerLocked returns the mesh identity commands for target go to.
-func (s *Server) meshCommandPeerLocked(target string) string {
+func (s *Server) meshCommandOverrideLocked(target string) string {
 	if s.meshRouter == nil {
 		return ""
 	}
 	routes, _ := s.settings.Values[meshCommandRoutesKey].(map[string]any)
 	peer, _ := routes[target].(string)
 	return peer
+}
+
+func (s *Server) meshCommandRoster() (verifiedRoster, string, string) {
+	if s.meshRouter == nil || s.ordered == nil || s.ordered.signedRoster == nil {
+		return verifiedRoster{}, "", "meshd or its signed roster is not configured"
+	}
+	roster, err := s.ordered.signedRoster()
+	if err != nil || !roster.fresh(s.now().Unix()) || !roster.members[s.ordered.id] {
+		return verifiedRoster{}, "", "there is no current signed roster for this Hub"
+	}
+	return roster, s.ordered.id, ""
+}
+
+func (s *Server) meshCommandPeer(target, enrolled, legacy string) string {
+	if s.meshRouter == nil {
+		return ""
+	}
+	// Older explicit aliases keep their old semantics until migration; the
+	// receiving listener still requires the current authenticated roster.
+	roster, local, _ := s.meshCommandRoster()
+	return decideMeshCommandPeer(target, enrolled, legacy, local, roster)
+}
+
+func decideMeshCommandPeer(target, enrolled, legacy, local string, roster verifiedRoster) string {
+	if enrolled == "" && legacy != "" {
+		return legacy
+	}
+	name, shell := strings.CutPrefix(target, "shell:")
+	if !shell || name == "" || local == "" {
+		return ""
+	}
+	if enrolled != "" {
+		if enrolled != local && meshlink.PeerID(enrolled) && roster.members[enrolled] {
+			return enrolled
+		}
+		return ""
+	}
+	// For older enrollments (or static routes) only a unique signed name
+	// can supply the missing binding. A leaf or a duplicate is not a match.
+	var found string
+	for id, member := range roster.nodes {
+		if member.Name != target && member.Name != name {
+			continue
+		}
+		if found != "" {
+			return ""
+		}
+		found = id
+	}
+	if found != local && meshlink.PeerID(found) && roster.members[found] {
+		return found
+	}
+	return ""
 }
 
 // meshPeerSocket sits beside the daemon socket, in the same private directory.
@@ -164,12 +216,6 @@ func (s *Server) forwardOverMesh(w http.ResponseWriter, r *http.Request, peer, t
 	return true
 }
 
-type meshCommandMember struct {
-	NodeID string `json:"node_id"`
-	Name   string `json:"name,omitempty"`
-	Local  bool   `json:"local,omitempty"`
-}
-
 type meshCommandRoute struct {
 	Target string         `json:"target"`
 	NodeID string         `json:"node_id"`
@@ -177,46 +223,55 @@ type meshCommandRoute struct {
 	meshlink.Stats
 }
 
-func rosterCommandMembers(roster verifiedRoster, local string) []meshCommandMember {
-	members := make([]meshCommandMember, 0, len(roster.Nodes))
-	for _, raw := range roster.Nodes {
-		var member meshCommandMember
-		if json.Unmarshal(raw, &member) == nil {
-			member.Local = member.NodeID == local
-			members = append(members, member)
-		}
-	}
-	return members
-}
-
+// meshCommandStatus lists the effective mesh routes without making changes.
 func (s *Server) meshCommandStatus(ctx context.Context) map[string]any {
+	routes := []meshCommandRoute{}
+	roster, local, reason := s.meshCommandRoster()
 	if s.meshRouter == nil {
-		return map[string]any{"available": false, "routes": []meshCommandRoute{}, "members": []meshCommandMember{}}
+		return map[string]any{"available": false, "routes": routes, "reason": reason}
 	}
 	s.mu.Lock()
 	configured, _ := s.settings.Values[meshCommandRoutesKey].(map[string]any)
-	configured = cloneMap(configured)
+	pins := make(map[string]string, len(s.nodePeers)+len(s.membershipRoutes)+len(configured))
+	for target, route := range s.nodePeers {
+		pins[target] = route.OrderedNodeID
+	}
+	for target, route := range s.membershipRoutes {
+		pins[target] = route.OrderedNodeID
+	}
+	for target := range configured {
+		if _, ok := pins[target]; !ok {
+			pins[target] = ""
+		}
+	}
+	peers := make(map[string]string, len(pins))
+	for target, pinned := range pins {
+		if s.localExecutors[target] != nil {
+			continue
+		}
+		legacy, _ := configured[target].(string)
+		if peer := decideMeshCommandPeer(target, pinned, legacy, local, roster); peer != "" {
+			peers[target] = peer
+		}
+	}
 	revision := s.settingsRevision
 	s.mu.Unlock()
 	stats := s.meshRouter.Stats()
-	routes := make([]meshCommandRoute, 0, len(configured))
-	for target, raw := range configured {
-		peer, _ := raw.(string)
+	for target, peer := range peers {
 		path, _ := s.meshRouter.Path(ctx, peer)
 		routes = append(routes, meshCommandRoute{Target: target, NodeID: peer, Path: path, Stats: stats[peer]})
 	}
 	slices.SortFunc(routes, func(a, b meshCommandRoute) int { return strings.Compare(a.Target, b.Target) })
-	members := []meshCommandMember{}
-	if s.ordered.signedRoster != nil {
-		if roster, err := s.ordered.signedRoster(); err == nil {
-			members = rosterCommandMembers(roster, s.ordered.id)
-		}
+	if len(routes) == 0 && reason == "" {
+		reason = "no remote executor has an unambiguous binding in the signed roster"
 	}
-	return map[string]any{"available": true, "node_id": s.ordered.id, "routes": routes, "members": members, "settings_revision": revision}
+	if s.ordered != nil {
+		local = s.ordered.id
+	}
+	return map[string]any{"available": true, "node_id": local, "routes": routes, "reason": reason, "settings_revision": revision}
 }
 
-// meshCommandsHTTP reports the mesh command routes and checks a peer before
-// it is enabled. The routes themselves are an ordinary Hub setting.
+// meshCommandsHTTP reports effective routes and can probe a mesh service.
 func (s *Server) meshCommandsHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
