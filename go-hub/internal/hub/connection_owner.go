@@ -13,9 +13,9 @@ func personalProfile(r *http.Request) (AccessProfile, bool) {
 	if r == nil {
 		return AccessProfile{}, false
 	}
-	// withLaunchConnection writes an explicit personal root, including an empty
-	// root for denied reconnects. Prefer it over the ordinary client profile so
-	// restricted or stale consent cannot reach a personal child.
+	// An explicitly empty OAuth personal root is a denial, not a fallback.
+	// Regular managed connections have no personal root: their already
+	// verified bound profile remains usable with an explicit connection scope.
 	if p, exists := r.Context().Value(personalRootKey{}).(AccessProfile); exists {
 		return p, p.ID != ""
 	}
