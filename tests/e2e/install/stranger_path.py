@@ -728,13 +728,16 @@ def run_command(world):
 
 
 def add_child_mcp(world):
-    """Add a small stdio MCP server with the command the CLI's help shows; when the CLI refuses, the panel's dialog, as a person would."""
+    """Add a small stdio MCP server with the CLI as a person writes it, then as its help shows; when the CLI refuses, the panel's dialog."""
     script = world.work / 'child.py'
     script.write_text(CHILD_SERVER)
     script.chmod(0o755)   # the panel runs the file it is given by its path
     python3 = shutil.which('python3')
     # The published CLI strips «--» only as the first token after NAME: «NAME --status -- cmd» makes «--» the command (run 52890234508).
-    code, output = run_text([world.cli, 'mcp', 'add', CHILD, '--', python3, '-u', str(script)], timeout=180)
+    code, output = run_text([world.cli, 'mcp', 'add', CHILD, '--status', '--', python3, '-u', str(script)], timeout=180)
+    typed = f'«{CHILD} --status -- …» answered {code}: {tail(output, 200)}' if code != 0 else ''
+    if code != 0:
+        code, output = run_text([world.cli, 'mcp', 'add', CHILD, '--', python3, '-u', str(script)], timeout=180)
     refused = f'bezhands mcp add exited {code}: {tail(output, 300)}' if code != 0 else ''
     if refused:
         try:
@@ -744,12 +747,13 @@ def add_child_mcp(world):
     world.child_target = wait_for(lambda: find_child(facade(world.call, 'discover', {'detail': 'full'}), world.host, CHILD), 120)
     if refused:
         world.guess('add_child_mcp', 'В документации MCP на машину добавляют командой «bezhands mcp add», но на свежей установке она '
-                    'отказывает («owner credential is unavailable») и не говорит, что делать. Рабочий путь есть только в панели: '
+                    f'отказывает ({tail(output, 160)}) и не говорит, что делать. Рабочий путь есть только в панели: '
                     '«Машины и MCP» → «Добавить MCP» → «Программа на машине»; в документации он не назван.')
         raise StepFailure(f'{refused}. The panel did it instead («Машины и MCP» → «Добавить MCP» → «Программа на машине»: {added}); '
                           'the rest of this run took that', go_on=True)
-    world.guess('add_child_mcp', 'В документации для человека нет примера «bezhands mcp add»: формат «имя -- команда» есть только в --help, '
-                'а естественное «имя --status -- команда» CLI не принимает.')
+    if typed:
+        world.guess('add_child_mcp', 'В документации для человека нет примера «bezhands mcp add»: формат «имя -- команда» есть только в --help, '
+                    f'а естественное «имя --status -- команда» CLI не принимает ({typed}).')
     return f'{world.child_target}; {tail(output, 200)}'
 
 
