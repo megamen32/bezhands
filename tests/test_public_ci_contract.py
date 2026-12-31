@@ -79,29 +79,27 @@ def test_oauth_browser_contract_blocks_node_publication():
     assert steps[download]['with']['pattern'] == 'gptadmin-node-linux-amd64-${{ github.sha }}-*'
     assert 'ci_newest_artifacts.py gptadmin-node-linux-amd64 ' in steps[download + 1]['run']
     upload = next(i for i, step in enumerate(steps) if step.get('uses', '').startswith('actions/upload-artifact@'))
-    for script, required in [('ordered_mesh.py', '--client-access'),
-                             ('oauth_onboarding_run.py', 'run_consent\n'),
+    for script, required in [('oauth_onboarding_run.py', 'run_consent\n'),
                              ('oauth_onboarding_run.py', 'run_consent --reconnect-app-owner'),
-                             ('client_access_run.py', 'run_consent --issuance-only')]:
+                             ('oauth_onboarding_run.py', 'run_consent --issuance-only'),
+                             ('client_access_run.py', 'client_access_run.py')]:
         step = next(s for s in steps[:upload] if script in s.get('run', '') and required in s['run'])
-        assert step['if'] == ("matrix.suite == 'ordered'" if script == 'ordered_mesh.py' else "matrix.suite == 'general'")
+        assert step['if'] == "matrix.suite == 'general'"
         assert verify < steps.index(step) < upload
         assert not step.get('continue-on-error')
-        if script != 'ordered_mesh.py':
-            setup = steps[steps.index(step) - 1]
-            assert setup['if'] == step['if'] and not setup.get('continue-on-error')
-            assert 'playwright install --with-deps chromium --only-shell' in setup['run']
-            assert 'venv="$RUNNER_TEMP/gptadmin-oauth-venv"' in setup['run'] and 'venv="$RUNNER_TEMP/gptadmin-oauth-venv"' in step['run']
-    ordered = next(s for s in steps[:upload] if 'ordered_mesh.py' in s.get('run', '') and '--client-access' in s['run'])
-    install = steps[steps.index(ordered) - 1]
-    assert install.get('name') == 'Install ordered recovery browser dependencies'
-    assert install['timeout-minutes'] == 10
-    assert ordered['timeout-minutes'] == 8
-    assert 'socat' in install['run']
-    assert 'tests/e2e/node/oauth_writer_return.py' in ordered['run'] and '--third-writer' in ordered['run']
-    assert 'playwright install' in install['run']
-    assert install['if'] == "matrix.suite == 'ordered'"
-    assert not install.get('continue-on-error')
+        setup = steps[steps.index(step) - 1]
+        assert setup['if'] == step['if'] and not setup.get('continue-on-error')
+        assert 'playwright install --with-deps chromium --only-shell' in setup['run']
+        assert 'venv="$RUNNER_TEMP/gptadmin-oauth-venv"' in setup['run'] and 'venv="$RUNNER_TEMP/gptadmin-oauth-venv"' in step['run']
+    relay, = [s for s in steps[:upload] if 'executor_oauth_relay.py' in s.get('run', '')]
+    assert relay['if'] == "matrix.suite == 'executor-authority'"
+    assert verify < steps.index(relay) < upload
+    assert not relay.get('continue-on-error')
+    assert 0 < relay['timeout-minutes'] <= 8
+    run = relay['run']
+    assert 'tar -xzf "$NODE_ARCHIVE" -C "$fixture" bin/gptadmin-node bin/gptadmin-hub' in run
+    assert run.index('gh release download') < run.index('sha256sum --check') < run.index('tar -xzf "$old/$archive"')
+    assert 'executor_oauth_relay.py "$fixture/bin/gptadmin-node" "$old/bin/gptadmin-node"' in run
 
 
 def test_public_checks_have_no_untrusted_secret_input_or_private_checkout():

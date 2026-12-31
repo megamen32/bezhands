@@ -133,6 +133,23 @@ jobs:
       run: |
         go -C go-hub build -o "$RUNNER_TEMP/gptadmin-node" ./cmd/gptadmin-node
         python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --file-share --share-bytes 1073741824
+    - &executor-authority-source
+      name: Exercise addressed OAuth/MCP across gateway losses and rolling 1280 replacements
+      if: runner.os == 'Linux' && matrix.shard == 0
+      timeout-minutes: 5
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        tag=v1280-dev.1-03d9fef215cb
+        archive=bezhands-full-linux-amd64.tar.gz
+        old="$(mktemp -d)"
+        trap 'rm -rf -- "$old"' EXIT
+        digest="$(gh release view "$tag" --json assets --jq '.assets[] | select(.name == "bezhands-full-linux-amd64.tar.gz") | .digest')"
+        [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+        gh release download "$tag" --pattern "$archive" --dir "$old"
+        printf '%s  %s\n' "${digest#sha256:}" "$old/$archive" | sha256sum --check
+        tar -xzf "$old/$archive" -C "$old" bin/gptadmin-node bin/meshd bin/mesh-roster
+        python3 -B tests/e2e/node/executor_oauth_relay.py "$RUNNER_TEMP/gptadmin-node" "$old/bin/gptadmin-node"
     - name: Run every test in its deterministic shard
       env:
         SHARD: ${{ matrix.shard }}
@@ -259,22 +276,7 @@ jobs:
       run: |
         go -C go-hub build -o "$RUNNER_TEMP/gptadmin-node" ./cmd/gptadmin-node
         python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --file-share --share-bytes 1073741824
-    - name: Exercise addressed OAuth/MCP across gateway losses and rolling 1280 replacements
-      if: runner.os == 'Linux' && matrix.shard == 0
-      timeout-minutes: 5
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        tag=v1280-dev.1-03d9fef215cb
-        archive=bezhands-full-linux-amd64.tar.gz
-        old="$(mktemp -d)"
-        trap 'rm -rf -- "$old"' EXIT
-        digest="$(gh release view "$tag" --json assets --jq '.assets[] | select(.name == "bezhands-full-linux-amd64.tar.gz") | .digest')"
-        [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-        gh release download "$tag" --pattern "$archive" --dir "$old"
-        printf '%s  %s\n' "${digest#sha256:}" "$old/$archive" | sha256sum --check
-        tar -xzf "$old/$archive" -C "$old" bin/gptadmin-node bin/meshd bin/mesh-roster
-        python3 -B tests/e2e/node/executor_oauth_relay.py "$RUNNER_TEMP/gptadmin-node" "$old/bin/gptadmin-node"
+    - *executor-authority-source
     - name: Run every test in its deterministic shard
       env:
         SHARD: ${{ matrix.shard }}

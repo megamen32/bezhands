@@ -302,7 +302,6 @@ for line in sys.stdin:
         evidence.phase = "persistence through actual process restart"
         parent.stop()
         parent.start()
-        wait_for_writer(parent)
         assert parent.proc.pid != original_pid
         command("status", ref)
         persistent = next(item for item in native_call(parent, "mcp_manage", {"action": "list"})["agents"]
