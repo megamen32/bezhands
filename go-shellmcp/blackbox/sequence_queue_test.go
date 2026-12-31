@@ -139,24 +139,30 @@ func testExecutorQueueSequence(t *testing.T, replayWindow time.Duration) {
 		if got := deliver("repeat-delivery", operation); got.Result.Stdout != "done" || got.Error.Code != "" {
 			t.Fatalf("repeat delivery: unexpected receipt: %+v", got)
 		}
+	}
+	// A receipt POST alone does not prove that the executor processed the
+	// acknowledgment. Wait before restarting with the same identity and journal.
+	select {
+	case <-acknowledged:
+	case <-deadline.C:
+		t.Fatal("executor did not acknowledge delivery of the original receipt")
+	}
+	stop()
+	if replayWindow > 0 {
+		// Only the expiry scenario shortens the configured replay window.
+		time.Sleep(replayWindow)
+	}
+	stopRestarted := start()
+	defer stopRestarted()
+	if replayWindow == 0 {
+		if got := deliver("delayed-delivery", operation); got.Result.Stdout != "done" || got.Error.Code != "" {
+			t.Fatalf("delayed delivery after restart under defaults: %+v", got)
+		}
 		conflict := "seq1." + strings.Repeat("a", 64) + ".1." + strings.Repeat("c", 64)
 		if got := deliver("conflicting-delivery", conflict); got.Error.Code != "idempotency_conflict" {
 			t.Fatalf("same sequence with a different operation ID: %+v", got)
 		}
 	} else {
-		// Do not stop after merely receiving the POST: the executor must
-		// have processed its ACK before the replay window can expire.
-		select {
-		case <-acknowledged:
-		case <-deadline.C:
-			t.Fatal("executor did not acknowledge delivery of the original receipt")
-		}
-		// Shorten only the replay window for this case. Reopen the same
-		// identity and journal, then deliver after expiry.
-		stop()
-		time.Sleep(replayWindow)
-		stopRestarted := start()
-		defer stopRestarted()
 		if got := deliver("expired-delivery", operation); got.Error.Code != "TOO_OLD" || got.Result.Stdout != "" {
 			t.Fatalf("expired delivery disclosed a receipt or failed to retire: %+v", got)
 		}
