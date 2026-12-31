@@ -3,6 +3,7 @@ machine, installs with the command the README shows, always uninstalls, and
 names the step that broke."""
 import importlib.util
 import itertools
+import shutil
 from pathlib import Path
 
 import pytest
@@ -106,7 +107,7 @@ def test_install_commands_are_the_ones_the_readme_shows_and_the_path_ends_with_u
     readme = (ROOT / 'README.md').read_text()
     assert scenario.README_COMMAND in readme
     # The README's way round "if the landing host is unavailable": a link, written here like the site command.
-    way_round = scenario.GITHUB_COMMAND.split()[1]
+    way_round = scenario.GITHUB_COMMAND.split()[2]   # curl, -s, the address
     assert way_round in readme and scenario.GITHUB_COMMAND == f'curl -s {way_round} | bash'
     assert STEP_NAMES[0] == 'install' and STEP_NAMES[-1] == 'uninstall'
 
@@ -258,7 +259,7 @@ def test_a_failure_the_readme_has_a_way_round_lets_the_next_steps_run_but_keeps_
     steps = [('install', install)] + [(name, lambda world, name=name: ran.append(name)) for name in STEP_NAMES[1:]]
     rows = scenario.run_scenario(steps, world=None)
     assert ran == STEP_NAMES[1:]
-    assert [row['status'] for row in rows] == ['failed'] + ['passed'] * (len(STEPS) - 1)
+    assert [row['status'] for row in rows] == ['failed'] + ['passed'] * (len(STEP_NAMES) - 1)
     assert scenario.exit_code(rows) == 1
 
 
@@ -284,7 +285,7 @@ def test_a_broken_step_fails_the_run_by_name_and_uninstall_still_runs(broken):
 
 @pytest.mark.parametrize('broken, skipped', [('add_child_mcp', ['call_child_mcp']), ('call_child_mcp', [])])
 def test_a_broken_child_mcp_skips_only_its_own_call_and_the_connection_is_still_disconnected(broken, skipped):
-    ran, steps = [], []
+    ran = []
 
     def step(name):
         def run(world):
@@ -350,10 +351,15 @@ CHILD_ROWS = {'servers': [
 CLI_REFUSED = (1, 'ERROR: Installed Full owner credential is unavailable; configure its owner authentication')
 
 
-def child_mcp_answers(monkeypatch, cli_answer):
-    """The CLI and the panel answer; returns what was asked of each."""
-    asked = {'cli': None, 'panel': None}
-    monkeypatch.setattr(scenario, 'run_text', lambda argv, timeout: asked.__setitem__('cli', argv) or cli_answer)
+def child_mcp_answers(monkeypatch, *cli_answers):
+    """The CLI answers in turn (the last answer repeats) and the panel answers; returns what was asked of each."""
+    asked = {'cli': [], 'panel': None}
+
+    def run_text(argv, timeout):
+        asked['cli'].append(argv)
+        return cli_answers[min(len(asked['cli']), len(cli_answers)) - 1]
+
+    monkeypatch.setattr(scenario, 'run_text', run_text)
     monkeypatch.setattr(scenario, 'add_child_in_panel', lambda world, script: asked.__setitem__('panel', str(script)))
     return asked
 
@@ -365,12 +371,19 @@ def child_world(tmp_path):
     return world
 
 
+def cli_forms(tmp_path):
+    """The two ways a person writes the command for a named stdio MCP: with the option its help shows, then the separator right after the name."""
+    python3, script = shutil.which('python3'), str(tmp_path / 'child.py')
+    return [['mcp', 'add', scenario.CHILD, '--status', '--', python3, '-u', script],
+            ['mcp', 'add', scenario.CHILD, '--', python3, '-u', script]]
+
+
 def test_the_child_mcp_is_added_in_the_panel_when_the_cli_refuses_and_the_step_stays_red(monkeypatch, tmp_path):
     asked = child_mcp_answers(monkeypatch, CLI_REFUSED)
     world = child_world(tmp_path)
     with pytest.raises(scenario.StepFailure) as failed:
         scenario.add_child_mcp(world)
-    assert asked['cli'][1:5] == ['mcp', 'add', scenario.CHILD, '--'] and asked['cli'][6:] == ['-u', str(tmp_path / 'child.py')]
+    assert [argv[1:] for argv in asked['cli']] == cli_forms(tmp_path)
     assert asked['panel'] == str(tmp_path / 'child.py') and world.child_target == 'c9f8e7d6c5b4a'
     assert failed.value.go_on and 'bezhands mcp add exited 1: ERROR: Installed Full owner credential' in str(failed.value)
     assert 'Машины и MCP' in str(failed.value) and 'панели' in world.guesses['add_child_mcp']
@@ -380,7 +393,17 @@ def test_the_cli_alone_adds_the_child_mcp_when_it_answers(monkeypatch, tmp_path)
     asked = child_mcp_answers(monkeypatch, (0, 'stranger-child подключён'))
     world = child_world(tmp_path)
     assert scenario.add_child_mcp(world) == 'c9f8e7d6c5b4a; stranger-child подключён'
-    assert asked['panel'] is None and (tmp_path / 'child.py').stat().st_mode & 0o111
+    assert [argv[1:] for argv in asked['cli']] == cli_forms(tmp_path)[:1]
+    assert asked['panel'] is None and 'add_child_mcp' not in world.guesses and (tmp_path / 'child.py').stat().st_mode & 0o111
+
+
+def test_when_the_cli_refuses_the_person_s_form_the_help_s_form_is_tried_and_the_report_keeps_the_refusal(monkeypatch, tmp_path):
+    asked = child_mcp_answers(monkeypatch, (1, "ERROR: invalid MCP command '--'"), (0, 'stranger-child подключён'))
+    world = child_world(tmp_path)
+    assert scenario.add_child_mcp(world) == 'c9f8e7d6c5b4a; stranger-child подключён'
+    assert [argv[1:] for argv in asked['cli']] == cli_forms(tmp_path)
+    assert '«stranger-child --status -- …» answered 1: ERROR: invalid MCP command' in world.guesses['add_child_mcp']
+    assert asked['panel'] is None
 
 
 class FakePage:
