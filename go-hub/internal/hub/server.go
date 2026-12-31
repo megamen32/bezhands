@@ -6710,6 +6710,9 @@ func (s *Server) callHubToolForRequest(r *http.Request, name string, args map[st
 	if name == "instruction_sets" {
 		return s.callInstructionSetTool(r, args)
 	}
+	if name == adminAPITool {
+		return s.callAdminAPITool(r, args)
+	}
 	if name == "handover_status" {
 		return hubHandoverStatus(), http.StatusOK
 	}
@@ -7402,6 +7405,7 @@ func (s *Server) hubTools() []map[string]any {
 
 func hubTools() []map[string]any {
 	tools := []map[string]any{
+		adminAPIToolDefinition(),
 		publishPortDefinition(),
 		floatingToolDefinition(),
 		{"name": "discover", "description": "Find hosts and children by name/ref. Query password, secret or API key for secret_request. Setup help: control:hub control_catalog(section=deployment).", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}, "status": map[string]any{"type": "string"}, "detail": toolOutputDetailSchema(), "client": connectorClientSchema()}}},
