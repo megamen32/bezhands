@@ -36,6 +36,7 @@ def test_job_runs_nightly_by_hand_and_when_its_own_files_change_in_a_pr():
     assert 'GITHUB_STEP_SUMMARY' in walk['run'] and 'pipefail' in walk['run']
     upload = next(step for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@'))
     assert upload['if'] == 'always()'
+    assert {'install.log', 'uninstall.log'} <= set(path.strip().split('/')[-1] for path in upload['with']['path'].splitlines())
 
 
 def test_install_commands_are_the_ones_the_readme_shows_and_the_path_ends_with_uninstall():
@@ -50,9 +51,18 @@ def test_install_commands_are_the_ones_the_readme_shows_and_the_path_ends_with_u
 def test_public_address_is_read_from_the_installers_last_line():
     line = 'Готово. Откройте https://abc.t.example/connect, там показано, как подключить ChatGPT'
     assert scenario.parse_public_url(line) == 'https://abc.t.example'
-    for text in ('Готово, но адреса в интернете у этого сервера пока нет', 'nothing here'):
+    # The published installer ends with this instead; the address is all it gives a person.
+    assert scenario.parse_public_url('=== Готово ===\nHub URL: https://abc.t.example\nПодключение: AdminPassword/OAuth') == 'https://abc.t.example'
+    for text in ('Готово, но адреса в интернете у этого сервера пока нет', 'Hub URL: —', 'nothing here'):
         with pytest.raises(scenario.StepFailure):
             scenario.parse_public_url(text)
+
+
+def test_an_installer_log_may_be_published():
+    log = 'FRP_TOKEN=abc123 SECRET: "xyz"\nHub URL: https://abc.t.example\nfingerprint 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n?code=zz9'
+    shown = scenario.public_log(log)
+    assert 'abc123' not in shown and '"xyz"' not in shown and 'zz9' not in shown and 'abcdef01' not in shown
+    assert 'Hub URL: https://abc.t.example' in shown
 
 
 def test_targets_are_found_by_the_names_discover_gives():
