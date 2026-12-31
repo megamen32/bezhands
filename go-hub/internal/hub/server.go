@@ -34,7 +34,6 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/megamen32/gptadmin/bezhook/publisher"
-	"github.com/megamen32/gptadmin/go-hub/internal/cloudos"
 	"github.com/megamen32/gptadmin/go-hub/internal/meshlink"
 	"github.com/megamen32/gptadmin/go-hub/internal/meshroute"
 	"github.com/megamen32/gptadmin/go-shellmcp/effectschema"
@@ -861,8 +860,6 @@ type Server struct {
 	updateLockPath      string
 	updateLauncher      *UpdateLauncher
 	networkProxy        *NetworkProxyController
-	cloudOSRegistry     *cloudos.Registry
-	cloudOSTunnel       cloudos.TunnelManager
 	networkProxyOffers  *networkProxyOfferBroker
 	webhookRoutes       map[string]WebhookRoute
 	webhookJobs         map[string]*webhookJob
@@ -993,8 +990,6 @@ func New(cfg Config) *Server {
 		webhookDeliveries: map[string]*webhookDelivery{},
 		instructionSets:   map[string]InstructionSet{},
 		virtualMCP:        map[string]bool{},
-		cloudOSRegistry:   cloudos.NewRegistry(),
-		cloudOSTunnel:     &cloudos.NoopTunnelManager{},
 		settings:          defaultHubSettings(),
 		settingsHistory:   []settingsRevision{},
 		agentPolicies:     map[string]agentCleanupPolicy{},
@@ -1034,13 +1029,6 @@ func New(cfg Config) *Server {
 			s.nodePeerPinnedClients[route] = newPinnedNodePeerClient(cfg.DefaultTimeout+10*time.Second, route)
 		}
 	}
-	s.cloudOSRegistry.Register(&cloudos.Computer{
-		ID:           "node-100",
-		Name:         "node-100",
-		OS:           "linux",
-		Capabilities: []string{"status"},
-		Status:       "online",
-	})
 	if cfg.ConfigDir != "" || cfg.SecretStoreDir != "" || cfg.SecretStoreKeyFile != "" || cfg.SecretIngressStateFile != "" {
 		if cfg.SecretStoreDir == "" {
 			cfg.SecretStoreDir = filepath.Join(cfg.ConfigDir, "secrets")
@@ -2095,19 +2083,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/livez", s.livez)
 	mux.HandleFunc("/healthz", s.healthz)
 	mux.HandleFunc("/metrics", s.hubMetrics)
-	cloudos.RegisterRoutes(mux, s.cloudOSRegistry, s.cloudOSTunnel)
-	mux.HandleFunc("/api/v1/cloud-os/shell/computers", s.cloudOSShellComputers)
-	mux.HandleFunc("/api/v1/cloud-os/shell/exec", s.cloudOSShellExec)
-	mux.HandleFunc("/api/v1/cloud-os/shell/inspect", s.cloudOSShellInspect)
-	mux.HandleFunc("/api/v1/cloud-os/shell/read", s.cloudOSShellRead)
-	mux.HandleFunc("/api/v1/cloud-os/shell/write", s.cloudOSShellWrite)
-	mux.HandleFunc("/api/v1/cloud-os/browser/connectors", s.cloudOSBrowserConnectors)
-	mux.HandleFunc("/api/v1/cloud-os/browser/tabs", s.cloudOSBrowserTabs)
-	mux.HandleFunc("/api/v1/cloud-os/browser/navigate", s.cloudOSBrowserNavigate)
-	mux.HandleFunc("/api/v1/cloud-os/browser/screenshot", s.cloudOSBrowserScreenshot)
-	mux.HandleFunc("/api/v1/cloud-os/browser/snapshot", s.cloudOSBrowserSnapshot)
-	mux.HandleFunc("/api/v1/cloud-os/browser/pages", s.cloudOSBrowserTabs)
-	mux.HandleFunc("/api/v1/cloud-os/browser/click", s.cloudOSBrowserClick)
 	mux.HandleFunc("/actions/openapi.yaml", s.actionsOpenAPI)
 	mux.HandleFunc("/actions/instructions.md", s.actionsInstructions)
 	mux.HandleFunc("/artifacts/shellmcp.json", s.requireArtifact(s.shellmcpArtifactManifest))
@@ -2258,11 +2233,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/admin/login", s.adminLogin)
 	mux.HandleFunc("/admin/logout", s.adminLogout)
 	mux.HandleFunc(exposeAuthPath, s.exposeAuthHTTP)
-	mux.HandleFunc("/cloudos", s.cloudOSUI)
-	mux.HandleFunc("/cloudos/", s.cloudOSUI)
 	// The hub's own entry point is the lightweight, password-gated admin UI.
-	// CloudOS is an optional static payload at /cloudos/; the exact-root
-	// pattern keeps every other unmatched path on its normal 404 route.
+	// The exact-root pattern keeps unmatched paths on the normal 404 route.
 	mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin/", http.StatusTemporaryRedirect)
 	})
@@ -2277,40 +2249,8 @@ func (s *Server) Handler() http.Handler {
 		}
 		operationalErrors = &operationalErrorStore{dir: filepath.Join(s.cfg.ConfigDir, "operational-errors"), segmentBytes: segment, now: s.now}
 	}
-	handler := withRequestTrace(withIngressAudit(withCORS(s.withCloudOSAuth(s.withMemberAdmission(s.authSnapshotGate(mux)))), operationalErrors))
+	handler := withRequestTrace(withIngressAudit(withCORS(s.withMemberAdmission(s.authSnapshotGate(mux))), operationalErrors))
 	return s.withLocalIngressReadiness(s.withExposeIngress(s.trackAnswers(handler)))
-}
-
-// cloudOSUI serves the locally installed CloudOS UI (cloudos-ui build output
-// below PublicDir) on the same Hub origin. Personal FRP hostnames already
-// route to this Hub, so this does not create a second public hostname or
-// authentication ceremony, and no separate UI service is required.
-// The desktop is the gateway to the user's files, so its entry documents and
-// assets require the same admin password session as the /api/v1/cloud-os/
-// API; anonymous browsers are sent to the login and returned afterwards.
-func (s *Server) cloudOSUI(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/cloudos" {
-		http.Redirect(w, r, "/cloudos/", http.StatusTemporaryRedirect)
-		return
-	}
-	if s.cfg.AdminPassword != "" && !s.adminSessionValid(r) {
-		http.Redirect(w, r, "/admin/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
-		return
-	}
-	root := filepath.Join(s.cfg.PublicDir, "cloudos-ui")
-	if info, err := os.Stat(root); err != nil || !info.IsDir() {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "CloudOS UI is not installed"})
-		return
-	}
-	// The entry document must always revalidate: asset names are
-	// content-hashed, so a stale cached index.html referencing chunks that a
-	// rebuild removed leaves the desktop on a blank screen.
-	if name := strings.TrimPrefix(r.URL.Path, "/cloudos/"); name == "" || name == "index.html" {
-		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeFile(w, r, filepath.Join(root, "index.html"))
-		return
-	}
-	http.StripPrefix("/cloudos/", http.FileServer(http.Dir(root))).ServeHTTP(w, r)
 }
 
 func (s *Server) httpServiceEndpoint(w http.ResponseWriter, r *http.Request) {
@@ -2414,45 +2354,6 @@ func requestScheme(r *http.Request) string {
 		return "https"
 	}
 	return "http"
-}
-
-// withCloudOSAuth is the single chokepoint for the whole CloudOS desktop
-// API: shell execution, file read/write, process and network control are
-// never served unauthenticated. Bearer callers reuse the /mcp auth classes;
-// browsers reuse the admin password session.
-func (s *Server) withCloudOSAuth(next http.Handler) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/v1/cloud-os/") {
-			if !s.cloudOSAuthOk(w, r) {
-				return
-			}
-			if r.Header.Get("Authorization") == "" && s.cfg.AdminPassword != "" && s.adminSessionValid(r) {
-				r = nonAgentWorkflow(r)
-			} else if r.Method != http.MethodGet && r.Method != http.MethodHead {
-				r = requestWithInstructionContext(r, nil)
-				if failure := s.requireInstructionContext(r, "cloudos", r.URL.Path); failure != nil {
-					writeJSON(w, http.StatusPreconditionRequired, failure)
-					return
-				}
-			}
-		}
-		next.ServeHTTP(w, r)
-	}
-}
-
-func (s *Server) cloudOSAuthOk(w http.ResponseWriter, r *http.Request) bool {
-	if strings.TrimSpace(r.Header.Get("Authorization")) != "" {
-		return s.mcpAuth(w, r)
-	}
-	if s.cfg.AdminPassword != "" && s.adminSessionValid(r) {
-		s.authAudit("cloudos_auth_ok", r, map[string]any{"auth_kind": "admin_cookie"})
-		return true
-	}
-	s.authAudit("cloudos_auth_denied", r, map[string]any{"reason": "no bearer or admin session"})
-	w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+s.oauthResourceMetadataURL(r)+`", scope="gptadmin.read gptadmin.exec"`)
-	writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized",
-		"detail": "CloudOS requires login", "admin_login": s.origin(r) + "/admin/login"})
-	return false
 }
 
 func withCORS(next http.Handler) http.HandlerFunc {
@@ -8760,8 +8661,7 @@ func safeAdminNext(v string) string {
 			return v
 		}
 	}
-	cloudOS := strings.HasPrefix(v, "/cloudos") && !strings.HasPrefix(v, "//")
-	if (!strings.HasPrefix(v, "/admin/") && !cloudOS) || strings.HasPrefix(v, "/admin/api/") {
+	if !strings.HasPrefix(v, "/admin/") || strings.HasPrefix(v, "/admin/api/") {
 		return "/admin/"
 	}
 	return v

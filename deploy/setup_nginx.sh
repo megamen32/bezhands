@@ -74,7 +74,7 @@ server {
         return 307 https://$DOMAIN\$request_uri;
     }
 
-    location ~ ^/(?:mcp(?:\$|-relay/|-prompt/)|server/|agent/|actions/|oauth/|\\.well-known/oauth-|register\$|authorize\$|token\$|connect(?:\$|\\.json\$|/)|artifacts/|heartbeat\$|queue/|tasks/|version\$|healthz\$|api/v1/cloud-os/|secret-input/|_services/|proxy-control/|proxy-agent/) {
+    location ~ ^/(?:mcp(?:\$|-relay/|-prompt/)|server/|agent/|actions/|oauth/|\\.well-known/oauth-|register\$|authorize\$|token\$|connect(?:\$|\\.json\$|/)|artifacts/|heartbeat\$|queue/|tasks/|version\$|healthz\$|secret-input/|_services/|proxy-control/|proxy-agent/) {
         return 308 https://$DOMAIN\$request_uri;
     }
 
@@ -112,7 +112,7 @@ server {
         proxy_buffering off;
     }
 
-    location ~ ^/(?:mcp(?:\$|-relay/|-prompt/)|server/|agent/|actions/|oauth/|\\.well-known/oauth-|register\$|authorize\$|token\$|connect(?:\$|\\.json\$|/)|artifacts/|heartbeat\$|queue/|tasks/|version\$|healthz\$|api/v1/cloud-os/|secret-input/|_services/|proxy-control/|proxy-agent/) {
+    location ~ ^/(?:mcp(?:\$|-relay/|-prompt/)|server/|agent/|actions/|oauth/|\\.well-known/oauth-|register\$|authorize\$|token\$|connect(?:\$|\\.json\$|/)|artifacts/|heartbeat\$|queue/|tasks/|version\$|healthz\$|secret-input/|_services/|proxy-control/|proxy-agent/) {
         proxy_pass http://gptadmin_hub_active;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;

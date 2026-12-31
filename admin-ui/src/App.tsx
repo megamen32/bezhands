@@ -1452,7 +1452,7 @@ export default function App({ consent }: { consent?: ConsentScreenProps } = {}) 
         <div className="v2-sidebar-footer">
           <a className={`v2-nav-link ${settingsSection.views.includes(view) ? "active" : ""}`} aria-current={settingsSection.views.includes(view) ? "page" : undefined} href="#capabilities" onClick={(event) => { event.preventDefault(); navigate("capabilities"); }}><NavigationIcon name="settings" />Настройки</a>
           <details className="v2-utilities"><summary>Дополнительно</summary>
-            <a href="/cloudos/">CloudOS (дополнительно)</a><a href="/admin/logout">Выйти</a>
+            <a href="/admin/logout">Выйти</a>
           </details>
         </div>
       </aside>

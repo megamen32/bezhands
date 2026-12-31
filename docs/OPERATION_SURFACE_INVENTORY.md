@@ -68,12 +68,12 @@ spellings, optional mounts and tool visibility do not resolve these questions.
 | Denominator in this snapshot | Rows | Without a recorded comparison or publication link |
 |---|---:|---:|
 | CLI: including guided add / Linux Full / macOS Full | 70 + 25 + 7 | 60 |
-| HTTP: Hub / Cloud OS / Node Unix diagnostics / executor / exit selector / relay | 233 + 13 + 6 + 17 + 3 + 4 | 194 |
+| HTTP: Hub / Node Unix diagnostics / executor / exit selector / relay | 226 + 6 + 17 + 3 + 4 | 174 |
 | MCP: root / Hub / control / executor / ACL / optional proxy / optional webhooks / child observations | 14 + 54 + 7 + 48 + 19 + 10 + 5 + 3 | 86 |
 
-The 568 distinct keys include 19 published OpenAPI operations, 7 catalog
-sections, 8 child-search limits and 2 registry entries in addition to those
-rows. Of the 276 HTTP rows, 39 have no explicit handler verb guard (`*`).
+The 560 distinct keys also include published OpenAPI operations, catalog
+sections, child-search limits and registry entries. Of the 256 HTTP rows,
+38 have no explicit handler verb guard (`*`).
 Do not add rows across surfaces to estimate unique business operations.
 The Hub package timeout left a zero-byte log: the external 600-second cutoff
 sent SIGTERM before any Go timeout report. No individual test can be blamed
@@ -87,9 +87,8 @@ timeout before the outer deadline; it does not certify the full suite.
   local operator selects the installation; flags selecting a host or Hub do
   not transfer local rights. Service lifecycle, package installation, backups,
   launchd/systemd and local configuration have no proven remote substitute.
-* HTTP: source registrations include constants, verb-qualified patterns and
-  Cloud OS's separate router. A trailing slash denotes a subtree, not a
-  runnable example. `*` means no explicit verb guard found at this handler,
+* HTTP: source registrations include constants and verb-qualified patterns.
+  A trailing slash denotes a subtree, not a runnable example. `*` means no explicit verb guard found at this handler,
   **not** unrestricted access; delegated services, upgrades and static files
   can impose further limits. OPTIONS/HEAD are transport rows. Registration
   wrappers identify control, executor, artifact or browser gates. Bare handlers
