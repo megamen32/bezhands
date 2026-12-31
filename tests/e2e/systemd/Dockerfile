@@ -1,4 +1,5 @@
-FROM ubuntu:24.04
+ARG BASE_IMAGE=ubuntu:24.04
+FROM ${BASE_IMAGE}
 ENV container=docker DEBIAN_FRONTEND=noninteractive
 RUN for attempt in 1 2 3; do \
       apt-get update && apt-get install -y --no-install-recommends \

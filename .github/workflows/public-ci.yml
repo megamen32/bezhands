@@ -1128,6 +1128,9 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends bubblewrap
         bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc /usr/bin/true
+    - name: Reject Full on cgroup v2 with no memory controller
+      if: matrix.shard == 0
+      run: sudo bash tests/e2e/install/missing-memory-controller.sh
     - name: Public source contract and CLI tests
       run: |
         python3 - <<'PY'
@@ -1292,6 +1295,20 @@ jobs:
       APPLE_ID: ${{ github.repository_id == '1235588595' && github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.APPLE_ID || '' }}
       APPLE_TEAM_ID: ${{ github.repository_id == '1235588595' && github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.APPLE_TEAM_ID || '' }}
       APPLE_NOTARY_PASSWORD: ${{ github.repository_id == '1235588595' && github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.APPLE_NOTARY_PASSWORD || '' }}
+  full-arm64-cgroup:
+    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    name: Debian 13 ARM64 Full resource budget
+    needs: release-platform
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: gptadmin-full-linux_arm64-${{ github.sha }}-${{ github.run_attempt }}
+        path: build
+    - name: Measure native ARM64 install with and without the memory controller
+      run: tests/e2e/systemd/run-lifecycle.sh build/bezhands-ubuntu-arm64-full.tar.gz fresh-arm64
   ci-gate:
     name: Public product CI gate
     if: always()
@@ -1314,6 +1331,7 @@ jobs:
     - release-platform-critical
     - release-platform-android
     - release-platform
+    - full-arm64-cgroup
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

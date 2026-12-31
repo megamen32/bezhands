@@ -3130,6 +3130,7 @@ Delegate=cpu memory
 Environment=GPTADMIN_NODE_BUDGET=1
 ExecStart={layout.opt_root}/current/bin/gptadmin-node
 Restart=on-failure
+RestartPreventExitStatus=78
 RestartSec=3
 # Measured Node fleet budget: ~10-40 MiB working set, one CPU, no swap.
 # The cgroup holds the Node process together with its enrolled MCP readers
