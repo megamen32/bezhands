@@ -14,7 +14,7 @@ var errRetainedOrderedAuthority = errors.New("retained ordered authority: prepar
 // promote the ordered writer's last image into an independent writer.
 func (cfg Config) CheckStandaloneNodeAuthority() error {
 	if cfg.MeshMode == "ordered" || cfg.MeshMode == "raft" {
-		return nil
+		return errors.New("ordered authority has been retired in Node: prepare an independent executor and move the public address; run the previous release for unconverted nodes")
 	}
 	for _, path := range []string{
 		cfg.OrderedConfigFile,

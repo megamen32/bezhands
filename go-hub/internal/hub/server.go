@@ -216,7 +216,7 @@ func FromEnv() Config {
 		BezHookEnabled:             os.Getenv("GPTADMIN_BEZHOOK_ENABLED"),
 		Addr:                       host + ":" + port,
 		ConfigDir:                  cfgDir,
-		MeshMode:                   env("GPTADMIN_MESH_MODE", "ordered"),
+		MeshMode:                   env("GPTADMIN_MESH_MODE", "off"),
 		OrderedConfigFile:          env("GPTADMIN_ORDERED_CONFIG_FILE", filepath.Join(cfgDir, "ordered.json")),
 		PublicDir:                  env("GPTADMIN_PUBLIC_DIR", filepath.Join(root, "public")),
 		ArtifactDir:                env("GPTADMIN_ARTIFACT_DIR", filepath.Join(root, "build")),

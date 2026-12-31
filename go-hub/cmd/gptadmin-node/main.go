@@ -76,6 +76,10 @@ func main() {
 		}
 		return
 	}
+	cfg := hub.FromEnv()
+	if err := cfg.CheckStandaloneNodeAuthority(); err != nil {
+		log.Fatal(err)
+	}
 	if err := shell.EnableNodeBudget(); err != nil {
 		log.Fatalf("configure Node resource budget: %v", err)
 	}
@@ -101,7 +105,6 @@ func main() {
 			}
 		}()
 	}
-	cfg := hub.FromEnv()
 	if len(os.Args) > 1 && os.Args[1] == "provision-sequence" {
 		if len(os.Args) != 3 {
 			log.Fatal("usage: gptadmin-node provision-sequence SIGNED_MANIFEST")
@@ -115,22 +118,6 @@ func main() {
 	executor = applyExecutorDefaults(cfg, executor)
 	if os.Getenv("BEZHANDS_EXECUTOR_RELAYS") != "" {
 		log.Fatal("BEZHANDS_EXECUTOR_RELAYS belongs to the dedicated gptadmin-node executor-relay process")
-	}
-	if err := cfg.CheckStandaloneNodeAuthority(); err != nil {
-		log.Fatal(err)
-	}
-	if socket, err := hub.StartOrderedLeaf(ctx, cfg); err != nil {
-		log.Fatal(err)
-	} else if socket != "" {
-		live := shell.New(executor)
-		defer live.Close()
-		closeDirect, err := startDirect(ctx, live, executor, cfg.ConfigDir, hub.LeafService, socket)
-		if err != nil {
-			log.Fatal(err)
-		}
-		defer closeDirect()
-		<-ctx.Done()
-		return
 	}
 	listener, activated, err := hub.AdoptSystemdTCPListener()
 	if err != nil {

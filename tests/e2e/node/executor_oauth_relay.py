@@ -30,11 +30,14 @@ def reserve_listener(stack):
 
 
 class Gateway:
-    def __init__(self, stack, binary, root, number, nodes):
+    def __init__(self, stack, binary, root, number, nodes, port=None):
         self.binary = binary
         self.path = root / f"gateway-{number}"
         self.path.mkdir()
-        self.reservation, self.port = reserve_listener(stack)
+        self.reservation = None
+        if port is None:
+            self.reservation, port = reserve_listener(stack)
+        self.port = port
         self.cfg = json.dumps({
             "listen": f"127.0.0.1:{self.port}", "max_streams": 16, "stream_timeout": "30s",
             "routes": [{"server_name": node.hostname, "executor": f"127.0.0.1:{node.port}"}
@@ -47,7 +50,8 @@ class Gateway:
 
     def start(self):
         assert self.proc is None
-        self.reservation.close()
+        if self.reservation is not None:
+            self.reservation.close()
         self.proc = subprocess.Popen([self.binary, "executor-relay"], cwd=self.path,
                                      env={"BEZHANDS_EXECUTOR_RELAYS": self.cfg, "HOME": str(self.path)},
                                      stdout=self.log, stderr=self.log)
@@ -91,7 +95,7 @@ class Origin(Hub):
         self.env.update(GPTADMIN_ORIGIN_TLS_HOSTS=hostname, GPTADMIN_ORIGIN_TLS_CERT=str(cert),
                         GPTADMIN_ORIGIN_TLS_KEY=str(key), PUBLIC_ORIGIN=self.issuer,
                         MCP_RESOURCE=self.issuer, ADMIN_PASSWORD=self.password,
-                        GPTADMIN_AUTH_MODE="writer", GPTADMIN_MESH_MODE="off")
+                        GPTADMIN_AUTH_MODE="writer")
         self.clients = {}
         self.profile_version = None
 
@@ -102,20 +106,21 @@ class Origin(Hub):
         else:
             Service.start(self)
 
-    def reject_retained_authority(self, candidate, *, state_only=False):
+    def reject_retained_authority(self, candidate, *, state_only=False, mode="off"):
         directory = self.path
         if state_only:
             directory = self.path.with_name(self.name + "-snapshot")
             directory.mkdir()
             shutil.copytree(self.path / "auth-continuity", directory / "auth-continuity")
             shutil.copy2(self.path / "shellmcp_identity.json", directory)
-        env = {**self.env, "GPTADMIN_MESH_MODE": "off", "GPTADMIN_ROOT": str(directory),
+        env = {**self.env, "GPTADMIN_MESH_MODE": mode, "GPTADMIN_ROOT": str(directory),
                "GPTADMIN_CONFIG_DIR": str(directory), "SHELL_IDENTITY_DIR": str(directory)}
         try:
             refused = subprocess.run([candidate], env=env, cwd=directory, capture_output=True, timeout=4)
         except subprocess.TimeoutExpired as exc:
-            raise AssertionError("candidate remained running with retained ordered authority") from exc
-        assert refused.returncode != 0 and b"retained ordered authority" in refused.stderr, (
+            raise AssertionError(f"candidate remained running with retained ordered authority ({mode=})") from exc
+        reason = b"ordered authority has been retired" if mode == "ordered" else b"retained ordered authority"
+        assert refused.returncode != 0 and reason in refused.stderr, (
             "candidate did not identify retained ordered authority", refused.returncode)
 
     def prepare_clients(self, count):
@@ -245,39 +250,57 @@ def exercise(binary, previous, size):
         nodes = [Origin(stack, root, name, binary, *identity) for name, identity in zip(names, identities)]
         for node in nodes:
             node.prepare_clients(size * size + 1)
-        gateways = [Gateway(stack, binary, root, i, nodes) for i in range(size)]
-        for gateway in gateways:
-            gateway.start()
-
         if previous:
             # A real signed 1280 cohort, with shared authority and live peers.
             # Prepare separate addressed endpoints; never put the old writer
             # behind a new executor's name or run two processes on one store.
-            old = [Origin(stack, root, "previous-" + name, previous, *identity)
-                   for name, identity in zip(names, identities)]
+            old_identity, = addresses(root, ["previous-shared"])
+            old = [Origin(stack, root, "previous-" + name, previous, *old_identity) for name in names]
+            gateways = [Gateway(stack, binary, root, i, nodes, port=node.port)
+                        for i, node in enumerate(old)]
             old[0].prepare_clients(1)
             start_ordered_1280(stack, root, old, previous, secret())
             former_writer = old[0]
             bearer = former_writer.connect(former_writer.port, next(iter(former_writer.clients)))
             assert former_writer.execute(former_writer.port, bearer, former_writer.path / "before") == 200
             converted = []
-            for node, former in zip(nodes, old):
+            # Drain a non-writer first and the former writer last. The 1280
+            # cohort retains its own rules until its final listener is gone.
+            indices = list(range(1, size)) + [0]
+            for i in indices:
+                node, former, gateway = nodes[i], old[i], gateways[i]
                 former.stop()
                 if former is former_writer:
                     former.reject_retained_authority(binary)
                     former.reject_retained_authority(binary, state_only=True)
+                    former.reject_retained_authority(binary, mode="ordered")
                 node.start()
-                assert node.execute(gateways[0].port, bearer, node.path / "former-credential") == 401
+                gateway.start()
+                # This is the actual old TCP endpoint. It must not fall back
+                # to the old common name, redirect, or choose a new writer.
+                try:
+                    former.http(gateway.port, "/healthz", token=bearer)
+                except (ssl.SSLEOFError, ConnectionResetError):
+                    pass
+                else:
+                    raise AssertionError("replacement gateway still served the retired shared name")
+                assert node.execute(gateway.port, bearer, node.path / "former-credential") == 401
                 for other, credential in converted:
                     marker = other.path / ("during-" + node.name)
-                    assert other.execute(gateways[0].port, credential, marker) == 200
+                    assert other.execute(gateway.port, credential, marker) == 200
                 client = next(iter(node.clients))
-                credential = node.connect(gateways[0].port, client)
-                assert node.execute(gateways[0].port, credential, node.path / "after") == 200
+                credential = node.connect(gateway.port, client)
+                assert node.execute(gateway.port, credential, node.path / "after") == 200
                 converted.append((node, credential))
+                if i == indices[0]:
+                    assert former_writer.execute(former_writer.port, bearer,
+                                                 former_writer.path / "still-1280") == 200
         else:
             for node in nodes:
                 node.start()
+            gateways = [Gateway(stack, binary, root, i, nodes) for i in range(size)]
+            for gateway in gateways:
+                gateway.start()
 
         cases = 0
         last_revoked = None
@@ -318,6 +341,7 @@ def exercise(binary, previous, size):
             active = next(token for executor, token in converted if executor is node)
             node.stop()
             node.binary = previous
+            node.env["GPTADMIN_MESH_MODE"] = "off"  # 1280 defaulted to ordered.
             node.start()
             for gateway in gateways:
                 assert node.execute(gateway.port, revoked, node.path / f"rollback-denied-{gateway.port}") == 401
