@@ -51,6 +51,7 @@ type orderedControl struct {
 	witnesses         singleflight.Group
 	doubted           atomic.Bool // no majority sees this node as the coordinator with the latest rights
 	questioned        atomic.Bool // one member refused a vote, perhaps because it knows newer rights
+	settling          atomic.Bool // true from start until the first roster pull round: a node that just started may hold the order the others left
 	sync              orderedSyncState
 	mirror            orderedMirror
 	// observer names the supervised process that publishes the view:
@@ -400,6 +401,8 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	go s.stateLocks.watch(ctx, stateLockInterval, s.takeStateLocks)
 	s.serveOrderedMesh(ctx, cfg.ServiceSocket)
 	if control.signedRoster != nil {
+		// Hold the lead from the first moment until the follow loop asked every member once.
+		s.ordered.settling.Store(true)
 		go s.maintainOrderedRoster(ctx)
 	}
 	if s.ordered.mesh != nil {

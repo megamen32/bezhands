@@ -174,6 +174,57 @@ the candidate with nginx config validation and isolated heartbeat, MCP, browser
 and lost-agreement checks. Coordinate activation via the managed ingress
 controller; retain the admission pause if rollback would select a reader.
 
+### Manual recovery with one of four candidates
+
+`gptadmin-node manual-leader` runs as root on the node itself, beside its
+running Hub, when one candidate is all that is left of the mesh. Three of four
+voters off means no right can change: every change asks the majority.
+
+The command verifies the installed roster (`roster_file` of the observer
+configuration) and signs a new one from it with the domain key, which must lie
+beside that file (`domain.key`, or `successor.key` after signer rotation; the
+refusal names the path to copy it to). Only the serial (+1000), the issue time
+(the validity length stays) and the roles of the other candidates change: they
+stay listed as `relay`, without a vote, so they read the new order when they
+return and never form a second leader. A relay receives no rights: it keeps
+serving reads with the rights it left with. Every other signed field stays as
+the domain key holder wrote it. The node adopts the file as any signed update
+within seconds and confirms writes alone.
+
+The exact previous file is kept beside the roster as
+`roster.json.before-manual-leader` when the command runs; a repeated run
+changes nothing.
+
+The way back has two steps, and the owner starts only the first. Once the other
+candidates are back, `gptadmin-node manual-leader --restore` signs a transition
+order: the saved candidates vote again under this node, which keeps priority 0
+while the others follow in their saved order; nodes that joined since keep
+their current roles; a revocation signed since outranks the saved order. The
+returned nodes now receive the rights changed here, and this node changes no
+right until a majority of candidates is on the line again. The node itself
+signs the saved order under the next serial as soon as a majority of the
+candidates holds the rights of this node, writes `manual leader: прежний
+порядок возвращён` to its log and removes the saved file. The rights changed
+while alone are not undone: the old leader finds them at the majority. Keep the
+domain key on this node until that line appears; a repeated `--restore`
+meanwhile changes nothing.
+
+The command refuses a roster that is not `mesh-roster/2`, a node that is not a
+candidate or is already the only one, a restore with nothing saved or while the
+way back is under way, a saved order from another domain, a clock behind the
+roster's issue time, a roster file that changed while the command ran and a
+missing key. It also refuses while the observer sees another
+candidate alive, waits up to 30 s for a judgement of the ones it does not know
+yet and refuses when the observer has been silent for over 60 s. `--restore`
+only warns about the candidates that are still away.
+
+A node that starts or restarts does not lead until its first roster pull round
+asked every other member of its roster once (`roster_settle`); a member that
+follows another node's lead is not held back. Three candidates that return
+together therefore read the new order before any of them can write on the old
+one. Three that cannot reach the fourth are still the old majority until the
+network heals; the fourth never accepts what they wrote under the old serial.
+
 ## Record exchange
 
 One exchange runs per peer, over MeshD when it is configured and over the private

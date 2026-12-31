@@ -48,7 +48,7 @@ def stop(proc):
         proc.wait()
 
 
-def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False, member_urls=()):
+def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False, member_urls=(), fourth_member=False):
     try:
         assert os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino
     except PermissionError:
@@ -58,13 +58,15 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         assert member_recovery and ws_recovery and previous_binary != binary
     if client_access:
         assert member_recovery and previous_binary is None
+    if fourth_member:
+        assert member_recovery and direct and roster_seconds < 86400, 'the fourth member keeps its own roster copy and joins over its own listener'
     initial_binary = previous_binary or binary
     run("ip", "link", "set", "lo", "up")
     run("ip","link","add","lan","type","bridge")
     run("ip","addr","add","192.0.2.1/24","dev","lan")
     run("ip","link","set","lan","up")
     namespaces = []
-    for i in range(3 if third_member else 2):
+    for i in range(4 if fourth_member else 3 if third_member else 2):
         keeper = sp.Popen(["unshare","-n","sleep","infinity"])
         stack.callback(stop, keeper)
         path = f"/proc/{keeper.pid}/ns/net"
@@ -99,6 +101,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
     writer_url = 'https://192.0.2.2:4300' if direct else 'https://localhost:4444'
     reader_url = 'https://192.0.2.3:4301' if direct else 'https://localhost:4445'
     successor_url = 'https://localhost:4446'
+    fourth_url = 'https://192.0.2.5:4303'  # over its own listener: the fourth member is enrolled in direct mode only
     if member_urls:  # the members state addresses that work from every namespace
         reader_url, successor_url = member_urls
     entry_url = writer_url if direct else 'https://localhost:4443'
@@ -109,8 +112,8 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
     # A third member is the fleet shape: the writer, a loopback-only member no
     # ingress can route to, and the reader that owns the public ingress.
     entry = os.environ.get('GPTADMIN_QA_LEAF_ENTRY') == '1'
-    names = "abc" if third_member else "ab"
-    priorities = (0, 2, 1) if third_member else (0, 1)
+    names = "abcd" if fourth_member else "abc" if third_member else "ab"
+    priorities = (0, 2, 1, 3)[:len(names)]
     nodes = []
     peers = []
     for i, name in enumerate(names):
@@ -237,7 +240,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
             # Supply distinct fixture InvocationIDs, but use real live PIDs.
             env["INVOCATION_ID"] = secrets.token_hex(16)
         if member_recovery:
-            env.update(GPTADMIN_NODE_PUBLIC_URL="https://localhost:4443" if ws_recovery and i == 0 else (writer_url, reader_url, successor_url)[i],
+            env.update(GPTADMIN_NODE_PUBLIC_URL="https://localhost:4443" if ws_recovery and i == 0 else (writer_url, reader_url, successor_url, fourth_url)[i],
                        GPTADMIN_NODE_WRITER_CONNECT_TO="192.0.2.1",
                        GPTADMIN_NODE_HEARTBEAT_INTERVAL_S="1")
         if direct:
@@ -275,7 +278,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         admins.append(issue_admin(0))
         return True
     wait("administrator provisioning", provision)
-    admins *= 2
+    admins *= len(nodes)
     def call(i, args):
         req=Request(f"http://127.0.0.1:{4300+i}/mcp-relay/call",json.dumps(dict(target="hub",tool="expose_service",arguments=args)).encode(),headers={"Authorization":"Bearer "+admins[i],"Content-Type":"application/json"})
         try:
@@ -399,6 +402,18 @@ http {{
                 return all(s['writer_id'] == source and s['read_only'] and not s['pending'] and
                            s['generation'] == generation for s in (auth_state(1), auth_state(2)))
             wait('both enrolled readers synchronized', synced)
+        if fourth_member:
+            # As a managed node joins: a grant from the owner, then the shipped helper over TLS.
+            stop(processes[3][1])
+            status, grant = http_json('POST', writer_url+'/admin/api/nodes/grant', token=token, body=dict(name='shell:d', ttl_minutes=5))
+            assert status == 200, ('fourth grant', status)
+            joined = perform_join(writer_url, grant['grant'], root/'d'/'node-identity.json', 'd', [fourth_url], '192.0.2.2', None)
+            assert joined['writer_id'] == source
+            processes[3] = (processes[3][0], launch([initial_binary], root/'d', configs[3], index=3))
+            def fourth_synced():
+                state = auth_state(3)
+                return state['writer_id'] == source and state['read_only'] and not state['pending'] and state['generation'] > 0
+            wait('fourth member synchronized', fourth_synced)
         generation_before = auth_state(0)["generation"]
         assert auth_state(1)["generation"] == generation_before
         if recover_reader:

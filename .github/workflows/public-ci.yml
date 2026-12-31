@@ -540,6 +540,17 @@ jobs:
         # refuses a command that does not share its own limits.
         "${mesh[@]}" unshare -m sh -ec 'mount -t tmpfs none /run/systemd; exec "$@"' sh \
           python3 -B tests/e2e/node/ordered_member_restart.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+    - name: Gate the root command that makes the last node the leader
+      if: matrix.suite == 'general'
+      timeout-minutes: 10
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'sudo rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        # Three of four voters off: one root command on the fourth makes it the leader and a
+        # right changes again; the three return to one leader; --restore and the node return
+        # the previous order, and the right made alone stays.
+        sudo unshare -n python3 -B tests/e2e/node/manual_leader.py "$fixture/bin/gptadmin-node" "$fixture/bin"
     - name: Verify ordered task transport isolation
       if: matrix.suite == 'ordered'
       timeout-minutes: 4

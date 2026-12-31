@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"os"
@@ -127,11 +128,17 @@ func (o *orderedControl) publishRoster(ctx context.Context, base verifiedRoster,
 	if err != nil {
 		return verifiedRoster{}, err
 	}
+	return o.signRoster(ctx, base, payload)
+}
+
+// signRoster signs a payload the members confirmed and installs it, unless the
+// roster on disk is not base any more.
+func (o *orderedControl) signRoster(ctx context.Context, base verifiedRoster, payload []byte) (verifiedRoster, error) {
 	f := o.rosterFiles
 	orderedRosterMu.Lock()
 	defer orderedRosterMu.Unlock()
 	var next verifiedRoster
-	err = withStateFileLock(f.Path, func() error {
+	err := withStateFileLock(f.Path, func() error {
 		data, err := os.ReadFile(f.Path)
 		if err != nil {
 			return err
@@ -206,7 +213,8 @@ func (s *Server) maintainOrderedRoster(ctx context.Context) {
 	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	var lastError string
+	var lastError, lastWayBack string
+	var back wayBack
 	for {
 		r, err := o.signedRoster()
 		if err == nil && r.renewalDue(o.id, time.Now().Unix()) {
@@ -224,6 +232,15 @@ func (s *Server) maintainOrderedRoster(ctx context.Context) {
 			lastError = err.Error()
 			log.Printf("ordered roster renewal: %v", err)
 		}
+		if err == nil && len(r.members) > 1 {
+			attempt, cancel := context.WithTimeout(ctx, 2*orderedIngressBudget)
+			returning := back.run(s, attempt, r)
+			cancel()
+			if returning != nil && returning.Error() != lastWayBack {
+				lastWayBack = returning.Error()
+				log.Printf("ordered roster way back: %v", returning)
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -232,4 +249,115 @@ func (s *Server) maintainOrderedRoster(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// manualLeaderShared counts the roster members that state holding exactly the
+// rights of this node. This node counts when it may write them.
+func (s *Server) manualLeaderShared(ctx context.Context, current verifiedRoster) (int, error) {
+	stated := func() (orderedObservation, error) {
+		local, reason := s.localAdmission(ctx)
+		if !local.Writable {
+			if reason == "" {
+				reason = "нет большинства кандидатов на связи"
+			}
+			return local, fmt.Errorf("права этого узла не подтверждены: %s", reason)
+		}
+		return local, nil
+	}
+	local, err := stated()
+	if err != nil {
+		return 0, err
+	}
+	// A right written as the only candidate gets its generation when someone
+	// asks for it. The saved candidates left with the rights before it: number
+	// it now, so they count once they state this one and not that one.
+	if _, err = s.reviseWriterControlBundle(); err != nil {
+		return 0, fmt.Errorf("права этого узла не подтверждены: %v", err)
+	}
+	if local, err = stated(); err != nil {
+		return 0, err
+	}
+	group, _, _ := s.ordered.liveElection(ctx)
+	ask, cancel := context.WithTimeout(ctx, orderedWitnessTimeout)
+	defer cancel()
+	replies := make(chan bool, len(group.ids))
+	peers := 0
+	for _, peer := range group.ids {
+		if peer == local.Node || group.dead[peer] || !current.members[peer] {
+			continue
+		}
+		peers++
+		go func() {
+			remote := s.askPeerObservation(ask, peer, false)
+			replies <- remote.Node == peer && remote.Generation == local.Generation && remote.Digest == local.Digest
+		}()
+	}
+	held := 1
+	for ; peers > 0; peers-- {
+		select {
+		case holds := <-replies:
+			if holds {
+				held++
+			}
+		case <-ask.Done():
+			return held, ask.Err()
+		}
+	}
+	return held, nil
+}
+
+// wayBack is the node's part of the way back, run every second while a saved
+// order lies beside the roster. --restore made the saved candidates vote again
+// under this node, so they receive the rights changed here; once a majority
+// holds them, the saved order returns under the next serial. The old leader
+// then finds these rights at the majority, whatever it asks first.
+type wayBack struct {
+	seen  os.FileInfo
+	saved verifiedRoster
+}
+
+func (w *wayBack) run(s *Server, ctx context.Context, current verifiedRoster) error {
+	o := s.ordered
+	savedPath := o.rosterFiles.Path + manualLeaderSaved
+	info, err := os.Stat(savedPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// The file never changes while it exists, so the verifier runs once per file.
+	if !sameRosterFile(w.seen, info) {
+		saved, _, err := readManualRoster(ctx, o.rosterFiles, savedPath)
+		if err != nil {
+			return fmt.Errorf("сохранённый порядок не читается (%s): %w", savedPath, err)
+		}
+		w.seen, w.saved = info, saved
+	}
+	saved := w.saved
+	if !manualLeaderBack(current, saved) {
+		if !manualLeaderReturning(current, saved) {
+			return nil // the takeover order still stands: --restore did not run
+		}
+		held, err := s.manualLeaderShared(ctx, current)
+		if err != nil || held <= len(current.members)/2 {
+			return err
+		}
+		payload, err := reissueRoster(current, current.Serial+1, restoreRows(current, saved), time.Now().Unix())
+		if err != nil {
+			return err
+		}
+		if err := o.confirmImage(rosterPullKey, json.RawMessage(payload)); err != nil {
+			return err
+		}
+		if _, err := o.signRoster(ctx, current, payload); err != nil {
+			return err
+		}
+		log.Printf("manual leader: прежний порядок возвращён, serial %d; ключ подписи %s больше не нужен на этой машине, если он живёт на другом сервере",
+			current.Serial+1, o.rosterFiles.signingKey(current))
+	}
+	if err := os.Remove(savedPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }

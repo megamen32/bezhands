@@ -33,6 +33,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "manual-leader" {
+		if err := manualLeader(os.Args[2:], hub.ManualLeader, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "manual-leader:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if len(os.Args) > 1 && os.Args[1] == "--mesh-pair" {

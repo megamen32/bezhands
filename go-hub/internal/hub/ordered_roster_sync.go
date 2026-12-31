@@ -126,9 +126,12 @@ func (s *Server) followRosterMesh(ctx context.Context) {
 	o := s.ordered
 	busy := make(map[string]bool)
 	done := make(chan string)
+	asked := false
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	tick := time.NewTimer(time.Second)
+	o.settling.Store(true)
+	// The first round goes out at once: the lead is held only until it ends.
+	tick := time.NewTimer(0)
 	defer tick.Stop()
 	for {
 		select {
@@ -162,6 +165,11 @@ func (s *Server) followRosterMesh(ctx context.Context) {
 					}
 				}()
 			}
+			asked = true
+		}
+		// The first round asked every candidate once: whatever came back is adopted.
+		if asked && len(busy) == 0 {
+			o.settling.Store(false)
 		}
 	}
 }
