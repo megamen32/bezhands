@@ -57,6 +57,9 @@ const defaultManagedMCPTokenTTLDays = 5 * 365
 const configuredMCPBearerTokenKind = "configured_opaque_migration"
 
 type Config struct {
+	// NativeUpdateOperatorManaged is set by the Node from local service identity.
+	NativeUpdateOperatorManaged bool
+
 	OriginalRoutesFile            string
 	OperationSequenceExecutorPins map[string]string
 
@@ -7843,6 +7846,14 @@ func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminTriggerUpdate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"detail": "method not allowed"})
+		return
+	}
+
+	if s.cfg.NativeUpdateOperatorManaged {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"code":   "native_update_operator_required",
+			"detail": "Native Node updates require the installed operator workflow; no update was started.",
+		})
 		return
 	}
 
