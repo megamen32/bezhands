@@ -25,7 +25,7 @@ curl -s https://became.bezrabotnyi.com/install.sh | bash
 
 ```powershell
 # Windows (PowerShell, no Administrator needed)
-iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
+iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | ForEach-Object { [Text.Encoding]::UTF8.GetString($_.RawContentStream.ToArray()).TrimStart([char]0xFEFF) } | iex
 ```
 
 On Unix, a fresh install opens interactive setup for Full; rerunning the script updates an existing installation. For an executor-only machine,

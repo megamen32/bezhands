@@ -26,7 +26,7 @@ the task-isolated Windows updater; older public packages may target Blue.
 release; -DisableSelfRepair stages the installation with self-repair disabled.
 
 Usage:
-  iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
+  iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | ForEach-Object { [Text.Encoding]::UTF8.GetString($_.RawContentStream.ToArray()).TrimStart([char]0xFEFF) } | iex
   powershell -ExecutionPolicy Bypass -File .\install_win.ps1 -HubUrl https://became.bezrabotnyi.com -ShellmcpToken srv_secret
 
 Env overrides:

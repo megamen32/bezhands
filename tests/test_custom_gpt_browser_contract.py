@@ -227,6 +227,7 @@ def test_custom_gpt_actions_schema_bearer_and_oauth_pkce_in_browser(tmp_path: Pa
             browser, owns_browser = _browser(playwright)
             context = browser.contexts[0] if browser.contexts else browser.new_context()
             page = context.new_page()
+            page.set_extra_http_headers({"Accept-Language": "ru-RU"})
             authorize_url = browser_base_url + "/oauth/authorize"
             response = page.goto(authorize_url + "?" + authorize_query, wait_until="domcontentloaded")
             assert response is not None and response.status == 200

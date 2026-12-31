@@ -58,8 +58,8 @@ def main(node, executor, issuance_only=False, permissions_only=False, full_deleg
         hub.start()
         browser = pw.chromium.launch(executable_path=os.environ.get('CHROME_BIN') or None)
         stack.callback(browser.close)
-        owner = browser.new_context()
-        guest = browser.new_context()
+        owner = browser.new_context(locale="ru-RU")
+        guest = browser.new_context(locale="ru-RU")
         page = owner.new_page()
         page.goto(hub.origin + "/admin/login")
         page.locator('input[name=password]').fill(password)
@@ -505,7 +505,7 @@ def main(node, executor, issuance_only=False, permissions_only=False, full_deleg
         expect(normal.goto(page.url), 200)
         # A visitor without the owner session gets neither the tree nor its fields.
         assert normal.locator("#customize").count() == 0 and normal.locator("#rights-tree").count() == 0
-        login_page = browser.new_context().new_page()
+        login_page = browser.new_context(locale="ru-RU").new_page()
         expect(login_page.goto(page.url), 200)
         assert login_page.get_by_role("heading", name="Вход в BezHands", exact=True).is_visible()
         login_page.locator('input[name=password]').fill(password)

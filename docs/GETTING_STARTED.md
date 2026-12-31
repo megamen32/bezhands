@@ -13,7 +13,7 @@ curl -s https://became.bezrabotnyi.com/install.sh | bash
 
 ```powershell
 # Windows (PowerShell, no Administrator needed)
-iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
+iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | ForEach-Object { [Text.Encoding]::UTF8.GetString($_.RawContentStream.ToArray()).TrimStart([char]0xFEFF) } | iex
 ```
 
 The installer creates the Server, starts a tunnel when needed, and prints one

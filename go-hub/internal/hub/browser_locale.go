@@ -88,7 +88,7 @@ func bilingualBrowserTemplate(name string, source func(browserLocale) string) ma
 	return pages
 }
 
-func writeBrowserNotFound(w http.ResponseWriter, r *http.Request) {
+func (s *Server) writeBrowserNotFound(w http.ResponseWriter, r *http.Request) {
 	if !wantsHTML(r) {
 		http.NotFound(w, r)
 		return

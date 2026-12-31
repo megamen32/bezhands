@@ -3400,7 +3400,7 @@ def setup_finish_lines(language, kind, scope, public_url, local_url, env_file, h
 def silent_report_head(language, install_hub, install_shellmcp, public_url, hub_url, fingerprint, moved):
     """The initial human-readable report for a non-interactive setup. Pure."""
     text = _locale_text(language)
-    lines = [text('\\n=== Setup complete ===', '\\n=== Готово ===')]
+    lines = [text('\n=== Setup complete ===', '\n=== Готово ===')]
     if install_hub:
         address = '—' if public_url is None else public_url
         lines += [text(f'Hub URL: {address}', f'Адрес хаба: {address}'),

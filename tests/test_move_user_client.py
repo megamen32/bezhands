@@ -159,6 +159,7 @@ def test_the_old_client_comes_back_when_the_new_one_fails(machine, monkeypatch) 
 
 @pytest.mark.parametrize("ends", [True, False])
 def test_the_move_waits_for_an_update_of_the_old_client(machine, monkeypatch, capsys, ends: bool) -> None:
+    monkeypatch.setenv('LC_ALL', 'C')
     update = os.open(machine.config, os.O_RDONLY)
     fcntl.flock(update, fcntl.LOCK_EX)
     clock = iter(range(0, 10000, 50))
@@ -175,4 +176,4 @@ def test_the_move_waits_for_an_update_of_the_old_client(machine, monkeypatch, ca
     finally:
         os.close(update)
     assert machine.calls == ([("user", "disable")] if ends else []), "the old client was not touched"
-    assert capsys.readouterr().out.count("обновляется, жду") == 1
+    assert capsys.readouterr().out.count("Waiting for the previous client to finish updating.") == 1

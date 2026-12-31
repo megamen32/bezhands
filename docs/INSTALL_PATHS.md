@@ -53,7 +53,7 @@ curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install
 
 ```powershell
 # Windows — user-mode (no Administrator)
-iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
+iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | ForEach-Object { [Text.Encoding]::UTF8.GetString($_.RawContentStream.ToArray()).TrimStart([char]0xFEFF) } | iex
 ```
 
 ### Give an existing client root rights

@@ -2267,7 +2267,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/admin/legacy/", s.adminLegacyStatic)
 	mux.HandleFunc("/admin/", s.adminStatic)
 	mux.HandleFunc("/admin", s.adminIndex)
-	mux.HandleFunc("/", writeBrowserNotFound)
+	mux.HandleFunc("/", s.writeBrowserNotFound)
 	var operationalErrors *operationalErrorStore
 	if s.cfg.ConfigDir != "" {
 		segment, valid := operationalSegmentBytes(strings.TrimSpace(os.Getenv("GPTADMIN_OPERATIONAL_ERROR_SEGMENT_BYTES")))
@@ -8680,7 +8680,7 @@ const adminSessionTTL = 12 * time.Hour
 
 func (s *Server) adminIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/admin" && r.URL.Path != "/admin/" {
-		writeBrowserNotFound(w, r)
+		s.writeBrowserNotFound(w, r)
 		return
 	}
 	if !s.adminSessionValid(r) {

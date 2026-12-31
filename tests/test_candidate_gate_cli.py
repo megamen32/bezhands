@@ -613,10 +613,10 @@ esac''')):
     output = result.stdout + result.stderr
     if before == 'down':
         assert result.returncode == 0 and 'BezHands updated in-place.' in output, output
-        assert 'адрес FRP не отвечал до обновления' in output
+        assert 'the FRP address did not respond before the update' in output
         assert installed.read_bytes() != b'previous'
     else:
-        assert result.returncode != 0 and 'адрес FRP не прошёл проверку' in output, output
+        assert result.returncode != 0 and 'the FRP address could not be verified' in output, output
         assert installed.read_bytes() == b'previous'
 
 

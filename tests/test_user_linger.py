@@ -77,6 +77,7 @@ def linger_tools(monkeypatch, tmp_path):
 
 
 def test_ensure_user_linger_enables_and_reports(linger_tools, capsys, monkeypatch):
+    monkeypatch.setenv('LC_ALL', 'C')
     monkeypatch.setenv('LINGER_ENABLE_EXIT', '0')
     monkeypatch.setenv('LINGER_SUDO_EXIT', '1')
     user = pwd.getpwuid(os.getuid()).pw_name
@@ -85,7 +86,7 @@ def test_ensure_user_linger_enables_and_reports(linger_tools, capsys, monkeypatc
 
     out = capsys.readouterr().out
     assert out.count('\n') == 1
-    assert f'linger включён для {user}' in out
+    assert f'linger is enabled for {user}' in out
     assert [line for line in linger_tools.capture.read_text().splitlines() if 'enable-linger' in line] == [
         f'enable-linger {user}',
     ]

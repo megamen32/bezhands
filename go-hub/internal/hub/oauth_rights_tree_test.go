@@ -435,7 +435,7 @@ func TestOAuthConsentExplainsMissingDelegationAndHasBottomSummary(t *testing.T) 
 	s := New(Config{ConfigDir: t.TempDir(), AdminPassword: "pw", OAuthClientSecret: "secret"})
 	defer s.Close()
 	page := s.renderOAuthRightsTree(httptest.NewRequest(http.MethodGet, "/", nil), url.Values{}, "gptadmin.read", nil, nil)
-	if !strings.Contains(page, "Нет подходящих профилей") {
+	if !strings.Contains(page, "No eligible profiles for standard connections.") {
 		t.Fatal("missing explanation for empty delegation options")
 	}
 	if strings.Contains(page, `id="rights-effect"`) {

@@ -100,7 +100,7 @@ echo '{"ok":true,"name":"gptadmin_hub"}'
     if (home / 'stop-fails').exists():
         assert b'rollback incomplete' in result.stderr.lower()
     if wrong_issuer:
-        assert 'адрес FRP не прошёл проверку' in result.stderr.decode()
+        assert 'the FRP address could not be verified' in result.stderr.decode()
     if preserve:
         assert (config / 'gptadmin.env').read_text() == initial
         assert not (config / 'reader.key').exists()
@@ -547,7 +547,7 @@ echo '{"ok":true,"name":"gptadmin_hub"}'
                GPTADMIN_CLI_PATH=str(tmp_path / 'bin/gptadmin'))
     result = subprocess.run([sys.executable, str(CLI), '--user', 'update', '--force', '--no-hub', '--no-grepmesh',
                              '--pkg-shellmcp', str(package)], env=env, capture_output=True, timeout=60)
-    assert 'адрес FRP не прошёл проверку' in result.stderr.decode(), (result.stdout[-1000:], result.stderr[-1000:])
+    assert 'the FRP address could not be verified' in result.stderr.decode(), (result.stdout[-1000:], result.stderr[-1000:])
     assert b'BezHands updated in-place.' not in result.stdout
     assert result.returncode and (config / '.reader-resume').exists()
     retry = [sys.executable, str(CLI), '--user', 'update', '--no-hub', '--no-grepmesh', '--pkg-shellmcp', str(package)]
@@ -640,9 +640,9 @@ esac
         return
     if mode == 'broken-current':
         assert result.returncode != 0 and b'already up to date' not in result.stdout
-        assert 'адрес FRP не прошёл проверку' in result.stderr.decode()
+        assert 'the FRP address could not be verified' in result.stderr.decode()
         retry = subprocess.run(args, env=env, capture_output=True, timeout=25)
-        assert retry.returncode != 0 and 'адрес FRP не прошёл проверку' in retry.stderr.decode()
+        assert retry.returncode != 0 and 'the FRP address could not be verified' in retry.stderr.decode()
         (tmp_path / 'bin/curl').write_text(good)
         result = subprocess.run(args, env=env, capture_output=True, timeout=25)
     assert result.returncode == 0 and b'already up to date' in result.stdout
@@ -675,7 +675,7 @@ def test_setup_failure_withdraws_new_reader_route(tmp_path, interrupted):
         ctl.write_text(normal)
         (tmp_path / 'events').write_text('')
     result = subprocess.run(args, env=env, capture_output=True, timeout=30)
-    assert result.returncode and 'адрес FRP не прошёл проверку' in result.stderr.decode()
+    assert result.returncode and 'the FRP address could not be verified' in result.stderr.decode()
     events = (tmp_path / 'events').read_text()
     assert 'disable --now gptadmin-tunnel-frpc.service' in events.split('restart gptadmin-tunnel-frpc.service')[-1]
     assert 'FRP_ENABLE=false' in (tmp_path / 'config/gptadmin.env').read_text().splitlines()

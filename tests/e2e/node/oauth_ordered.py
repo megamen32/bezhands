@@ -16,7 +16,7 @@ def consent_gate(root, password, handoff=None):
     resource = origin + '/mcp'
     with sync_playwright() as pw:
         browser = pw.chromium.launch(args=['--disable-gpu', '--disable-dev-shm-usage', '--no-zygote', '--single-process', '--host-resolver-rules=MAP qa.test 127.0.0.1:4448'])
-        page = browser.new_page(ignore_https_errors=True)
+        page = browser.new_page(ignore_https_errors=True, locale="ru-RU")
         page.set_default_timeout(8000)
         guest = browser.new_context(ignore_https_errors=True).request
         page.goto(origin + '/admin/login')
