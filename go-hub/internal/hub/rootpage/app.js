@@ -62,7 +62,7 @@ function fail(text) { errorLine.textContent = text; errorLine.hidden = !text; }
 async function act(work) {
   if (busy) return;
   busy = true; fail('');
-  document.querySelectorAll('button, select').forEach((node) => { node.disabled = true; });
+  document.querySelectorAll('#main button, #main select').forEach((node) => { node.disabled = true; });
   try { await work(); } catch (error) { fail(explain(error)); }
   busy = false; shown = '';
   await refresh();
@@ -191,3 +191,15 @@ async function refresh() {
 refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, 3000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+
+const side = document.querySelector('#side');
+const menu = document.querySelector('#menu');
+function openMenu(open) {
+  side.classList.toggle('open', open);
+  menu.setAttribute('aria-expanded', String(open));
+  menu.setAttribute('aria-label', open ? 'Закрыть меню' : 'Открыть меню');
+  menu.textContent = open ? '×' : '☰';
+}
+menu.onclick = () => openMenu(!side.classList.contains('open'));
+document.addEventListener('click', (event) => { if (!side.contains(event.target) && event.target !== menu) openMenu(false); });
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && side.classList.contains('open')) { openMenu(false); menu.focus(); } });

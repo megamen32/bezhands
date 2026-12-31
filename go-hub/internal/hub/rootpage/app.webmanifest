@@ -1,13 +1,13 @@
 {
-  "id": "/admin/root/",
-  "name": "BezHands: разрешения root",
+  "id": "/admin/",
+  "name": "BezHands",
   "short_name": "BezHands",
   "lang": "ru",
-  "start_url": "/admin/root/",
+  "start_url": "/admin/",
   "scope": "/admin/",
   "display": "standalone",
-  "background_color": "#f5f1e8",
-  "theme_color": "#20383b",
+  "background_color": "#f5f5f7",
+  "theme_color": "#ebebf0",
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
