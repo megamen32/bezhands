@@ -57,8 +57,7 @@ const defaultManagedMCPTokenTTLDays = 5 * 365
 const configuredMCPBearerTokenKind = "configured_opaque_migration"
 
 type Config struct {
-	OriginalRoutesFile            string
-	OperationSequenceExecutorPins map[string]string
+	OriginalRoutesFile string
 
 	BezHookEnabled    string
 	Addr              string
@@ -294,7 +293,6 @@ func FromEnv() Config {
 		BitwardenSecretRef:         strings.TrimSpace(env("GPTADMIN_BITWARDEN_SECRET", "")),
 		ExistingMCPBearers:         configuredMCPBearerEnv(),
 	}
-	cfg.OperationSequenceExecutorPins = parseSequenceExecutorPins(os.Getenv("GPTADMIN_OPERATION_SEQUENCE_EXECUTOR_PINS"))
 	cfg.OriginalRoutesFile = os.Getenv("GPTADMIN_ORIGINAL_ROUTES_FILE")
 	cfg.DebugLowSecurity = truthyString(env("DEBUG_VERIFY_WORK_LOW_SECURITY_MODE", "0"))
 	normalizeDebugVerifyWorkLowSecurityMode(&cfg)
@@ -10567,7 +10565,19 @@ func (s *Server) agentMCPJSONRPC(r *http.Request, agent Agent, body map[string]a
 					m = cloneMap(m)
 					m["tools"] = effectschema.ForTarget(target, mcpToolsFromResult(m))
 				}
-				result = catalogResultForVersion(m, method, isMCP20260728Request(r, body), 30000, "private")
+				ttl := 30000
+				if mapValue(params["_meta"])[nativeOperationStreamField] == true {
+					if stream := s.nativeOperationStreamForListing(r, agent.AgentID); stream != "" {
+						m = cloneMap(m)
+						meta := cloneMap(mapValue(m["_meta"]))
+						if meta == nil {
+							meta = map[string]any{}
+						}
+						meta[nativeOperationStreamField] = stream
+						m["_meta"], ttl = meta, 0
+					}
+				}
+				result = catalogResultForVersion(m, method, isMCP20260728Request(r, body), ttl, "private")
 			}
 		}
 		return result, err, false
@@ -10598,6 +10608,7 @@ func (s *Server) agentMCPJSONRPC(r *http.Request, agent Agent, body map[string]a
 			// local rehearsal codec is not a native authorization contract.
 			return nil, map[string]any{"code": -32602, "message": "sealed local original is not supported on native MCP", "data": map[string]any{"executed": false}}, false
 		}
+		expectedStream := firstString(args, nativeOperationStreamField)
 		args, signed, envelopeErr := nativeIngressArguments(meta, args, strings.HasPrefix(agent.AgentID, "shell:") && name == "shell_exec")
 		if envelopeErr != nil {
 			return nil, map[string]any{"code": -32602, "message": envelopeErr.Error(), "data": map[string]any{"executed": false}}, false
@@ -10645,7 +10656,7 @@ func (s *Server) agentMCPJSONRPC(r *http.Request, agent Agent, body map[string]a
 		shellExec := strings.HasPrefix(agent.AgentID, "shell:") && name == "shell_exec"
 		if _, requested := meta[nativeOperationSequenceField]; requested {
 			if !shellExec || offlineShellMCP(r) {
-				return nil, map[string]any{"code": -32602, "message": "operationSequence is only supported on the opted-in native shell_exec route", "data": map[string]any{"executed": false}}, false
+				return nil, map[string]any{"code": -32602, "message": "operationSequence is only supported on the online native shell_exec route", "data": map[string]any{"executed": false}}, false
 			}
 			claims, _ := r.Context().Value(authClaimsContextKey{}).(map[string]any)
 			s.mu.Lock()
@@ -10654,11 +10665,16 @@ func (s *Server) agentMCPJSONRPC(r *http.Request, agent Agent, body map[string]a
 			verified := s.sequenceExecutorIdentityBothLocked(agent.AgentID, machine)
 			selector := firstString(meta, nativeSequenceAdmissionSelectorField)
 			caller := taskCallerFromRequest(r)
-			selectorAllowed := s.sequenceAdmissionBindings.matches(selector, agent.AgentID, verified, caller) &&
-				(selector == "" || s.signedRouteBothLocked(signed, selector, agent.AgentID, verified, caller))
+			routeAllowed := s.sequenceAdmissionBindings.matches(selector, agent.AgentID, verified, caller)
+			if selector == "" {
+				stream := nativeOperationStream(claims, agent.AgentID, verified)
+				routeAllowed = routeAllowed && stream != "" && expectedStream == stream
+			} else {
+				routeAllowed = routeAllowed && s.signedRouteBothLocked(signed, selector, agent.AgentID, verified, caller)
+			}
 			s.membershipMu.Unlock()
 			s.mu.Unlock()
-			if verified == "" || !selectorAllowed {
+			if verified == "" || !routeAllowed {
 				return nil, map[string]any{"code": -32000, "message": "sequenced operation executor is not verified for admission", "data": map[string]any{"code": sequenceExecutorUnverified, "executed": false}}, false
 			}
 			binding, err := nativeOperationSequence(meta, claims, agent.AgentID, machine)

@@ -160,6 +160,10 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 		meta[fixtureBindingField] = fixtureBindingID
 	}
 	useBoundWrapper := len(crossClient) == 2
+	stream := ""
+	if bound {
+		stream = strings.Repeat("a", 64) // Intentionally wrong when testing removal of the signed selector.
+	}
 	makeBody := func(context, cmd string) []byte {
 		args := map[string]any{"cmd": cmd}
 		if context != "" {
@@ -180,6 +184,9 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 				}
 			}
 			args = map[string]any{wrapper: args}
+			if !useBoundWrapper && stream != "" {
+				args["com.gptadmin/operationStream"] = stream
+			}
 		}
 		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "shell_exec", "arguments": args, "_meta": meta}})
 		return body
@@ -206,6 +213,30 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 		raw, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, raw
 	}
+	discoverStream := func() string {
+		const discover = `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"com.gptadmin/operationStream":true}}}`
+		status, raw := call([]byte(discover))
+		var listed struct {
+			Result struct {
+				Meta map[string]string `json:"_meta"`
+			} `json:"result"`
+		}
+		if status != http.StatusOK || json.Unmarshal(raw, &listed) != nil {
+			t.Fatalf("operation stream discovery failed (HTTP %d): %.600s", status, raw)
+		}
+		return listed.Result.Meta["com.gptadmin/operationStream"]
+	}
+	if sequenced && !bound {
+		stream = discoverStream()
+		if len(stream) != 64 {
+			t.Fatal("authorized native caller did not discover the enrolled operation stream with default configuration")
+		}
+		_, without := call(body)
+		if !bytes.Contains(without, []byte(`"executed":false`)) {
+			t.Fatalf("sequence without the operation stream was not refused: %.600s", without)
+		}
+		body = makeBody("", originalCommand)
+	}
 	status, raw := call(body)
 	var refusal struct {
 		Result struct {
@@ -225,26 +256,10 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 		body = makeBody(task.Context, originalCommand)
 		status, raw = call(body)
 	}
-	if sequenced && !bound {
-		requireSequenceExecutorRefusal(t, raw)
-		if _, err := os.Stat(filepath.Join(dir, "invocations")); !os.IsNotExist(err) {
-			t.Fatalf("no configured pin must not execute a command: %v", err)
-		}
-		owner.mu.Lock()
-		pin := owner.taskMachineIdentityLocked("shell:mac")
-		owner.mu.Unlock()
-		t.Setenv("GPTADMIN_OPERATION_SEQUENCE_EXECUTOR_PINS", `{"shell:mac":`+mustJSONString(pin)+`}`)
-		cfg := FromEnv()
-		owner.mu.Lock()
-		owner.cfg.OperationSequenceExecutorPins = cfg.OperationSequenceExecutorPins
-		owner.mu.Unlock()
-		status, raw = call(body)
-	}
 	if bound {
 		if !bytes.Contains(raw, []byte(`"executed":false`)) {
 			t.Fatal("unprovisioned sequence request was not refused")
 		}
-		installSequenceFixturePin(owner, "shell:mac")
 		useBoundWrapper = true
 		body = makeBody(task.Context, originalCommand)
 		status, raw = call(body)
@@ -389,17 +404,20 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 		if after == "" || after == before {
 			t.Fatal("fixture did not change enrolled physical identity")
 		}
-		// Neither this request field nor a stable public URL proves the pin.
-		meta["com.gptadmin/expectedExecutor"] = after
+		// A replay keeps the old stream even if enrollment now advertises a
+		// different one for fresh operations on the same logical target.
+		if !bound {
+			if current := discoverStream(); len(current) != 64 || current == stream {
+				t.Fatal("replacement enrollment did not get a distinct operation stream")
+			}
+		}
 		_, repinned := call(makeBody(task.Context, originalCommand))
 		requireSequenceExecutorRefusal(t, repinned)
 		if bytes.Contains(repinned, []byte(before)) || bytes.Contains(repinned, []byte(after)) {
 			t.Fatal("refusal exposed a private executor pin")
 		}
-		// Model an already-authorized request paused immediately before enqueue.
-		// Even when the operator now allows the new pin, queued work bound to
-		// the previous physical identity cannot cross the transition.
-		installSequenceFixturePin(owner, "shell:mac")
+		// An already-authorized request paused immediately before enqueue
+		// likewise cannot cross the physical enrollment transition.
 		if bound {
 			_, staleSelector := call(body)
 			requireSequenceExecutorRefusal(t, staleSelector)
@@ -482,12 +500,6 @@ func mustJSONString(value string) string {
 		panic(err)
 	}
 	return string(raw)
-}
-
-func installSequenceFixturePin(s *Server, target string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.cfg.OperationSequenceExecutorPins = map[string]string{target: s.taskMachineIdentityLocked(target)}
 }
 
 func requireSequenceExecutorRefusal(t *testing.T, raw []byte) {

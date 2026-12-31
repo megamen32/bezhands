@@ -1,9 +1,9 @@
 package hub
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/operationwire"
@@ -42,13 +42,45 @@ func nativeOperationSequence(meta, claims map[string]any, target, machine string
 	if !ok || !valid {
 		return nativeOperationSequenceBinding{}, errors.New("operationSequence must be canonical positive decimal text")
 	}
-	scope, _ := json.Marshal([]string{"operation-sequence-v1", firstString(claims, "sub"), firstString(claims, "client_id"), firstString(claims, "connection_id"), target, machine})
 	return nativeOperationSequenceBinding{target: target, machine: machine, admissionSelector: firstString(meta, nativeSequenceAdmissionSelectorField), operation: (operationwire.Envelope{
-		Stream: sha256Hex(scope), Sequence: seq, Request: sha256Hex([]byte(key)),
+		Stream: nativeOperationStream(claims, target, machine), Sequence: seq, Request: sha256Hex([]byte(key)),
 	}).String()}, nil
 }
 
-const nativeSequencedArgumentsField = "com.gptadmin/sequencedArguments"
+const (
+	nativeSequencedArgumentsField = "com.gptadmin/sequencedArguments"
+	nativeOperationStreamField    = "com.gptadmin/operationStream"
+)
+
+// The stream is an opaque constraint, not a credential. It binds a retry to
+// the same OAuth lineage and physical executor, even after re-enrollment.
+func nativeOperationStream(claims map[string]any, target, machine string) string {
+	subject, client, connection := firstString(claims, "sub"), firstString(claims, "client_id"), firstString(claims, "connection_id")
+	if subject == "" || client == "" || connection == "" || machine == "" {
+		return ""
+	}
+	scope, _ := json.Marshal([]string{"operation-sequence-v1", subject, client, connection, target, machine})
+	return sha256Hex(scope)
+}
+
+// Only an authorized, online native caller can discover an unbound stream.
+// The discovery is informational; auth and enrollment are checked on call.
+func (s *Server) nativeOperationStreamForListing(r *http.Request, target string) string {
+	if !strings.HasPrefix(target, "shell:") || offlineShellMCP(r) || authorizeToolCall(r, target, "shell_exec") != nil {
+		return ""
+	}
+	claims, _ := r.Context().Value(authClaimsContextKey{}).(map[string]any)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	machine := s.taskMachineIdentityLocked(target)
+	s.membershipMu.Lock()
+	defer s.membershipMu.Unlock()
+	verified := s.sequenceExecutorIdentityBothLocked(target, machine)
+	if !s.sequenceAdmissionBindings.matches("", target, verified, nil) {
+		return ""
+	}
+	return nativeOperationStream(claims, target, verified)
+}
 
 // An older Hub must see no executable arguments, even if it silently ignores
 // unknown MCP metadata. The new Hub unwraps before normal authorization.
@@ -57,52 +89,33 @@ func nativeSequencedArguments(meta, outer map[string]any, shellExec bool) (map[s
 	selector, selectorPresent := meta[nativeSequenceAdmissionSelectorField]
 	wrapped, wrappedPresent := outer[nativeSequencedArgumentsField]
 	bound, boundPresent := outer[nativeBoundSequencedArgumentsField]
-	if !sequenced && !wrappedPresent && !selectorPresent && !boundPresent {
+	stream, streamPresent := outer[nativeOperationStreamField]
+	if !sequenced && !wrappedPresent && !selectorPresent && !boundPresent && !streamPresent {
 		return outer, nil
 	}
 	if selectorPresent || boundPresent {
 		id, stringID := selector.(string)
 		args, object := bound.(map[string]any)
-		if sequenced && shellExec && !wrappedPresent && len(outer) == 1 && stringID && validSequenceAdmissionSelector(id) && object && args != nil {
+		if sequenced && shellExec && !wrappedPresent && !streamPresent && len(outer) == 1 && stringID && validSequenceAdmissionSelector(id) && object && args != nil {
 			return args, nil
 		}
 		return nil, errors.New("bound sequence requires its selector and bound arguments")
 	}
-	if args, ok := wrapped.(map[string]any); sequenced && shellExec && len(outer) == 1 && ok && args != nil {
+	handle, streamValid := stream.(string)
+	// Publish the stream alongside the argument wrapper: older sequence-aware
+	// Hubs require exactly one outer argument and reject this shape.
+	if args, ok := wrapped.(map[string]any); sequenced && shellExec && len(outer) == 2 && ok && args != nil && streamValid && operationwire.Digest(handle) {
 		return args, nil
 	}
-	return nil, errors.New("sequenced native shell_exec requires exactly one sequencedArguments object and its operationSequence metadata")
+	return nil, errors.New("sequenced native shell_exec requires an operation stream, sequencedArguments and operationSequence metadata")
 }
 
 const sequenceExecutorUnverified = "sequence_executor_unverified"
 
-func parseSequenceExecutorPins(raw string) map[string]string {
-	var pins map[string]string
-	if raw == "" || rejectDuplicateJSONKeys([]byte(raw)) != nil || json.Unmarshal([]byte(raw), &pins) != nil {
-		return nil
-	}
-	for target, pin := range pins {
-		if !strings.HasPrefix(target, "shell:") || target != "shell:"+canonicalShellQueueName(strings.TrimPrefix(target, "shell:")) || target == "shell:" ||
-			len(pin) != 65 || !strings.HasPrefix(pin, "h") || strings.ToLower(pin) != pin {
-			return nil
-		}
-		if _, err := hex.DecodeString(pin[1:]); err != nil {
-			return nil
-		}
-	}
-	return pins
-}
-
 // Both locks must be held. Do not treat a public registry projection or a
 // credential supplied with the command as authoritative physical enrollment.
 func (s *Server) sequenceExecutorIdentityBothLocked(target, machine string) string {
-	pinMachine := s.cfg.OperationSequenceExecutorPins[target]
-	if snapshot := s.sequenceAdmissionBindings; snapshot != nil && snapshot.provisioned != nil {
-		if expected, bound := snapshot.provisioned.executors[target]; bound {
-			pinMachine = expected
-		}
-	}
-	if machine == "" || pinMachine != machine {
+	if machine == "" {
 		return ""
 	}
 	owner, err := s.executorEnrollmentBothLocked(target)

@@ -55,7 +55,7 @@ func TestNativeOperationSequenceBindsVerifiedPrincipalAndExecutor(t *testing.T) 
 func TestNativeSequencedArgumentsCannotExecuteOnLegacyBridge(t *testing.T) {
 	meta := map[string]any{nativeOperationSequenceField: "7"}
 	inner := map[string]any{"cmd": "printf harmless"}
-	outer := map[string]any{nativeSequencedArgumentsField: inner}
+	outer := map[string]any{nativeSequencedArgumentsField: inner, nativeOperationStreamField: strings.Repeat("a", 64)}
 	// Old Hubs validate the outer arguments, where cmd and argv are absent.
 	if validateShellExecArguments(outer) == nil {
 		t.Fatal("old argument shape could execute the sequenced request")
@@ -72,23 +72,5 @@ func TestNativeSequencedArgumentsCannotExecuteOnLegacyBridge(t *testing.T) {
 	}
 	if _, err := nativeSequencedArguments(meta, outer, false); err == nil {
 		t.Fatal("nonnative route accepted sequence")
-	}
-}
-
-func TestNativeOperationSequenceExecutorPinConfig(t *testing.T) {
-	full := "h" + strings.Repeat("a", 64)
-	if got := parseSequenceExecutorPins(`{"shell:node":"` + full + `"}`); got["shell:node"] != full {
-		t.Fatal("canonical enrolled pin rejected")
-	}
-	for _, raw := range []string{
-		"", "{", `{"shell:node":"hshort"}`, `{"shell:":"` + full + `"}`,
-		`{"file:node":"` + full + `"}`, `{"shell:server01":"` + full + `"}`,
-		`{"shell:node":"` + strings.ToUpper(full) + `"}`,
-		`{"shell:node":"` + full + `","shell:other":2}`,
-		`{"shell:node":"hshort","shell:node":"` + full + `"}`,
-	} {
-		if got := parseSequenceExecutorPins(raw); len(got) != 0 {
-			t.Error("malformed configuration opened an executor route")
-		}
 	}
 }
