@@ -588,7 +588,8 @@ type shellJob struct {
 	ApprovalActor             string               `json:"-"`
 	ApprovalProfileID         string               `json:"-"`
 	FilesystemACL             *filesystemACLPolicy `json:"filesystem_acl,omitempty"`
-	releasedAt                float64              // when the owner allowed it, zero without a question
+	WaitLimit                 float64              `json:"wait_limit,omitempty"`  // seconds in the queue, 0: request_ttl_seconds
+	ReleasedAt                float64              `json:"released_at,omitempty"` // when the owner allowed it, zero without a question
 	rootStored                bool                 // it waits for the owner in a file of its own
 	RootAllowed               bool                 `json:"root_allowed,omitempty"` // the owner was asked and stands behind root here
 	rootOnce                  bool                 // they answered for this very command, so a closed permission does not matter
@@ -2242,6 +2243,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/admin/api/update", s.requireCtl(s.adminTriggerUpdate))
 	mux.HandleFunc("/admin/api/jobs", s.requireCtl(s.adminJobs))
 	mux.HandleFunc("/admin/api/tasks/", s.requireCtl(s.adminTaskReceipt))
+	mux.HandleFunc("/admin/api/waiting", s.requireCtl(s.adminWaitingCommands))
 	mux.HandleFunc("/admin/api/mcp/tool", s.requireCtl(s.adminMCPTool))
 	mux.HandleFunc("/admin/api/calls", s.requireCtl(s.adminCalls))
 	mux.HandleFunc("/admin/api/audit", s.requireCtl(s.adminAudit))
@@ -3656,7 +3658,6 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get(selfEnrollTokenHeader) != "" {
 			s.touchShellPollLocked(name, r)
 		}
-		local := s.localExecutors["shell:"+name] != nil && tokenMatches(r, s.localExecutorTokens["shell:"+name])
 		allowed := s.executorOwnsQueueCredentialLocked(r, name)
 		credentialClass := durableProbeNoCredential
 		if !allowed {
@@ -3672,20 +3673,8 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "unauthorized"})
 			return
 		}
-		if origin != "" && local {
-			// The writer answers for its own queue. Its silence must not stop this
-			// Hub's executor from taking work that is already queued here.
-			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-			defer cancel()
-			answer := httptest.NewRecorder()
-			s.proxyMemberRequest(answer, r.WithContext(ctx), origin, true)
-			if answer.Code < http.StatusInternalServerError {
-				maps.Copy(w.Header(), answer.Header())
-				w.WriteHeader(answer.Code)
-				_, _ = w.Write(answer.Body.Bytes())
-				return
-			}
-		}
+		// The writer's refusal reaches the executor with the poll itself. It must
+		// not stop the executor from taking work that is already queued here.
 		writeJSON(w, http.StatusOK, map[string]any{"durable_accept": 1})
 		return
 	}
@@ -4382,6 +4371,19 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 			} else if stopped && job.Status == taskAwaitingRoot {
 				writeJSON(w, http.StatusConflict, map[string]any{"detail": "root waits for the owner"})
 				return
+			}
+		}
+		if job.Status == "queued" {
+			// The machine took the offer in time, but may have been away since,
+			// or was updated with it. It starts only after this answer.
+			if job.overdue() {
+				change := s.beginTaskMutationLocked(job.ID)
+				s.expireRequestLocked(job.ID)
+				if err := change.commit(); err != nil {
+					writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task state unavailable; retry"})
+					return
+				}
+				s.cond.Broadcast()
 			}
 		}
 		if job.Status == "queued" {
@@ -7168,6 +7170,9 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		job.Cwd = firstString(args, "cwd")
 		job.Timeout = intFromAny(args["timeout"])
 		job.Env = mapValue(args["env"])
+		if !background && job.Timeout > 0 {
+			job.WaitLimit = float64(max(job.Timeout, minCommandWait))
+		}
 	}
 	if len(requestKeys) > 0 {
 		job.RequestKey = requestKeys[0]
@@ -7208,6 +7213,10 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	if refusal := s.restartRefusalLocked(server); refusal != nil && binding.admissionSelector == "" {
 		s.mu.Unlock()
 		return refusal
+	}
+	if reason := s.memberTroubles.queueRefusedNow("shell:"+server, s.now()); reason != "" && s.localExecutors["shell:"+server] == nil {
+		s.mu.Unlock()
+		return unavailableExecutorQueue("not executed and not queued: " + reason)
 	}
 	attach := r != nil && r.Context().Value(adminMCPAttachKey{}) != nil
 	if attach {
@@ -12268,6 +12277,9 @@ func (s *Server) detailedShellTask(j *shellJob) map[string]any {
 	}
 	if j.Status == taskAwaitingRoot {
 		out["statusMessage"] = rootWaitMessage
+	}
+	if text := firstString(mapValue(j.Error), "message"); text != "" && j.Status == "cancelled" {
+		out["statusMessage"] = text
 	}
 	out["launcher"] = launcherSummary(j.Caller)
 	out["executor_node"] = j.Server

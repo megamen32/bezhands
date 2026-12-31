@@ -58,6 +58,8 @@ type persistedShellTask struct {
 	ReceiptTarget          string                      `json:"receipt_target,omitempty"`
 	SealedPending          json.RawMessage             `json:"sealed_pending,omitempty"`
 	Timeout                int                         `json:"timeout,omitempty"`
+	WaitLimit              float64                     `json:"wait_limit,omitempty"`
+	ReleasedAt             float64                     `json:"released_at,omitempty"`
 	RequestKey             string                      `json:"request_key,omitempty"`
 	Revision               int64                       `json:"-"`
 	OwnerID                string                      `json:"owner_id,omitempty"`
@@ -198,7 +200,7 @@ func (s *Server) saveTaskStateLocked(taskIDs ...string) error {
 		if err != nil {
 			return fmt.Errorf("bound shell result: %w", err)
 		}
-		row := persistedShellTask{SequenceAdmissionSelector: j.sequenceAdmissionSelector, VaultUse: j.VaultUse, ReceiptRedactionSealed: sealedReceipt, LocalExecutor: j.LocalExecutor, ReceiptTarget: j.ReceiptTarget, ChildTaskPollOnly: j.ChildTaskPollOnly, SealedPending: sealedPending, Timeout: j.Timeout, ID: j.ID, RequestKey: j.RequestKey, Revision: j.Revision, OwnerID: j.OwnerID, Caller: j.Caller, MachineID: j.MachineID, Server: j.Server, TraceID: j.TraceID, TraceParent: j.TraceParent, ToolName: j.ToolName, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, DoneAt: j.DoneAt, Status: j.Status, Result: shellResult, Error: redactSecretValues(j.Error, j.SecretValues), ApprovalID: j.ApprovalID, ParentTaskID: j.ParentTaskID}
+		row := persistedShellTask{SequenceAdmissionSelector: j.sequenceAdmissionSelector, VaultUse: j.VaultUse, ReceiptRedactionSealed: sealedReceipt, LocalExecutor: j.LocalExecutor, ReceiptTarget: j.ReceiptTarget, ChildTaskPollOnly: j.ChildTaskPollOnly, SealedPending: sealedPending, Timeout: j.Timeout, WaitLimit: j.WaitLimit, ReleasedAt: j.ReleasedAt, ID: j.ID, RequestKey: j.RequestKey, Revision: j.Revision, OwnerID: j.OwnerID, Caller: j.Caller, MachineID: j.MachineID, Server: j.Server, TraceID: j.TraceID, TraceParent: j.TraceParent, ToolName: j.ToolName, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, DoneAt: j.DoneAt, Status: j.Status, Result: shellResult, Error: redactSecretValues(j.Error, j.SecretValues), ApprovalID: j.ApprovalID, ParentTaskID: j.ParentTaskID}
 		row.NativeReceiptSealed, err = s.sealNativeReceipt(row, j)
 		if err != nil {
 			return err
@@ -463,7 +465,7 @@ func (s *Server) loadTaskState() error {
 			done = now
 			recoveredIDs = append(recoveredIDs, id)
 		}
-		s.shellJobs[id] = &shellJob{sequenceAdmissionSelector: p.SequenceAdmissionSelector, VaultUse: p.VaultUse, receiptRedactionSealed: p.ReceiptRedactionSealed, LocalExecutor: p.LocalExecutor, ReceiptTarget: p.ReceiptTarget, ChildTaskPollOnly: p.ChildTaskPollOnly, pendingSealed: append(json.RawMessage(nil), p.SealedPending...), pendingUnmaterialized: pendingInput, Timeout: p.Timeout, ID: p.ID, RequestKey: p.RequestKey, Revision: p.Revision, OwnerID: p.OwnerID, Caller: p.Caller, MachineID: p.MachineID, Server: p.Server, TraceID: p.TraceID, TraceParent: p.TraceParent, ToolName: p.ToolName, CreatedAt: p.CreatedAt, StartedAt: p.StartedAt, DoneAt: done, Status: status, Result: p.Result, Error: errVal, ApprovalID: p.ApprovalID, ParentTaskID: p.ParentTaskID}
+		s.shellJobs[id] = &shellJob{sequenceAdmissionSelector: p.SequenceAdmissionSelector, VaultUse: p.VaultUse, receiptRedactionSealed: p.ReceiptRedactionSealed, LocalExecutor: p.LocalExecutor, ReceiptTarget: p.ReceiptTarget, ChildTaskPollOnly: p.ChildTaskPollOnly, pendingSealed: append(json.RawMessage(nil), p.SealedPending...), pendingUnmaterialized: pendingInput, Timeout: p.Timeout, WaitLimit: p.WaitLimit, ReleasedAt: p.ReleasedAt, ID: p.ID, RequestKey: p.RequestKey, Revision: p.Revision, OwnerID: p.OwnerID, Caller: p.Caller, MachineID: p.MachineID, Server: p.Server, TraceID: p.TraceID, TraceParent: p.TraceParent, ToolName: p.ToolName, CreatedAt: p.CreatedAt, StartedAt: p.StartedAt, DoneAt: done, Status: status, Result: p.Result, Error: errVal, ApprovalID: p.ApprovalID, ParentTaskID: p.ParentTaskID}
 		s.shellJobs[id].nativeReceiptSealed = p.NativeReceiptSealed
 		if status == "cancelled" && p.StartedAt > 0 && p.Server != "" {
 			s.shellControls[p.Server] = append(s.shellControls[p.Server], shellControl{TaskID: p.ID})
