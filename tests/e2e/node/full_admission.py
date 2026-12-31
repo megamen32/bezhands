@@ -1,0 +1,171 @@
+"""Full admission through the packaged node manager and native MCP on an isolated Node."""
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess as sp
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+
+REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / "scripts"))
+from live_canary_native import CanaryFailure, native_rpc
+
+
+def http(origin, path, token=None, body=None, method=None):
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(origin + path, json.dumps(body).encode() if body is not None else None,
+                                 headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as response:
+        return response.status, json.load(response)
+
+
+def exercise(root, origin, ctl, env):
+    def issue(role, label, **extra):
+        status, reply = http(origin, "/admin/api/mcp/issue-token", ctl,
+                             {"client_id": "stand-" + label, "role": role, "ttl_days": 1, **extra})
+        assert status == 200 and reply.get("access_token"), ("issue", label, status)
+        return reply["access_token"], reply["token_id"]
+
+    owner, _ = issue("owner", "owner")
+    client, _ = issue("client", "client")
+    limited, _ = issue("owner", "readonly", access_mode="readonly")
+    revoked, token_id = issue("owner", "revoked")
+    status, _ = http(origin, "/admin/api/clients/" + token_id, ctl, method="DELETE")
+    assert status == 200, ("revoke owner credential", status)
+
+    def rpc(method, params=None, bearer=owner):
+        return native_rpc(origin + "/mcp", bearer, method, params or {}, 1)
+
+    def call(action, *, bearer=owner, **args):
+        return rpc("tools/call", {"name": "full_admission", "arguments": {"action": action, **args}},
+                   bearer)["structuredContent"]
+
+    def denied(bearer, **args):
+        try:
+            assert call("approve", bearer=bearer, **args)["status"] == "failed"
+        except CanaryFailure as exc:
+            assert str(exc) in ("native MCP RPC failure -32003", "native MCP HTTP 401", "native MCP HTTP 403")
+
+    def join(name, invite=None):
+        cmd = [sys.executable, str(REPO / "scripts/gptadmin_node_manage.py"), "join",
+               "--request-admission", "--name", name, "--url", origin, "--endpoint", "http://127.0.0.1:19000",
+               "--identity-file", str(root / name / "identity.json")]
+        if invite:
+            cmd += ["--invitation-stdin"]
+        proc = sp.run(cmd, input=invite, text=True, capture_output=True, env=env, timeout=25)
+        assert not invite or invite not in proc.stderr, "invitation leaked to stderr"
+        return proc
+
+    first = join("new-full")
+    assert first.returncode == 0, ("installer request did not open a pending admission", first.stderr.strip())
+    pending = json.loads(first.stdout)
+    assert pending["status"] == "pending"
+    request_id = pending["request_id"]
+    fingerprint = pending["fingerprint"]
+    assert request_id and len(fingerprint) == 64
+    advertised = rpc("tools/list")["tools"]
+    assert "full_admission" in {tool["name"] for tool in advertised}, "owner discovery"
+    before = call("list")
+    assert len(before["requests"]) == 1
+    row = before["requests"][0]
+    assert (row["request_id"], row["name"], row["fingerprint"], row["role"], row["position"], row["status"]) == (
+        request_id, "shell:new-full", fingerprint, "candidate", "last", "pending")
+    assert before["leader"] and before["roster"]["serial"] and before["roster"]["fresh"]
+    assert len(before["candidates"]) >= 1
+    for bearer in (client, limited, revoked):
+        denied(bearer, request_id=request_id, fingerprint=fingerprint)
+    assert call("approve", request_id=secrets.token_hex(16), fingerprint=fingerprint)["status"] == "failed"
+    assert call("approve", request_id=request_id, fingerprint=secrets.token_hex(32))["status"] == "failed"
+    assert call("approve", request_id=request_id, fingerprint=fingerprint)["status"] == "approved"
+    assert call("approve", request_id=request_id, fingerprint=fingerprint)["status"] == "failed"
+
+    for name, ttl in (("revoked", 120), ("expired", 1)):
+        invitation = call("invite", name="shell:" + name, ttl_seconds=ttl, operation_key=secrets.token_hex(16))
+        assert invitation["status"] == "invited"
+        if name == "revoked":
+            assert call("revoke", request_id=invitation["request_id"])["status"] == "revoked"
+        else:
+            while time.time() < invitation["expires_at"] + 1:
+                time.sleep(.05)
+        refused = join(name, invite=invitation["invitation_url"])
+        assert refused.returncode != 0 and "HTTP 403" in refused.stderr, name
+
+    admitted = join("new-full")
+    assert admitted.returncode == 0, ("approved install join", admitted.stderr.strip())
+    assert json.loads(admitted.stdout)["status"] == "admitted"
+    replay = join("new-full")
+    assert replay.returncode != 0 and "HTTP 403" in replay.stderr, "redemption replay"
+    assert (root / "new-full" / "ordered-invitation.json").is_file()
+    after = call("list")
+    assert after["candidates"][:-1] == before["candidates"]
+    assert after["candidates"][-1]["fingerprint"] == fingerprint
+    assert after["candidates"][-1]["priority"] > max(x["priority"] for x in before["candidates"])
+    assert after["roster"]["serial"] == before["roster"]["serial"] + 1
+
+    print("Full admission: pending identity, owner only, single approval, candidate last, replay/revoked/expired/wrong identity refused")
+
+
+def main():
+    node, tools = map(lambda value: Path(value).resolve(), sys.argv[1:3])
+    with tempfile.TemporaryDirectory(prefix="full-admission-") as work:
+        root = Path(work)
+        cert, key = root / "tls.crt", root / "tls.key"
+        sp.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key,
+                "-out", cert], check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        origin = f"https://127.0.0.1:{port}"
+        node_root = root / "hub"
+        node_root.mkdir()
+        ctl = secrets.token_hex(32)
+        env = dict(PATH=str(tools) + ":" + os.environ["PATH"], HOME=str(root), NO_PROXY="*",
+                   SSL_CERT_FILE=str(cert), GPTADMIN_ROOT=str(node_root), GPTADMIN_CONFIG_DIR=str(node_root),
+                   GPTADMIN_ENV_FILE=str(root / "absent"), GPTADMIN_MESH_MODE="ordered",
+                   GPTADMIN_MESH_ROSTER_BIN=str(tools / "mesh-roster"), GPTADMIN_MESHD_BIN=str(tools / "meshd"),
+                   GPTADMIN_HUB_HOST="127.0.0.1", GPTADMIN_HUB_PORT=str(port), SHELL_NAME="original",
+                   GPTADMIN_ORIGIN_TLS_HOSTS="127.0.0.1", GPTADMIN_ORIGIN_TLS_KEY=str(key),
+                   GPTADMIN_ORIGIN_TLS_CERT=str(cert), PUBLIC_ORIGIN=origin, MCP_RESOURCE=origin + "/mcp",
+                   CTL_TOKEN=ctl, SHELL_TOKEN=secrets.token_hex(24), OAUTH_CLIENT_SECRET=ctl,
+                   GPTADMIN_INSTRUCTION_CONTEXT_REQUIRED="0", SHELLMCP_SELF_REPAIR_DISABLE="1")
+        os.environ["SSL_CERT_FILE"] = str(cert)
+        os.environ["NO_PROXY"] = "*"
+        with (root / "node.log").open("w+") as log, sp.Popen([node], env=env, cwd=root,
+                                                             stdout=log, stderr=log) as proc:
+            try:
+                for _ in range(120):
+                    if proc.poll() is not None:
+                        raise AssertionError("isolated Node exited before readiness")
+                    try:
+                        status, _ = http(origin, "/healthz")
+                        if status == 200:
+                            break
+                    except (OSError, ValueError):
+                        pass
+                    time.sleep(.25)
+                else:
+                    raise AssertionError("HTTPS Node did not become ready")
+                exercise(root, origin, ctl, env)
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except sp.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+
+if __name__ == "__main__":
+    main()

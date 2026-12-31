@@ -500,6 +500,8 @@ jobs:
         fixture="$(mktemp -d)"
         tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
         venv="$RUNNER_TEMP/gptadmin-ordered-browser"
+        sudo unshare -n sh -eu -c 'ip link set lo up; exec python3 -B "$@"' sh \
+          tests/e2e/node/full_admission.py "$fixture/bin/gptadmin-node" "$fixture/bin"
         python3 -B tests/e2e/node/direct_stdio_mesh.py --node "$fixture/bin/gptadmin-node" --mesh "$fixture/bin"
         python3 -B tests/e2e/node/direct_stdio_mesh.py --node "$fixture/bin/gptadmin-node" --mesh "$fixture/bin" --guest
         sudo unshare -n env PLAYWRIGHT_BROWSERS_PATH="$venv/browser" "$venv/bin/python" tests/e2e/node/ordered_mesh.py \
