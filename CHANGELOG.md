@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.8.1] — не выпущен
 
+- Полный релиз остаётся черновиком, если GitHub не подтверждает точный набор проверенных файлов.
+
 ### Добавлено
 
 - Linux: свежая установка `curl | bash` проходит без Python. Пакет роли (Full или Client) несёт нативную программу `bezhands`: она ставит, настраивает, проверяет и обновляет установку (`bezhands setup`, `status`, `update`, `version`); остальные команды принимает Python CLI полной установки, если он есть.
