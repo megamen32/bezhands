@@ -8,34 +8,43 @@
 
 **Проверка и совместимость:** `tests/e2e/node/ordered_mesh.py` проверяет реальный путь и восстановление для заданного комплекта бинарников; сборка не является доказательством работы установленного сервиса. Смешанные версии не следует считать совместимыми без admission-теста: [матрица](VERSIONS.md). При изменении границы Hub/Shell, peer routing или состава пакета обновить Node, связанные карточки и сквозной тест.
 
+## Full и отдельный клиент на macOS
 
-## macOS full and an existing client
+На macOS full заменяет отдельный клиент только в той же учётной записи.
+Адрес `HUB_URL` клиента должен совпадать с `GPTADMIN_NODE_SEED` или
+`PUBLIC_ORIGIN` узла. Если адреса различаются, full оставляет клиент на месте:
+открытого ответа с идентификатором сети нет. Full должен быть связан с хабом
+и принимать команды, а в каталогах `shellmcp-workers` и
+`shellmcp-sequence-workers` не должно быть записей об операциях. Служебные
+записи с точкой в начале имени, включая `.capacity.lock`, не считаются
+операциями.
 
-A native full on macOS replaces an older separate client only in the same user
-account. The client's \`HUB_URL\` must match full's \`GPTADMIN_NODE_SEED\` or
-\`PUBLIC_ORIGIN\`, full must be connected and accepting commands, and both
-\`shellmcp-workers\` and \`shellmcp-sequence-workers\` must be empty. A blocked
-retirement leaves the client alone, logs its reason once, and checks again.
+Если перенос пока невозможен, full не меняет клиент и пишет каждую причину
+в журнал один раз. Первые две минуты после запуска full повторяет проверку
+через пять секунд, затем — через десять минут. Если нет plist клиента
+ни у текущего пользователя, ни в системном каталоге, full не вызывает
+`launchctl`.
 
-Full adds missing child MCP definitions before stopping the old ShellMCP,
-duplicate hub, and their updater. It keeps existing definitions with the same
-ref and endpoint or command. If a ref conflicts, a child still depends on the
-old installation paths, or its protected credential is missing in full, the
-client stays in place and the log identifies the child to fix. Secrets are not
-copied between stores. Check the log after configuring the missing child or
-credential in full.
+До остановки старого клиента, дублирующего хаба и их обновлятора full
+переносит недостающие записи дочерних MCP. Запись с тем же `ref` и тем же
+адресом или командой уже есть у full и не переносится повторно. При конфликте
+`ref`, зависимости от старых путей или отсутствии нужного секрета в full
+клиент остаётся на месте, а в журнале указывается, какой MCP мешает.
+Секреты между хранилищами не копируются.
 
-Full rechecks readiness after stopping the old services and moves the legacy
-LaunchAgent plists and data into one owner-only backup with \`restore.sh\`. The
-existing GrepMesh LaunchAgent stays registered and keeps its original executable
-and configuration paths (which point into the backup). If a retirement step
-fails, full restores the files, registry and previously loaded jobs. If recovery
-itself fails, it keeps the backup and logs how to continue with \`restore.sh\`.
-Running that script explicitly restores the standalone client without rolling
-back subsequent changes to the full MCP registry. It leaves a
-\`.bezhands-keep-client\` marker in the restored client configuration; remove that
-marker only when you want full to attempt retirement again.
+Остановив старые службы, full ещё раз проверяет свою готовность, затем
+переносит их plist и данные в одну папку, доступную только владельцу.
+Зарегистрированный GrepMesh продолжает работать: его прежние пути к
+исполнимым файлам и конфигурации указывают в эту папку. При ошибке full
+возвращает файлы, реестр MCP и ранее запущенные службы. Если сам откат
+не удался, full сохраняет архив и указывает в журнале, как продолжить
+через `restore.sh`.
 
-A root-owned LaunchDaemon is never changed by full; use the explicit command
-shown by \`bezhands status\` to disable and stop it, and set its plist aside. The command keeps its data
-and does not stop GrepMesh.
+Скрипт `restore.sh` возвращает отдельный клиент, не отменяя последующих
+изменений в реестре MCP full. Он записывает в восстановленную конфигурацию
+клиента метку `.bezhands-keep-client`. Удаляйте её только если хотите, чтобы
+full снова попытался убрать клиент.
+
+Системный LaunchDaemon клиента, установленный от root, full не меняет.
+Команда из `bezhands status` отключает и останавливает его и убирает plist
+из каталога запуска. Она не удаляет данные и не останавливает GrepMesh.

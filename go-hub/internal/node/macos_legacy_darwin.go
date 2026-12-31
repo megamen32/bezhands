@@ -18,6 +18,7 @@ import (
 
 	"github.com/megamen32/gptadmin/go-hub/internal/hub"
 	shell "github.com/megamen32/gptadmin/go-shellmcp/runtime"
+	"github.com/megamen32/gptadmin/go-shellmcp/workerstorage"
 )
 
 const rootClientRemoval = `sudo sh -c 'p=/Library/LaunchDaemons/com.gptadmin.shellmcp.plist; launchctl disable system/com.gptadmin.shellmcp && { launchctl bootout system/com.gptadmin.shellmcp || ! launchctl print system/com.gptadmin.shellmcp >/dev/null 2>&1; } && { [ ! -e "$p" ] || { mv -n "$p" "$p.disabled" && [ ! -e "$p" ]; }; }'`
@@ -93,8 +94,6 @@ func StartLegacyClientRetirement(ctx context.Context, cfg hub.Config, execCfg sh
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
 		seen := map[string]bool{}
 		for ctx.Err() == nil {
 			finished, reason := tryLegacyRetirement(ctx, p, cfg, executor, ready)
@@ -107,23 +106,32 @@ func StartLegacyClientRetirement(ctx context.Context, cfg hub.Config, execCfg sh
 			}
 			select {
 			case <-ctx.Done():
-			case <-ticker.C:
+			case <-time.After(legacyRetryDelay(time.Since(started))):
 			}
 		}
 	}()
 	return func() { cancel(); <-done }
 }
 
+func legacyRetryDelay(uptime time.Duration) time.Duration {
+	if uptime < 2*time.Minute {
+		return 5 * time.Second
+	}
+	return 10 * time.Minute
+}
+
 func tryLegacyRetirement(ctx context.Context, p legacyPaths, cfg hub.Config, executor *shell.Server, ready func() bool) (bool, string) {
-	if legacyRootPresent(ctx) {
+	shellPlist := filepath.Join(p.agents, "com.gptadmin.shellmcp.plist")
+	_, plistErr := os.Lstat(shellPlist)
+	userClientPresent := !errors.Is(plistErr, os.ErrNotExist)
+	if legacyRootPresent(ctx, userClientPresent) {
 		return false, legacyBlocker(legacyDecision{root: true})
 	}
 	pending, err := filepath.Glob(filepath.Join(p.archiveRoot, "legacy-client-*", "pending"))
 	if err != nil || len(pending) != 0 {
 		return false, "unfinished legacy retirement; run restore.sh from its backup before retrying"
 	}
-	shellPlist := filepath.Join(p.agents, "com.gptadmin.shellmcp.plist")
-	if _, err := os.Lstat(shellPlist); errors.Is(err, os.ErrNotExist) {
+	if !userClientPresent {
 		return false, ""
 	}
 	if !legacyOwnedPath(p.etc, true) || !legacyOwnedPath(p.install, true) || !legacyOwnedPath(p.agents, true) || !legacyOwnedPath(shellPlist, false) {
@@ -190,9 +198,14 @@ func tryLegacyRetirement(ctx context.Context, p legacyPaths, cfg hub.Config, exe
 	return true, "legacy client archived; restore.sh is in the Full backup directory"
 }
 
-func legacyRootPresent(ctx context.Context) bool {
+func legacyRootPresent(ctx context.Context, userClientPresent bool) bool {
 	if _, err := os.Lstat("/Library/LaunchDaemons/com.gptadmin.shellmcp.plist"); !errors.Is(err, os.ErrNotExist) {
 		return true
+	}
+	// Only check for a still-loaded system job without a plist when a user
+	// client is a candidate for retirement.
+	if !userClientPresent {
+		return false
 	}
 	_, err := legacyLaunchctl(ctx, "print", "system/com.gptadmin.shellmcp")
 	return err == nil
@@ -224,16 +237,27 @@ func legacyWorkersIdle(identity string) bool {
 		if err != nil {
 			return false
 		}
-		names, err := dir.Readdirnames(1)
+		idle := legacyWorkerDirectoryIdle(dir)
 		dir.Close()
-		if len(names) != 0 || err == nil {
-			return false
-		}
-		if !errors.Is(err, io.EOF) {
+		if !idle {
 			return false
 		}
 	}
 	return true
+}
+
+func legacyWorkerDirectoryIdle(dir *os.File) bool {
+	for {
+		names, err := dir.Readdirnames(64)
+		for _, name := range names {
+			if workerstorage.IsOperationEntry(name) {
+				return false
+			}
+		}
+		if err != nil {
+			return errors.Is(err, io.EOF)
+		}
+	}
 }
 
 func legacyLaunchctl(ctx context.Context, args ...string) ([]byte, error) {

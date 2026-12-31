@@ -5,6 +5,7 @@ package node
 import (
 	"strings"
 	"testing"
+	"time"
 
 	shell "github.com/megamen32/gptadmin/go-shellmcp/runtime"
 )
@@ -54,5 +55,18 @@ func TestPlanLegacyChildren(t *testing.T) {
 				t.Fatalf("got %d additions, error %v", len(got), err)
 			}
 		})
+	}
+}
+
+func TestLegacyRetryDelay(t *testing.T) {
+	for uptime, want := range map[time.Duration]time.Duration{
+		0:                 5 * time.Second,
+		119 * time.Second: 5 * time.Second,
+		2 * time.Minute:   10 * time.Minute,
+		24 * time.Hour:    10 * time.Minute,
+	} {
+		if got := legacyRetryDelay(uptime); got != want {
+			t.Errorf("retry after %s of uptime: got %s, want %s", uptime, got, want)
+		}
 	}
 }
