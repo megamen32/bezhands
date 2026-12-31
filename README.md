@@ -2,9 +2,9 @@
 
 [Русский](README.ru.md) · [简体中文](README.zh.md)
 
-Give your AI assistant a way to run approved commands on your own machines—and get the result back in the conversation.
+Give your AI assistant a way to run approved commands on your own machines and bring the results back into the chat.
 
-![Fictional workbench: an AI request passes through BezHands Hub to a Client and returns a result; all sample data is invented](docs/assets/readme-workbench.svg)
+![A fictional AI chat: BezHands runs pwd on Paper Moon and the assistant reports the working folder](docs/assets/readme-chat-en.svg)
 
 ## Install
 
@@ -20,16 +20,17 @@ Windows PowerShell:
 iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 ```
 
-The installer sets up BezHands Full. Follow its prompts; when setup finishes, connect an MCP client to the printed Server address ending in `/mcp` and sign in. Ask it to run `pwd` on the approved Client to see your first result.
-
-Legacy connections stay valid until their owner explicitly rotates or removes them.
+1. Follow the BezHands Full installer’s prompts. Connect your AI’s MCP client to the hub URL it prints, ending in `/mcp`, and sign in.
+2. Ask your AI to run `pwd` on an approved machine. It should report the working folder in the chat.
 
 ## Advanced
 
-- [Start here: setup and connect an AI client](docs/GETTING_STARTED.md)
-- [Run your own Server and connect Clients](docs/ADAPTERS.md)
-- [Recovery and outage behavior](docs/OFFLINE_RECOVERY.md)
-- [Connection rights and key changes](docs/CONNECTION_RIGHTS.md)
-- [Measured memory](docs/README_MEMORY.md)
-- [Releases](https://github.com/megamen32/bezhands/releases) · [Install options and GitHub fallback](docs/INSTALL_PATHS.md) · [macOS DMG and checksum](docs/INSTALL_PATHS.md#macos-full-dmg)
+- [Run your own hub and add a machine](docs/GETTING_STARTED.md)
+- [Connect an AI client](docs/ADAPTERS.md)
+- [Troubleshoot outages and recover](docs/OFFLINE_RECOVERY.md)
+- [Connection permissions](docs/CONNECTION_RIGHTS.md) · [Legacy keys and rotation](docs/CONFIGURATION.md#legacy-bearer-migration)
+- [Measured memory use](docs/README_MEMORY.md)
+- [Install just the client or use the GitHub fallback](docs/INSTALL_PATHS.md#install-commands)
+- [macOS DMG and checksum](docs/INSTALL_PATHS.md#macos-full-dmg)
 - [Architecture and components](docs/ECOSYSTEM.md) · [Security notes](docs/SECURITY_DOCS.md)
+- [Releases](https://github.com/megamen32/bezhands/releases)

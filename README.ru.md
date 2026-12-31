@@ -2,9 +2,9 @@
 
 [English](README.md) · [简体中文](README.zh.md)
 
-Дайте AI-помощнику запускать разрешённые команды на ваших устройствах и получать результат прямо в ответ.
+С BezHands ИИ-помощник может запускать разрешённые команды на ваших машинах и показывать результаты прямо в чате.
 
-![Вымышленная рабочая сцена: запрос AI проходит через хаб BezHands к клиенту и возвращается с результатом; данные придуманы](docs/assets/readme-workbench.svg)
+![Вымышленный чат: BezHands выполняет pwd на Paper Moon, а ИИ сообщает рабочую папку](docs/assets/readme-chat-ru.svg)
 
 ## Установка
 
@@ -20,16 +20,17 @@ Windows PowerShell:
 iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 ```
 
-Установщик настроит BezHands Full. Следуйте подсказкам; после настройки подключите MCP-клиент к напечатанному адресу сервера с `/mcp` и войдите. Попросите выполнить `pwd` на одобренном клиенте — так вы получите первый результат.
-
-Старые подключения действуют, пока владелец явно не сменит или не удалит их.
+1. Следуйте подсказкам установщика BezHands Full. Подключите MCP-клиент вашего ИИ к адресу хаба с `/mcp`, который выведет установщик, и войдите.
+2. Попросите ИИ выполнить `pwd` на одобренной машине. В чате появится путь к рабочей папке.
 
 ## Для продвинутых
 
-- [Начало работы: настройка и подключение AI-клиента](docs/GETTING_STARTED.md)
-- [Свой сервер и подключение клиентов](docs/ADAPTERS.md)
-- [Восстановление и поведение при сбоях](docs/OFFLINE_RECOVERY.md)
-- [Права подключений и смена ключей](docs/CONNECTION_RIGHTS.md)
-- [Замер памяти](docs/README_MEMORY.md)
-- [Релизы](https://github.com/megamen32/bezhands/releases) · [Варианты установки и запасной путь через GitHub](docs/INSTALL_PATHS.md) · [DMG для macOS и checksum](docs/INSTALL_PATHS.md#macos-full-dmg)
-- [Архитектура и компоненты](docs/ECOSYSTEM.md) · [заметки о безопасности](docs/SECURITY_DOCS.md)
+- [Поднять свой хаб и добавить машину](docs/GETTING_STARTED.md)
+- [Подключить ИИ-клиент](docs/ADAPTERS.md)
+- [Что делать при сбоях](docs/OFFLINE_RECOVERY.md)
+- [Права подключений](docs/CONNECTION_RIGHTS.md) · [Старые ключи и их замена](docs/CONFIGURATION.md#legacy-bearer-migration)
+- [Замеры памяти](docs/README_MEMORY.md)
+- [Установить только клиент или скачать с GitHub](docs/INSTALL_PATHS.md#install-commands)
+- [Образ DMG для macOS и контрольная сумма](docs/INSTALL_PATHS.md#macos-full-dmg)
+- [Архитектура и компоненты](docs/ECOSYSTEM.md) · [Настройки безопасности](docs/SECURITY_DOCS.md)
+- [Релизы](https://github.com/megamen32/bezhands/releases)

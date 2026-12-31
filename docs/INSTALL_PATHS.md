@@ -56,6 +56,8 @@ curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install
 iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 ```
 
+To install only the client on a fresh machine, see [Install an agent on a target machine](GETTING_STARTED.md#2-install-an-agent-on-a-target-machine).
+
 ### Give an existing client root rights
 
 A client that already runs in user-mode becomes the system one with a single
