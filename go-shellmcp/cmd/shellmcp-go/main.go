@@ -53,6 +53,20 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "sign-v06-command":
+			if err := signV06Command(os.Args[2:], os.Stdout); err != nil {
+				log.Fatal(err)
+			}
+			return
+		case "send-v06":
+			if err := sendV06(ctx, os.Args[2:], os.Stdout); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+	}
 	if handled, err := server.DetachedWorkerCLI(ctx, os.Args[1:]); handled {
 		if err != nil {
 			log.Fatal(err)
