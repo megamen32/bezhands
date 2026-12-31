@@ -19,6 +19,7 @@ first browser step runs.
 import argparse
 import datetime
 import fcntl
+import html
 import json
 import os
 import platform
@@ -93,6 +94,27 @@ def parse_public_url(text):
         no_address = ('Готово, но адреса в интернете' in text or 'Hub URL: —' in text)
         raise StepFailure('the installer gave no public address' + (' (it says the server has no address yet)' if no_address else ''))
     return found.group(1).rstrip('.,;')
+
+
+def is_connect_page(body):
+    """Whether the hub's /connect page answered: the Russian guide from 1280 or the English page published before. Pure."""
+    return 'Подключите свой ИИ' in body or 'Connect to BezHands' in body
+
+
+def mcp_address_of(page_text):
+    """The MCP address the /connect page gives a person, and whether the page is the published English one. Pure.
+
+    The published page shows only the Hub URL and keeps the MCP address in its data block; the guide has a copy button."""
+    shown = set(re.findall(r'data-copy="(https://[^"]+/mcp)"', page_text))
+    if shown:
+        if len(shown) != 1:
+            raise StepFailure(f'the connect page shows {len(shown)} different MCP addresses')
+        return shown.pop(), False
+    block = re.search(r'id="connection-data">(.*?)</script>', page_text, re.S)
+    try:
+        return json.loads(html.unescape(block.group(1)))['mcp_endpoint'], True
+    except (AttributeError, ValueError, KeyError, TypeError) as error:
+        raise StepFailure('the connect page shows no MCP address') from error
 
 
 def public_log(text):
@@ -565,7 +587,7 @@ def public_address(world):
             status, body = https_get(world.origin + '/connect')
         except OSError as error:   # the tunnel is still coming up
             raise NotYet(f'the public address does not answer yet: {error}') from error
-        if status != 200 or 'Подключите свой ИИ' not in body:
+        if status != 200 or not is_connect_page(body):
             raise NotYet(f'the /connect page answered {status}')
         return True
 
@@ -580,12 +602,14 @@ def connect_page(world):
     warning = page.locator('[data-reach="missing"]')
     if warning.count():
         raise StepFailure('the connect page says there is no public address: ' + tail(warning.inner_text()))
-    addresses = set(page.locator('button.copy[data-copy$="/mcp"]').evaluate_all('(nodes) => nodes.map((node) => node.dataset.copy)'))
-    if len(addresses) != 1:
-        raise StepFailure(f'the connect page shows {len(addresses)} different MCP addresses')
-    world.mcp_url = addresses.pop()
-    world.guess('connect_page', 'Страница /connect ведёт программу на компьютере в панель за токеном («+ Добавить подключение»); '
-                'голый адрес MCP, который нужен OAuth-клиенту вроде Inspector, спрятан в «Другая программа → Если программа спросит адрес отдельно».')
+    world.mcp_url, published = mcp_address_of(page.content())
+    if published:
+        world.guess('connect_page', 'Страница /connect на английском («Connect your MCP client») показывает только адрес Hub. Адрес MCP, '
+                    'который спрашивает OAuth-клиент вроде Inspector, на ней не виден: он есть в последней строке установщика '
+                    '«ChatGPT MCP / Claude: …/mcp» и в данных страницы (/connect.json).')
+    else:
+        world.guess('connect_page', 'Страница /connect ведёт программу на компьютере в панель за токеном («+ Добавить подключение»); '
+                    'голый адрес MCP, который нужен OAuth-клиенту вроде Inspector, спрятан в «Другая программа → Если программа спросит адрес отдельно».')
     return world.mcp_url
 
 
