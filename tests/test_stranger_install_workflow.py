@@ -36,7 +36,7 @@ def test_job_runs_nightly_by_hand_and_when_its_own_files_change_in_a_pr():
     assert 'GITHUB_STEP_SUMMARY' in walk['run'] and 'pipefail' in walk['run']
     upload = next(step for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@'))
     assert upload['if'] == 'always()'
-    assert {'install.log', 'uninstall.log'} <= set(path.strip().split('/')[-1] for path in upload['with']['path'].splitlines())
+    assert {'install.log', 'uninstall.log', 'inspector.log'} <= set(path.strip().split('/')[-1] for path in upload['with']['path'].splitlines())
 
 
 def test_install_commands_are_the_ones_the_readme_shows_and_the_path_ends_with_uninstall():
@@ -98,6 +98,26 @@ def test_targets_are_found_by_the_names_discover_gives():
     assert scenario.find_child(payload, 'shell:box', 'stranger-child') == 'mcp:shell:box:stranger-child'
     with pytest.raises(scenario.NotYet):
         scenario.find_child({'servers': payload['servers'][:2]}, 'shell:box', 'stranger-child')
+    # The published hub (and 1280) names every target by a short route hint instead of its full id.
+    published = {'context': 'ic1_x', 'servers': [
+        {'server_id': 'hub', 'kind': 'hub', 'status': 'online'},
+        {'server_id': 'h1a2b3c4d5e6f', 'name': 'box', 'kind': 'virtual_shell', 'status': 'online', 'target_title': 'Shell: box'},
+        {'server_id': 'f1a2b3c4d5e6f', 'name': 'box', 'kind': 'virtual_file', 'status': 'online'},
+        {'server_id': 'c9f8e7d6c5b4a', 'name': 'stranger-child', 'kind': 'child_mcp', 'status': 'online', 'host': 'box',
+         'target_title': 'stranger-child', 'meta': {'child_ref': 'stranger-child'}},
+    ]}
+    assert scenario.find_host(published) == 'h1a2b3c4d5e6f'
+    assert scenario.find_child(published, 'h1a2b3c4d5e6f', 'stranger-child') == 'c9f8e7d6c5b4a'
+    with pytest.raises(scenario.StepFailure) as failure:
+        scenario.find_host({'servers': [dict(row, status='awaiting_approval') for row in published['servers']]})
+    assert 'h1a2b3c4d5e6f awaiting_approval' in str(failure.value)
+
+
+def test_every_mcp_client_exchange_is_kept_with_the_run_redacted():
+    log = scenario.exchanges_log([('discover', 5, '{"result": {"structuredContent": {"servers": []}}}',
+                                  'token abcdefghijklmnopqrstuvwxyz012345 refused')])
+    assert 'discover (exit 5)' in log and '"servers": []' in log and 'refused' in log
+    assert 'abcdefghijklmnopqrstuvwxyz012345' not in log
 
 
 def test_facade_tool_is_asked_once_for_the_instruction_context():
