@@ -364,7 +364,7 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
         "github.event_name == 'workflow_dispatch' && inputs.windows_updater_only == true"
     )
     assert native["jobs"]["windows"]["needs"] == "windows-package"
-    expanded_jobs = 0
+    expanded_jobs = {"full": 0, "fast_only": 0}
     for name, job in jobs.items():
         children = [job]
         if job.get("uses", "").startswith("./.github/workflows/"):
@@ -376,9 +376,10 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
             ]
         for child in children:
             matrix = child.get("strategy", {}).get("matrix", {})
-            expanded_jobs += len(matrix["include"]) if "include" in matrix else math.prod(len(values) for values in matrix.values())
-    # 46 after retiring the obsolete failover matrix.
-    assert expanded_jobs == 46
+            lane = "fast_only" if name in full_skips else "full"
+            expanded_jobs[lane] += len(matrix["include"]) if "include" in matrix else math.prod(len(values) for values in matrix.values())
+    # Preserve the full graph; the independent fast jobs add one detector and three builds.
+    assert expanded_jobs == {"full": 46, "fast_only": 4}
 
     visiting, visited = set(), set()
 

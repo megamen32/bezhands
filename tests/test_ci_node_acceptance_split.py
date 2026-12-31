@@ -61,7 +61,10 @@ class NodeAcceptanceSplit(unittest.TestCase):
             matrix=job.get('strategy',{}).get('matrix',{})
             count=len(matrix['include']) if 'include' in matrix else math.prod(len(v) for v in matrix.values())
             limit=job.get('strategy',{}).get('max-parallel',count)
-            if isinstance(limit,str): limit=int(re.search(r'\\|\\| (\\d+) \\}\\}',limit).group(1))
+            if isinstance(limit, str):
+                full_limit = re.search(r'\|\| (\d+) \}\}$', limit)
+                self.assertIsNotNone(full_limit, limit)
+                limit = int(full_limit.group(1))
             return min(count,limit)
         self.assertEqual(sum(expanded(job) for job in initial.values()),13)
         for name in ('node-runtime-acceptance', 'desktop-installers'):

@@ -77,7 +77,7 @@ jobs:
       run: |
         set -euo pipefail
         if [[ "$EVENT" == push ]]; then
-          printf 'windows=false\\ndarwin=false\\n' >> "$GITHUB_OUTPUT"
+          printf '%s\n' windows=false darwin=false >> "$GITHUB_OUTPUT"
         else
           test "$EVENT" = pull_request
           python3 "$GITHUB_WORKSPACE/tools/ci_platform_changes.py" "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
