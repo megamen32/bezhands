@@ -58,6 +58,9 @@ type updateTurnAnswer struct {
 	Behind    bool          `json:"behind,omitempty"`
 	Running   updateRelease `json:"running"`
 	Absent    []string      `json:"absent,omitempty"`
+	// Former is a voter of 1279: it is there, asks nobody before its own update
+	// and cannot answer. REMOVE_AFTER(1280).
+	Former bool `json:"-"`
 }
 
 type updateTurns struct {
@@ -118,6 +121,9 @@ func (t *updateTurns) finish() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.finished = true
+	if !t.back { // The turn ends all the same: the others are told on arrival.
+		t.own, t.granted = time.Time{}, false
+	}
 	return t.back
 }
 
@@ -209,6 +215,8 @@ func updateTurnRefusal(self string, group orderedElectorate, leads bool, target 
 		answer, answered := answers[id]
 		switch {
 		case id == self:
+		case answer.Former:
+			agreed++
 		case (!answered || answer.Behind) && missed(id):
 		case !answered:
 			return name(id) + " не отвечает"
@@ -257,6 +265,15 @@ func ownDisplayName() string {
 	return name[:min(64, len(name))]
 }
 
+// beforeUpdateTurns reports whether a voter that left the question unanswered
+// runs 1279 and is well. A newer one that hangs or is off does not count as one.
+// REMOVE_AFTER(1280).
+func (o *orderedControl) beforeUpdateTurns(ctx context.Context, id string) bool {
+	raw, err := o.sendMesh(ctx, id, "ordered-admission-v1")
+	var other orderedObservation
+	return err == nil && json.Unmarshal(raw, &other) == nil && other.Node == id && !other.Turns
+}
+
 // askUpdateTurn sends one question to every other voter at once.
 func (o *orderedControl) askUpdateTurn(ctx context.Context, ids []string, ask updateTurnAsk) map[string]updateTurnAnswer {
 	ctx, cancel := context.WithTimeout(ctx, updateTurnTimeout)
@@ -273,7 +290,10 @@ func (o *orderedControl) askUpdateTurn(ctx context.Context, ids []string, ask up
 			raw, err := o.sendMesh(ctx, id, map[string]any{updateTurnKey: ask})
 			var answer updateTurnAnswer
 			if err != nil || json.Unmarshal(raw, &answer) != nil || answer.Node != id || answer.Challenge != ask.Challenge {
-				return
+				if !o.beforeUpdateTurns(ctx, id) {
+					return
+				}
+				answer = updateTurnAnswer{Former: true}
 			}
 			o.turns.named(id, answer.Name)
 			mu.Lock()

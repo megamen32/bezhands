@@ -81,6 +81,10 @@ func TestWhoHasToAgree(t *testing.T) {
 		"one is behind for long":       {true, map[string]updateTurnAnswer{"b": yes(target, "c"), "c": {Why: "не догнал", Behind: true}}, []string{"c"}, ""},
 		"one is behind since today":    {false, map[string]updateTurnAnswer{"b": yes(old), "c": {Why: "не догнал", Behind: true}}, nil, "c: не догнал"},
 		"two are behind for long":      {false, map[string]updateTurnAnswer{"b": {Behind: true}, "c": {Behind: true}}, []string{"b", "c"}, "без этого сервера не останется большинства"},
+		// REMOVE_AFTER(1280)
+		"both run 1279":                {true, map[string]updateTurnAnswer{"b": {Former: true}, "c": {Former: true}}, nil, ""},
+		"one runs 1279, one refuses":   {false, map[string]updateTurnAnswer{"b": {Former: true}, "c": {Why: "занят"}}, nil, "c: занят"},
+		"one runs 1279, one is silent": {false, map[string]updateTurnAnswer{"b": {Former: true}}, nil, "c не отвечает"},
 		"the coordinator with one off": {true, map[string]updateTurnAnswer{"b": yes(target, "c")}, []string{"c"}, ""},
 	} {
 		if got := updateTurnRefusal("a", group, tc.leads, target, tc.answers, tc.gone, func(id string) string { return id }); got != tc.want {
@@ -129,6 +133,11 @@ func TestAHubIsBackWhenItsInstallerIsThrough(t *testing.T) {
 	}
 	if !turns.finish() {
 		t.Fatal("a Hub that was never stopped is told at once")
+	}
+	// Its next installer gave up before this Hub was back.
+	early := &updateTurns{started: now}
+	if early.begin(now) != nil || !early.grant() || early.finish() || !early.arrive(now.Add(time.Second)) {
+		t.Fatal("the others are held for a turn that nobody uses")
 	}
 	// Nobody speaks for a Hub that was only restarted, or whose installer died.
 	silent := &updateTurns{started: now}
