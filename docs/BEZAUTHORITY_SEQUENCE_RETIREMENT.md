@@ -1,9 +1,9 @@
 # BezAuthority 1260: sequenced executor receipts
 
-The current executor may reclaim an acknowledged completed record once its
-replay window expires. A later request presenting that opaque key can be
-admitted as new. Do not silently change this legacy contract: keep new
-semantics behind an explicit, negotiated capability.
+The executor uses the sequence-v1 admission and retirement contract for
+ordinary commands. A completed record is never silently admitted as new after
+its replay window: a matching retired sequence returns `TOO_OLD`, while
+unknown outcomes remain fail-closed.
 
 ## Sequenced admission contract
 
@@ -36,12 +36,12 @@ semantics behind an explicit, negotiated capability.
   reusing receipts. OAuth refresh of an existing lineage is distinct from
   creation of a sibling grant.
 
-## Native wire (opt-in)
+## Native wire
 
-The Hub flag is `GPTADMIN_OPERATION_SEQUENCE_V1=1`; the executor flag
-is `SHELLMCP_OPERATION_SEQUENCE_V1=1`. Both default off. A v1 executor
+Sequence-v1 is the ordinary native route in release 1.2.8.1. There are no
+operator feature flags or legacy sequence route. Every supported executor
 advertises its capability inside its authenticated durable queue poll.
-A job waits if its worker has not opted in or the executor identity changed.
+A job waits until its worker advertises the capability and the executor identity is stable.
 
 Use the native ShellMCP endpoint and ordinary `tools/call` for `shell_exec`.
 Set the following request parameters with a stable client operation ID and a
@@ -90,12 +90,12 @@ execute, and a second operation on the same live sequence does not run. The
 storage-failure fixture refuses admission with no effect. This is not a
 power-loss or filesystem crash-atomicity simulation.
 
-Keep flags off until the client supplies durable stream-scoped sequences and
-all required ingress/executor paths have passed mixed-version and restart
-acceptance. This change does not add automatic retries or new authorization
-lineages, or install sequence support in BezHarness.
+The client must supply durable stream-scoped sequences and all required
+ingress/executor paths must pass mixed-version and restart acceptance. This
+change does not add automatic retries or new authorization lineages, or install
+sequence support in BezHarness.
 
-### Executor admission pin (opt-in)
+### Executor admission pin
 
 The Hub also requires a private deployment allowlist:
 `GPTADMIN_OPERATION_SEQUENCE_EXECUTOR_PINS` = a JSON object mapping canonical

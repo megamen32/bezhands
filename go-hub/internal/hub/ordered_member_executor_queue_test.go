@@ -234,7 +234,6 @@ func orderedCoordinatorQueueRetry(t *testing.T, operationField string, sequenced
 		owner.mu.Lock()
 		pin := owner.taskMachineIdentityLocked("shell:mac")
 		owner.mu.Unlock()
-		t.Setenv("GPTADMIN_OPERATION_SEQUENCE_V1", "1")
 		t.Setenv("GPTADMIN_OPERATION_SEQUENCE_EXECUTOR_PINS", `{"shell:mac":`+mustJSONString(pin)+`}`)
 		cfg := FromEnv()
 		owner.mu.Lock()

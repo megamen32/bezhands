@@ -4056,3 +4056,9 @@ func TestFromEnvReadsActionSyncWait(t *testing.T) {
 		t.Fatalf("ActionSyncWait=%s", got)
 	}
 }
+
+func TestFromEnvAlwaysEnablesNativeOperationSequence(t *testing.T) {
+	if cfg := FromEnv(); !cfg.OperationSequenceV1 {
+		t.Fatal("native operation sequence must be the ordinary route")
+	}
+}
