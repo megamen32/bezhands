@@ -52,20 +52,22 @@ class NodeAcceptanceSplit(unittest.TestCase):
             self.assertFalse(gates[0].get('continue-on-error'))
 
     def test_initial_runner_wave_and_fast_tier_unchanged(self):
-        initial = {name: job for name,job in self.jobs.items() if not job.get('needs')}
+        full_skips = {'go-cross-compile-platforms', 'platform-change-detect'}
+        initial = {name: job for name, job in self.jobs.items()
+                   if name not in full_skips and not (set(job.get('needs', [])) - full_skips)}
         self.assertEqual(set(initial), {'go-unit-tests','node-artifact',
             'candidate-client-contract','macos-release-packages','public-python','release-platform-critical'})
         def expanded(job):
             matrix=job.get('strategy',{}).get('matrix',{})
             count=len(matrix['include']) if 'include' in matrix else math.prod(len(v) for v in matrix.values())
             limit=job.get('strategy',{}).get('max-parallel',count)
-            if isinstance(limit,str): limit=int(re.search(r'\|\| (\d+) \}\}',limit).group(1))
+            if isinstance(limit,str): limit=int(re.search(r'\\|\\| (\\d+) \\}\\}',limit).group(1))
             return min(count,limit)
         self.assertEqual(sum(expanded(job) for job in initial.values()),13)
-        self.assertEqual(self.jobs['node-runtime-acceptance']['if'],self.jobs['node-artifact']['if'])
-        self.assertEqual(self.jobs['desktop-installers']['if'],self.jobs['node-artifact']['if'])
+        for name in ('node-runtime-acceptance', 'desktop-installers'):
+            self.assertEqual(self.jobs[name]['if'], self.jobs['go-unit-tests']['if'])
         script=self.jobs['ci-gate']['steps'][0]['run']
-        results={name:{'result':'success'} for name in self.jobs['ci-gate']['needs']}
+        results={name:{'result':'skipped' if name in full_skips else 'success'} for name in self.jobs['ci-gate']['needs']}
         def admitted(payload):
             return subprocess.run(['bash','-c',script],env=dict(os.environ,FULL_TIER='true',RESULTS=json.dumps(payload)),capture_output=True,timeout=5).returncode==0
         self.assertTrue(admitted(results))

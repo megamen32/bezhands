@@ -53,6 +53,35 @@ jobs:
         python3 tools/ci_test_shards.py file-size --base "$base"
     - name: No replaced code past its removal term
       run: python3 scripts/check_remove_after.py
+  platform-change-detect:
+    name: Detect platform-specific source changes
+    if: ${{ startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      windows: ${{ steps.diff.outputs.windows }}
+      darwin: ${{ steps.diff.outputs.darwin }}
+    steps:
+    - name: Checkout the PR merge commit and its parents
+      if: github.event_name == 'pull_request'
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        fetch-depth: 2
+    - name: Detect platform-specific PR changes
+      id: diff
+      shell: bash
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.sha }}
+        EVENT: ${{ github.event_name }}
+      run: |
+        set -euo pipefail
+        if [[ "$EVENT" == push ]]; then
+          printf 'windows=false\\ndarwin=false\\n' >> "$GITHUB_OUTPUT"
+        else
+          test "$EVENT" = pull_request
+          python3 "$GITHUB_WORKSPACE/tools/ci_platform_changes.py" "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
+        fi
   go-unit-tests:
     if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Go source regressions (${{ matrix.os }}, shard ${{ matrix.shard }})
@@ -298,8 +327,47 @@ jobs:
           ${{ runner.temp }}/gptadmin-go-build
           ${{ runner.temp }}/gptadmin-go-mod
         key: ${{ steps.go-cache.outputs.cache-primary-key }}
+  go-cross-compile-platforms:
+    name: Go compile (${{ matrix.goos }}/${{ matrix.goarch }})
+    if: ${{ startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - goos: windows
+          goarch: amd64
+        - goos: darwin
+          goarch: amd64
+        - goos: darwin
+          goarch: arm64
+    steps:
+    - name: Checkout exact source
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - name: Setup Go
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      with:
+        go-version: 1.27.2
+        cache: false
+    - name: Compile Go modules for the target platform (without running)
+      shell: bash
+      env:
+        GOOS: ${{ matrix.goos }}
+        GOARCH: ${{ matrix.goarch }}
+        CGO_ENABLED: '0'
+      run: |
+        set -euo pipefail
+        modules=(bezhook computer-use-adapter go-hub go-proxyrelay go-shellmcp)
+        # The macOS tray needs Apple's native CGO toolchain; the Windows tray does not.
+        if [[ "$GOOS" == windows ]]; then modules+=(desktop-status); fi
+        for module in "${modules[@]}"; do
+          echo "Compiling $module for $GOOS/$GOARCH"
+          (cd "$module" && go build ./...)
+        done
   node-artifact:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    needs: [platform-change-detect]
+    if: ${{ !cancelled() && (!startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') || (needs.platform-change-detect.result == 'success' && needs.platform-change-detect.outputs.darwin == 'true')) }}
     name: Exact Node package (${{ matrix.platform }}/${{ matrix.arch }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -857,7 +925,8 @@ jobs:
           --package build/gptadmin-hub.tar.gz \
           --local-origin
   macos-release-packages:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    needs: [platform-change-detect]
+    if: ${{ !cancelled() && (!startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') || (needs.platform-change-detect.result == 'success' && needs.platform-change-detect.outputs.darwin == 'true')) }}
     name: Verify both macOS ShellMCP release packages
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1009,7 +1078,8 @@ jobs:
           .tmp/node-packages/bezhands-full-darwin-amd64.tar.gz
     name: Run exact macOS release package
   windows-shellmcp:
-    needs: [node-artifact]
+    needs: [node-artifact, platform-change-detect]
+    if: ${{ !cancelled() && ((!startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && needs.node-artifact.result == 'success') || (needs.platform-change-detect.result == 'success' && needs.platform-change-detect.outputs.windows == 'true')) }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -1299,6 +1369,8 @@ jobs:
     - new-source-size
     - go-unit-tests
     - go-unit-tests-linux
+    - go-cross-compile-platforms
+    - platform-change-detect
     - node-artifact
     - node-runtime-acceptance
     - android-dns
@@ -1325,13 +1397,21 @@ jobs:
         python3 - <<'PY'
         import json,os
         results=json.loads(os.environ['RESULTS'])
-        # Fast tier: these jobs must succeed and every other job may only be
-        # skipped. Full tier: every job must succeed. Unknown tier fails.
-        fast={'new-source-size','go-unit-tests-linux','public-python'}
-        full={'true':True,'false':False}[os.environ['FULL_TIER']]
-        assert results and (fast | {'node-runtime-acceptance'}) <= set(results), results
+        fast_only={'go-cross-compile-platforms','platform-change-detect'}
+        fast={'new-source-size','go-unit-tests-linux','public-python'} | fast_only
+        platform_jobs={'windows': {'windows-shellmcp'},
+                       'darwin': {'node-artifact','macos-release-packages','macos-build'}}
+        assert fast | set.union(*platform_jobs.values()) | {'node-runtime-acceptance'} <= results.keys(), results
+        if {'true':True,'false':False}[os.environ['FULL_TIER']]:
+            required=results.keys()-fast_only
+        else:
+            required=fast.copy()
+            platforms=results['platform-change-detect'].get('outputs',{})
+            for platform,jobs in platform_jobs.items():
+                if {'true':True,'false':False}[platforms[platform]]:
+                    required.update(jobs)
         bad={name:job['result'] for name,job in results.items()
-             if job['result']!=('success' if full or name in fast else 'skipped')}
+             if job['result']!=('success' if name in required else 'skipped')}
         assert not bad, bad
         PY
     - name: Checkout source for exact Linux Node acceptance attestation

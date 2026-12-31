@@ -42,7 +42,8 @@ def test_public_product_gate_requires_all_actual_product_jobs():
     expected = {'go-unit-tests', 'go-unit-tests-linux', 'admin-ui-build',
                 'installer-e2e-linux', 'candidate-client-contract', 'macos-release-packages', 'macos-build',
                 'windows-shellmcp', 'public-python', 'browser-acceptance', 'android-dns', 'node-artifact', 'node-runtime-acceptance', 'desktop-installers',
-                'release-platform-critical', 'release-platform-android', 'release-platform', 'new-source-size'}
+                'release-platform-critical', 'release-platform-android', 'release-platform', 'new-source-size',
+                'go-cross-compile-platforms', 'platform-change-detect'}
     assert set(gate['needs']) == expected
     assert set(gate['needs']) == set(workflow['jobs']) - {'ci-gate'}
     script = gate['steps'][0]['run']
@@ -50,16 +51,18 @@ def test_public_product_gate_requires_all_actual_product_jobs():
         env = dict(os.environ, RESULTS=json.dumps(results), FULL_TIER=full_tier)
         return subprocess.run(['bash', '-c', script], env=env,
                               capture_output=True, timeout=5).returncode == 0
-    results = {job: {'result': 'success'} for job in expected}
+    fast_only = {'go-cross-compile-platforms', 'platform-change-detect'}
+    results = {job: {'result': 'skipped' if job in fast_only else 'success'} for job in expected}
     assert admitted(results)
     assert not admitted({})
     assert not admitted(results, full_tier='')
     for job in expected:
-        for status in ('failure', 'cancelled', 'skipped'):
+        for status in {'failure', 'cancelled', 'skipped', 'success'} - {results[job]['result']}:
             assert not admitted({**results, job: {'result': status}})
-    # Fast tier (release/<VERSION> pushes): three source gates succeed, the rest are skipped.
-    fast = {'new-source-size', 'go-unit-tests-linux', 'public-python'}
+    # Ordinary fast tier: conditional platform jobs do not consume native runners.
+    fast = {'new-source-size', 'go-unit-tests-linux', 'public-python'} | fast_only
     fast_results = {job: {'result': 'success' if job in fast else 'skipped'} for job in expected}
+    fast_results['platform-change-detect']['outputs'] = {'windows': 'false', 'darwin': 'false'}
     assert admitted(fast_results, full_tier='false')
     assert not admitted(fast_results)
     for job in expected:
