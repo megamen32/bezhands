@@ -4,19 +4,24 @@ Validates that install scripts exist, have correct shebangs, and reference
 the expected download URLs — without actually executing them.
 """
 
-import re
+import fcntl
+import io
 import os
+import pty
+import re
 import runpy
 import shutil
 import subprocess
 import sys
+import tarfile
+import termios
 from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 DEPLOY = ROOT / "deploy"
 EXPECTED_URL_FRAGMENT = "github.com/megamen32/bezhands"
-API_FIRST = 'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page=1'
+PUBLIC = 'https://github.com/megamen32/bezhands/releases'
 
 # Shared by the isolated curl executables; no imports from the installer.
 FULL_RELEASE = '''#!/usr/bin/env python3
@@ -44,6 +49,50 @@ def feed_page(url, tag):
         return ''.join(f'<a href="/releases/download/{tag}/{name}">' for name in files)
 '''
 
+# The native Linux path: the role bundle carries bin/bezhands. The curl stub
+# stands in for the release pages, the release matrix and the package itself;
+# it runs on the real interpreter while a decoy python3 sits first on PATH.
+NATIVE_RELEASE = f'''#!{sys.executable}
+import hashlib, json, os, sys
+from pathlib import Path
+bundles = [f'bezhands-{{platform}}-{{arch}}-{{edition}}.{{ext}}'
+           for platform, ext in [('windows','zip'), ('ubuntu','tar.gz'), ('macos','tar.gz'), ('android','tar.gz')]
+           for arch in ('arm64','x64') for edition in ('full','client')]
+nodes = [f'bezhands-full-{{platform}}-{{arch}}.tar.gz' for platform in ('linux','darwin') for arch in ('arm64','amd64')]
+files = bundles + nodes + [n + '.sha256' for n in nodes] + [
+    'bezhands-checksums.txt', 'bezhands-desktop-installers.json', 'bezhands-setup.exe',
+    'bezhands-setup.exe.build.json', 'bezhands-setup.exe.sha256', 'bezhands-release-matrix.json']
+data = Path(os.environ['ARCHIVE']).read_bytes()
+digest = '0' * 64 if os.environ.get('CORRUPT') else hashlib.sha256(data).hexdigest()
+url = next(x for x in sys.argv[1:] if x.startswith(('https://', 'file://')))
+with open(os.environ['REQUESTS'], 'a') as f: f.write(url + '\\n')
+if 'raw.githubusercontent.com' in url or 'api.github.com' in url: sys.exit(22)
+if url.startswith('file://'):
+    body = Path(url[7:]).read_bytes()
+elif url.endswith('/releases.atom'):
+    entries = ''.join(f'<entry><id>tag:github.com,2008:Repository/1/{{tag}}</id><title>BezHands {{tag}}</title></entry>'
+                      for tag in os.environ['PUBLISHED'].split())
+    body = ('<feed xmlns="http://www.w3.org/2005/Atom">' + entries + '</feed>').encode()
+elif '/releases/tag/' in url or '/releases/expanded_assets/' in url:
+    tag = url.rsplit('/', 1)[1]
+    if '/releases/tag/' in url:
+        body = f'<include-fragment src="/releases/expanded_assets/{{tag}}">'.encode()
+    else:
+        body = ''.join(f'<a href="/releases/download/{{tag}}/{{name}}">' for name in files).encode()
+elif url.endswith('/bezhands-release-matrix.json'):
+    version = int(os.environ.get('MATRIX_VERSION', os.environ['PUBLISHED'].split()[0].lstrip('v')))
+    body = json.dumps(dict(schema='gptadmin.release-matrix/v2', build_version=version, git_commit='a'*40,
+                           artifacts=[dict(file=name, sha256=digest, size=len(data)) for name in bundles],
+                           node_artifacts=[dict(file=name, sha256=digest) for name in nodes]), indent=2).encode()
+elif url.endswith(('-full.tar.gz', '-client.tar.gz')):
+    body = data
+else: sys.exit(22)
+if '-o' in sys.argv:
+    Path(sys.argv[sys.argv.index('-o') + 1]).write_bytes(body)
+else:
+    sys.stdout.buffer.write(body)
+'''
+
 
 @pytest.fixture(autouse=True)
 def _hermetic_managed_node_default(monkeypatch, tmp_path):
@@ -51,66 +100,242 @@ def _hermetic_managed_node_default(monkeypatch, tmp_path):
     monkeypatch.setenv('GPTADMIN_NODE_BIN', str(tmp_path / 'no-managed-node-here'))
 
 
-@pytest.mark.parametrize(('role', 'package_var', 'full'), [('executor', 'PKG_SHELLMCP_URL', False), ('node', 'PKG_HUB_URL', False), ('node', 'PKG_HUB_URL', True)])
-def test_executor_with_client_mirror_does_not_require_release_feed(tmp_path, role, package_var, full):
+def _elf_cli():
+    """A real ELF that prints its arguments stands in for the native bezhands."""
+    echo = shutil.which('echo')
+    data = Path(echo).read_bytes() if echo else b''
+    if not data.startswith(b'\x7fELF'):
+        pytest.skip('no standalone echo binary to stand in for the native CLI')
+    return data
+
+
+def _native_fixture(tmp_path, archive_members=None, with_native=True, **overrides):
+    """Isolated release pages, a decoy python3 and the real installer on the native Linux path."""
     tools = tmp_path / 'tools'
-    tools.mkdir()
-    curl = tools / 'curl'
-    curl.write_text('''#!/bin/sh
-while [ "$1" != "-o" ]; do shift; done
-printf '#!/bin/sh\\nexit 0\\n' > "$2"
-''')
-    curl.chmod(0o755)
-    env = dict(os.environ, PATH=f'{tools}:{os.environ["PATH"]}', HOME=str(tmp_path),
+    tools.mkdir(parents=True)
+    for name, body in (('curl', NATIVE_RELEASE),
+                       ('uname', '#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo x86_64\n'),
+                       ('python3', '#!/bin/sh\necho called >> "$PYTHON_CALLED"\nexit 99\n')):
+        tool = tools / name
+        tool.write_text(body)
+        tool.chmod(0o755)
+    elf = _elf_cli()
+    archive = tmp_path / 'bundle.tar.gz'
+    members = {'./bin/bezhands': elf} if with_native else {}
+    with tarfile.open(archive, 'w:gz') as tar:
+        for name, data in {**members, **(archive_members or {})}.items():
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755
+            tar.addfile(info, io.BytesIO(data))
+    env = dict(os.environ, PATH=f'{tools}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME=str(tmp_path),
                GPTADMIN_USER_HOME=str(tmp_path), GPTADMIN_HOME=str(tmp_path / 'home'),
                GPTADMIN_CONFIG_DIR=str(tmp_path / 'config'), GPTADMIN_INSTALL_MODE='user',
-               GPTADMIN_INSTALL_ROLE=role, GPTADMIN_SETUP_HUB_URL='https://example.invalid',
-               GPTADMIN_INSTALL_SILENT='1', CLI_URL='https://mirror.example/cli')
-    for name in ('RELEASES_URL', 'PKG_ALL_URL', 'PKG_HUB_URL', 'PKG_SHELLMCP_URL'):
+               GPTADMIN_DOWNLOAD_QUIET='1', PUBLISHED='v1247', ARCHIVE=str(archive),
+               REQUESTS=str(tmp_path / 'requests'), PYTHON_CALLED=str(tmp_path / 'python3-was-called'))
+    for name in ('RELEASES_URL', 'CLI_URL', 'PKG_ALL_URL', 'PKG_HUB_URL', 'PKG_SHELLMCP_URL', 'GPTADMIN_CLI_PATH',
+                 'GPTADMIN_INSTALL_ROLE', 'GPTADMIN_INSTALL_SILENT', 'GPTADMIN_SETUP_HUB_URL', 'GPTADMIN_INSTALL_ACTION'):
         env.pop(name, None)
-    env[package_var] = 'https://mirror.example/component.tar.gz'
-    env.pop('GPTADMIN_CLI_PATH', None)
-    if full:
-        env['PKG_ALL_URL'] = 'https://mirror.example/full.tar.gz'
-    result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (tmp_path / '.local/bin/bezhands').is_file()
-    assert not (tmp_path / '.local/bin/gptadmin').exists()
+    env.update(overrides)
+    return env, elf
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="setsid is Linux-only")
+def _install(env, **kwargs):
+    kwargs.setdefault('stdin', subprocess.DEVNULL)  # never a terminal
+    result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True, **kwargs)
+    return result, result.stdout + result.stderr
+
+
+def _requests(tmp_path):
+    path = tmp_path / 'requests'
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def _cli(tmp_path):
+    return tmp_path / '.local/bin/bezhands'
+
+
+def _on_a_terminal(env, answer):
+    """Run the installer with a real controlling terminal that already holds the answer."""
+    master, slave = pty.openpty()
+    os.write(master, answer.encode())
+
+    def acquire_terminal():
+        os.setsid()
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+    try:
+        result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, stdin=slave, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, preexec_fn=acquire_terminal, timeout=120)
+        os.close(slave)
+        shown = b''
+        try:
+            while chunk := os.read(master, 4096):
+                shown += chunk
+        except OSError:
+            pass
+    finally:
+        os.close(master)
+    return result, result.stdout + shown.decode(errors='replace')
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='a controlling terminal is Linux-only')
+@pytest.mark.parametrize(('answer', 'role'), [('1\n', 'node'), ('2\n', 'executor'), ('client\n', 'executor')])
+def test_fresh_install_asks_the_role_before_any_download(tmp_path, answer, role):
+    env, elf = _native_fixture(tmp_path)
+    result, out = _on_a_terminal(env, answer)
+    assert 'Что установить?' in out and '1) Full' in out and '2) Client' in out
+    assert result.returncode == 0, out
+    assert _requests(tmp_path)[0].endswith('/releases.atom')
+    assert _cli(tmp_path).read_bytes() == elf
+    assert f'--user setup --role {role} --pkg-' in out and '--silent' not in out
+    assert not (tmp_path / 'python3-was-called').exists()
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='a controlling terminal is Linux-only')
+@pytest.mark.parametrize('answer', ['\n', 'q\n', '3\n'])
+def test_cancelling_the_role_question_downloads_nothing(tmp_path, answer):
+    env, _ = _native_fixture(tmp_path)
+    result, out = _on_a_terminal(env, answer)
+    assert result.returncode == 2 and 'Ничего не изменено' in out, out
+    assert _requests(tmp_path) == [] and not _cli(tmp_path).exists() and not (tmp_path / 'config').exists()
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='a controlling terminal is Linux-only')
+@pytest.mark.parametrize(('answer', 'action'), [('\n', 'update'), ('2\n', 'setup')])
+def test_existing_install_asks_update_or_setup_and_never_the_role_again(tmp_path, answer, action):
+    env, _ = _native_fixture(tmp_path)
+    (tmp_path / 'config').mkdir()
+    (tmp_path / 'config/gptadmin.env').write_text('GPTADMIN_INSTALL_ROLE=full\n')
+    result, out = _on_a_terminal(env, answer)
+    assert 'Обновить существующую установку' in out and 'Что установить?' not in out, out
+    assert result.returncode == 0, out
+    last = result.stdout.strip().splitlines()[-1]
+    assert last.startswith(f'--user {action} ') and last.endswith('bezhands-ubuntu-x64-full.tar.gz'), last
+    assert ('--role node --pkg-all' in last) is (action == 'setup'), last
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='setsid is Linux-only')
+def test_fresh_install_without_a_terminal_refuses_to_pick_a_role(tmp_path):
+    env, _ = _native_fixture(tmp_path)
+    result, out = _install(env, stdin=subprocess.DEVNULL, start_new_session=True)
+    assert result.returncode == 2, out
+    assert 'Укажите роль: GPTADMIN_INSTALL_ROLE=full' in result.stderr
+    assert _requests(tmp_path) == [] and not _cli(tmp_path).exists()
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='setsid is Linux-only')
 @pytest.mark.parametrize('silent_env', [False, True])
-def test_install_without_tty_falls_back_to_silent_setup(tmp_path, silent_env):
-    """Docker/cloud-init/agent shells have no controlling terminal: pick silent setup instead of crashing."""
-    tools = tmp_path / 'tools'
-    tools.mkdir()
-    cli = tmp_path / 'fixture-cli'
-    cli.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$CAPTURE"\n')
-    curl = tools / 'curl'
-    curl.write_text('#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\ncp "$CLI_FIXTURE" "$2"\n')
-    curl.chmod(0o755)
-    env = dict(os.environ, PATH=f'{tools}:{os.environ["PATH"]}', HOME=str(tmp_path),
-               GPTADMIN_USER_HOME=str(tmp_path), GPTADMIN_HOME=str(tmp_path / 'home'),
-               GPTADMIN_CLI_PATH=str(tmp_path / 'bin/gptadmin'),
-               GPTADMIN_CONFIG_DIR=str(tmp_path / 'config'), GPTADMIN_INSTALL_MODE='user',
-               GPTADMIN_DOWNLOAD_QUIET='1', CLI_URL='https://mirror.example/cli',
-               RELEASES_URL='https://mirror.example/releases',
-               PKG_ALL_URL='https://mirror.example/full.tar.gz',
-               PKG_HUB_URL='https://mirror.example/hub.tar.gz',
-               PKG_SHELLMCP_URL='https://mirror.example/client.tar.gz',
-               CAPTURE=str(tmp_path / 'args'), CLI_FIXTURE=str(cli))
-    env.pop('GPTADMIN_INSTALL_SILENT', None)
+def test_install_without_tty_and_with_a_role_falls_back_to_silent_setup(tmp_path, silent_env):
+    """Docker/cloud-init/agent shells have no controlling terminal: a given role installs silently."""
+    env, _ = _native_fixture(tmp_path, GPTADMIN_INSTALL_ROLE='executor', GPTADMIN_SETUP_HUB_URL='https://fixture.example')
     if silent_env:
         env['GPTADMIN_INSTALL_SILENT'] = '1'
-    result = subprocess.run(['setsid', 'bash', str(DEPLOY / 'install.sh')], env=env,
-                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    out = result.stdout + result.stderr
+    result, out = _install(env, stdin=subprocess.DEVNULL, start_new_session=True)
     assert result.returncode == 0, out
-    assert '--silent' in (tmp_path / 'args').read_text().splitlines()
-    if silent_env:
-        assert 'Терминала нет' not in out
-    else:
-        assert 'Терминала нет — ставлю без вопросов' in out
+    assert '--user setup --role executor --silent --pkg-shellmcp' in result.stdout
+    assert ('Терминала нет — ставлю без вопросов' in out) is not silent_env
+    assert not (tmp_path / 'python3-was-called').exists()
+
+
+def test_existing_install_updates_with_its_saved_role(tmp_path):
+    env, elf = _native_fixture(tmp_path)
+    (tmp_path / 'config').mkdir()
+    (tmp_path / 'config/gptadmin.env').write_text('GPTADMIN_INSTALL_ROLE=client\nHUB_URL=https://hub.example\n')
+    result, out = _install(env, stdin=subprocess.DEVNULL, start_new_session=True)
+    assert result.returncode == 0, out
+    assert '--user update --pkg-shellmcp' in result.stdout and '--role' not in result.stdout
+    assert _requests(tmp_path)[-1].endswith('/v1247/bezhands-ubuntu-x64-client.tar.gz')
+    assert _cli(tmp_path).read_bytes() == elf
+    assert not (tmp_path / 'python3-was-called').exists()
+
+
+@pytest.mark.parametrize(('role', 'bundle', 'flag'), [
+    ('client', 'bezhands-ubuntu-x64-client.tar.gz', '--pkg-shellmcp'),
+    ('full', 'bezhands-ubuntu-x64-full.tar.gz', '--pkg-all')])
+def test_native_cli_update_hands_a_mirror_to_the_cli_without_downloading(tmp_path, role, bundle, flag):
+    env, elf = _native_fixture(tmp_path, RELEASES_URL='https://mirror.example/v9')
+    (tmp_path / 'config').mkdir()
+    (tmp_path / 'config/gptadmin.env').write_text(f'GPTADMIN_INSTALL_ROLE={role}\n')
+    _cli(tmp_path).parent.mkdir(parents=True)
+    _cli(tmp_path).write_bytes(elf)
+    _cli(tmp_path).chmod(0o755)
+    result, out = _install(env)
+    assert result.returncode == 0, out
+    assert result.stdout.strip() == f'--user update {flag} https://mirror.example/v9/{bundle}', out
+    assert _requests(tmp_path) == []
+
+
+@pytest.mark.parametrize(('role', 'package_var', 'bundle', 'flag'), [
+    ('executor', 'PKG_SHELLMCP_URL', 'bezhands-ubuntu-x64-client.tar.gz', '--pkg-shellmcp'),
+    ('node', 'PKG_HUB_URL', 'bezhands-ubuntu-x64-full.tar.gz', '--pkg-all')])
+def test_role_bundle_from_a_mirror_needs_no_release_feed(tmp_path, role, package_var, bundle, flag):
+    env, elf = _native_fixture(tmp_path, GPTADMIN_INSTALL_ROLE=role, GPTADMIN_SETUP_HUB_URL='https://example.invalid',
+                               **{package_var: f'https://mirror.example/{bundle}'})
+    result, out = _install(env)
+    assert result.returncode == 0, out
+    assert _requests(tmp_path) == [f'https://mirror.example/bezhands-release-matrix.json', f'https://mirror.example/{bundle}']
+    assert _cli(tmp_path).read_bytes() == elf and not (tmp_path / '.local/bin/gptadmin').exists()
+    assert f'--user setup --role {role} --silent {flag}' in result.stdout and result.stdout.rstrip().endswith(bundle)
+
+
+def test_bootstrap_selects_the_highest_release_tag_and_then_runs_the_installed_cli(tmp_path):
+    env, elf = _native_fixture(tmp_path, GPTADMIN_INSTALL_ROLE='full', PUBLISHED='v1247 v1248 node-v1188-bf482efe9972')
+    result, out = _install(env)
+    assert result.returncode == 0, out
+    pinned = PUBLIC + '/download/v1248'
+    assert _requests(tmp_path) == [PUBLIC + '.atom', PUBLIC + '/tag/v1248', PUBLIC + '/expanded_assets/v1248',
+                                   pinned + '/bezhands-release-matrix.json', pinned + '/bezhands-ubuntu-x64-full.tar.gz']
+    assert _cli(tmp_path).read_bytes() == elf
+    assert '--user setup --role node --silent --pkg-all' in result.stdout
+    os.unlink(tmp_path / 'requests')
+    result, out = _install(env)
+    assert result.returncode == 0, out
+    assert _requests(tmp_path) == [] and result.stdout.strip().endswith('--user setup --role node --silent')
+
+
+def test_pinned_release_url_skips_the_feed(tmp_path):
+    env, _ = _native_fixture(tmp_path, GPTADMIN_INSTALL_ROLE='client', RELEASES_URL=PUBLIC + '/download/v1247')
+    result, out = _install(env)
+    assert result.returncode == 0, out
+    assert _requests(tmp_path) == [PUBLIC + '/download/v1247/bezhands-release-matrix.json',
+                                   PUBLIC + '/download/v1247/bezhands-ubuntu-x64-client.tar.gz']
+    assert '--role executor --silent --pkg-shellmcp' in result.stdout
+
+
+def test_bootstrap_refuses_an_unverified_bundle_and_keeps_the_cli(tmp_path):
+    env, _ = _native_fixture(tmp_path, GPTADMIN_INSTALL_ROLE='client', CORRUPT='1')
+    entry = _cli(tmp_path)
+    entry.parent.mkdir(parents=True)
+    entry.write_text('#!/usr/bin/env python3\n')
+    result, out = _install(env)
+    assert result.returncode != 0 and 'sha256 mismatch' in result.stderr, out
+    assert entry.read_text() == '#!/usr/bin/env python3\n'
+    assert not list(entry.parent.glob('bezhands.new.*'))
+
+
+def test_bundle_without_the_native_cli_is_refused(tmp_path):
+    env, _ = _native_fixture(tmp_path, GPTADMIN_INSTALL_ROLE='client',
+                             archive_members={'./bin/bezhands': b'#!/usr/bin/env python3\n', './cli/gptadmin.py': b''})
+    result, out = _install(env)
+    assert result.returncode != 0 and 'has no native bezhands' in result.stderr, out
+    assert not _cli(tmp_path).exists() and not (tmp_path / 'python3-was-called').exists()
+
+
+def test_older_bundle_without_the_native_program_keeps_the_python_path(tmp_path):
+    """A release that carries no bin/bezhands installs through the Python CLI exactly as before."""
+    env, _ = _native_fixture(tmp_path, GPTADMIN_INSTALL_ROLE='client', with_native=False,
+                             archive_members={'./bin/shellmcp': b'#!/bin/sh\n', './cli/gptadmin.py': b'#!/usr/bin/env python3\n'})
+    result, out = _install(env)
+    assert 'ставлю через Python CLI, как раньше' in result.stdout and '--pkg-shellmcp' not in result.stdout, out
+    assert (tmp_path / 'python3-was-called').exists() and result.returncode == 99, out
+    assert not _cli(tmp_path).exists()
+
+
+def test_explicit_cli_url_keeps_the_python_installer(tmp_path):
+    env, _ = _native_fixture(tmp_path, GPTADMIN_INSTALL_ROLE='client', CLI_URL='file:///nowhere/gptadmin.py')
+    result, out = _install(env)
+    assert (tmp_path / 'python3-was-called').exists() and result.returncode == 99, out
+    assert '--pkg-shellmcp' not in result.stdout and not _cli(tmp_path).exists()
 
 
 def test_install_sh_checks_openable_tty_not_device_node():
@@ -118,246 +343,6 @@ def test_install_sh_checks_openable_tty_not_device_node():
     assert "tty_usable(){ [ -t 0 ] || { : </dev/tty; } 2>/dev/null; }" in content
     assert "[ -r /dev/tty ]" not in content
     assert "no TTY available" not in content
-
-
-@pytest.mark.parametrize(('corrupt', 'separate_matrix'), [(False, False), (True, False), (False, True)])
-@pytest.mark.parametrize('pinned', [True, False])
-def test_dynamic_full_bootstrap_invokes_real_cli(tmp_path, corrupt, separate_matrix, pinned):
-    tools = tmp_path / 'tools'
-    tools.mkdir()
-    curl = tools / 'curl'
-    curl.write_text(FULL_RELEASE + '''
-url = next(x for x in sys.argv if x.startswith('https://'))
-out = Path(sys.argv[sys.argv.index('-o') + 1])
-with open(os.environ['REQUESTS'], 'a') as f: f.write(url + '\\n')
-if 'raw.githubusercontent.com' in url: sys.exit(22)
-if url.endswith('/releases.atom'):
-    out.write_text('<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>tag:github.com,2008:Repository/1/v1247</id><title>Bez Hands v1247</title></entry></feed>')
-elif feed_page(url, 'v1247'):
-    out.write_text(feed_page(url, 'v1247'))
-elif url.endswith('/bezhands-release-matrix.json') or url.endswith('/override-matrix'):
-    data = Path(os.environ['ARCHIVE']).read_bytes()
-    matrix = full_matrix(1247, data)
-    if os.environ.get('CORRUPT'):
-        for item in matrix['artifacts']: item['sha256'] = '0'*64
-    if os.environ.get('SEPARATE') and url.endswith('/override-matrix'): matrix['artifacts'] = [{'file':'other-hub.tar.gz'}]
-    out.write_text(json.dumps(matrix))
-elif url.endswith('/bezhands-ubuntu-x64-full.tar.gz'):
-    out.write_bytes(Path(os.environ['ARCHIVE']).read_bytes())
-else: sys.exit(22)
-''')
-    curl.chmod(0o755)
-    uname = tools / 'uname'
-    uname.write_text('#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo x86_64\n')
-    uname.chmod(0o755)
-    import tarfile
-    archive = tmp_path / 'full.tar.gz'
-    with tarfile.open(archive, 'w:gz') as tar:
-        tar.add(ROOT / 'cli.py', arcname='cli/gptadmin.py')
-    env = dict(os.environ, PATH=f'{tools}:{os.environ["PATH"]}', HOME=str(tmp_path),
-               GPTADMIN_USER_HOME=str(tmp_path), GPTADMIN_HOME=str(tmp_path / 'home'),
-               GPTADMIN_CLI_PATH=str(tmp_path / 'bin/gptadmin'),
-               GPTADMIN_CONFIG_DIR=str(tmp_path / 'config'), GPTADMIN_INSTALL_MODE='user',
-               GPTADMIN_INSTALL_ROLE='executor', GPTADMIN_INSTALL_SILENT='1',
-               GPTADMIN_SETUP_HUB_URL='http://example.invalid',
-               REQUESTS=str(tmp_path / 'requests'), ARCHIVE=str(archive),
-               GPTADMIN_RELEASE_MATRIX_URL='https://mirror.example/override-matrix')
-    for name in ('RELEASES_URL', 'CLI_URL', 'PKG_ALL_URL', 'PKG_HUB_URL', 'PKG_SHELLMCP_URL'):
-        env.pop(name, None)
-    if pinned:
-        env['RELEASES_URL'] = 'https://github.com/megamen32/bezhands/releases/download/v1247'
-    if corrupt:
-        env['CORRUPT'] = '1'
-    if separate_matrix:
-        env['SEPARATE'] = '1'
-    result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
-    expected = 'https://github.com/megamen32/bezhands/releases/download/v1247/bezhands-ubuntu-x64-full.tar.gz'
-    assert expected in (tmp_path / 'requests').read_text().splitlines()
-    requests = (tmp_path / 'requests').read_text().splitlines()
-    assert ('https://mirror.example/override-matrix' in requests) == pinned
-    assert requests.count(expected.rsplit('/', 1)[0] + '/bezhands-release-matrix.json') == int(not pinned or separate_matrix)
-    if corrupt:
-        assert result.returncode != 0
-        assert not (tmp_path / 'bin/gptadmin').exists()
-        assert 'digest' in (result.stdout + result.stderr).lower()
-        return
-    assert (tmp_path / 'bin/gptadmin').read_bytes() == (ROOT / 'cli.py').read_bytes()
-    assert result.returncode != 0
-    assert 'Нужен корректный HTTPS URL' in result.stdout + result.stderr
-
-
-VERIFY_CACHED_CLI = b'''#!/bin/sh
-set -eu
-printf '%s\\n' "$@" > "$CAPTURE"
-while [ "$1" != --pkg-all ]; do shift; done
-cmp "$ARCHIVE" "$2"
-test -s "${2%/*}/bezhands-release-matrix.json"
-'''
-
-
-def assert_cached_package(args, url):
-    package = args[args.index('--pkg-all') + 1]
-    assert Path(package).name == url.rsplit('/', 1)[1]
-    assert args[args.index('--pkg-hub') + 1] == package
-    assert args[args.index('--pkg-shellmcp') + 1] == url.replace('-full.tar.gz', '-client.tar.gz')
-
-
-def test_bootstrap_resolves_full_release_before_cli_fallback(tmp_path):
-    tools = tmp_path / 'tools'
-    tools.mkdir()
-    curl = tools / 'curl'
-    curl_source = FULL_RELEASE + '''
-url = next(x for x in sys.argv[1:] if x.startswith('https://'))
-out = Path(sys.argv[sys.argv.index('-o') + 1])
-with open(os.environ['REQUESTS'], 'a') as f: f.write(url + '\\n')
-if 'raw.githubusercontent.com' in url: sys.exit(22)
-if url.endswith('/releases.atom'):
-    full = '<entry><id>tag:github.com,2008:Repository/1/v1247</id><title>Bez Hands v1247</title></entry>'
-    out.write_text('<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>tag:github.com,2008:Repository/1/v1188</id><title>Node v1188</title></entry>' + full + '</feed>')
-elif feed_page(url, 'v1247'):
-    out.write_text(feed_page(url, 'v1247'))
-elif url == 'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page=1':
-    if os.environ.get('RATE_LIMITED'): sys.exit(22)
-    incomplete = release(1249)
-    incomplete['assets'][0]['state'] = 'starter'
-    out.write_text(json.dumps([incomplete] + [{'tag_name':'v%s' % (2000 + i), 'name':'GPTAdmin Node', 'draft':False, 'prerelease':False, 'assets':[]} for i in range(99)]))
-elif url == 'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page=2':
-    out.write_text(json.dumps([release(1247)]))
-elif url.endswith('/v1247/bezhands-release-matrix.json'):
-    data = Path(os.environ['ARCHIVE']).read_bytes()
-    out.write_text(json.dumps(full_matrix(int(os.environ.get('MATRIX_VERSION', '1247')), data)))
-elif url.endswith('/v1247/bezhands-ubuntu-x64-full.tar.gz'):
-    out.write_bytes(Path(os.environ['ARCHIVE']).read_bytes())
-else: sys.exit(22)
-'''
-    curl.write_text(curl_source)
-    curl.chmod(0o755)
-    uname = tools / 'uname'
-    uname.write_text('#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo x86_64\n')
-    uname.chmod(0o755)
-    import io
-    import tarfile
-    archive = tmp_path / 'fixture.tar.gz'
-    with tarfile.open(archive, 'w:gz') as tar:
-        data = VERIFY_CACHED_CLI
-        info = tarfile.TarInfo('cli/gptadmin.py')
-        info.size = len(data)
-        tar.addfile(info, io.BytesIO(data))
-    env = dict(os.environ, PATH=f'{tools}:{os.environ["PATH"]}', HOME=str(tmp_path),
-               GPTADMIN_HOME=str(tmp_path / 'home'), GPTADMIN_CLI_PATH=str(tmp_path / 'bin/gptadmin'),
-               GPTADMIN_CONFIG_DIR=str(tmp_path / 'config'), GPTADMIN_INSTALL_MODE='user',
-               GPTADMIN_INSTALL_SILENT='1', GPTADMIN_DOWNLOAD_QUIET='1',
-               REQUESTS=str(tmp_path / 'requests'), ARCHIVE=str(archive), CAPTURE=str(tmp_path / 'args'))
-    for name in ('RELEASES_URL', 'CLI_URL', 'PKG_ALL_URL', 'PKG_HUB_URL', 'PKG_SHELLMCP_URL'):
-        env.pop(name, None)
-    result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    expected = 'https://github.com/megamen32/bezhands/releases/download/v1247/bezhands-ubuntu-x64-full.tar.gz'
-    assert expected in (tmp_path / 'requests').read_text().splitlines()
-    assert_cached_package((tmp_path / 'args').read_text().splitlines(), expected)
-    assert expected in result.stdout
-    assert 'releases?per_page=100&page=2' in (tmp_path / 'requests').read_text()
-    (tmp_path / 'requests').unlink()
-    result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=dict(env, RATE_LIMITED='1'),
-                            capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    assert '/expanded_assets/v1247' in (tmp_path / 'requests').read_text()
-    assert expected in (tmp_path / 'requests').read_text().splitlines()
-    local = dict(env, RELEASES_URL='https://mirror.example/releases',
-                 PKG_ALL_URL='https://mirror.example/full.tar.gz',
-                 PKG_HUB_URL='https://mirror.example/hub.tar.gz',
-                 PKG_SHELLMCP_URL='https://mirror.example/client.tar.gz',
-                 CLI_URL='https://mirror.example/cli')
-    # Reuse the real installer with an isolated executable CLI fixture.
-    cli = tmp_path / 'fixture-cli'
-    cli.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$CAPTURE"\n')
-    curl.write_text('#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\ncp "$CLI_FIXTURE" "$2"\n')
-    result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=dict(local, CLI_FIXTURE=str(cli)),
-                            capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    args = (tmp_path / 'args').read_text().splitlines()
-    assert all(local[name] in args for name in ('PKG_ALL_URL', 'PKG_HUB_URL', 'PKG_SHELLMCP_URL'))
-    # Restore the feed fixture for the malformed-matrix check below.
-    curl.write_text(curl_source)
-    entry = tmp_path / 'bin/gptadmin'
-    entry.write_text('preserve existing CLI')
-    result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=dict(env, MATRIX_VERSION='1188'),
-                            capture_output=True, text=True)
-    assert result.returncode != 0
-    assert 'Release matrix does not match the selected Full release version' in result.stderr
-    assert entry.read_text() == 'preserve existing CLI'
-
-
-@pytest.mark.parametrize('mode', ['atom', 'api'])
-def test_install_sh_selects_the_release_by_its_tag(tmp_path, mode):
-    """The highest version tag wins whatever the release is titled."""
-    tools = tmp_path / 'tools'
-    tools.mkdir()
-    curl = tools / 'curl'
-    curl.write_text(FULL_RELEASE + '''
-url = next(x for x in sys.argv[1:] if x.startswith('https://'))
-out = Path(sys.argv[sys.argv.index('-o') + 1])
-with open(os.environ['REQUESTS'], 'a') as f: f.write(url + '\\n')
-if 'raw.githubusercontent.com' in url: sys.exit(22)
-if url.endswith('/releases.atom'):
-    full = '<entry><id>tag:github.com,2008:Repository/1/v1248</id><title>BezHands v1248</title></entry><entry><id>tag:github.com,2008:Repository/1/v1247</id><title>GPTAdmin v1247</title></entry>'
-    if os.environ.get('API_FALLBACK'):
-        full = '<entry><id>tag:github.com,2008:Repository/1/v1188</id><title>Node v1188</title></entry>'
-    out.write_text('<feed xmlns="http://www.w3.org/2005/Atom">' + full + '</feed>')
-elif url == 'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page=1':
-    if not os.environ.get('API_FALLBACK'): sys.exit(22)
-    releases = [release(1247, 'GPTAdmin'), release(1248, 'BezHands')]
-    out.write_text(json.dumps(releases))
-elif feed_page(url, 'v1248'):
-    out.write_text(feed_page(url, 'v1248'))
-elif url.endswith('/v1248/bezhands-release-matrix.json'):
-    data = Path(os.environ['ARCHIVE']).read_bytes()
-    out.write_text(json.dumps(full_matrix(1248, data)))
-elif url.endswith('/v1248/bezhands-ubuntu-x64-full.tar.gz'):
-    out.write_bytes(Path(os.environ['ARCHIVE']).read_bytes())
-elif url.endswith('/v1247/bezhands-release-matrix.json'):
-    data = b'v1247 package'
-    out.write_text(json.dumps(full_matrix(1247, data)))
-elif url.endswith('/v1247/bezhands-ubuntu-x64-full.tar.gz'):
-    out.write_bytes(b'v1247 package')
-else: sys.exit(22)
-''')
-    curl.chmod(0o755)
-    uname = tools / 'uname'
-    uname.write_text('#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo x86_64\n')
-    uname.chmod(0o755)
-    import io
-    import tarfile
-    archive = tmp_path / 'fixture.tar.gz'
-    with tarfile.open(archive, 'w:gz') as tar:
-        data = VERIFY_CACHED_CLI
-        info = tarfile.TarInfo('cli/gptadmin.py')
-        info.size = len(data)
-        tar.addfile(info, io.BytesIO(data))
-    env = dict(os.environ, PATH=f'{tools}:{os.environ["PATH"]}', HOME=str(tmp_path),
-               GPTADMIN_HOME=str(tmp_path / 'home'), GPTADMIN_CLI_PATH=str(tmp_path / 'bin/gptadmin'),
-               GPTADMIN_CONFIG_DIR=str(tmp_path / 'config'), GPTADMIN_INSTALL_MODE='user',
-               GPTADMIN_INSTALL_SILENT='1', GPTADMIN_DOWNLOAD_QUIET='1',
-               REQUESTS=str(tmp_path / f'requests-{mode}'), ARCHIVE=str(archive),
-               CAPTURE=str(tmp_path / f'args-{mode}'))
-    for name in ('RELEASES_URL', 'CLI_URL', 'PKG_ALL_URL', 'PKG_HUB_URL', 'PKG_SHELLMCP_URL'):
-        env.pop(name, None)
-    if mode == 'api':
-        env['API_FALLBACK'] = '1'
-    result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
-    out = result.stdout + result.stderr
-    assert result.returncode == 0, out
-    requests = (tmp_path / f'requests-{mode}').read_text().splitlines()
-    v1248_package = 'https://github.com/megamen32/bezhands/releases/download/v1248/bezhands-ubuntu-x64-full.tar.gz'
-    v1248_matrix = 'https://github.com/megamen32/bezhands/releases/download/v1248/bezhands-release-matrix.json'
-    assert v1248_package in requests, out
-    assert v1248_matrix in requests, out
-    assert_cached_package((tmp_path / f'args-{mode}').read_text().splitlines(), v1248_package)
-    assert v1248_package in result.stdout
-    assert not any('v1247' in url for url in requests), requests
-    assert any(url.endswith('/releases.atom') for url in requests) == (mode == 'atom')
-    if mode == 'api':
-        assert 'releases?per_page=100&page=1' in (tmp_path / f'requests-{mode}').read_text(), requests
 
 
 def test_install_sh_exists():
@@ -382,30 +367,6 @@ def test_install_sh_references_download_url():
         f"install.sh should reference {EXPECTED_URL_FRAGMENT}"
 
 
-def test_explicit_executor_with_hub_is_noninteractive(tmp_path):
-    tools = tmp_path / 'tools'
-    tools.mkdir()
-    curl = tools / 'curl'
-    curl.write_text('#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\nprintf "#!/bin/sh\\nprintf \\\"%%s\\\\n\\\" \\\"\\$@\\\" > \\\"\\$CAPTURE\\\"\\n" > "$2"\n')
-    curl.chmod(0o755)
-    env = dict(os.environ, PATH=f'{tools}:{os.environ["PATH"]}', HOME=str(tmp_path),
-               GPTADMIN_HOME=str(tmp_path / 'home'), GPTADMIN_CLI_PATH=str(tmp_path / 'bin/gptadmin'),
-               GPTADMIN_CONFIG_DIR=str(tmp_path / 'config'), GPTADMIN_INSTALL_MODE='user',
-               GPTADMIN_INSTALL_ROLE='executor', GPTADMIN_SETUP_HUB_URL='https://fixture.example',
-               GPTADMIN_DOWNLOAD_QUIET='1', RELEASES_URL='https://fixture.example/releases', CAPTURE=str(tmp_path / 'args'))
-    result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env,
-                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    args = (tmp_path / 'args').read_text().splitlines()
-    assert '--silent' in args and '--user' in args and '--role' in args
-    assert 'executor' in args and 'https://fixture.example' in args
-    (tmp_path / 'config').mkdir()
-    (tmp_path / 'config/gptadmin.env').touch()
-    result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env,
-                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-
-
 def test_role_install_cannot_bypass_release_verification(tmp_path, monkeypatch):
     import pytest
     cli = runpy.run_path(str(ROOT / 'cli.py'), run_name='installer_test')
@@ -418,44 +379,40 @@ def test_role_install_cannot_bypass_release_verification(tmp_path, monkeypatch):
 
 
 def test_bootstrap_replaces_file_and_symlink_and_cleans_temp(tmp_path):
-    tools = tmp_path / 'tools'
-    tools.mkdir()
-    curl = tools / 'curl'
-    curl.write_text('#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\nprintf "#!/bin/sh\\nexit 0\\n" > "$2"\n')
-    curl.chmod(0o755)
-    uname = tools / 'uname'
-    uname.write_text('#!/bin/sh\nif [ "$1" = -s ]; then echo "$FAKE_OS"; else echo "$FAKE_ARCH"; fi\n')
-    uname.chmod(0o755)
-    entry = tmp_path / 'bin' / 'gptadmin'
-    entry.parent.mkdir()
-    slot = tmp_path / 'old-cli'
-    slot.write_text('rollback')
-    env = dict(os.environ, PATH=f'{tools}:{os.environ["PATH"]}',
-               GPTADMIN_CLI_PATH=str(entry), GPTADMIN_HOME=str(tmp_path / 'home'),
-               GPTADMIN_CONFIG_DIR=str(tmp_path / 'config'), GPTADMIN_INSTALL_ACTION='update',
-               GPTADMIN_DOWNLOAD_QUIET='1')
-    for name in ('RELEASES_URL', 'CLI_URL', 'PKG_ALL_URL', 'PKG_HUB_URL', 'PKG_SHELLMCP_URL'):
-        env.pop(name, None)
-    env['RELEASES_URL'] = 'https://fixture.example/releases'
+    elf = _elf_cli()
     for symlink, system, arch, package in ((False, 'Linux', 'x86_64', 'ubuntu-x64'),
                                            (True, 'Linux', 'aarch64', 'ubuntu-arm64'),
                                            (False, 'Darwin', 'x86_64', 'macos-x64'),
                                            (True, 'Darwin', 'arm64', 'macos-arm64')):
-        env.update(FAKE_OS=system, FAKE_ARCH=arch)
-        if entry.exists() or entry.is_symlink():
-            entry.unlink()
+        case = tmp_path / f'{system}-{arch}-{"link" if symlink else "file"}'
+        env, _ = _native_fixture(case, GPTADMIN_INSTALL_ACTION='update', GPTADMIN_INSTALL_ROLE='full',
+                                 FAKE_OS=system, FAKE_ARCH=arch, archive_members={'./cli/gptadmin.py': b'#!/bin/sh\nexit 0\n'})
+        (case / 'tools/uname').write_text('#!/bin/sh\nif [ "$1" = -s ]; then echo "$FAKE_OS"; else echo "$FAKE_ARCH"; fi\n')
+        if system == 'Darwin':  # the macOS bootstrap still runs on Python
+            (case / 'tools/python3').unlink()
+        entry = case / 'bin/bezhands'
+        entry.parent.mkdir()
+        slot = case / 'old-cli'
+        slot.write_text('rollback')
+        env['GPTADMIN_CLI_PATH'] = str(entry)
         entry.symlink_to(slot) if symlink else entry.write_text('old executable')
         result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, check=True, capture_output=True, text=True)
-        assert 'https://fixture.example/releases/' in result.stdout
-        assert f'bezhands-{package}-full.tar.gz' in result.stdout
-        assert not entry.is_symlink() and entry.read_text().startswith('#!/bin/sh')
+        assert f'bezhands-{package}-full.tar.gz' in result.stdout + '\n'.join(_requests(case))
+        if system == 'Linux':
+            assert entry.read_bytes() == elf and '--user update --pkg-all' in result.stdout
+        else:
+            assert f'bezhands-{package}-full.tar.gz' in result.stdout and entry.read_text().startswith('#!/bin/sh')
+        assert not entry.is_symlink()
         assert slot.read_text() == 'rollback'
-        assert not list(entry.parent.glob('gptadmin.new.*'))
-    entry.unlink()
-    entry.mkdir()  # os.replace fails; the temporary file must still be removed.
-    result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True)
+        assert not list(entry.parent.glob('bezhands.new.*'))
+    case = tmp_path / 'directory-at-the-cli-path'
+    env, _ = _native_fixture(case, GPTADMIN_INSTALL_ROLE='client')
+    entry = case / 'bin/bezhands'
+    entry.mkdir(parents=True)  # nothing can be installed there; the temporary file must not remain.
+    env['GPTADMIN_CLI_PATH'] = str(entry)
+    result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
     assert result.returncode != 0 and entry.is_dir()
-    assert not list(entry.parent.glob('gptadmin.new.*'))
+    assert not list(entry.parent.glob('bezhands.new.*'))
 
 
 MANAGED_RELEASES = 'https://mirror.example/releases'
@@ -477,7 +434,11 @@ def _managed_node_fixture(tmp_path, manifest_commit='a' * 40, matrix_commit=None
     curl = tools / 'curl'
     curl.write_text(FULL_RELEASE + f'''
 url = next(x for x in sys.argv[1:] if x.startswith('https://'))
-out = Path(sys.argv[sys.argv.index('-o') + 1])
+class Sink:
+    def __init__(self, path): self.path = path
+    def write_text(self, text): self.path.write_text(text) if self.path else sys.stdout.write(text)
+    def write_bytes(self, data): self.path.write_bytes(data) if self.path else sys.stdout.buffer.write(data)
+out = Sink(Path(sys.argv[sys.argv.index('-o') + 1]) if '-o' in sys.argv else None)
 with open(os.environ['REQUESTS'], 'a') as handle: handle.write(url + '\\n')
 repository = 'https://github.com/megamen32/bezhands'
 releases = os.environ.get('RELEASES_URL', repository + '/releases/download/v' + os.environ.get('MANAGED_RELEASE', '1260'))
@@ -594,7 +555,7 @@ def test_managed_node_default_resolves_full_tag_before_matrix(tmp_path):
     public = 'https://github.com/megamen32/bezhands/releases'
     pinned = public + '/download/v1260'
     assert (tmp_path / 'requests').read_text().splitlines() == [
-        API_FIRST, public + '.atom', public + '/tag/v1260', public + '/expanded_assets/v1260',
+        public + '.atom', public + '/tag/v1260', public + '/expanded_assets/v1260',
         pinned + '/bezhands-release-matrix.json',
         pinned + '/bezhands-full-linux-amd64.tar.gz',
         pinned + '/bezhands-full-linux-amd64.tar.gz.sha256',
@@ -604,26 +565,23 @@ def test_managed_node_default_resolves_full_tag_before_matrix(tmp_path):
     assert not (tmp_path / 'bin/gptadmin').exists() and not (tmp_path / 'home').exists()
 
 
-@pytest.mark.parametrize('api_down', [False, True])
 @pytest.mark.parametrize(('installed', 'published', 'chosen'), [
     (1273, '1278 1277 1276', 1276), (1276, '1278 1277 1276', 1277),
     (1277, '1277 1276', 1277), (1279, '1277 1276', 1277), (None, '1278 1277 1276', 1278)])
-def test_managed_node_moves_one_release_at_a_time(tmp_path, api_down, installed, published, chosen):
+def test_managed_node_moves_one_release_at_a_time(tmp_path, installed, published, chosen):
     import json
     env = _managed_node_fixture(tmp_path)
     download = f'https://github.com/megamen32/bezhands/releases/download/v{chosen}'
     del env['RELEASES_URL']
     # The fake network serves only this release; the installer has to choose it.
     env.update(PUBLISHED=published, MANAGED_RELEASE=str(chosen), MANAGED_MATRIX_VERSION=str(chosen))
-    if api_down:
-        env['API_DOWN'] = '1'
     if installed:
         (tmp_path / 'node/manifest.json').write_text(json.dumps({'build_version': installed}))
     result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     assert download + '/bezhands-release-matrix.json' in (tmp_path / 'requests').read_text().splitlines()
     assert (tmp_path / 'capture').read_text().splitlines()[0] == 'site-upgrade'
-    waits = installed and not api_down and chosen < max(map(int, published.split()))
+    waits = installed and chosen < max(map(int, published.split()))
     assert ('повторите команду' in result.stdout) == bool(waits)
 
 
@@ -636,7 +594,7 @@ def test_managed_node_default_refuses_wrong_full_matrix_before_package(tmp_path)
     assert result.returncode != 0
     assert 'matrix does not match the selected Full release version' in result.stderr
     assert (tmp_path / 'requests').read_text().splitlines() == [
-        API_FIRST, public + '.atom', public + '/tag/v1260', public + '/expanded_assets/v1260',
+        public + '.atom', public + '/tag/v1260', public + '/expanded_assets/v1260',
         public + '/download/v1260/bezhands-release-matrix.json']
     assert not (tmp_path / 'capture').exists()
 

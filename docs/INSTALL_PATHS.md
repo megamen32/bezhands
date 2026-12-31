@@ -73,12 +73,11 @@ running, the old one is started again. A user-mode Full install is not converted
 
 ## What the installer does
 
-1. Downloads the CLI (`gptadmin.py`) and packages
-2. Runs `bezhands setup --user` (or `--system`) — an interactive wizard
-3. You pick what to install: hub + agent, hub only, or agent only
-4. You pick a tunnel: auto-tunnel (FRP/Cloudflare) or your own domain
-5. Writes service units and starts them
-6. Prints your **Server URL** and the `/connect` onboarding URL. Internal agent
+1. Asks «Что установить: Full или Client?» before the first download; a non-interactive install takes `GPTADMIN_INSTALL_ROLE=full` or `client`. On Linux no Python is needed: the role bundle carries the native `bezhands` program
+2. Downloads the role bundle, checks its SHA-256 and takes `bin/bezhands`
+3. Full: standalone Server or an existing network, and whether the Server must be reachable from the Internet (default: no, routes and mesh stay as they are); Client: the Server address or a one-time install link. The summary shows role, scope, address and reachability before «Установить?»
+4. Writes service units and starts them; on a failure it shows the missing step and rolls back
+5. Prints your **Server URL** and the `/connect` onboarding URL. Internal agent
    credentials are stored node-side and are never printed for copy/paste. The
    managed shared connector uses `https://mcp.bezrabotnyi.com/mcp`; a separate
    installation registers its own stable public Server URL.

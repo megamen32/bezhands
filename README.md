@@ -28,7 +28,7 @@ curl -s https://became.bezrabotnyi.com/install.sh | bash
 iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 ```
 
-On Unix, a fresh install opens interactive setup for Full; rerunning the script updates an existing installation. For an executor-only machine,
+On Linux the installer needs no Python: before the first download it asks «Что установить: Full или Client?» (Full is the Server and the executor on this machine, Client is the executor at an existing Server) and installs the native `bezhands` program — `bezhands setup`, `status`, `update` and `version` work on their own, other commands need the Python CLI of a Full installation. A non-interactive install names the role with `GPTADMIN_INSTALL_ROLE=full` or `client`. Rerunning the script updates an existing installation and never asks the role again. macOS keeps the Python-based setup; for an executor-only machine,
 use the explicit [Client install](docs/SHELLMCP.md#install-a-managed-executor).
 If the landing host is unavailable, use the GitHub scripts for [Linux/macOS](https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh) or [Windows](https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install_win.ps1). Both select the highest complete stable release and check the package SHA-256 before installation.
 
