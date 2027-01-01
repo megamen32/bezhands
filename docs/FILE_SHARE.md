@@ -20,6 +20,30 @@ python3 tests/e2e/node/peer_run.py .tmp/e2e-bin/gptadmin-node --protocol mcp --f
 
 Rollback by restoring the previous Node binary and ingress routing. The previous binary does not serve these bearer URLs. Existing MCP `file_transfer` remains available for bounded private transfers.
 
+## Diagnose `file_transfer` root refusals in 1280
+
+`path is outside configured filesystem ACL roots` is an expected refusal when
+the path is outside the roots effective for that caller, target and action.
+A successful shell command on the same executor does not establish a grant
+for `file_transfer`.
+
+1. In the access review, record the executor identity, the connection's
+   effective profile and its revision. Check the profile's `read_roots` for
+   `stat` or download and `write_roots` for upload. Include any per-executor
+   folders. A filesystem-scoped profile uses those roots instead of the
+   executor defaults; with no applicable profile ACL, check the executor's
+   effective `SHELLMCP_INSPECT_ROOTS` (see [defaults](READONLY_MODE.md#filesystem-boundary)).
+2. Compare the exact request path with the effective roots. Use a clean
+   absolute path on the executor: `~` is not expanded, configured roots must
+   be existing canonical directories, and symlink components are refused.
+3. For approval, identify only the canonical working directory needed, the
+   intended connection and executor, and whether read, write or both are
+   needed. Request a scoped change only if a required root is absent. Do not
+   add a broad temporary or home root just to make a probe pass. If the
+   canonical path is already covered for the action, record the build source,
+   effective profile revision and exact error for investigation before
+   proposing any policy change.
+
 ## Copy between nodes
 
 Call the Hub tool with both file targets and their absolute paths.
