@@ -97,7 +97,7 @@ func TestExecuteExportStableWithLargeInventoryAndReconnect(t *testing.T) {
 		// The compat catalog mode is the default: it publishes the routing
 		// primitives, the working code mode and the published task reader.
 		// The modern mode publishes the code-mode catalog instead.
-		if !reflect.DeepEqual(names, []string{"discover", "search", "schema", "exec", "ro", "job", "expand", "secret_request", "file_share", "fleet_transfer"}) {
+		if !reflect.DeepEqual(names, []string{"discover", "search", "schema", "exec", "ro", "job", "expand", "secret_request", "file_share", "fleet_transfer", "desktop_screen"}) {
 			t.Fatalf("routing catalog changed: %v", names)
 		}
 		return tools

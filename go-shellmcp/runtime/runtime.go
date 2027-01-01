@@ -35,6 +35,7 @@ type Config = server.Config
 type OriginalTransportConfig = server.OriginalTransportConfig
 type Server = server.Server
 type FileStreamSpec = server.FileStreamSpec
+type DesktopScreenRequest = server.DesktopScreenRequest
 
 func FromEnv() Config        { return server.FromEnv() }
 func New(cfg Config) *Server { return server.New(cfg) }

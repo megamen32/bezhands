@@ -55,6 +55,26 @@ func TestExecutionAuditChildScopedInvocationDoesNotAttributeUnscopedPID(t *testi
 	}
 	scope := strings.Repeat("a", 64)
 	ctx = withExecutionTask(ctx, "scoped-job", "scoped-trace", map[string]any{"client_id": "scoped-client"})
+	// Bind before handing the child its local epoch: unrelated instance and
+	// expired admission must fail at the outer MCP boundary without dispatch.
+	for _, denied := range []struct {
+		instance string
+		deadline time.Time
+	}{
+		{strings.Repeat("b", 64), time.Now().Add(10 * time.Second)},
+		{s.mcpConnectionInstance(agent.Ref), time.Now().Add(-time.Second)},
+	} {
+		if _, err := s.callMCPTool(ctx, "mcp_call", map[string]any{
+			"ref": agent.Ref, "name": "echo", "arguments": map[string]any{},
+			"_connection_scope": scope, "_connection_instance": denied.instance,
+			"_connection_expires_at": denied.deadline.UnixMilli(),
+		}); err == nil {
+			t.Fatal("invalid outer admission reached the child")
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("invalid outer admission dispatched the child: %v", err)
+		}
+	}
 	_, callErr := s.callMCPTool(ctx, "mcp_call", map[string]any{
 		"ref": agent.Ref, "name": "echo", "arguments": map[string]any{},
 		"_connection_scope": scope, "_connection_instance": s.mcpConnectionInstance(agent.Ref),
