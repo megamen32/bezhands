@@ -110,11 +110,16 @@ func wizard(a *answers, stdout io.Writer, l layout, env map[string]string, o *se
 		}
 	} else {
 		fmt.Fprintln(stdout, "\nFull: Server и исполнитель на этой машине.")
-		join, state := a.askYes(stdout, "Подключиться к существующей сети?", false)
-		if state != wizardDone {
-			return state
+		if !o.join {
+			join, state := a.askYes(stdout, "Подать заявку в существующую сеть?", false)
+			if state != wizardDone {
+				return state
+			}
+			o.join = join
 		}
-		o.join = join
+		if o.join {
+			return wizardFullRequest(a, stdout, o)
+		}
 		public, state := a.askYes(stdout, "Нужен доступ к Server из Интернета?", false)
 		if state != wizardDone {
 			return state
@@ -144,6 +149,42 @@ func wizard(a *answers, stdout io.Writer, l layout, env map[string]string, o *se
 	return wizardDone
 }
 
+func wizardFullRequest(a *answers, stdout io.Writer, o *setupOptions) wizardResult {
+	for o.hubURL == "" {
+		value, state := a.ask(stdout, "HTTPS-адрес существующего Server", "")
+		if state != wizardDone {
+			return state
+		}
+		if origin, err := fullRequestOrigin(value); err == nil {
+			o.hubURL = origin
+		} else {
+			fmt.Fprintln(stdout, "  Нужен HTTPS-адрес без пути, параметров и фрагмента.")
+		}
+	}
+	for o.joinName == "" {
+		value, state := a.ask(stdout, "Имя этого устройства для владельца сети", "")
+		if state != wizardDone {
+			return state
+		}
+		if fullRequestName.MatchString(value) {
+			o.joinName = value
+		} else {
+			fmt.Fprintln(stdout, "  От 1 до 64 символов: строчные латинские буквы, цифры, точки, дефисы, подчёркивания.")
+		}
+	}
+	origin, err := fullRequestOrigin(o.hubURL)
+	if err != nil || !fullRequestName.MatchString(o.joinName) {
+		fmt.Fprintln(stdout, "Исправьте --hub-url или --name перед отправкой заявки.")
+		return wizardFailed
+	}
+	fmt.Fprintf(stdout, "Заявка на %s, имя %s. Server не будет установлен или опубликован.\n", origin, o.joinName)
+	ok, state := a.askYes(stdout, "Отправить заявку?", false)
+	if state == wizardDone && !ok {
+		return wizardCancelled
+	}
+	return state
+}
+
 func printSummary(stdout io.Writer, l layout, env map[string]string, o *setupOptions) {
 	fmt.Fprintln(stdout, "\nПроверьте перед установкой:")
 	if o.role == "node" {
@@ -153,11 +194,7 @@ func printSummary(stdout io.Writer, l layout, env map[string]string, o *setupOpt
 		} else {
 			fmt.Fprintf(stdout, "  Адрес Server:   http://127.0.0.1:%s — только эта машина, без выхода в Интернет (маршруты и mesh не меняются)\n", o.hubPort)
 		}
-		if o.join {
-			fmt.Fprintln(stdout, "  Сеть:           подключение к существующей сети — после установки владелец сети одобряет это устройство")
-		} else {
-			fmt.Fprintln(stdout, "  Сеть:           отдельный Server")
-		}
+		fmt.Fprintln(stdout, "  Сеть:           отдельный Server")
 	} else {
 		fmt.Fprintln(stdout, "  Роль:           Client — исполнитель при существующем Server")
 		if o.installLink != "" {

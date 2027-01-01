@@ -26,9 +26,10 @@ type setupOptions struct {
 	force       bool   // update: reinstall even when current
 	update      bool   // refresh an existing installation: its choices are kept
 	role        string // node (Full) or executor (Client)
-	hubURL      string // Client: the existing Server
+	hubURL      string // Client or Full request: the existing Server
 	publicURL   string // Full: own HTTPS address in front of the Server
-	join        bool   // Full: connect to an existing network after installing
+	join        bool   // Full: request admission without starting a Server
+	joinName    string // Full: requested name visible to the owner
 	installLink string // Client: one-time link issued by the Server
 	hubPort     string
 	pkgAll      string
@@ -48,9 +49,10 @@ func parseSetup(args []string) (setupOptions, error) {
 	flags.SetOutput(io.Discard)
 	flags.BoolVar(&o.silent, "silent", false, "no questions: the role and the Server address must be given")
 	flags.StringVar(&o.role, "role", "", "full or client")
-	flags.StringVar(&o.hubURL, "hub-url", "", "Client: address of the existing Server")
+	flags.StringVar(&o.hubURL, "hub-url", "", "Client or Full --join: address of the existing Server")
 	flags.StringVar(&o.publicURL, "public-url", "", "Full: own HTTPS address that forwards to the Server")
-	flags.BoolVar(&o.join, "join", false, "Full: connect to an existing network instead of standing alone")
+	flags.BoolVar(&o.join, "join", false, "Full: request admission to an existing network")
+	flags.StringVar(&o.joinName, "name", "", "Full --join: name visible to the network owner")
 	flags.StringVar(&o.installLink, "install-link", "", "Client: one-time install link from the Server")
 	flags.StringVar(&o.hubPort, "hub-port", "", "Full: local port of the Server")
 	flags.StringVar(&o.pkgAll, "pkg-all", "", "Full release bundle")
@@ -114,6 +116,12 @@ func cmdSetup(l layout, args []string, stdin io.Reader, stdout, stderr io.Writer
 	if err := completeOptions(env, &o); err != nil {
 		return usageError(stderr, err)
 	}
+	if o.join {
+		if err := sendFullRequest(l, o.hubURL, o.joinName, stdout); err != nil {
+			return failure(stderr, err)
+		}
+		return 0
+	}
 	fmt.Fprintf(stdout, "=== Установка BezHands %s ===\nРежим: %s  программа: %s  настройки: %s\n", roleName(role), l.scope, l.home, l.configDir)
 	if o.installLink != "" {
 		if err := useInstallLink(l, &o, stdout); err != nil {
@@ -133,7 +141,11 @@ func chooseRole(env map[string]string, o *setupOptions, a *answers, stdout io.Wr
 	saved := savedRole(env)
 	requested := o.role
 	if requested == "" {
-		requested = strings.TrimSpace(os.Getenv("GPTADMIN_INSTALL_ROLE"))
+		if o.join {
+			requested = "full"
+		} else {
+			requested = strings.TrimSpace(os.Getenv("GPTADMIN_INSTALL_ROLE"))
+		}
 	}
 	if requested != "" {
 		role, err := roleOf(requested)
@@ -142,6 +154,9 @@ func chooseRole(env map[string]string, o *setupOptions, a *answers, stdout io.Wr
 		}
 		if saved != "" && saved != role {
 			return "", fmt.Errorf("this installation is already %s; changing the role needs a migration", roleName(saved))
+		}
+		if o.join && role != "node" {
+			return "", errors.New("--join applies to Full only")
 		}
 		o.role = role
 		return role, nil
@@ -202,6 +217,19 @@ func completeOptions(env map[string]string, o *setupOptions) error {
 		return nil
 	}
 	var err error
+	if o.join {
+		if o.role != "node" || o.publicURL != "" || o.installLink != "" || o.pkgAll != "" || o.pkgHub != "" || o.pkgShellmcp != "" {
+			return errors.New("--join only requests Full admission; do not combine it with installation or publication options")
+		}
+		if !fullRequestName.MatchString(o.joinName) {
+			return errors.New("--join needs --name (1–64 lowercase letters, digits, dots, underscores or hyphens; starts with a letter or digit)")
+		}
+		o.hubURL, err = fullRequestOrigin(o.hubURL)
+		return err
+	}
+	if o.joinName != "" {
+		return errors.New("--name applies only to Full --join")
+	}
 	if o.role == "executor" && o.hubURL == "" && o.installLink == "" {
 		if o.hubURL = firstNonEmpty(env["HUB_URL"]); o.hubURL == "" {
 			return errors.New("Client needs the address of the existing Server: --hub-url https://...")

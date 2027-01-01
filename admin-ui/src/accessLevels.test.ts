@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccessProfile } from "./api";
+import { getLanguage, setLanguage, translate } from "./i18n";
 import {
   accessLevelForConnection,
   allowedTargetsForMachines,
@@ -60,35 +61,56 @@ describe("access levels", () => {
   });
 
   it("resolves owner to its existing full profile and role together", () => {
-    expect(resolveAccessLevel("owner", profiles)).toEqual({ profile: owner, role: "owner", needsCreate: false });
-    expect(() => resolveAccessLevel("owner", [])).toThrow("owner-superuser");
-    expect(() => resolveAccessLevel("owner", [{ ...owner, access_mode: "readonly" }])).toThrow("режим");
+    expect(resolveAccessLevel("owner", profiles, "ru")).toEqual({ profile: owner, role: "owner", needsCreate: false });
+    expect(() => resolveAccessLevel("owner", [], "ru")).toThrow("owner-superuser");
+    expect(() => resolveAccessLevel("owner", [{ ...owner, access_mode: "readonly" }], "ru")).toThrow("режим");
   });
 
   it("creates a worker allow-list from the actual inventory excluding control", () => {
-    const result = resolveAccessLevel("worker", [], undefined, ["hub", "shell:one", "control:one", "file:one", "mcp:shell:one:git", "hub", "control"]);
+    const result = resolveAccessLevel("worker", [], "ru", undefined, ["hub", "shell:one", "control:one", "file:one", "mcp:shell:one:git", "hub", "control"]);
     expect(result).toMatchObject({ role: "client", needsCreate: true, profile: { id: "preset-worker", access_mode: "full", allowed_tools: ["*"], allowed_targets: ["hub", "shell:one", "file:one", "mcp:shell:one:git"] } });
-    expect(() => resolveAccessLevel("worker", [])).toThrow("полный список целей");
+    expect(() => resolveAccessLevel("worker", [], "ru")).toThrow("полный список целей");
   });
 
   it.each(["*", "control:one", "control:*", "co*", "*:*"])("rejects a worker preset that may allow control through %s", (target) => {
-    expect(() => resolveAccessLevel("worker", [{ ...worker, allowed_targets: [target] }])).toThrow("разрешает управление");
+    expect(() => resolveAccessLevel("worker", [{ ...worker, allowed_targets: [target] }], "ru")).toThrow("разрешает управление");
   });
 
   it("accepts known safe namespace wildcards from an existing preset", () => {
-    expect(resolveAccessLevel("worker", [{ ...worker, allowed_targets: ["hub", "shell:*", "file:*", "mcp:*"] }]).needsCreate).toBe(false);
+    expect(resolveAccessLevel("worker", [{ ...worker, allowed_targets: ["hub", "shell:*", "file:*", "mcp:*"] }], "ru").needsCreate).toBe(false);
+  });
+
+  it("resolves new presets from the supplied language, independently of the page language", () => {
+    const previous = getLanguage();
+    try {
+      setLanguage("en");
+      const russian = resolveAccessLevel("readonly", [], "ru");
+      setLanguage("ru");
+      expect(resolveAccessLevel("readonly", [], "ru")).toEqual(russian);
+      expect(russian.profile.name).toBe(translate("ru", "accessLevel.read-only"));
+      const english = resolveAccessLevel("readonly", [], "en");
+      expect(english.profile.name).toBe(translate("en", "accessLevel.read-only"));
+      expect(english.profile).toEqual({ ...russian.profile, name: english.profile.name });
+      const knownTargets = ["shell:one", "control:one"];
+      const englishWorker = resolveAccessLevel("worker", [], "en", undefined, knownTargets);
+      expect(englishWorker.profile.name).toBe(translate("en", "accessLevel.worker"));
+      expect(englishWorker.profile.allowed_targets).toEqual(["shell:one"]);
+      expect(() => resolveAccessLevel("worker", [], "en")).toThrow(translate("en", "accessLevel.the-worker-level-needs-a"));
+      setLanguage("en");
+      expect(() => resolveAccessLevel("worker", [], "ru")).toThrow(translate("ru", "accessLevel.the-worker-level-needs-a"));
+    } finally { setLanguage(previous); }
   });
 
   it("creates readonly without requiring an inventory and reuses an existing preset", () => {
-    expect(resolveAccessLevel("readonly", [])).toMatchObject({ role: "client", needsCreate: true, profile: { id: "preset-readonly", access_mode: "readonly", allowed_targets: ["*"], approval_mode: "read_only" } });
-    expect(resolveAccessLevel("readonly", profiles)).toEqual({ role: "client", profile: readonly, needsCreate: false });
+    expect(resolveAccessLevel("readonly", [], "ru")).toMatchObject({ role: "client", needsCreate: true, profile: { id: "preset-readonly", access_mode: "readonly", allowed_targets: ["*"], approval_mode: "read_only" } });
+    expect(resolveAccessLevel("readonly", profiles, "ru")).toEqual({ role: "client", profile: readonly, needsCreate: false });
   });
 
   it("custom levels always receive client role, including copies of the owner", () => {
     const copy = cloneConnectionProfile(owner, "chatgpt", { allowed_targets: ["shell:one"] });
-    expect(resolveAccessLevel("custom", [copy], copy.id)).toMatchObject({ role: "client", profile: copy, needsCreate: false });
-    expect(() => resolveAccessLevel("custom", profiles, owner.id)).toThrow("Выберите свой");
-    expect(() => resolveAccessLevel("custom", profiles, "missing")).toThrow("Выберите свой");
+    expect(resolveAccessLevel("custom", [copy], "ru", copy.id)).toMatchObject({ role: "client", profile: copy, needsCreate: false });
+    expect(() => resolveAccessLevel("custom", profiles, "ru", owner.id)).toThrow("Выберите свой");
+    expect(() => resolveAccessLevel("custom", profiles, "ru", "missing")).toThrow("Выберите свой");
   });
 
   it("detects only the three builtins, leaving their copies custom", () => {

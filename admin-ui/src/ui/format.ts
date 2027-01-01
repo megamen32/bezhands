@@ -1,8 +1,9 @@
+import { locale, t } from "../i18n";
 export function friendlyServerName(serverId?: string, name?: string): string {
   const id = serverId || "";
   const raw = name?.replace(/^Shell:\s*/, "") || id.replace(/^shell:/, "");
   const match = raw.match(/(?:admin-node-|node-)(\d+)$/);
-  return match ? `Сервер ${match[1]}` : raw || "Без имени";
+  return match ? t("format.server", { v0: match[1] }) : raw || t("format.unnamed");
 }
 
 /**
@@ -21,41 +22,41 @@ export function serverRowQualifier(serverId?: string, name?: string, kind?: stri
   };
   const ref = typeof meta?.child_ref === "string" ? meta.child_ref.trim() : "";
   switch (kind) {
-    case "virtual_file": return "Файлы";
-    case "child_mcp": return withComponent("MCP-компонент", ref || fromName());
-    case "real_mcp": return withComponent("MCP-сервер", fromName());
-    case "virtual_mcp": return "Встроенный MCP";
-    case "hub": return "Хаб";
+    case "virtual_file": return t("format.files");
+    case "child_mcp": return withComponent(t("format.mcp-component"), ref || fromName());
+    case "real_mcp": return withComponent(t("format.mcp-server"), fromName());
+    case "virtual_mcp": return t("format.built-in-mcp");
+    case "hub": return t("format.hub");
     default: return "";
   }
 }
 
 export function serverStatusLabel(status?: string): string {
-  if (status === "online") return "Работает";
-  if (status === "offline") return "Недоступен";
-  if (status === "stale") return "Давно не отвечает";
-  if (status === "failed") return "Ошибка";
-  if (status === "local") return "На этом сервере";
-  return status || "Неизвестно";
+  if (status === "online") return t("format.online");
+  if (status === "offline") return t("format.unavailable");
+  if (status === "stale") return t("format.not-responding-recently");
+  if (status === "failed") return t("format.error");
+  if (status === "local") return t("format.on-this-server");
+  return status || t("format.unknown");
 }
 
 export function jobStatusLabel(status?: string): string {
-  if (status === "completed") return "Готово";
-  if (status === "failed" || status === "error") return "Ошибка";
-  if (status === "running") return "Выполняется";
-  if (status?.startsWith("queued")) return "В очереди";
-  if (status === "cancelled") return "Отменено";
-  return status || "Неизвестно";
+  if (status === "completed") return t("format.done");
+  if (status === "failed" || status === "error") return t("format.error");
+  if (status === "running") return t("format.running");
+  if (status?.startsWith("queued")) return t("format.queued");
+  if (status === "cancelled") return t("format.canceled");
+  return status || t("format.unknown");
 }
 
 export function friendlyActionName(toolName?: string): string {
   const name = toolName || "";
-  if (!name) return "Системная операция";
-  if (name === "shell_exec" || name.includes("shell")) return "Команда на сервере";
-  if (name.startsWith("file_") || name.includes("file")) return "Работа с файлами";
-  if (name.includes("service") || name.includes("systemd")) return "Управление сервисом";
-  if (name.includes("backup")) return "Резервная копия";
-  if (name.includes("mcp")) return "Операция MCP";
+  if (!name) return t("format.system-operation");
+  if (name === "shell_exec" || name.includes("shell")) return t("format.server-command");
+  if (name.startsWith("file_") || name.includes("file")) return t("format.file-operation");
+  if (name.includes("service") || name.includes("systemd")) return t("format.service-management");
+  if (name.includes("backup")) return t("format.backup");
+  if (name.includes("mcp")) return t("format.mcp-operation");
   return name.replaceAll("_", " ");
 }
 
@@ -98,7 +99,7 @@ export function formatTimestamp(value: string | number | null | undefined): stri
   try {
     if (value === null || value === undefined) return EMPTY_TIMESTAMP;
     const date = typeof value === "number" ? fromEpoch(value) : fromString(value);
-    return date ? date.toLocaleString("ru-RU", TIMESTAMP_FORMAT) : EMPTY_TIMESTAMP;
+    return date ? date.toLocaleString(locale(), TIMESTAMP_FORMAT) : EMPTY_TIMESTAMP;
   } catch {
     return EMPTY_TIMESTAMP;
   }
@@ -115,15 +116,6 @@ export function timestampTitle(value: string | number | null | undefined): strin
 const RELATIVE_MAX_AGE_SECONDS = 600;
 const JUST_NOW_SECONDS = 10;
 
-function pluralRu(count: number, one: string, few: string, many: string): string {
-  const mod100 = Math.abs(count) % 100;
-  const mod10 = mod100 % 10;
-  if (mod100 >= 11 && mod100 <= 14) return many;
-  if (mod10 === 1) return one;
-  if (mod10 >= 2 && mod10 <= 4) return few;
-  return many;
-}
-
 /**
  * «Только что», «N секунд/минут назад», а дальше — абсолютные часы.
  * У живого узла `last_seen` совпадает с текущим временем опроса, поэтому абсолютная
@@ -137,10 +129,11 @@ export function formatRelativeTimestamp(value: string | number | null | undefine
     const date = typeof value === "number" ? fromEpoch(value) : fromString(value);
     if (!date) return EMPTY_TIMESTAMP;
     const ageSeconds = Math.round((now - date.getTime()) / 1000);
-    if (ageSeconds < JUST_NOW_SECONDS) return "только что";
-    if (ageSeconds < 60) return `${ageSeconds} ${pluralRu(ageSeconds, "секунду", "секунды", "секунд")} назад`;
+    if (ageSeconds < JUST_NOW_SECONDS) return t("format.just-now");
+    const relative = new Intl.RelativeTimeFormat(locale());
+    if (ageSeconds < 60) return relative.format(-ageSeconds, "second");
     const minutes = Math.round(ageSeconds / 60);
-    if (minutes * 60 < RELATIVE_MAX_AGE_SECONDS) return `${minutes} ${pluralRu(minutes, "минуту", "минуты", "минут")} назад`;
+    if (minutes * 60 < RELATIVE_MAX_AGE_SECONDS) return relative.format(-minutes, "minute");
     return formatTimestamp(value);
   } catch {
     return EMPTY_TIMESTAMP;
@@ -161,13 +154,12 @@ export function hasServerLastSeen(value: string | number | null | undefined): bo
  * а у stale/failed метка и есть сигнал — там оставляем точное время.
  */
 export function formatServerLastSeen(status: string | undefined, value: string | number | null | undefined): string {
-  if (!hasServerLastSeen(value)) return "Ещё не отвечал";
+  if (!hasServerLastSeen(value)) return t("format.never-responded");
   return status === "online" ? formatRelativeTimestamp(value) : formatTimestamp(value);
 }
 
-const pluralRules = new Intl.PluralRules("ru-RU");
 /** "1 вызов", "2 вызова", "5 вызовов". */
 export function plural(count: number, one: string, few: string, many: string): string {
-  const form = pluralRules.select(count);
-  return `${count.toLocaleString("ru-RU")} ${form === "one" ? one : form === "few" ? few : many}`;
+  const form = new Intl.PluralRules(locale()).select(count);
+  return `${count.toLocaleString(locale())} ${form === "one" ? one : form === "few" ? few : many}`;
 }

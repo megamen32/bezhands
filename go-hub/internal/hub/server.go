@@ -788,6 +788,8 @@ type Server struct {
 	memberAuthRefreshDone     chan struct{}
 	membershipLoadErr         error
 	nodeIdentity              *nodeIdentity
+	localCommandPollAt        int64        // protected by mu; set on admitted embedded executor polls
+	memberReadyHeartbeat      atomic.Int64 // current authenticated writer heartbeat, after reporting ready
 	memberProblem             atomic.Pointer[string]
 	memberCandidate           string                 // membership loop only
 	memberRoute               string                 // guarded by mu
@@ -3765,6 +3767,9 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				"arguments": map[string]any{"task_id": control.TaskID},
 			})
 			return
+		}
+		if s.localExecutors["shell:"+name] != nil && tokenMatches(r, s.localExecutorTokens["shell:"+name]) {
+			s.localCommandPollAt = time.Now().UnixNano()
 		}
 		if s.takeParkedPollLocked(w, name, fallbackOrigin != "") {
 			return
@@ -8530,14 +8535,14 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		s.renderAdminLogin(w, r, "")
 	case http.MethodPost:
 		if err := r.ParseForm(); err != nil {
-			s.renderAdminLogin(w, r, "bad request")
+			s.renderAdminLogin(w, r, "login.bad-request")
 			return
 		}
 		if !s.adminCredentialOK(r, r.FormValue("password"), r.FormValue("mfa_code")) {
 			reason := "bad_password"
-			message := "неверный пароль"
+			message := "login.bad-password"
 			if hmac.Equal([]byte(r.FormValue("password")), []byte(s.cfg.AdminPassword)) {
-				reason, message = "mfa_required_or_invalid", "нужен корректный MFA-код"
+				reason, message = "mfa_required_or_invalid", "login.bad-mfa"
 			}
 			s.authAudit("admin_login_denied", r, map[string]any{"reason": reason})
 			if s.authFailureRateLimited(w, r) {

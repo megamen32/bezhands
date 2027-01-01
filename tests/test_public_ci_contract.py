@@ -43,7 +43,7 @@ def test_public_product_gate_requires_all_actual_product_jobs():
                 'installer-e2e-linux', 'candidate-client-contract', 'macos-release-packages', 'macos-build',
                 'windows-shellmcp', 'public-python', 'browser-acceptance', 'android-dns', 'node-artifact', 'node-runtime-acceptance', 'desktop-installers',
                 'release-platform-critical', 'release-platform-android', 'release-platform', 'new-source-size'}
-    assert set(gate['needs']) == expected
+    assert set(gate['needs']) == expected | {'changes'}
     assert set(gate['needs']) == set(workflow['jobs']) - {'ci-gate', 'dev-release'}
     script = gate['steps'][0]['run']
     def admitted(results, full_tier='true'):
@@ -51,6 +51,7 @@ def test_public_product_gate_requires_all_actual_product_jobs():
         return subprocess.run(['bash', '-c', script], env=env,
                               capture_output=True, timeout=5).returncode == 0
     results = {job: {'result': 'success'} for job in expected}
+    results['changes'] = {'result': 'skipped'}
     assert admitted(results)
     assert not admitted({})
     assert not admitted(results, full_tier='')
@@ -60,6 +61,7 @@ def test_public_product_gate_requires_all_actual_product_jobs():
     # Fast tier (release/<VERSION> pushes): three source gates succeed, the rest are skipped.
     fast = {'new-source-size', 'go-unit-tests-linux', 'public-python'}
     fast_results = {job: {'result': 'success' if job in fast else 'skipped'} for job in expected}
+    fast_results['changes'] = {'result': 'success', 'outputs': {'tier': 'fast'}}
     assert admitted(fast_results, full_tier='false')
     assert not admitted(fast_results)
     for job in expected:
