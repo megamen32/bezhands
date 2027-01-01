@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -99,7 +101,8 @@ func StartOrderedLeaf(ctx context.Context, cfg Config) (string, error) {
 		return "", err
 	}
 	daemon["services"] = map[string]string{LeafService: filepath.Join(cfg.ConfigDir, "direct-mcp", "service.sock")}
-	if input := leafEntry(os.Getenv("GPTADMIN_LEAF_HTTPS_ENTRY"), cfg.PublicOrigin); input != "" {
+	input := leafEntry(os.Getenv("GPTADMIN_LEAF_HTTPS_ENTRY"), cfg.PublicOrigin)
+	if input != "" {
 		var entry struct {
 			Listen    string   `toml:"listen"`
 			Sites     []string `toml:"sites"`
@@ -147,6 +150,15 @@ func StartOrderedLeaf(ctx context.Context, cfg Config) (string, error) {
 			entry = updated
 			return true, nil
 		}
+		hasStandby := false
+		for _, node := range r.nodes {
+			hasStandby = hasStandby || node.standby()
+		}
+		if !hasStandby {
+			log.Print("standby fallback inactive: no signed standby in the roster; using the candidates")
+		}
+	} else {
+		log.Print("meshd HTTPS entry inactive: no HTTPS PUBLIC_ORIGIN for the default listener; keeping the mesh executor")
 	}
 	raw, err = toml.Marshal(daemon)
 	if err != nil {
@@ -161,8 +173,37 @@ func StartOrderedLeaf(ctx context.Context, cfg Config) (string, error) {
 	}
 	s.ordered = control
 	s.superviseOrdered(ctx, c)
+	if input != "" {
+		go logLeafEntryBind(ctx, control.mesh)
+	}
 	// Candidates renew the signed list twice a day and revoke members in it.
 	go s.followRosterMesh(ctx)
 	go vouchForNode(ctx, control.mesh)
 	return c.MeshSocket, nil
+}
+
+// The daemon keeps the executor online if the HTTPS bind fails. Report that
+// reason only on a change; ordinary mesh operation does not require the TCP port.
+func logLeafEntryBind(ctx context.Context, mesh *meshcore.Client) {
+	tick := time.NewTicker(orderedStatusRefresh)
+	defer tick.Stop()
+	var previous string
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			view, err := mesh.Status(ctx)
+			var entry struct {
+				BindError string `json:"bind_error"`
+			}
+			if err != nil || json.Unmarshal(view["https_entry"], &entry) != nil {
+				continue
+			}
+			if entry.BindError != "" && entry.BindError != previous {
+				log.Printf("meshd HTTPS entry cannot listen: %s; keeping the mesh executor", entry.BindError)
+			}
+			previous = entry.BindError
+		}
+	}
 }

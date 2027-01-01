@@ -127,7 +127,8 @@ def watch_with_default(root, stack, binary, mesh):
         node = subprocess.Popen([binary], cwd=watch, env=env, stdout=log, stderr=log)
         stack.callback(stop, node)
         try:
-            wait('default entry watcher read its DNS pool', calls.exists)
+            wait('default entry watcher read its DNS pool',
+                 lambda: calls.exists() and calls.read_bytes().endswith(b'\n'))
         except AssertionError:
             log.seek(0)
             print(log.read()[-6000:], flush=True)

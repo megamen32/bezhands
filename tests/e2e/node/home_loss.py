@@ -67,7 +67,7 @@ def call(context, method, url, bearer, body=None, timeout=10, headers=None):
 
 def served_by(root, context):
     """Which node answered TLS at the entry: the entry passes TLS through."""
-    link = http.client.HTTPSConnection('localhost', context=context, timeout=4)
+    link = http.client.HTTPSConnection('localhost', ENTRY_PORT, context=context, timeout=4)
     try:
         link.connect()
         der = link.sock.getpeercert(True)

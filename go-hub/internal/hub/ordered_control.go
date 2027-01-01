@@ -346,8 +346,10 @@ func (s *Server) startOrdered(ctx context.Context) error {
 			return err
 		}
 	}
-	if cfg.MeshSocket != "" {
+	if meshClient != nil {
 		s.meshRouter, s.meshHubSocket = meshlink.NewRouter(cfg.MeshSocket), meshPeerSocket(cfg)
+	} else {
+		log.Print("commands over meshd inactive: no meshd configured; keeping WebSocket/HTTPS")
 	}
 	if err := registerMeshStreamService(cfg); err != nil {
 		log.Printf("mesh command service was not registered: %v", err)
@@ -366,11 +368,18 @@ func (s *Server) startOrdered(ctx context.Context) error {
 		s.ordered.admission = s.admissionState.Load
 	}
 	s.peerTLS = transport
-	watch, err := prepareEntryWatch(&cfg)
-	if err != nil {
-		return err
+	var watch *entryWatch
+	if !s.localStandby() {
+		if observer != "meshd" {
+			log.Print("entry watcher inactive: managed meshd is required; keeping existing ingress")
+		} else {
+			watch, err = prepareEntryWatch(&cfg, s.cfg.ConfigDir)
+			if err != nil {
+				log.Printf("entry watcher inactive: %v; keeping existing ingress", err)
+			}
+			s.ordered.entry = watch
+		}
 	}
-	s.ordered.entry = watch
 	if cfg.ObserverConfig != "" {
 		s.superviseOrdered(ctx, cfg)
 	}
@@ -381,6 +390,11 @@ func (s *Server) startOrdered(ctx context.Context) error {
 		}
 		if err := s.clearStandbyCopies(); err != nil {
 			return err
+		}
+		if control.mesh == nil || cfg.ServiceSocket == "" {
+			log.Print("standby outside-home routing inactive: meshd and its control service are required")
+		} else {
+			log.Print("standby: active by signed roster; serving existing rights when home is unavailable")
 		}
 		s.serveOrderedMesh(ctx, cfg.ServiceSocket)
 		go s.maintainOrderedRoster(ctx)
