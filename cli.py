@@ -3312,6 +3312,7 @@ def setup_interactive(args):
     fresh_desktop = not env and not ENV_FILE.exists()
     reader_enabled = env.get('FRP_READER') == '1' and env.get('FRP_ENABLE') == 'true'
     role = selected_install_role(args, env)
+    _refuse_standalone_client_on_mac_full(role in ('executor', 'legacy-split'))
     if args.stage_only and (not fresh_desktop or not IS_USER_INSTALL or os.geteuid() == 0 or role not in ('node', 'executor') or BIN_DIR.exists()):
         die('--stage-only requires a fresh unprivileged user installation')
     moved = _user_client_to_move(args, silent) if role == 'executor' and fresh_desktop else None
@@ -3353,6 +3354,9 @@ def setup_interactive(args):
         ch = ask('Ваш выбор', '1')
         install_hub = ch == '1'
         install_shellmcp = ch == '2'
+
+    # Covers the chosen interactive or legacy component configuration too.
+    _refuse_standalone_client_on_mac_full(install_shellmcp)
 
     if role in ('node', 'executor'):
         fresh_slots = fresh_desktop and not any((BIN_DIR / name).exists() for name in ('gptadmin-node', 'shellmcp', 'gptadmin_hub'))
@@ -6117,6 +6121,11 @@ def _mac_full_installation():
     root = USER_HOME / 'Library/Application Support/GPTAdmin/Node'
     plist = USER_HOME / 'Library/LaunchAgents' / f'{_MAC_FULL_LABEL}.plist'
     return root if plist.is_file() and (root / 'node.env.json').is_file() else None
+
+
+def _refuse_standalone_client_on_mac_full(standalone):
+    if standalone and _mac_full_installation() is not None:
+        die(_MAC_FULL_SETUP_MESSAGE)
 
 
 def _mac_full_status(root):
@@ -11304,7 +11313,8 @@ def _run_server_update(args, path):
 
 def _run_install_command(args):
     if args.func is setup_interactive and _mac_full_installation() is not None:
-        die(_MAC_FULL_SETUP_MESSAGE)
+        role = selected_install_role(args, env_read())
+        _refuse_standalone_client_on_mac_full(role in ('executor', 'legacy-split'))
     # Lock this installation's directory, not the replaceable env file.
     # The update's snapshot, rollback and service restarts must share one lock.
     import fcntl

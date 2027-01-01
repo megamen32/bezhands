@@ -59,7 +59,7 @@ def _bootstrap_probe(script, role, action, saved_client=False):
 
 def test_mac_native_full_allows_only_non_client_bootstrap():
     script = SCRIPT.read_text()
-    for role, action, saved_client in (("client", "setup", False), ("executor", "update", False), ("", "update", True)):
+    for role, action, saved_client in (("client", "setup", False), ("executor", "update", False), ("", "update", True), ("full", "update", True)):
         status, output, downloaded = _bootstrap_probe(script, role, action, saved_client)
         assert status and REFUSAL in output and not downloaded, (role, action, output)
     for action in ("setup", "update", "reinstall"):
@@ -67,10 +67,12 @@ def test_mac_native_full_allows_only_non_client_bootstrap():
         assert status and REFUSAL not in output and downloaded, (action, output)
 
 
-def test_mac_full_cli_refuses_only_standalone_setup(capsys):
+def test_mac_full_cli_refuses_only_standalone_setup():
+    import contextlib
+    import io
     import runpy
     from types import SimpleNamespace
-    import pytest
+    import unittest
 
     cli = runpy.run_path(str(ROOT / "cli.py"), run_name="mac_full_guard_fixture")
     install = cli["_run_install_command"]
@@ -85,21 +87,23 @@ def test_mac_full_cli_refuses_only_standalone_setup(capsys):
     state["_mac_full_installation"] = lambda: Path("/synthetic/full")
     state["env_read"] = lambda: {}
     state["need_root"] = stop_before_mutation
+    check = unittest.TestCase()
 
-    for role in ("client", "executor"):
-        with pytest.raises(SystemExit):
-            install(SimpleNamespace(func=state["setup_interactive"], role=role))
-        capture = capsys.readouterr()
-        assert REFUSAL in capture.out + capture.err
-    with pytest.raises(SystemExit):
-        install(SimpleNamespace(func=state["setup_interactive"], role=None, shellmcp=True))
-    capture = capsys.readouterr()
-    assert REFUSAL in capture.out + capture.err
+    for args in (
+        SimpleNamespace(func=state["setup_interactive"], role="client"),
+        SimpleNamespace(func=state["setup_interactive"], role="executor"),
+        SimpleNamespace(func=state["setup_interactive"], role=None, shellmcp=True),
+    ):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            with check.assertRaises(SystemExit):
+                install(args)
+        assert REFUSAL in output.getvalue()
 
     for role in ("full", "node"):
-        with pytest.raises(ReachedInstallBoundary):
+        with check.assertRaises(ReachedInstallBoundary):
             install(SimpleNamespace(func=state["setup_interactive"], role=role))
     # Both update and native join activation reach their pre-existing handlers.
     for command in ("cmd_update", "_activate_user_join"):
-        with pytest.raises(ReachedInstallBoundary):
+        with check.assertRaises(ReachedInstallBoundary):
             install(SimpleNamespace(func=state[command]))

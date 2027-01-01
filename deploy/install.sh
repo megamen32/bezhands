@@ -35,8 +35,11 @@ esac
 err(){ echo "ERROR: $*" >&2; exit 1; }
 have(){ command -v "$1" >/dev/null 2>&1; }
 
-# Reject a second installation before downloading anything or overwriting the
-# CLI from the native Full package. A sudo invocation checks its caller's home.
+# A native Full may install/update/join as Full. Reject only a separate
+# client before any downloads or CLI replacement. A sudo invocation checks
+# the invoking user's home for the native Full marker.
+_mac_native_full=0
+_mac_full_client_error(){ err "На этом Mac уже установлен BezHands full (хаб и клиент). Отдельный клиент не нужен; проверь bezhands status."; }
 if [ "$_os" = darwin ]; then
   _full_home="${GPTADMIN_USER_HOME:-$HOME}"
   if [ -z "${GPTADMIN_USER_HOME:-}" ] && [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
@@ -44,7 +47,10 @@ if [ "$_os" = darwin ]; then
   fi
   if [ -n "$_full_home" ] && [ -f "$_full_home/Library/LaunchAgents/com.gptadmin.node.plist" ] &&
       [ -f "$_full_home/Library/Application Support/GPTAdmin/Node/node.env.json" ]; then
-    err "На этом Mac уже установлен BezHands full (хаб и клиент). Отдельный клиент не нужен; проверь bezhands status."
+    _mac_native_full=1
+    if [ "${GPTADMIN_INSTALL_ROLE:-}" = executor ]; then
+      _mac_full_client_error
+    fi
   fi
 fi
 # A device node may exist while nothing sits behind it (docker, cloud-init, agent shells).
@@ -92,6 +98,18 @@ if [ -z "$CONFIG_DIR" ]; then
   fi
 fi
 ENV_FILE="$CONFIG_DIR/gptadmin.env"
+# Updating the old standalone installation is still a client operation,
+# even if the caller omits its saved role (or names Full for an update).
+if [ "$_mac_native_full" = 1 ] && [ -f "$ENV_FILE" ]; then
+  _saved_role="$(sed -n 's/^GPTADMIN_INSTALL_ROLE=//p' "$ENV_FILE" | head -n 1)"
+  if [ "$_saved_role" = executor ] || [ "$_saved_role" = client ] ||
+      { [ -z "$_saved_role" ] && grep -qx 'INSTALL_SHELLMCP=true' "$ENV_FILE" && ! grep -qx 'INSTALL_HUB=true' "$ENV_FILE"; }; then
+    case "${GPTADMIN_INSTALL_ACTION:-}:${GPTADMIN_INSTALL_ROLE:-}" in
+      setup:node) ;; # Explicit Full setup retains its existing route.
+      *) _mac_full_client_error ;;
+    esac
+  fi
+fi
 EXISTING_INSTALL=0
 if [ -f "$ENV_FILE" ] || [ -x "$INSTALL_DIR/bin/gptadmin-node" ] || [ -x "$INSTALL_DIR/bin/gptadmin_hub" ] || [ -x "$INSTALL_DIR/bin/shellmcp" ]; then
   EXISTING_INSTALL=1

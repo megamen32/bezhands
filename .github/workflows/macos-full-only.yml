@@ -42,16 +42,9 @@ jobs:
             python3 tests/e2e/install/macos_full_retires_client.py "$RUNNER_TEMP/full-before.bin" --baseline || code=$?
             test "$code" -eq 42
           fi
-      - name: Prove the previous Full mistakes capacity locks for active work
-        env:
-          BEFORE_CAPACITY_LOCK_FIX: b2c5b1eb2a74e204feddfd8aac01142919c12ad6
-        run: |
-          git fetch --no-tags --depth=1 origin "$BEFORE_CAPACITY_LOCK_FIX"
-          git worktree add --detach "$RUNNER_TEMP/full-before-lock" "$BEFORE_CAPACITY_LOCK_FIX"
-          (cd "$RUNNER_TEMP/full-before-lock/go-hub" && go build -o "$RUNNER_TEMP/full-before-lock.bin" ./cmd/gptadmin-node)
-          code=0
-          python3 tests/e2e/install/macos_full_retires_client.py "$RUNNER_TEMP/full-before-lock.bin" --capacity-lock-baseline || code=$?
-          test "$code" -eq 42
+      # The current base supplies the RED proof above. The same and busy
+      # cases below retain the capacity-lock regression and active-work refusal
+      # without rebuilding a historical commit from a divergent release branch.
       - name: Verify retirement and safeties on macOS
         run: |
           (cd go-hub && go build -o "$RUNNER_TEMP/full-after" ./cmd/gptadmin-node)

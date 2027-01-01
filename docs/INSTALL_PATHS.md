@@ -34,7 +34,9 @@ The installer auto-detects the mode:
 
 Native **full** uses `~/Library/Application Support/GPTAdmin/Node` and the
 `com.gptadmin.node` LaunchAgent. On this Mac, `bezhands status` reports full,
-and `bezhands setup` and the bootstrap installer refuse a second installation.
+and `bezhands setup --role client` and the client bootstrap refuse a standalone
+client. Full installation, update and network admission use their existing paths;
+the standalone-client guard does not apply to them.
 For a root-owned standalone client, status prints the administrator command to
 stop its LaunchDaemon and set aside its plist without deleting client data.
 
