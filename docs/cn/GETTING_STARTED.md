@@ -19,10 +19,11 @@ iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
 安装程序创建集线器，在需要时启动隧道，并打印一个
 **中心网址**。保留该 URL：这是您连接的地方。BezHands 托管插件使用规范
 identity `https://mcp.bezrabotnyi.com` 和 endpoint
-`https://mcp.bezrabotnyi.com/mcp`；独立安装使用自己的稳定公共 Server URL。
+`https://mcp.bezrabotnyi.com/mcp`；独立安装使用自己的公开 Server URL。
 
-> 无需域名：选择自动隧道选项（FRP 或 Cloudflare），然后您
-> 获取公共 URL。请参阅[隧道](./TUNNELS_DOCS.md)。
+> 无域名的临时试用可使用现有 Cloudflare Quick Tunnel；Linux 需要显式
+> 安装参数。该地址不稳定，尚未验证发布版 Full 的完整流程。隐私、传输限制
+> 和永久方案请参阅[隧道](./TUNNELS_DOCS.md)。
 
 ## 2. 在目标机器上安装代理
 

@@ -20,10 +20,12 @@ The installer creates the Server, starts a tunnel when needed, and prints one
 **Server URL**. Keep that URL: it is the place you will connect from. The managed
 BezHands plugin uses the canonical identity `https://mcp.bezrabotnyi.com` and
 endpoint `https://mcp.bezrabotnyi.com/mcp`; a separate installation uses its
-own stable public Server URL.
+own public Server URL.
 
-> No domain needed: choose the auto-tunnel option (FRP or Cloudflare) and you
-> get a public URL. See [Tunnels](./TUNNELS_DOCS.md).
+> No domain needed for a temporary trial: the existing Cloudflare Quick Tunnel
+> option uses an explicit installer setting on Linux. It is not a stable URL or
+> a verified published Full journey. See [Tunnels](./TUNNELS_DOCS.md) for the
+> privacy and transport limits, and the separate permanent option.
 
 ## 2. Install an agent on a target machine
 

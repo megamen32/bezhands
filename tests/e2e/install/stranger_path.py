@@ -47,9 +47,10 @@ GITHUB_COMMAND = 'curl -s https://raw.githubusercontent.com/megamen32/bezhands/m
 ROUTES = {'site': 'команда с сайта', 'github': 'скрипт с GitHub, потому что сайт не ответил',
           'blocked': 'установка не начата'}
 HTTPS_BLOCKER = (
-    'В docs/ru/TUNNELS_DOCS.md для публичного HTTPS без своего домена рекомендован FRP, '
-    'но штатный ретранслятор принадлежит проекту. Локальный режим не даёт публичный HTTPS, '
-    'а manual требует уже готовый HTTPS-адрес. Независимый маршрут не описан.'
+    'В docs/ru/TUNNELS_DOCS.md описан существующий Cloudflare Quick Tunnel без домена '
+    'и ретранслятора проекта, но независимый проход на опубликованном Full не подтверждён. '
+    'TLS завершает Cloudflare, адрес временный, гарантий доступности и SSE нет. '
+    'Обычный прогон не запускает внешний туннель; хостинговый FRP не заменяет независимую приёмку.'
 )
 CONNECTION = 'inspector-stranger'   # the name a person types on the consent screen
 CHILD = 'stranger-child'
@@ -303,7 +304,8 @@ def render_report(rows, guesses, meta):
     lines += ['', '## О чём новичку приходится догадываться', '']
     lines += [f'- **{step}**: {text}' for step, text in guesses.items()] or ['- в этом прогоне не обнаружено']
     lines += ['', '## Как читать прогон', '',
-              '- `install` — команда из README под терминалом, на все вопросы нажат Enter (рекомендуемые ответы).',
+              '- Обычный прогон не создаёт внешний туннель и не начинает установку до независимой приёмки.',
+              '- Историческая диагностика FRP: команда из README под терминалом, на все вопросы нажат Enter.',
               '- MCP-клиент — официальный MCP Inspector (зависимость только этого теста, не продукта).',
               '- Машина без открытой сессии: linger для пользователя включён заранее, на рабочем столе это делает сама сессия.']
     return '\n'.join(lines) + '\n'
@@ -887,11 +889,11 @@ STEPS = [
 
 
 def report_independent_route(steps, relay_diagnostic):
-    """The documented default uses project infrastructure, not an independent route."""
+    """A documented trial route is not proof of a published Full journey."""
     rows = [dict(step='independent_https_route', status='failed', seconds=0, evidence='', error=HTTPS_BLOCKER)]
     if not relay_diagnostic:
         rows.extend(dict(step=name, status='skipped', seconds=0, evidence='',
-                         error='no documented independent HTTPS route') for name, _ in steps)
+                         error='independent published Full journey is not verified') for name, _ in steps)
     return rows, {'Публичный HTTPS без домена': HTTPS_BLOCKER}
 
 
