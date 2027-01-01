@@ -30,6 +30,7 @@ env:
   # A fetch from GitHub that stands still ends after a minute; actions/checkout then tries again.
   GIT_HTTP_LOW_SPEED_LIMIT: '1000'
   GIT_HTTP_LOW_SPEED_TIME: '60'
+# Only same-repo PRs to main are eligible for a standing batch.
 # Admission runs before runner allocation. Jobs using status functions must
 # also check it because they can otherwise run after skipped dependencies.
 jobs:
@@ -37,7 +38,7 @@ jobs:
     name: Classify changes and check documentation
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository ||
-      vars.INTEGRATION_CI == 'off') &&
+      github.base_ref != 'main' || vars.INTEGRATION_CI == 'off') &&
       startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -114,7 +115,7 @@ jobs:
     needs: [macos-release-packages, changes]
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository ||
-      vars.INTEGRATION_CI == 'off') &&
+      github.base_ref != 'main' || vars.INTEGRATION_CI == 'off') &&
       !cancelled() && (needs.changes.result == 'skipped' || (needs.changes.result == 'success' && needs.changes.outputs.tier == 'fast')) && contains(fromJSON('["success","skipped"]'), needs.macos-release-packages.result)
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -143,7 +144,7 @@ jobs:
   go-unit-tests:
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository ||
-      vars.INTEGRATION_CI == 'off') &&
+      github.base_ref != 'main' || vars.INTEGRATION_CI == 'off') &&
       !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/')
     name: Go source regressions (${{ matrix.os }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
@@ -271,7 +272,7 @@ jobs:
     needs: [macos-release-packages, changes]
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository ||
-      vars.INTEGRATION_CI == 'off') &&
+      github.base_ref != 'main' || vars.INTEGRATION_CI == 'off') &&
       !cancelled() && (needs.changes.result == 'skipped' || (needs.changes.result == 'success' && needs.changes.outputs.tier == 'fast')) && contains(fromJSON('["success","skipped"]'), needs.macos-release-packages.result)
     name: Go source regressions (${{ matrix.os }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
@@ -404,7 +405,7 @@ jobs:
   node-artifact:
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository ||
-      vars.INTEGRATION_CI == 'off') &&
+      github.base_ref != 'main' || vars.INTEGRATION_CI == 'off') &&
       !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/')
     name: Exact Node package (${{ matrix.platform }}/${{ matrix.arch }})
     runs-on: ubuntu-latest
@@ -941,7 +942,7 @@ jobs:
   candidate-client-contract:
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository ||
-      vars.INTEGRATION_CI == 'off') &&
+      github.base_ref != 'main' || vars.INTEGRATION_CI == 'off') &&
       !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/')
     name: Candidate client contract
     runs-on: ubuntu-latest
@@ -996,7 +997,7 @@ jobs:
   macos-release-packages:
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository ||
-      vars.INTEGRATION_CI == 'off') &&
+      github.base_ref != 'main' || vars.INTEGRATION_CI == 'off') &&
       !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/')
     name: Verify both macOS ShellMCP release packages
     runs-on: ubuntu-latest
@@ -1234,7 +1235,7 @@ jobs:
     needs: changes
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository ||
-      vars.INTEGRATION_CI == 'off') &&
+      github.base_ref != 'main' || vars.INTEGRATION_CI == 'off') &&
       !cancelled() && (needs.changes.result == 'skipped' || (needs.changes.result == 'success' && needs.changes.outputs.tier == 'fast'))
     name: Public Python and CLI regressions (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -1445,7 +1446,7 @@ jobs:
     if: >-
       always() &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository ||
-      vars.INTEGRATION_CI == 'off')
+      github.base_ref != 'main' || vars.INTEGRATION_CI == 'off')
     needs:
     - changes
     - new-source-size
@@ -1518,7 +1519,7 @@ jobs:
   release-platform-critical:
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository ||
-      vars.INTEGRATION_CI == 'off') &&
+      github.base_ref != 'main' || vars.INTEGRATION_CI == 'off') &&
       !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/')
     name: Release bundles (${{ matrix.pair }})
     runs-on: ubuntu-latest

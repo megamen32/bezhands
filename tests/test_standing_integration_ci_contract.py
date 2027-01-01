@@ -13,7 +13,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 PR_ADMISSION = (
     "(github.event_name != 'pull_request' || "
     "github.event.pull_request.head.repo.full_name != github.repository || "
-    "vars.INTEGRATION_CI == 'off')"
+    "github.base_ref != 'main' || vars.INTEGRATION_CI == 'off')"
 )
 
 
@@ -55,14 +55,14 @@ def test_dispatcher_push_calls_only_read_only_product_and_memory_checks():
 
 
 @pytest.mark.parametrize("name", ["public-ci", "node-memory"])
-def test_direct_pr_entry_jobs_keep_forks_and_off_without_allocating_own_pr_runners(name):
+def test_direct_pr_entry_jobs_keep_release_prs_forks_and_rollback(name):
     definition = workflow(name)
     assert "pull_request" in triggers(definition)
     assert "workflow_dispatch" in triggers(definition)
     for job in definition["jobs"].values():
         guard = condition(job)
         # Jobs without an upstream runner or overriding the implicit success()
-        # must block before a runner is allocated on a same-repo PR.
+        # must block before a runner is allocated on a same-repo PR to main.
         if not job.get("needs") or any(fn in guard for fn in ("always()", "cancelled()", "failure()")):
             assert PR_ADMISSION in guard
 
