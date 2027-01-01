@@ -15,7 +15,7 @@ permissions:
 # job and is the only tier that can feed a release. Fast (pushes to a
 # release/<VERSION> integration branch and pull requests to it) runs only the
 # cheap source gates below, sharded for about three minutes of wall time; every
-# release-only job is skipped.
+# release-only job is skipped. Its docs-only route skips all source jobs.
 concurrency:
   group: public-product-${{ github.ref }}-${{ startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && 'fast' || 'full' }}
   cancel-in-progress: true
@@ -30,10 +30,83 @@ env:
   GIT_HTTP_LOW_SPEED_LIMIT: '1000'
   GIT_HTTP_LOW_SPEED_TIME: '60'
 jobs:
+  changes:
+    name: Classify changes and check documentation
+    if: ${{ startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tier: ${{ steps.classify.outputs.tier }}
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        fetch-depth: 2
+        persist-credentials: false
+    - name: Select the release-branch CI route
+      id: classify
+      env:
+        PR_BASE: ${{ github.event.pull_request.base.sha }}
+        PUSH_BASE: ${{ github.event.before }}
+      run: |
+        python3 - <<'PYCODE'
+        import os
+        import posixpath
+        import re
+        import subprocess
+
+        def is_document(path):
+            suffix = posixpath.splitext(path)[1].lower()
+            return suffix in {b'.md', b'.avif', b'.gif', b'.ico', b'.jpeg', b'.jpg',
+                              b'.png', b'.svg', b'.webp'} or (
+                path.startswith(b'docs/') and not path.startswith(b'docs/qa/')
+                and suffix in {b'.adoc', b'.html', b'.json', b'.rst', b'.tsv', b'.txt'}
+            )
+
+        def is_docs_only(raw):
+            # -z emits alternating raw metadata and paths. No rename detection
+            # means that moving source to a doc path cannot hide its removal.
+            records = raw.split(b'\0')
+            if not raw or len(records) % 2 != 1 or records[-1]:
+                return False
+            for meta, path in zip(records[0:-1:2], records[1:-1:2]):
+                modes = meta[1:].split()[:2]
+                if not (meta.startswith(b':') and len(modes) == 2 and
+                        set(modes) <= {b'000000', b'100644'} and is_document(path)):
+                    return False
+            return True
+
+        event = os.environ['GITHUB_EVENT_NAME']
+        base = os.environ.get('PR_BASE' if event == 'pull_request' else 'PUSH_BASE', '')
+        head = os.environ['GITHUB_SHA']
+        tier = 'fast'
+        if re.fullmatch(r'[0-9a-f]{40}', base) and base != '0' * 40:
+            if event == 'push' and subprocess.run(
+                ['git', 'cat-file', '-e', base + '^{commit}'], stderr=subprocess.DEVNULL,
+            ).returncode:
+                # A multi-commit or force push may not include the old tip in
+                # the shallow checkout; fetch just that snapshot, not history.
+                subprocess.run(['git', 'fetch', '--no-tags', '--depth=1', 'origin', base])
+            diff = subprocess.run(
+                ['git', 'diff', '--raw', '-z', '--no-renames', base, head, '--'],
+                stdout=subprocess.PIPE,
+            )
+            if diff.returncode == 0 and is_docs_only(diff.stdout):
+                tier = 'docs'
+        # Missing or incomplete comparison never skips the source checks.
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print(f'tier={tier}', file=output)
+        print(f'Release-branch CI route: {tier}')
+        PYCODE
+    - name: Set up documentation test runner
+      if: steps.classify.outputs.tier == 'docs'
+      uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39
+    - name: Check documentation links, manifest and contributor guidance
+      if: steps.classify.outputs.tier == 'docs'
+      run: uvx pytest@9.0.3 --noconftest -q tests/test_docs_tidy.py tests/test_agents_md_budget.py
   new-source-size:
     name: New program source size
-    needs: macos-release-packages
-    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.macos-release-packages.result) }}
+    needs: [macos-release-packages, changes]
+    if: ${{ !cancelled() && (needs.changes.result == 'skipped' || (needs.changes.result == 'success' && needs.changes.outputs.tier == 'fast')) && contains(fromJSON('["success","skipped"]'), needs.macos-release-packages.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -178,8 +251,8 @@ jobs:
           ${{ runner.temp }}/gptadmin-go-mod
         key: ${{ steps.go-cache.outputs.cache-primary-key }}
   go-unit-tests-linux:
-    needs: macos-release-packages
-    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.macos-release-packages.result) }}
+    needs: [macos-release-packages, changes]
+    if: ${{ !cancelled() && (needs.changes.result == 'skipped' || (needs.changes.result == 'success' && needs.changes.outputs.tier == 'fast')) && contains(fromJSON('["success","skipped"]'), needs.macos-release-packages.result) }}
     name: Go source regressions (${{ matrix.os }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -1129,6 +1202,8 @@ jobs:
         go test ./internal/update -run '^TestWindowsNativeSelfRepairRestart$' -v -count=1 -timeout 4m
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   public-python:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result == 'skipped' || (needs.changes.result == 'success' && needs.changes.outputs.tier == 'fast')) }}
     name: Public Python and CLI regressions (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1354,6 +1429,7 @@ jobs:
     name: Public product CI gate
     if: always()
     needs:
+    - changes
     - new-source-size
     - go-unit-tests
     - go-unit-tests-linux
@@ -1384,13 +1460,16 @@ jobs:
         python3 - <<'PY'
         import json,os
         results=json.loads(os.environ['RESULTS'])
-        # Fast tier: these jobs must succeed and every other job may only be
-        # skipped. Full tier: every job must succeed. Unknown tier fails.
-        fast={'new-source-size','go-unit-tests-linux','public-python'}
+        product_fast={'new-source-size','go-unit-tests-linux','public-python'}
+        assert (product_fast | {'changes','node-runtime-acceptance'}) <= set(results), results
         full={'true':True,'false':False}[os.environ['FULL_TIER']]
-        assert results and (fast | {'node-runtime-acceptance'}) <= set(results), results
+        if full:
+            required=set(results)-{'changes'}
+        else:
+            route=results['changes']['outputs']['tier']
+            required={'changes'} | {'fast':product_fast, 'docs':set()}[route]
         bad={name:job['result'] for name,job in results.items()
-             if job['result']!=('success' if full or name in fast else 'skipped')}
+             if job['result']!=('success' if name in required else 'skipped')}
         assert not bad, bad
         PY
     - name: Checkout source for exact Linux Node acceptance attestation
