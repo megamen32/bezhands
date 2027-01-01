@@ -72,7 +72,7 @@ origin。托管的共享 ChatGPT/Codex connector 使用
 预定任务。安装：
 
 ```powershell
-iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
+iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | ForEach-Object { [Text.Encoding]::UTF8.GetString($_.RawContentStream.ToArray()).TrimStart([char]0xFEFF) } | iex
 ```
 
 请参阅[安装路径](./INSTALL_PATHS.md)。

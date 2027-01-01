@@ -78,7 +78,7 @@ Cloudflare Tunnel или nginx + Certbot. См. [Туннели](./TUNNELS_DOCS.
 не нужны) как задача планировщика (Scheduled Task). Установка:
 
 ```powershell
-iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
+iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | ForEach-Object { [Text.Encoding]::UTF8.GetString($_.RawContentStream.ToArray()).TrimStart([char]0xFEFF) } | iex
 ```
 
 См. [Пути установки](./INSTALL_PATHS.md).

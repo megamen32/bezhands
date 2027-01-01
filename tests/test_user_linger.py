@@ -85,7 +85,10 @@ def test_ensure_user_linger_enables_and_reports(linger_tools, capsys, monkeypatc
 
     out = capsys.readouterr().out
     assert out.count('\n') == 1
-    assert f'linger включён для {user}' in out
+    assert out.strip() in (
+        f'BezHands services can run without an open session (linger is enabled for {user}).',
+        f'Службы BezHands работают и без открытой сессии (linger включён для {user}).',
+    )
     assert [line for line in linger_tools.capture.read_text().splitlines() if 'enable-linger' in line] == [
         f'enable-linger {user}',
     ]

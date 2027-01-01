@@ -649,7 +649,9 @@ def test_managed_node_with_split_marker_reports_mixed_layout(tmp_path):
     env = _managed_node_fixture(tmp_path)
     (tmp_path / 'home').mkdir()
     result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
-    assert result.returncode == 1 and 'mixed layout' in result.stderr
+    assert result.returncode == 1
+    assert 'both a split BezHands installation and a managed full installation' in result.stderr
+    assert 'They must be upgraded together.' in result.stderr
     assert not (tmp_path / 'requests').exists()
 
 

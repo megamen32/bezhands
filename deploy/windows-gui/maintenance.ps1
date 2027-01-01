@@ -1,4 +1,6 @@
 # The Windows packager prepends the bootstrap's release, launcher and service helpers.
+$installerLanguage = [Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName
+
 function Start-MaintainedRuntime {
     if ($UserMode) {
         Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -ArgumentList @(

@@ -26,7 +26,7 @@ the task-isolated Windows updater; older public packages may target Blue.
 release; -DisableSelfRepair stages the installation with self-repair disabled.
 
 Usage:
-  iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
+  iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | ForEach-Object { [Text.Encoding]::UTF8.GetString($_.RawContentStream.ToArray()).TrimStart([char]0xFEFF) } | iex
   powershell -ExecutionPolicy Bypass -File .\install_win.ps1 -HubUrl https://became.bezrabotnyi.com -ShellmcpToken srv_secret
 
 Env overrides:
@@ -675,12 +675,6 @@ exit /b %errorlevel%
 
     @'
 $ErrorActionPreference = 'Stop'
-# Resolve the OS UI language once. Message selection itself does no I/O.
-$installerLanguage = [Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName
-function Get-InstallerMessage($Language, $English, $Russian) {
-    if ($Language -eq 'ru') { return $Russian }
-    return $English
-}
 if ((Test-Path -LiteralPath (Join-Path $PSScriptRoot 'config\reader.pending')) -and -not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'config\reader.confirmed'))) { exit 1 }
 $base = ([IO.Path]::GetFileNameWithoutExtension($PSCommandPath)).Substring(4)
 Get-Content -LiteralPath (Join-Path $PSScriptRoot "$base.env") | ForEach-Object {

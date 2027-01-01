@@ -33,7 +33,8 @@ def package_pins(directory, version, source):
 def maintenance_script(bootstrap: str, maintenance: str) -> str:
     # Share the reviewed bootstrap functions without executing its setup entry point.
     helpers = []
-    for name in ('Test-SystemPrincipal', 'Get-OwnedProcess', 'Stop-OwnedRuntime', 'Get-WindowsPackageArch',
+    for name in ('Get-InstallerMessage', 'Test-SystemPrincipal', 'Get-OwnedProcess', 'Stop-OwnedRuntime',
+                 'Get-WindowsPackageArch',
                  'Get-WindowsReleaseText', 'Get-FullReleaseFiles', 'Get-WindowsReleaseCandidates', 'Resolve-WindowsReleasePackage',
                  'Assert-WindowsPackage', 'Install-PackagedBezHook', 'Install-UserStartup',
                  'Install-Task', 'Wait-HubHealth'):

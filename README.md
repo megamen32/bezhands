@@ -25,7 +25,7 @@ curl -s https://became.bezrabotnyi.com/install.sh | bash
 
 ```powershell
 # Windows (PowerShell, no Administrator needed)
-iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
+iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | ForEach-Object { [Text.Encoding]::UTF8.GetString($_.RawContentStream.ToArray()).TrimStart([char]0xFEFF) } | iex
 ```
 
 On Linux the installer needs no Python: before the first download it asks «Что установить: Full или Client?» (Full is the Server and the executor on this machine, Client is the executor at an existing Server) and installs the native `bezhands` program — `bezhands setup`, `status`, `update` and `version` work on their own, other commands need the Python CLI of a Full installation. A non-interactive install names the role with `GPTADMIN_INSTALL_ROLE=full` or `client`. Rerunning the script updates an existing installation and never asks the role again. macOS keeps the Python-based setup; for an executor-only machine,

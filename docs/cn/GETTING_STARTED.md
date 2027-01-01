@@ -13,7 +13,7 @@ curl -s https://became.bezrabotnyi.com/install.sh | bash
 
 ```powershell
 # Windows (PowerShell, no Administrator needed)
-iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | iex
+iwr -UseBasicParsing https://became.bezrabotnyi.com/install_win.ps1 | ForEach-Object { [Text.Encoding]::UTF8.GetString($_.RawContentStream.ToArray()).TrimStart([char]0xFEFF) } | iex
 ```
 
 安装程序创建集线器，在需要时启动隧道，并打印一个

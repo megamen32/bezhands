@@ -3035,7 +3035,10 @@ def _prepare_browser(prefix, stage_only):
         if stage_only:
             command.extend(['--service', 'none'])
         result = json.loads(subprocess.run(command, cwd=source, check=True, capture_output=True, text=True).stdout)
-        print(f"browser_use: permission required — load the extension yourself from {result['extensionPath']}")
+        print(_installer_copy(
+            f"browser_use: permission required — load the extension yourself from {result['extensionPath']}",
+            f"browser_use: нужны разрешения. Загрузите расширение вручную из {result['extensionPath']}",
+        ))
         return result['child']
 
 
@@ -3066,7 +3069,7 @@ def _configure_slot_children(env, stage_only, fresh, explicit):
             continue
         provider = SLOT_PROVIDERS[slot]
         if provider in servers:
-            print(f'{slot}: existing provider registration preserved.')
+            print(_installer_copy(f'{slot}: existing provider registration preserved.', f'{slot}: регистрация компонента сохранена.'))
             continue
         prefix = INSTALL_DIR / 'providers' / provider
         try:
@@ -3076,13 +3079,19 @@ def _configure_slot_children(env, stage_only, fresh, explicit):
                 cmd = [str(BIN_DIR / 'computer-use-adapter'), 'prepare', '--prefix', str(prefix)]
                 result = json.loads(subprocess.run(cmd, check=True, capture_output=True, text=True).stdout)
                 child = {'command': result['command'], 'args': result['args'], 'transport': 'stdio'}
-                print('computer_use: prepared; verify permissions in the user desktop session.')
+                print(_installer_copy('computer_use: prepared; verify permissions in the user desktop session.', 'computer_use: компонент подготовлен. Проверьте разрешения в сеансе пользователя.'))
                 if IS_MACOS:
-                    print('macOS: the user must grant Accessibility and Screen Recording in System Settings; setup does not grant or request access.')
+                    print(_installer_copy(
+                        'macOS: the user must grant Accessibility and Screen Recording in System Settings; setup does not grant or request access.',
+                        'macOS: выдайте разрешения в системных настройках — «Универсальный доступ» и «Запись экрана». Установщик не запрашивает и не выдаёт эти разрешения.',
+                    ))
             if not Path(child['command']).is_absolute() or not Path(child['command']).is_file():
                 raise ValueError('Provider command unavailable')
         except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-            print_warn(f'{slot} unavailable ({type(exc).__name__}); check prerequisites and register the provider with the MCP manager.')
+            print_warn(_installer_copy(
+                f'{slot} unavailable ({type(exc).__name__}); check prerequisites and register the provider with the MCP manager.',
+                f'{slot}: компонент недоступен ({type(exc).__name__}). Проверьте системные требования и зарегистрируйте компонент через менеджер MCP.',
+            ))
             continue
         servers[provider] = dict(child, enabled=True, agent_id=provider, gptadmin_builtin=True)
         _mcp_save(cfg)
@@ -3246,9 +3255,12 @@ class _MovedClient:
                     return fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     if time.monotonic() > deadline:
-                        die('Прежний клиент всё ещё обновляется, ничего не изменено. Повтори команду через несколько минут.')
+                        die(_installer_copy(
+                            'The previous client is still updating. No changes were made. Try again in a few minutes.',
+                            'Прежний клиент ещё обновляется. Ничего не изменилось. Повторите команду через несколько минут.',
+                        ))
                     if not told:
-                        print('Прежний клиент сейчас обновляется, жду.', flush=True)
+                        print(_installer_copy('Waiting for the previous client to finish updating.', 'Ожидаем, пока прежний клиент завершит обновление.'), flush=True)
                         told = True
                     time.sleep(1)
         finally:
@@ -3280,7 +3292,7 @@ class _MovedClient:
         if self.done:
             return
         if self.stopped:
-            print('Возвращаю прежний клиент: новый не запустился.', file=sys.stderr)
+            print(_installer_copy('Restoring the previous client because the new one did not start.', 'Новый клиент не запустился. Восстанавливаем прежний.'), file=sys.stderr)
             svc_autoupdate_disable_stop()
             for name, path in installed_units():
                 svc_disable_stop(name, path)
@@ -3288,7 +3300,10 @@ class _MovedClient:
         for path in (*self.written, ENV_FILE):
             path.unlink(missing_ok=True)
         if self.stopped and not self.service('enable'):
-            print(f'Прежний клиент не запустился сам: войди как {self.account.pw_name} и выполни bezhands --user enable', file=sys.stderr)
+            print(_installer_copy(
+                f'The previous client did not restart automatically. Sign in as {self.account.pw_name} and run bezhands --user enable.',
+                f'Прежний клиент не запустился автоматически. Войдите как {self.account.pw_name} и выполните bezhands --user enable.',
+            ), file=sys.stderr)
 
 
 def _user_client_to_move(args, silent):
@@ -3305,7 +3320,10 @@ def _user_client_to_move(args, silent):
     settings = client.settings()
     asked = getattr(args, 'hub_url', None)
     if asked and asked.rstrip('/') != settings['HUB_URL'].rstrip('/'):
-        die(f"The client of {name} belongs to {settings['HUB_URL']}. Remove it first or leave out the server address.")
+        die(_installer_copy(
+            f"The client for {name} is connected to {settings['HUB_URL']}. Remove it first or omit the hub address.",
+            f"Клиент пользователя {name} подключён к {settings['HUB_URL']}. Сначала удалите клиент или не указывайте адрес хаба.",
+        ))
     print(_installer_copy(f"{name} already runs a client without root. It will become a system installation with the same machine name and hub: {settings['HUB_URL']}.", f"У {name} уже работает клиент без root. Он станет системным: имя машины и хаб {settings['HUB_URL']} останутся прежними."))
     print(_installer_copy('Regular agent commands and child servers will still run with this user’s permissions.', 'Обычные команды агентов и дочерние серверы сохранят права этого пользователя.'))
     if not silent and ask(_installer_copy('Continue? (Y/n)', 'Продолжить? (Y/n)'), 'y').lower() not in ('y', 'yes', 'д', 'да'):
@@ -11607,7 +11625,7 @@ def _main(argv, receipt=None):
                 raise SystemExit(2)
             super().error(message)
 
-    ap = CLIParser(prog='bezhands', description='BezHands: Full (Server + Client)')
+    ap = CLIParser(prog='bezhands', description=_installer_copy('BezHands: full (hub and client)', 'BezHands: full (хаб и клиент)'))
     ap.add_argument('--json', action='store_true', help='Non-interactive JSON: exit 0 success, 1 failure, 2 usage; put before MCP command tails')
     ap.add_argument('--user', action='store_true', help='Use per-user install paths/services (default when not root)')
     ap.add_argument('--system', action='store_true', help='Use system install paths/services (default when root)')

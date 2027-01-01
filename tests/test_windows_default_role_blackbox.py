@@ -20,7 +20,10 @@ def test_reader_command_accepts_unset_role_before_platform_boundary():
         try:
             env = os.environ.copy()
             env.pop("GPTADMIN_INSTALL_ROLE", None)
-            command = f"$ErrorActionPreference='Stop'; iwr -UseBasicParsing http://127.0.0.1:{server.server_port}/install_win.ps1 | iex"
+            command = (
+                f"$ErrorActionPreference='Stop'; iwr -UseBasicParsing http://127.0.0.1:{server.server_port}/install_win.ps1"
+                " | ForEach-Object { [Text.Encoding]::UTF8.GetString($_.RawContentStream.ToArray()).TrimStart([char]0xFEFF) } | iex"
+            )
             result = subprocess.run(["pwsh", "-NoProfile", "-Command", command], env=env, text=True, capture_output=True, timeout=30)
         finally:
             server.shutdown()

@@ -7,7 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy/install.sh"
-REFUSAL = "уже установлен BezHands full"
+REFUSAL = "BezHands full (hub and client) is already installed on this Mac."
 
 
 def _bootstrap_probe(script, role, action, saved_client=False):
@@ -36,6 +36,7 @@ def _bootstrap_probe(script, role, action, saved_client=False):
         env = {
             "PATH": f"{tools}:{Path(sys.executable).parent}:{os.defpath}",
             "HOME": str(home),
+            "LC_ALL": "C",
             "GPTADMIN_USER_HOME": str(home),
             "GPTADMIN_HOME": str(root / "install"),
             "GPTADMIN_CONFIG_DIR": str(config),
@@ -67,13 +68,14 @@ def test_mac_native_full_allows_only_non_client_bootstrap():
         assert status and REFUSAL not in output and downloaded, (action, output)
 
 
-def test_mac_full_cli_refuses_only_standalone_setup():
+def test_mac_full_cli_refuses_only_standalone_setup(monkeypatch):
     import contextlib
     import io
     import runpy
     from types import SimpleNamespace
     import unittest
 
+    monkeypatch.setenv("LC_ALL", "C")
     cli = runpy.run_path(str(ROOT / "cli.py"), run_name="mac_full_guard_fixture")
     install = cli["_run_install_command"]
     state = install.__globals__

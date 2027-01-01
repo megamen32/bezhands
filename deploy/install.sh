@@ -339,7 +339,7 @@ if [ -z "$_role" ]; then
     exit 2
   fi
   if ! tty_usable; then
-    problem "No terminal is available. Set GPTADMIN_INSTALL_ROLE=full (hub and client) or GPTADMIN_INSTALL_ROLE=client (connect to an existing hub)." "Терминала нет. Задайте GPTADMIN_INSTALL_ROLE=full (хаб и клиент) или GPTADMIN_INSTALL_ROLE=client (подключение к существующему хабу)." 
+    problem "No terminal is available. Set GPTADMIN_INSTALL_ROLE=full (hub and client) or GPTADMIN_INSTALL_ROLE=client (connect to an existing hub)." "Терминала нет. Задайте GPTADMIN_INSTALL_ROLE=full (хаб и клиент) или GPTADMIN_INSTALL_ROLE=client (подключение к существующему хабу)."
     exit 2
   fi
   echo
