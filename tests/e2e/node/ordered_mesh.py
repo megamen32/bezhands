@@ -48,7 +48,7 @@ def stop(proc):
         proc.wait()
 
 
-def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False, member_urls=(), standby=False):
+def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False, member_urls=(), standby=False, managed_follower=None):
     try:
         assert os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino
     except PermissionError:
@@ -391,7 +391,20 @@ http {{
                               [reader_url], "192.0.2.2" if direct else "192.0.2.1", None)
         assert joined["writer_id"] == source
         i = 1
-        processes[1] = (processes[1][0], launch([initial_binary], root/"b", configs[1]))
+        if managed_follower is None:
+            processes[1] = (processes[1][0], launch([initial_binary], root/"b", configs[1]))
+        else:
+            # Only the managed follower runs its own meshd: the restart watch
+            # accepts calls from the parent that it can safely end.
+            stop(processes[1][0])
+            directory = root / 'b'
+            path = directory / 'ordered.json'
+            cfg = json.loads(path.read_text())
+            cfg['observer_config'] = str(directory / 'meshd.toml')
+            path.write_text(json.dumps(cfg))
+            configs[1]['GPTADMIN_MESHD_BIN'] = str((member_mesh or mesh) / 'meshd')
+            follower = managed_follower(stack, initial_binary, directory, configs[1], namespaces[1][1])
+            processes[1] = (None, follower)
         def reader_ready():
             state = auth_state(1)
             return state["writer_id"] == source and state["read_only"] and not state["pending"] and state["generation"] > 0
