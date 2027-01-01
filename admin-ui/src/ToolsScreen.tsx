@@ -5,6 +5,9 @@ import { getTaskReceipt } from "./api";
 type ToolDef = { name?: string; description?: string };
 type Server = { server_id?: string; status?: string };
 
+// The Hub's own tools are always callable here, whether or not the overview lists the Hub as a server.
+const HUB_TARGET = "hub";
+
 type JsonValue = unknown;
 
 async function jsonRequest(path: string, init?: RequestInit): Promise<JsonValue> {
@@ -37,7 +40,7 @@ export default function ToolsScreen() {
       .then((data: { servers?: Server[] }) => {
         const next = Array.isArray(data.servers) ? data.servers : [];
         setServers(next);
-        setTarget((current) => current || next[0]?.server_id || "");
+        setTarget((current) => current || next[0]?.server_id || HUB_TARGET);
       })
       .catch((caught) => { if ((caught as DOMException).name !== "AbortError") setError(caught instanceof Error ? caught.message : "Не удалось загрузить серверы"); });
     return () => controller.abort();
@@ -109,7 +112,7 @@ export default function ToolsScreen() {
     <ErrorNotice message={error} />
     <section className="card tool-native-card">
       <div className="tool-native-controls">
-        <label><span>Сервер</span><select value={target} onChange={(event) => setTarget(event.target.value)}>{servers.map((server) => <option value={server.server_id} key={server.server_id}>{server.server_id} ({server.status || "—"})</option>)}</select></label>
+        <label><span>Сервер</span><select value={target} onChange={(event) => setTarget(event.target.value)}><option value={HUB_TARGET}>{HUB_TARGET} (инструменты сервера)</option>{servers.filter((server) => server.server_id !== HUB_TARGET).map((server) => <option value={server.server_id} key={server.server_id}>{server.server_id} ({server.status || "—"})</option>)}</select></label>
         <label><span>Ждать результат до, сек.</span><input type="number" min={1} max={3600} value={timeout} onChange={(event) => setTimeoutValue(Number(event.target.value) || 30)} /></label>
         <label className="checkbox-line"><input type="checkbox" checked={background} onChange={(event) => setBackground(event.target.checked)} /> Не ждать завершения задачи</label>
         <button className="button secondary" type="button" disabled={busy || !target} onClick={() => void run("list")}>Получить список действий</button>

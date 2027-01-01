@@ -118,7 +118,7 @@ func appMountResources(plan appMountPlan) []map[string]any {
 }
 
 func rootReservedNames(r *http.Request) map[string]bool {
-	reserved := map[string]bool{}
+	reserved := map[string]bool{fullAdmissionTool: true}
 	for _, name := range rootReservedToolNames {
 		reserved[name] = true
 	}
@@ -216,6 +216,9 @@ func (s *Server) appMountsForRequest(r *http.Request, refresh bool) (appMountPla
 
 func (s *Server) rootMCPTools(r *http.Request, mounts appMountPlan, full bool) []map[string]any {
 	facade := nativeFacadeTools(r, compactFacadeTools(r, full))
+	if s.fullAdmissionAvailable() && s.fullAdmissionOwner(r) && authorizeToolAction(r, "hub", fullAdmissionTool, map[string]any{"action": "list"}) == nil {
+		facade = append(facade, fullAdmissionDefinition())
+	}
 	if s.exposeOffered(r) && s.requestHasAdminRole(r) && authorizeFacadeCall(r, exposeToolName, nil) == nil {
 		facade = append(facade, nativeWriteTool(exposeToolDefinition()))
 	}

@@ -38,7 +38,7 @@ For a new user-mode executor, replace the example with your own HTTPS Server URL
 curl -fsSL https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | GPTADMIN_INSTALL_SILENT=1 GPTADMIN_INSTALL_MODE=user GPTADMIN_INSTALL_ROLE=client GPTADMIN_SETUP_HUB_URL=https://hub.example bash
 ```
 
-The Server owner must approve the device before it can run commands. The installer selects a published full release rather than GitHub's `latest` pointer, which may designate a Full-only release. The macOS binaries are not notarized; the device's security policy may block them.
+The Server owner must approve the device before it can run commands. On Linux the installer needs no Python: the Client bundle carries the native `bezhands` program, and the same install works without the variables when a terminal answers its questions. The installer selects a published full release rather than GitHub's `latest` pointer, which may designate a Full-only release. The macOS binaries are not notarized; the device's security policy may block them.
 
 ```sh
 bezhands setup --user --silent --role client --hub-url https://hub.example

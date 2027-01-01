@@ -1380,7 +1380,7 @@ func (s *Server) refreshMCPHealth(ctx context.Context) {
 		} else {
 			protocol["tools_count"] = len(tools)
 			for _, tool := range tools {
-				if (agent.Ref == "bezbrowser" && tool["name"] == "browser_status") || (agent.Ref == "agent-desktop" && tool["name"] == "desktop_status") {
+				if (agent.Ref == "bezbrowser" && tool["name"] == "browser_status") || (agent.Ref == "agent-desktop" && tool["name"] == "desktop_status") || (agent.Ref == "agent-device" && tool["name"] == "devices") {
 					protocol["slot_probe"] = tool["name"]
 				}
 			}
