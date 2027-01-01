@@ -31,7 +31,7 @@ func deliverParkedAnswer(carriesWork, localWork, waitsThere bool) bool {
 
 // pollCarriesWork is true for everything but a refusal and the plain idle answer.
 func pollCarriesWork(code int, body []byte) bool {
-	if code >= http.StatusInternalServerError {
+	if code >= http.StatusBadRequest {
 		return false
 	}
 	var fields map[string]json.RawMessage

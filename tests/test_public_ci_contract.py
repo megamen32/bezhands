@@ -43,7 +43,7 @@ def test_public_product_gate_requires_all_actual_product_jobs():
                 'installer-e2e-linux', 'candidate-client-contract', 'macos-release-packages', 'macos-build',
                 'windows-shellmcp', 'public-python', 'browser-acceptance', 'android-dns', 'node-artifact', 'node-runtime-acceptance', 'desktop-installers',
                 'release-platform-critical', 'release-platform-android', 'release-platform', 'new-source-size'}
-    assert set(gate['needs']) == expected
+    assert set(gate['needs']) == expected | {'changes'}
     assert set(gate['needs']) == set(workflow['jobs']) - {'ci-gate'}
     script = gate['steps'][0]['run']
     def admitted(results, full_tier='true'):
@@ -51,6 +51,7 @@ def test_public_product_gate_requires_all_actual_product_jobs():
         return subprocess.run(['bash', '-c', script], env=env,
                               capture_output=True, timeout=5).returncode == 0
     results = {job: {'result': 'success'} for job in expected}
+    results['changes'] = {'result': 'skipped'}
     assert admitted(results)
     assert not admitted({})
     assert not admitted(results, full_tier='')
@@ -60,6 +61,7 @@ def test_public_product_gate_requires_all_actual_product_jobs():
     # Fast tier (release/<VERSION> pushes): three source gates succeed, the rest are skipped.
     fast = {'new-source-size', 'go-unit-tests-linux', 'public-python'}
     fast_results = {job: {'result': 'success' if job in fast else 'skipped'} for job in expected}
+    fast_results['changes'] = {'result': 'success', 'outputs': {'tier': 'fast'}}
     assert admitted(fast_results, full_tier='false')
     assert not admitted(fast_results)
     for job in expected:
@@ -123,6 +125,10 @@ def test_public_checks_have_no_untrusted_secret_input_or_private_checkout():
     build = next(step for step in node['steps'] if step.get('name') == 'Build manifest-pinned production Node package')
     assert shlex.split(build['run']) == ['python3', 'tools/build_node.py', '--platform', '$PLATFORM', '--arch', '$ARCH']
     assert build['env'] == {'PLATFORM': '${{ matrix.platform }}', 'ARCH': '${{ matrix.arch }}'}
+    rust = next(step for step in node['steps'] if step.get('name') == 'Install pinned Rust toolchain for MeshD')
+    assert rust['if'] == "matrix.platform == 'linux'"
+    assert 'x86_64-unknown-linux-musl,aarch64-unknown-linux-musl' in rust['run']
+    assert 'gcc-aarch64-linux-gnu libc6-dev-arm64-cross' in rust['run']
     artifact = next(step for step in node['steps'] if step.get('uses', '').startswith('actions/upload-artifact@'))
     assert artifact['with']['name'] == 'gptadmin-node-${{ matrix.platform }}-${{ matrix.arch }}-${{ github.sha }}-${{ github.run_attempt }}'
     assert artifact['with']['if-no-files-found'] == 'error'

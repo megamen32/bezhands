@@ -57,6 +57,8 @@ func (s *Server) shareToolListsLocked() error {
 // storeSettingsLocked keeps a settings change on disk and passes changed tool
 // lists to the other Hubs. The local write comes before the shared one: it can
 // be taken back, while the others act on a shared record at once.
+// The rest of the settings belong to this Hub alone, so a follower saves them
+// too: executor changes it only heard about must not make that write fail.
 func (s *Server) storeSettingsLocked(previous map[string]any, undo func()) (error, int) {
 	old, chosen := previous[connectionToolListsSetting], s.settings.Values[connectionToolListsSetting]
 	share := s.ordered != nil && fmt.Sprint(old) != fmt.Sprint(chosen)
@@ -66,7 +68,7 @@ func (s *Server) storeSettingsLocked(previous map[string]any, undo func()) (erro
 			return notShared(err), http.StatusServiceUnavailable
 		}
 	}
-	if err := s.saveRegistryStateLocked(); err != nil {
+	if err := s.saveObservedRegistryLocked(); err != nil {
 		undo()
 		return errors.New("failed to persist settings"), http.StatusInternalServerError
 	}
@@ -81,7 +83,7 @@ func (s *Server) storeSettingsLocked(previous map[string]any, undo func()) (erro
 	// the way back is one more revision with the previous values.
 	s.settings.Values = previous
 	s.recordSettingsRevisionLocked("system", "not_shared", map[string]any{connectionToolListsSetting: map[string]any{"old": chosen, "new": old}})
-	if saveErr := s.saveRegistryStateLocked(); saveErr != nil {
+	if saveErr := s.saveObservedRegistryLocked(); saveErr != nil {
 		log.Printf("registry state save failed: %v", saveErr)
 	}
 	return notShared(err), http.StatusServiceUnavailable

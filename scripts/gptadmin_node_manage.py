@@ -78,6 +78,10 @@ MAX_NODE_RELEASES = 5
 HEALTH_TIMEOUT_SECS = 30.0
 DRAIN_POLL_INTERVAL_SECS = 2.0
 HTTP_CALL_TIMEOUT_SECS = 5.0
+# After the switch, what worked from outside before must answer again within this time.
+OUTSIDE_CHECK_TIMEOUT_SECS = 30.0
+OUTSIDE_CHECK_INTERVAL_SECS = 5.0
+OUTSIDE_COMMAND_TIMEOUT_SECS = 15.0
 # Drain snapshots may wait behind durable task-store commits on a busy Hub.
 DRAIN_HTTP_TIMEOUT_SECS = 20.0
 JOIN_HTTP_TIMEOUT_SECS = 15.0
@@ -98,6 +102,8 @@ HANDOFF_ENDPOINT = '/admin/api/node/handoff'
 JOIN_ENDPOINT = '/admin/api/nodes/join'
 GRANT_ENDPOINT = '/admin/api/nodes/grant'
 NODES_ENDPOINT = '/admin/api/nodes'
+LOGIN_ENDPOINT = '/admin/login'
+SHELL_EXEC_ENDPOINT = '/mcp-relay/shell_exec'
 NODE_CAPABILITIES = ['ingress', 'executor', 'replica']
 DEFAULT_BIND_TEXT = f'{DEFAULT_BIND[0]}:{DEFAULT_BIND[1]}'
 AUTOUPDATE_CONFIG = Path('/etc/gptadmin-node/autoupdate.json')
@@ -449,7 +455,7 @@ def write_secret_file(path: Path, secret: str) -> None:
     atomic_write(path, secret + '\n', 0o600)
 
 
-def http_json(method: str, url: str, *, token: str | None = None, body=None,
+def http_json(method: str, url: str, *, token: str | None = None, body=None, form=None,
               timeout: float = HTTP_CALL_TIMEOUT_SECS, allow_redirects: bool = True):
     """One real HTTP request. Returns (status, parsed JSON or None). Connection errors raise."""
     headers = {'Accept': 'application/json'}
@@ -459,6 +465,10 @@ def http_json(method: str, url: str, *, token: str | None = None, body=None,
     if body is not None:
         data = json.dumps(body).encode()
         headers['Content-Type'] = 'application/json'
+    elif form is not None:
+        data = urllib.parse.urlencode(form).encode()
+        headers['Content-Type'] = 'application/x-www-form-urlencoded'
+    if data is not None:
         # urllib omits Content-Length on some proxies; nginx will not deliver the
         # body without it. Setting it explicitly keeps the request body intact.
         headers['Content-Length'] = str(len(data))
@@ -477,7 +487,7 @@ def http_json(method: str, url: str, *, token: str | None = None, body=None,
         status = error.code
         try:
             raw = error.read(4 * 1024 * 1024 + 1)
-        except Exception:
+        except (OSError, HTTPException, ValueError):
             raw = b''
     payload = None
     if raw:
@@ -2742,7 +2752,8 @@ def update_planned_process_owned(layout, runner, *, name, staging, manifest, cur
 def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                      manifest: dict, env: dict, token: str,
                                      expected_revision: str | None = None, rollback: bool = False,
-                                     invitation=None, budget=None, site_current_activation=False) -> dict:
+                                     invitation=None, budget=None, site_current_activation=False,
+                                     outside: dict | None = None) -> dict:
     """Socket-primary release state machine. Caller owns lifecycle_lock."""
     origin = origin_from_env(env)
     if not socket_activation_enabled(runner, origin, token):
@@ -2806,6 +2817,8 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                             expected_commit=target_commit,
                                             expected_dir=final)
         wait_ordered_observer(layout, 'primary', env, final, origin, inherited['pid'])
+        if outside is not None:
+            require_outside_works(outside, env, origin, 'primary', token)
         transition_release(layout, 'committed', previous_dir=current.name,
                            previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit,
@@ -2865,7 +2878,8 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
 def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path,
                              manifest: dict, env: dict, token: str,
                              expected_revision: str | None = None, rollback: bool = False,
-                             invitation=None, budget=None, site_current_activation=False) -> dict:
+                             invitation=None, budget=None, site_current_activation=False,
+                             outside: dict | None = None) -> dict:
     """Release any named node through its systemd-owned listening socket."""
     restore_invitation = None
     if name == 'primary':
@@ -2873,7 +2887,8 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
                                                 manifest=manifest, env=env, token=token,
                                                 expected_revision=expected_revision, rollback=rollback,
                                                 invitation=invitation, budget=budget,
-                                                site_current_activation=site_current_activation)
+                                                site_current_activation=site_current_activation,
+                                                outside=outside)
     origin = origin_from_env(env)
     if not socket_unit_ready_for(runner, name, env):
         raise PreflightError(f'{name} is not running through its canonical socket')
@@ -2924,6 +2939,8 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
         version = wait_healthy(origin, target_commit)
         inherited = verify_inherited_socket_for(runner, name, env, origin, token, target_commit, final)
         wait_ordered_observer(layout, name, env, final, origin, inherited['pid'])
+        if outside is not None:
+            require_outside_works(outside, env, origin, name, token)
         transition_release(layout, 'committed', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit, canary=canary, handoff=handoff,
                            runtime={'version': version, 'inherited': inherited})
@@ -3259,6 +3276,83 @@ def wait_managed_healthy(origin: str, expected_commit: str, runner, unit: str, s
     return wait_healthy(origin, expected_commit, verify_service=verify_service)
 
 
+def common_origin(env: dict, local: str) -> str:
+    """The address clients use: the configured public origin, else the local listener."""
+    return (env.get('PUBLIC_ORIGIN') or local).strip().rstrip('/')
+
+
+def outside_answer(method: str, url: str, **request) -> tuple[int | None, object]:
+    """(status, body) of one request from outside; status None means nobody answered."""
+    try:
+        return http_json(method, url, allow_redirects=False, **request)
+    except (OSError, HTTPException, ValueError):
+        return None, None
+
+
+def outside_login(origin: str, password: str) -> tuple[int | None, bool]:
+    """One owner login: the Hub answers 302 only after it started the administrator session."""
+    if not password:
+        return None, False  # No owner password is configured, so there is no login to lose.
+    status, _ = outside_answer('POST', origin + LOGIN_ENDPOINT, form={'password': password, 'next': '/admin/'})
+    return status, status == 302
+
+
+def outside_command(origin: str, target: str, token: str) -> tuple[int | None, bool]:
+    """One harmless command to this machine's own client; the marker proves this very command ran."""
+    marker = 'outside-check-' + secrets.token_hex(8)
+    body = {'target': target, 'cmd': f'printf {marker}', 'timeout': 10}
+    for _ in range(2):
+        status, payload = outside_answer('POST', origin + SHELL_EXEC_ENDPOINT, token=token, body=body,
+                                         timeout=OUTSIDE_COMMAND_TIMEOUT_SECS)
+        if status != 428 or not isinstance(payload, dict) or not payload.get('context'):
+            break
+        body['context'] = payload['context']  # The Hub wants its instructions read: the same call once more.
+    return status, bool(200 <= (status or 0) < 300 and isinstance(payload, dict)
+                        and payload.get('status') == 'completed' and marker in json.dumps(payload))
+
+
+def outside_verdict(answer: tuple[int | None, bool]) -> str:
+    """Nobody answered or the entry itself failed, or it answered and did not do what was asked."""
+    status, passed = answer
+    if status is None or status >= 500:
+        return 'unreachable'
+    return 'ok' if passed else 'refused'
+
+
+def outside_state(env: dict, origin: str, name: str, token: str, probes=('login', 'command')) -> dict:
+    """One owner login and one harmless command to this machine's own client, asked at one address."""
+    asks = {'login': lambda: outside_login(origin, env.get('ADMIN_PASSWORD') or ''),
+            'command': lambda: outside_command(origin, membership_target(env.get('SHELL_NAME') or name), token)}
+    return {probe: outside_verdict(asks[probe]()) for probe in probes}
+
+
+def require_outside_works(before: dict, env: dict, origin: str, name: str, token: str) -> None:
+    """What worked from outside before the switch must work again, for several tries.
+
+    Raising here takes the caller's existing rollback. What did not work before is
+    never required: an entry or another node that is already down rolls nothing back.
+    """
+    lost = [probe for probe, verdict in before.items() if verdict == 'ok']
+    deadline = time.monotonic() + OUTSIDE_CHECK_TIMEOUT_SECS
+    after = {}
+    while lost and time.monotonic() < deadline:
+        after = outside_state(env, common_origin(env, origin), name, token, lost)
+        lost = [probe for probe in lost if after[probe] != 'ok']
+        if lost and time.monotonic() + OUTSIDE_CHECK_INTERVAL_SECS < deadline:
+            time.sleep(OUTSIDE_CHECK_INTERVAL_SECS)
+    if lost and all(after.get(probe) == 'unreachable' for probe in lost):
+        # Nobody answers at the common address. When the new build answers this machine
+        # directly, the entry or another node is down and nothing is rolled back.
+        local = outside_state(env, origin, name, token, lost)
+        lost = [probe for probe in lost if local[probe] != 'ok']
+        if not lost:
+            print('warning: the common address does not answer after the switch; the new build '
+                  'answers this machine directly, nothing rolled back', file=sys.stderr)
+    if lost:
+        raise RuntimeFailure('outside check failed after the switch: ' + ', '.join(sorted(lost))
+                             + ' worked before the update and not after it')
+
+
 def ordered_observer_running(pid, slot, name):
     # The supervisor may fork from any Go thread, not just the thread-group leader.
     proc = Path('/proc') / str(pid)
@@ -3329,6 +3423,10 @@ def update_turn(origin: str, token: str, action: str, manifest: dict | None = No
     """Hubs that vote update one after another: the running Hub asks the others."""
     target = {key: (manifest or {}).get(key) for key in ('build_version', 'git_commit')}
     try:
+        # REMOVE_AFTER(1280): a Hub of 1279 does not know the question and answers 401 to it.
+        status, version = http_json('GET', origin + '/version', timeout=HTTP_CALL_TIMEOUT_SECS)
+        if status == 200 and (parse_build_version((version or {}).get('build_version')) or 1280) < 1280:
+            return
         status, payload = http_json('POST', origin + UPDATE_TURN_ENDPOINT, token=token,
                                     body={'action': action, **({'target': target} if manifest else {})}, timeout=20)
     except (OSError, HTTPException) as error:
@@ -3337,7 +3435,7 @@ def update_turn(origin: str, token: str, action: str, manifest: dict | None = No
         raise RuntimeFailure(UPDATE_TURN_REFUSED + 'сервер не ответил') from None
     if status == 409:
         raise RuntimeFailure(UPDATE_TURN_REFUSED + str((payload or {}).get('detail') or 'без причины'))
-    if status != 404 and not 200 <= status < 300:  # A Hub of 1279 or older has no such question.
+    if not 200 <= status < 300:
         raise RuntimeFailure(f'{UPDATE_TURN_REFUSED}HTTP {status}')
 
 
@@ -5205,6 +5303,8 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
                                          previous_manifest, snapshot, args.package)
         raise
 
+    # What works from outside before the switch must work again after it.
+    outside = outside_state(env, common_origin(env, origin), name, token)
     # Never fall back to a stop/start update if the configured listener is down.
     if socket_unit_path(name).is_file():
         if ordered_invitation and not ordered_settings(config, None, env)[0]:
@@ -5219,7 +5319,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         result = update_socket_controller(layout, runner, name=name, staging=candidate_slot,
                                            manifest=manifest, env=env, token=token,
                                            expected_revision=expected_revision, invitation=ordered_invitation,
-                                           budget=budget, **existing)
+                                           budget=budget, outside=outside, **existing)
         print(json.dumps(result, sort_keys=True))
         return
 
@@ -5277,6 +5377,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         systemctl(runner, 'restart', unit)
         wait_managed_healthy(origin, new_commit, runner, unit, final)
         wait_ordered_observer(layout, name, env, final, origin, service_identity(runner, unit)['pid'])
+        require_outside_works(outside, env, origin, name, token)
         if name == 'primary' and has_admin_ui:
             ui_source, ui_manifest = verify_ui_payload(final)
             public_root = Path(env.get('GPTADMIN_PUBLIC_DIR') or (Path(env.get('GPTADMIN_ROOT') or '.') / 'public'))

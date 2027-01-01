@@ -12,15 +12,13 @@ type durableProbeStage string
 type durableProbeCredentialClass string
 
 const (
-	durableProbeRequireShell      durableProbeStage = "require_shell"
-	durableProbeQueueOwnership    durableProbeStage = "queue_ownership"
-	durableProbeForwardedResponse durableProbeStage = "forwarded_response"
+	durableProbeRequireShell   durableProbeStage = "require_shell"
+	durableProbeQueueOwnership durableProbeStage = "queue_ownership"
 
 	durableProbeNoCredential     durableProbeCredentialClass = "none"
 	durableProbeSharedCredential durableProbeCredentialClass = "shared"
 	durableProbeLocalCredential  durableProbeCredentialClass = "local"
 	durableProbeBoundCredential  durableProbeCredentialClass = "bound"
-	durableProbeMemberCredential durableProbeCredentialClass = "member_node"
 )
 
 type durableProbeDiagnostic struct {
@@ -47,7 +45,7 @@ func (d *durableProbeDiagnostic) denied(r *http.Request, stage durableProbeStage
 		return
 	}
 	if d.last == nil {
-		d.last = make(map[durableProbeStage]time.Time, 3)
+		d.last = make(map[durableProbeStage]time.Time, 2)
 	}
 	d.last[stage] = now
 	d.mu.Unlock()

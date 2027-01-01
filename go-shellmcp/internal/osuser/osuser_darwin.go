@@ -17,6 +17,9 @@ const processRights = ^uint32(0) - 99
 // user of the thread, signals and new processes keep that of the process. The
 // system looks the groups of the account up by itself.
 func become(account Account) (restore func() error, err error) {
+	if account.UID == 0 {
+		return nil, errNotOrdinary
+	}
 	undo := func() error { return settid(processRights, processRights) }
 	if err := settid(account.UID, account.GID); err != nil {
 		return nil, err
