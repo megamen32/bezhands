@@ -50,9 +50,29 @@ func TestPlanLegacyChildren(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got, err := planLegacyChildren(legacyPaths{etc: "/legacy/etc", install: "/legacy/install"},
-				[]shell.LegacyChild{old}, []shell.LegacyChild{test.input})
+				[]shell.LegacyChild{old}, []shell.LegacyChild{test.input}, nil, nil)
 			if len(got) != test.add || test.blocker == "" && err != nil || test.blocker != "" && (err == nil || !strings.Contains(err.Error(), test.blocker)) {
 				t.Fatalf("got %d additions, error %v", len(got), err)
+			}
+		})
+	}
+	for _, test := range []struct {
+		name                   string
+		source, prior          shell.LegacyChild
+		available, unavailable map[string]bool
+		wantError              bool
+	}{
+		{"legacy-only environment", shell.LegacyChild{Ref: "old", Command: "/bin/cat", Env: map[string]string{"TOKEN": "$FIXTURE"}}, old, nil, nil, true},
+		{"unmatched environment binding", shell.LegacyChild{Ref: "old", Command: "/bin/cat", Env: map[string]string{"TOKEN": "${FIXTURE}"}}, old, map[string]bool{"FIXTURE": true}, nil, true},
+		{"configured environment", shell.LegacyChild{Ref: "old", Command: "/bin/cat", Env: map[string]string{"TOKEN": "${FIXTURE}"}},
+			shell.LegacyChild{Ref: "old", Command: "/bin/cat", Env: map[string]string{"TOKEN": "${FIXTURE}"}}, map[string]bool{"FIXTURE": true}, nil, false},
+		{"duplicate full has missing credential", old, old, nil, map[string]bool{"old": true}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := planLegacyChildren(legacyPaths{etc: "/legacy/etc", install: "/legacy/install"},
+				[]shell.LegacyChild{test.prior}, []shell.LegacyChild{test.source}, test.available, test.unavailable)
+			if (err != nil) != test.wantError {
+				t.Fatalf("error=%v, wantError=%t", err, test.wantError)
 			}
 		})
 	}

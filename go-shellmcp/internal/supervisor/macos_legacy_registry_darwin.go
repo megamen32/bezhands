@@ -3,6 +3,7 @@ package supervisor
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 )
@@ -50,6 +51,14 @@ func (m *Manager) AdoptLegacy(additions []Agent) (func(bool) error, error) {
 			return nil, err
 		}
 	}
+	revisions := func() map[string]string {
+		result := make(map[string]string, len(m.agents))
+		for ref, agent := range m.agents {
+			result[ref] = ConfigRevision(agent)
+		}
+		return result
+	}
+	before := revisions()
 	removeAdded := func() {
 		for ref := range normalized {
 			delete(m.agents, ref)
@@ -70,14 +79,33 @@ func (m *Manager) AdoptLegacy(additions []Agent) (func(bool) error, error) {
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		if saved != "" {
-			if err := os.Rename(saved, m.configPath); err != nil {
-				return err
+		// Restore only this transaction's adopted definitions. Independent
+		// registry writes may already have been acknowledged during retirement.
+		removed := make(map[string]Agent, len(normalized))
+		for ref := range normalized {
+			if agent, ok := m.agents[ref]; ok {
+				removed[ref] = agent
 			}
-		} else if err := os.Remove(m.configPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
 		}
 		removeAdded()
+		var err error
+		switch {
+		case !maps.Equal(before, revisions()):
+			err = m.persistLocked()
+		case saved != "":
+			err = os.Rename(saved, m.configPath)
+		default:
+			err = os.Remove(m.configPath)
+			if errors.Is(err, os.ErrNotExist) {
+				err = nil
+			}
+		}
+		if err != nil {
+			for ref, agent := range removed {
+				m.agents[ref] = agent
+			}
+			return err
+		}
 		discardLegacyRegistry(saved)
 		return nil
 	}, nil

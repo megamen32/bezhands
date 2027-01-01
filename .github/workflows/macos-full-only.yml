@@ -10,6 +10,7 @@ on:
       - 'go-hub/internal/node/macos_legacy_*'
       - 'go-hub/internal/hub/**'
       - 'go-shellmcp/internal/server/macos_legacy_*'
+      - 'go-shellmcp/internal/oauth/macos_legacy_*'
       - 'go-shellmcp/internal/server/operation_worker_cleanup.go'
       - 'go-shellmcp/internal/supervisor/**'
       - 'go-shellmcp/runtime/macos_legacy_*'
@@ -57,3 +58,6 @@ jobs:
       - name: Verify durable registry rollback preserves independent changes
         if: ${{ !cancelled() }}
         run: (cd go-shellmcp && go test ./internal/supervisor -run '^TestLegacyAdoptionRollbackPreservesEnableState$')
+      - name: Verify local OAuth authorization proof
+        if: ${{ !cancelled() }}
+        run: (cd go-shellmcp && go test ./internal/oauth -run '^TestLegacyAuthorizationUsable$')

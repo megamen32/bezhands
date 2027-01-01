@@ -4,6 +4,8 @@ package node
 
 import (
 	"fmt"
+	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -76,24 +78,75 @@ func launchdMatchesPlist(out, plist string) bool {
 	return false
 }
 
-func planLegacyChildren(p legacyPaths, existing, source []shell.LegacyChild) ([]shell.LegacyChild, error) {
+// Expansion must use the same syntax as the child runtime, but only the
+// presence of a nonempty variable is needed. Never copy or return its value.
+func legacyEnvironmentAvailable(child shell.LegacyChild, available map[string]bool) bool {
+	complete := true
+	check := func(value string) {
+		_ = os.Expand(value, func(name string) string {
+			complete = complete && available[name]
+			return ""
+		})
+	}
+	for _, value := range child.Env {
+		check(value)
+	}
+	if !child.AdminAttached {
+		for _, value := range child.Headers {
+			check(value)
+		}
+	}
+	return complete
+}
+
+// Both definitions must request the same authorization; the executor
+// separately establishes whether Full has usable local authorization.
+func legacyOAuthMatches(child, prior shell.LegacyChild) bool {
+	if child.OAuth == nil {
+		return true
+	}
+	if prior.OAuth == nil || !prior.OAuth.Enabled || !child.OAuth.Enabled {
+		return false
+	}
+	resource := func(agent shell.LegacyChild) string {
+		if agent.OAuth.Resource != "" {
+			return agent.OAuth.Resource
+		}
+		return agent.URL
+	}
+	return resource(child) == resource(prior) && child.OAuth.Scope == prior.OAuth.Scope
+}
+
+func planLegacyChildren(p legacyPaths, existing, source []shell.LegacyChild, available, unavailable map[string]bool) ([]shell.LegacyChild, error) {
 	known := make(map[string]shell.LegacyChild, len(existing)+len(source))
 	for _, agent := range existing {
 		known[agent.Ref] = agent
 	}
 	var additions []shell.LegacyChild
 	for _, child := range source {
+		if !legacyEnvironmentAvailable(child, available) {
+			return nil, fmt.Errorf("MCP %q needs an environment variable configured in full", child.Ref)
+		}
 		if prior, ok := known[child.Ref]; ok {
 			same := prior.URL != "" && prior.URL == child.URL ||
 				prior.URL == "" && child.URL == "" && prior.Command == child.Command && slices.Equal(prior.Args, child.Args)
 			if !same {
 				return nil, fmt.Errorf("MCP %q already has a different address or command in full", child.Ref)
 			}
+			if !legacyEnvironmentAvailable(prior, available) {
+				return nil, fmt.Errorf("MCP %q needs an environment variable configured in full", child.Ref)
+			}
+			// A matching command or URL does not establish that its old
+			// environment/header bindings are configured in the replacement.
+			if (len(child.Env) != 0 && !maps.Equal(child.Env, prior.Env)) ||
+				(len(child.Headers) != 0 && !maps.Equal(child.Headers, prior.Headers)) {
+				return nil, fmt.Errorf("MCP %q needs its environment or headers configured in full", child.Ref)
+			}
 			// A definition with a bound credential can only be skipped if
-			// the full already has its own matching credential type.
-			if (child.EnvCredential != "" && prior.EnvCredential == "") ||
+			// full already has its own usable, matching credential type.
+			if unavailable[prior.Ref] || (child.EnvCredential != "" && prior.EnvCredential == "") ||
 				(child.HeaderCredential != "" && prior.HeaderCredential == "") ||
-				(child.OAuth != nil && prior.OAuth == nil) {
+				!legacyOAuthMatches(child, prior) {
 				return nil, fmt.Errorf("MCP %q needs its credential configured in full", child.Ref)
 			}
 			continue

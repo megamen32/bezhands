@@ -187,8 +187,15 @@ func tryLegacyRetirement(ctx context.Context, p legacyPaths, cfg hub.Config, exe
 	if err != nil {
 		return false, "cannot read the legacy MCP registry"
 	}
-	err = executor.AdoptLegacyChildren(func(existing []shell.LegacyChild) ([]shell.LegacyChild, error) {
-		return planLegacyChildren(p, existing, children)
+	available := make(map[string]bool)
+	for _, pair := range os.Environ() {
+		key, value, ok := strings.Cut(pair, "=")
+		if ok && value != "" {
+			available[key] = true
+		}
+	}
+	err = executor.AdoptLegacyChildren(func(existing []shell.LegacyChild, unavailable map[string]bool) ([]shell.LegacyChild, error) {
+		return planLegacyChildren(p, existing, children, available, unavailable)
 	}, func() error {
 		return archiveLegacyClient(ctx, p, jobs, grep, idle, ready)
 	})
