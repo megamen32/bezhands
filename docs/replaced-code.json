@@ -14,6 +14,16 @@
       "old": "go-hub/internal/hub/node_peers.go",
       "replacement": "go-hub/internal/hub/mesh_commands.go",
       "remove_in": "1282"
+    },
+    {
+      "old": "deploy/systemd/gptadmin-hub.service",
+      "replacement": "go-hub/cmd/bezhands/units.go",
+      "remove_in": "1282"
+    },
+    {
+      "old": "deploy/systemd/shellmcp.service",
+      "replacement": "go-hub/cmd/bezhands/units.go",
+      "remove_in": "1282"
     }
   ]
 }

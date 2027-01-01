@@ -246,7 +246,7 @@ func TestWizardFullStandaloneIsTheDefaultShape(t *testing.T) {
 	if marker := readBuildMarker(filepath.Join(f.home, "gptadmin_installed_build.json")); marker.BuildVersion != 1281 {
 		t.Errorf("marker %+v", marker)
 	}
-	for _, call := range []string{"enable gptadmin-hub.service", "restart gptadmin-hub.service", "daemon-reload", "enable --now gptadmin-auto-update.timer"} {
+	for _, call := range []string{"enable bezhands-full.service", "restart bezhands-full.service", "daemon-reload", "enable --now bezhands-update.timer"} {
 		if !strings.Contains(f.calls(), call) {
 			t.Errorf("systemctl call missing: %s", call)
 		}
@@ -279,8 +279,8 @@ func TestWizardClientAsksForTheServer(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.home, ".config", "systemd", "user", shellmcpUnit)); err != nil {
 		t.Error("shellmcp unit missing")
 	}
-	if _, err := os.Stat(filepath.Join(f.home, ".config", "systemd", "user", hubUnit)); !os.IsNotExist(err) || !strings.Contains(f.calls(), "restart shellmcp.service") {
-		t.Error("Client must run shellmcp.service only")
+	if _, err := os.Stat(filepath.Join(f.home, ".config", "systemd", "user", hubUnit)); !os.IsNotExist(err) || !strings.Contains(f.calls(), "restart bezhands-client.service") {
+		t.Error("Client must run bezhands-client.service only")
 	}
 	if !strings.Contains(f.read(filepath.Join(f.home, ".config", "systemd", "user", shellmcpUnit)), "ExecStart="+filepath.Join(f.home, "bin", "shellmcp")) {
 		t.Error("shellmcp unit text")
@@ -456,7 +456,7 @@ func TestFailedStartRollsBackToTheWorkingVersion(t *testing.T) {
 	if marker := readBuildMarker(filepath.Join(f.home, "gptadmin_installed_build.json")); marker.BuildVersion != 1282 || marker.PackageURL != v1 {
 		t.Errorf("marker after rollback: %+v", marker)
 	}
-	if !strings.Contains(f.calls(), "start gptadmin-hub.service") {
+	if !strings.Contains(f.calls(), "start bezhands-full.service") {
 		t.Errorf("the previous service was not restarted: %s", f.calls())
 	}
 }
@@ -489,7 +489,7 @@ func TestStatusReportsRoleServiceAndDevice(t *testing.T) {
 	code, out, errOut = f.bezhands("", "status", "--json")
 	f.expect(code, out, errOut, 0)
 	var report statusReport
-	if err := json.Unmarshal([]byte(out), &report); err != nil || report.Role != "Client" || report.Unit != "shellmcp.service" || report.State != "active" || report.Fingerprint != "AB:CD" || report.Version != 1281 {
+	if err := json.Unmarshal([]byte(out), &report); err != nil || report.Role != "Client" || report.Unit != "bezhands-client.service" || report.State != "active" || report.Fingerprint != "AB:CD" || report.Version != 1281 {
 		t.Fatalf("report %+v (%v)", report, err)
 	}
 	t.Setenv("SYSTEMCTL_STATE", "failed")

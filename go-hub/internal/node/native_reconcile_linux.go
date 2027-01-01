@@ -35,7 +35,7 @@ func isNativeNodeService(cgroup string) bool {
 		}
 		// systemd creates a dedicated slice for templated Node instances.
 		path = strings.TrimPrefix(path, `system-gptadmin\x2dnode.slice/`)
-		if path == "gptadmin-hub.service" || nativeInstanceUnit.MatchString(path) {
+		if path == "bezhands-full.service" || path == "gptadmin-hub.service" || nativeInstanceUnit.MatchString(path) {
 			return true
 		}
 	}

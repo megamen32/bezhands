@@ -94,6 +94,29 @@ if [[ "$package_name" == gptadmin-ci-full.tar.gz ]]; then
   docker rm -f "$name" >/dev/null
 fi
 
+# The exact Linux Full release bundle carries the native CLI. Verify real
+# legacy-name migration and rollback in a separate disposable fixture. The
+# generic CI archive above is not a native release bundle.
+if [[ "$package_name" == bezhands-ubuntu-x64-full.tar.gz ]]; then
+  start_fixture
+  # An explicit CLI_URL selects the legacy Python bootstrap, not the native
+  # release installer under test. Let it bootstrap from the verified bundle.
+  docker exec "$name" env -u CLI_URL \
+    PKG_ALL_URL="file:///work/${package#$repo/}" \
+    PKG_HUB_URL="file:///work/${package#$repo/}" \
+    GPTADMIN_DOWNLOAD_QUIET=1 \
+    GPTADMIN_INSTALL_ACTION=setup \
+    GPTADMIN_INSTALL_SILENT=1 \
+    GPTADMIN_INSTALL_ROLE=full \
+    GPTADMIN_INSTALL_MODE=system \
+    GPTADMIN_SETUP_TUNNEL=none \
+    GPTADMIN_AUTO_UPDATE=0 \
+    bash /work/deploy/install.sh
+  docker exec "$name" env GPTADMIN_SYSTEMD_MIGRATION_FIXTURE=1 \
+    bash /work/tests/e2e/systemd/legacy_service_migration_guest.sh "/work/${package#$repo/}"
+  docker rm -f "$name" >/dev/null
+fi
+
 start_fixture
 
 docker exec "$name" env \
