@@ -40,7 +40,7 @@ def test_interactive_user_choices(tmp_path):
                GPTADMIN_CONFIG_DIR=str(tmp_path/'etc'), GPTADMIN_HOME=str(tmp_path/'app'))
     missing = str(tmp_path/'missing.tar.gz')
     result = subprocess.run([sys.executable, str(cli), 'setup', '--user', '--role', 'node',
-                             '--pkg-hub', missing], input='\nn\n\n\n\n', env=env,
+                             '--pkg-hub', missing], input='y\n\nn\n\n\n\n', env=env,
                             capture_output=True, text=True)
     assert result.returncode != 0 and 'missing.tar.gz' in result.stderr
     choices = (tmp_path/'etc/gptadmin.env').read_text().splitlines()

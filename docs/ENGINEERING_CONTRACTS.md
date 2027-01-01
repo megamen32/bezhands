@@ -228,7 +228,7 @@ For an addressed command the executor alone owns admission, execution state and 
 - For each proposed shared-state dependency, identify the shared record and the invariant it protects. Local execution and result retrieval belong to their owner. Check allowed operations during a control-plane outage, including how authorization freshness, revocation and uncertain delivery are handled.
 - Test organizational hierarchies with a parent, at least two sibling groups and an executor. Changes to delegated authority must stay within the parent's scope. Check effective permissions after removing or moving a group.
 
-See the [deployment roadmap and acceptance criteria](TOPOLOGY_ROADMAP.md).
+See the [deployment acceptance criteria](UNIFIED_NODE_ARCHITECTURE.md#приёмка-развёртывания).
 <!-- owner-topology-rollout:end -->
 
 ## Single-history completion

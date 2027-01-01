@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux || darwin || windows
 
 package server
 
@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/rootservice"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/shell"
 	"github.com/megamen32/gptadmin/go-shellmcp/receiptredaction"
 )
@@ -37,6 +38,7 @@ type detachedWorkerIntent struct {
 	LocalOutput bool            `json:",omitempty"`
 	Sudo        shell.SudoRule  `json:",omitempty"`
 	StartMask   json.RawMessage `json:",omitempty"`
+	Root        rootservice.Permit
 }
 
 func (s *Server) stageDetachedWorkerIntent(root *os.Root, planned workerRunIdentity, req shell.Request, origin map[string]any) error {
@@ -68,7 +70,7 @@ func (s *Server) stageDetachedWorkerIntent(root *os.Root, planned workerRunIdent
 		req.SpillDir = cwd + string(os.PathSeparator) + req.SpillDir
 	}
 	p := detachedWorkerIntent{Request: req, InheritedEnvironment: os.Environ(), DefaultUser: req.DefaultUser, DefaultCwd: req.DefaultCwd, OutputKey: req.OutputKey,
-		SealedStreamLimit: req.SealedStreamLimit, WithholdOutput: req.WithholdOutput, ReceiptRedaction: req.ReceiptRedaction, Origin: origin, Confinement: workerConfinement(), Sudo: req.Sudo}
+		SealedStreamLimit: req.SealedStreamLimit, WithholdOutput: req.WithholdOutput, ReceiptRedaction: req.ReceiptRedaction, Origin: origin, Confinement: workerConfinement(), Sudo: req.Sudo, Root: req.Root}
 	p.Umask, p.HasUmask = currentUmask()
 	p.Limits = commandResourceLimits()
 	if p.LocalOutput = s.masksLocally(req); p.LocalOutput {
@@ -148,7 +150,7 @@ func (s *Server) executeStagedDetachedWorker(ctx context.Context, root *os.Root,
 	}
 	adoptWorkerEnvironment(p.InheritedEnvironment)
 	req := p.Request
-	req.DefaultUser, req.DefaultCwd, req.Sudo = p.DefaultUser, p.DefaultCwd, p.Sudo
+	req.DefaultUser, req.DefaultCwd, req.Sudo, req.Root = p.DefaultUser, p.DefaultCwd, p.Sudo, p.Root
 	req.OutputKey, req.SealedStreamLimit, req.WithholdOutput = p.OutputKey, p.SealedStreamLimit, p.WithholdOutput
 	req.ReceiptRedaction = p.ReceiptRedaction
 	req.InheritedEnvironment = p.InheritedEnvironment

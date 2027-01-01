@@ -30,8 +30,10 @@ import (
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/mcpclient"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/nodebudget"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/oauth"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/osuser"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/output"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/security"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/rootservice"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/shell"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/sshexec"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/supervisor"
@@ -156,7 +158,7 @@ func FromEnv() Config {
 		}
 	}
 	outbox := env("SHELL_OUTBOX_DIR", env("SHELLMCP_OUTBOX_DIR", filepath.Join(spill, "outbox")))
-	defaultUser := env("SHELL_DEFAULT_USER", env("SHELLMCP_DEFAULT_USER", ""))
+	defaultUser := env("SHELL_DEFAULT_USER", env("SHELLMCP_DEFAULT_USER", osuser.Ordinary()))
 	defaultHome := env("SHELL_DEFAULT_HOME", env("SHELLMCP_DEFAULT_HOME", ""))
 	defaultCwd := env("SHELL_DEFAULT_CWD", env("SHELLMCP_DEFAULT_CWD", defaultHome))
 	inspectRoots := appendUniquePath(splitPathList(env("SHELLMCP_INSPECT_ROOTS", defaultCwd)), spill)
@@ -343,8 +345,9 @@ type Server struct {
 	queuePollsInFlight    int
 
 	detachedWorkerExecutable string
-	detachedWorkerPausedTo   atomic.Int64 // Unix time; set after a launch that never began
+	detachedWorkerPausedTo   atomic.Int64 // Unix time; set after detachedWorkerMissLimit launches in a row never began
 	detachedWorkerFallbacks  atomic.Int64
+	detachedWorkerMisses     atomic.Int32                      // launches in a row that did not start
 	detachedWorkerBudget     atomic.Pointer[nodebudget.Limits] // set on the commands' slice
 	detachedPending          sync.Map                          // job IDs whose command runs in a worker of an earlier daemon
 	callbackStopping         chan struct{}                     // closed once, when callbacks begin to stop
@@ -373,6 +376,7 @@ type Server struct {
 	selfRepairLastCeiling atomic.Int64
 	selfRepairState       atomic.Value // string
 	selfRepairProblem     atomic.Value // string: why the last check or update failed
+	updateReport          func() (state, problem string, checkedAt int64)
 	selfRepairCheckedAt   atomic.Int64 // unix seconds of the last check that got an answer or an error
 }
 
@@ -852,7 +856,7 @@ func (s *Server) applyDefaults(req *shell.Request) {
 		req.SpillDir = s.cfg.SpillDir
 	}
 	if req.DefaultUser == "" {
-		req.DefaultUser = s.cfg.DefaultUser
+		req.DefaultUser = s.ordinaryUser()
 	}
 	if req.DefaultCwd == "" {
 		req.DefaultCwd = s.cfg.DefaultCwd
@@ -1379,11 +1383,6 @@ func (s *Server) refreshMCPHealth(ctx context.Context) {
 			}
 		} else {
 			protocol["tools_count"] = len(tools)
-			for _, tool := range tools {
-				if (agent.Ref == "bezbrowser" && tool["name"] == "browser_status") || (agent.Ref == "agent-desktop" && tool["name"] == "desktop_status") {
-					protocol["slot_probe"] = tool["name"]
-				}
-			}
 			protocol["catalog_digest"] = mcpCatalogDigest(tools)
 		}
 		updated[agent.Ref] = map[string]any{
@@ -1468,7 +1467,7 @@ func (s *Server) newBeat() hub.Beat {
 	beat := hub.NewBeat(s.identity, s.cfg.BaseURL, s.cfg.Mode, parseBuildVersion(BuildVersion))
 	beat.Hostname = s.displayHostname
 	beat.GitCommit = GitCommit
-	beat.DefaultUser = s.cfg.DefaultUser
+	beat.DefaultUser = s.ordinaryUser()
 	beat.RootDoor, beat.RunsAs, beat.RootChildren = s.rootFacts()
 	beat.DefaultHome = s.cfg.DefaultHome
 	beat.DefaultCwd = s.cfg.DefaultCwd
@@ -1661,6 +1660,9 @@ func (s *Server) startPolledJob(ctx context.Context, q hub.QueueJob) error {
 		req := shellRequestFromQueueJob(q, s.cfg.SpillDir)
 		s.applyDefaults(&req)
 		req.Sudo = s.sudoRule(q.RootAllowed)
+		if q.RootPermit != "" {
+			req.Root = rootservice.Permit{Job: q.ID, Signed: q.RootPermit}
+		}
 		run = s.operationShellCallback(q.OperationID, q.ID, req, q.ExecutionOrigin)
 	}
 	if q.Record != nil {
@@ -1760,6 +1762,9 @@ func (s *Server) runCallbackTool(runCtx context.Context, jobID, traceID, tracePa
 			payload.Result, err = s.callHubTool(toolCtx, name, args)
 			if err != nil {
 				payload.Result = map[string]any{"error": err.Error()}
+				if name == "mcp_tools" && errors.Is(err, mcpclient.ErrStdioExecutableNotFound) {
+					payload.Error = map[string]any{"code": "executable_not_found", "message": mcpclient.ErrStdioExecutableNotFound.Error()}
+				}
 			}
 			return payload
 		}, record, nil)
@@ -1833,7 +1838,16 @@ type streamedResult struct {
 	Streams map[string][]byte `json:"protected_streams"`
 }
 
+// ordinaryPathRestartNote tells the caller that a command ran inside the
+// executor process. A restart during such a command ends it.
+const ordinaryPathRestartNote = "ran inside the executor, not in a process of its own: a restart or update of the executor during the command ends it, and its answer is then task_outcome_unknown"
+
+// runCallbackJob runs a command inside this executor process.
 func (s *Server) runCallbackJob(runCtx context.Context, jobID string, req shell.Request) hub.TaskResult {
+	return s.runShellReceipt(runCtx, jobID, req, ordinaryPathRestartNote)
+}
+
+func (s *Server) runShellReceipt(runCtx context.Context, jobID string, req shell.Request, restartNote string) hub.TaskResult {
 	var process *hub.LaunchProcess
 	previous := req.OnStarted
 	req.OnStarted = func(pid int) error {
@@ -1870,6 +1884,7 @@ func (s *Server) runCallbackJob(runCtx context.Context, jobID string, req shell.
 			res.Error = "execution failed; output withheld"
 		}
 	}
+	res.Restart = restartNote
 	s.auditLog.Event(audit.ExecEnd, map[string]any{"job_id": jobID, "trace_id": req.TraceID, "traceparent": req.TraceParent, "return_code": res.ReturnCode, "elapsed_ms": res.DurationMS})
 	out := redactShellReceipt(hub.TaskResult{ID: jobID, TraceID: req.TraceID, TraceParent: req.TraceParent, Result: res, Process: process}, req)
 	if len(req.OutputKey) != 0 && out.Result != nil {
@@ -1966,8 +1981,8 @@ func (s *Server) applyHubRuntimeSettings(v map[string]any) {
 	}
 	s.callbackMu.Unlock()
 	if n := intAny(v["storage_max_mb"]); n >= 0 && n <= 10240 {
-		if limit := int64(n) << 20; !s.storage.settled.Swap(true) || s.storageLimit.Load() != limit {
-			s.storageLimit.Store(limit)
+		if limit := int64(n) << 20; s.storageLimit.Swap(limit) != limit || !s.storage.settled.Load() {
+			s.storage.settled.Store(true)
 			s.storageUrgent()
 		}
 	}

@@ -98,3 +98,12 @@ Removes binaries, configs, and service units. Backups created via
 - [Getting Started](./GETTING_STARTED.md)
 - [Configuration](./CONFIGURATION.md)
 - [Server](./HUB.md)
+
+## macOS Full DMG
+
+The hosted Full DMG and its published SHA-256 are available here:
+
+- [Download BezHands Full for macOS](https://became.bezrabotnyi.com/download/macos/bezhands-macos.dmg)
+- [DMG SHA-256](https://became.bezrabotnyi.com/download/macos/bezhands-macos.dmg.sha256)
+
+The macOS package is not Developer ID signed or notarized. See [Client package notes](SHELLMCP.md#safely-update-client-on-macos-apple-silicon-or-intel) for the release artifact checks performed for Client packages; those checks are not a macOS publisher signature.

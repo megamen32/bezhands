@@ -24,6 +24,8 @@ const (
 type lockWatch struct {
 	since atomic.Pointer[time.Time]
 	name  atomic.Pointer[string]
+	// end stops a process whose locks will never come free. Only tests replace it.
+	end func(stacks string)
 }
 
 // wanted names the lock that is being taken now.
@@ -47,7 +49,9 @@ func (w *lockWatch) watch(ctx context.Context, interval time.Duration, take func
 		started := time.Now()
 		w.since.Store(&started)
 		alarm := time.AfterFunc(orderedStatePatience, w.reportStall)
+		deadlock := time.AfterFunc(orderedHangRestart, w.endDeadlock)
 		take()
+		deadlock.Stop()
 		w.since.Store(nil)
 		if !alarm.Stop() {
 			log.Printf("ordered state is usable again after %s", time.Since(started).Round(time.Second))
@@ -67,10 +71,45 @@ func (w *lockWatch) reportStall() {
 	if wanted := w.name.Load(); wanted != nil {
 		name = *wanted
 	}
-	stacks := make([]byte, 4<<20)
-	stacks = stacks[:runtime.Stack(stacks, true)]
 	log.Printf("ordered state is held: lock=%s for over %s, waiting for the disk: %s",
-		name, orderedStatePatience, strings.Join(diskWaiters(string(stacks)), "; "))
+		name, orderedStatePatience, strings.Join(diskWaiters(allStacks()), "; "))
+}
+
+func allStacks() string {
+	stacks := make([]byte, 4<<20)
+	return string(stacks[:runtime.Stack(stacks, true)])
+}
+
+// endDeadlock restarts a node whose requests wait for each other. While a file
+// operation is under way the disk is to blame, and a restart would only add to
+// its load.
+func (w *lockWatch) endDeadlock() {
+	if w.waited(time.Now()) < orderedHangRestart {
+		return
+	}
+	stacks := allStacks()
+	if waitsForFile(stacks) {
+		time.AfterFunc(time.Minute, w.endDeadlock)
+		return
+	}
+	if w.end != nil {
+		w.end(stacks)
+		return
+	}
+	log.Fatalf("ordered state is held for over %s and nothing waits for the disk; this process ends to be started again:\n%s", orderedHangRestart, stacks)
+}
+
+// waitsForFile finds a call into the kernel for a file, whoever made it, that
+// has not come back for at least a minute.
+func waitsForFile(stacks string) bool {
+	for _, goroutine := range strings.Split(stacks, "\n\n") {
+		header, frames, _ := strings.Cut(goroutine, "\n")
+		if strings.Contains(header, "[syscall, ") && !strings.Contains(frames, "os.(*Process)") &&
+			(strings.HasPrefix(frames, "syscall.") || strings.Contains(frames, "\nos.") || strings.Contains(frames, "\nsyscall.")) {
+			return true
+		}
+	}
+	return false
 }
 
 const hubFrame = "github.com/megamen32/gptadmin/go-hub/internal/hub"

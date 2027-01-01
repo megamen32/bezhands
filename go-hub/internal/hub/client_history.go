@@ -36,7 +36,7 @@ func historyScope(c *taskCaller) string {
 }
 
 func historyRecord(j *shellJob) map[string]any {
-	meta := shellJob{ID: j.ID, Server: j.Server, CreatedAt: j.CreatedAt, ToolName: j.ToolName, TraceID: j.TraceID, Caller: j.Caller, FilesystemACL: j.FilesystemACL, ReceiptTarget: j.ReceiptTarget, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID}
+	meta := shellJob{ID: j.ID, Server: j.Server, CreatedAt: j.CreatedAt, ToolName: j.ToolName, TraceID: j.TraceID, Caller: j.Caller, FilesystemACL: j.FilesystemACL, ReceiptTarget: j.ReceiptTarget, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID, WaitLimit: j.WaitLimit, ReleasedAt: j.ReleasedAt}
 	scope := historyScope(j.Caller)
 	if scope == "" {
 		scope = "operator"
@@ -342,8 +342,9 @@ func (s *Server) completedRelayJob(r *http.Request, target string, job *shellJob
 	return original
 }
 
-func needsClientReceipt(r *http.Request, j *shellJob) bool {
-	return r != nil && j != nil && j.ClientHistory && taskTerminal(j.Status) && j.Status != "cancelled" && !offlineShellMCP(r)
+func (s *Server) needsClientReceipt(r *http.Request, j *shellJob) bool {
+	// The executor returns to home after failover and stops polling the standby.
+	return r != nil && j != nil && j.ClientHistory && taskTerminal(j.Status) && j.Status != "cancelled" && !offlineShellMCP(r) && !s.localStandby()
 }
 
 func (s *Server) clientHistoryTask(r *http.Request, id, owner string) (*shellJob, bool) {

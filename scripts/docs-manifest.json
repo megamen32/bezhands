@@ -3,7 +3,6 @@
   "API_REFERENCE.md",
   "ARCHITECTURE.md",
   "CONFIGURATION.md",
-  "FAILOVER.md",
   "FAQ.md",
   "FILE_BACKUPS.md",
   "GETTING_STARTED.md",
@@ -12,7 +11,6 @@
   "INSTALL_PATHS.md",
   "INTEGRATIONS.md",
   "MCP_PROXY_RELAY.md",
-  "ROADMAP.md",
   "SECURITY_DOCS.md",
   "SHELLMCP.md",
   "TUNNELS_DOCS.md"

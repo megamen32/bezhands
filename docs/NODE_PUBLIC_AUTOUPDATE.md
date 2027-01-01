@@ -51,7 +51,7 @@ PY
 
 The corrected installed CLI selects
 `/usr/local/lib/gptadmin/gptadmin_node_manage.py`, while an explicitly invoked
-portable CLI keeps its bundled manager for bootstrap. The Node timer invokes
+portable CLI keeps its bundled manager for bootstrap. The running Node starts
 the managed updater, which uses the same installed manager. The public bootstrap
 installer also atomically replaces an existing file or link. The legacy pinned
 CLI itself cannot acquire this fix until its entry is replaced.
@@ -114,16 +114,16 @@ the fixed release asset URLs, checks the published SHA-256 sidecar, and validate
 the package's internal manifest and source binding. It never falls back to an
 unverified binary. A refused read-only site-upgrade plan emits and saves a retryable receipt in
 `last-deferred.json` without creating a recovery hold, because no update started.
-The next scheduled run checks the plan again.
+The next check reads the plan again.
 A confirmed busy drain with confirmed cancellation is deferred
-to the next timer run.
+to the next check.
 
 Any other failed or interrupted update is settled from the running process
 (`settle_release` in the manager): one installed slot, its own `/version` answer,
 healthy, not draining, listener handoff idle. The old release means a rollback:
 the build is retried after 10 and 20 minutes, then once a day; a newer build is
 tried at once. The new release means the update succeeded without its receipt.
-While nothing is proven, `hold.json` stops mutation, and every timer run checks
+While nothing is proven, `hold.json` stops mutation, and every check looks
 again. Nothing is started, stopped or replayed to obtain that proof. A hold
 without `"schema": 2` was written by an older updater and still needs its owner.
 
@@ -132,8 +132,8 @@ manager's switch/restart/health/rollback path. SIGALRM is a catchable 50s operat
 deadline followed by 80s cleanup reserve. The parent allows 145s and starts no
 slice without that reserve in its overall 165s run. A lost drain-begin response
 is cancelled in the cleanup reserve. Unsupported drain, failed cancel, update,
-rollback or unknown parent timeout creates a protected hold.json: later timer
-runs refuse mutation until the running release is proven, as described above. Healthy completed
+rollback or unknown parent timeout creates a protected hold.json: later
+checks refuse mutation until the running release is proven, as described above. Healthy completed
 instances are recorded separately; a later refusal never claims whole success.
 An atomic600 fsynced hold is persisted BEFORE the manager call and cleared only
 after live verification and a fsynced partial receipt. Crash/power loss retains
@@ -157,7 +157,8 @@ temporary disk384MiB plus 512MiB available disk reserve. Downloads accept only
 fixed HTTPS public GitHub hosts, no credentials/cookies, bounded redirects,
 20s socket timeout, bounded bytes and remaining wall. Native Node service budgets
 are separate and preserved. Measure host/UID reserve before runtime installation.
-Timer6h plus up to30min jitter, first boot10min. The primary plus each active
+The running Node starts a check 30 s after its own start and then every ten
+minutes. The primary plus each active
 managed Node instance must be explicitly enrolled; the fleet audit receipt records
 which hosts are enabled. Offline or non-Node roles are never reported as updated.
 
@@ -166,13 +167,69 @@ images or retired VPN-only hosts. Public channel publication is not fleet update
 acceptance; record installed source and genuine MCP execution for every active
 Node host.
 
+### Outside check after the switch
+
+`/healthz`, `/version`, the executable of the slot and the meshd state prove only
+that the new build runs. Before the drain the manager also asks, through the
+common address (`PUBLIC_ORIGIN`, else the local listener), for one owner login
+(`POST /admin/login` with `ADMIN_PASSWORD`; 302 means it worked) and one harmless
+command (`printf <marker>`) to this machine's own client (`shell:<SHELL_NAME>`;
+it worked only when the command completed and the marker came back). Every answer
+is one of three: it worked; `refused`, the entry answered below 500 and did not
+do what was asked; `unreachable`, nobody answered or the answer was 5xx.
+
+After the switch the manager repeats through the common address, every 5 seconds
+for 30 seconds, only what worked before. What is still lost decides:
+
+- a `refused` answer: the update takes its ordinary rollback; no second mechanism
+  rolls anything back;
+- only `unreachable` answers: the manager asks this machine's own Hub directly
+  once. When the new build answers there, the common entry or another node is
+  down: nothing is rolled back and one warning goes to stderr. Otherwise it rolls
+  back.
+
+What did not work before is never required after it, so an entry or another node
+that is already down never causes a rollback. An install without `ADMIN_PASSWORD`
+has no login to lose, so only the command can be required. Where the common
+address is another Hub that refuses this node's own token, the command reads as
+refused before the update and is never required. The check is always on and has no
+switch. Planned updates and the explicit `rollback` command are not covered.
+
+### What rolls back outside a Linux Full node
+
+- Separate client (Shell MCP executor), Linux and macOS: its self-update verifies
+  the download and renames the new executable over the old one. It rolls back only
+  when that swap itself fails — the staged file is removed and the previous
+  executable stays. After a successful swap nothing checks the new executable and
+  nothing restores the previous one: no copy of it is kept, and no login or
+  command is tried.
+- Separate client, Windows: the replace script keeps `.previous-<tag>` until the
+  new `shellmcp.exe` is the only process for three checks 250 ms apart (at most
+  20 seconds). When it is not, the script restores the previous executable and
+  restarts it; on success it deletes the copy. No login or command is tried.
+- Managed client (`shellmcp update`): the `current` link moves and the manager
+  waits for the running process or for the version to read back. When that fails,
+  the previous link is restored and read back. No login or command is tried.
+- Windows Full (`deploy/install_win.ps1`): an update keeps `<exe>.bak` and checks
+  `/healthz` and that the process stays running for 3 seconds. When that fails,
+  the previous executable, environment and scheduled task are restored only if
+  this run also prepared a Reader identity and installed as SYSTEM. A user-mode
+  install restores its configuration only, and an update of an already installed
+  Full without that preparation leaves the new executable in place with `.bak`
+  beside it for a manual restore. Windows has no login or command check.
+- macOS Full: the managed updater returns `current` to the previous release,
+  reloads the service and waits for it when an update fails. It has no login or
+  command check.
+
 ## Managed macOS Node updater
 
 The standard macOS install enables automatic updates when the user has no saved
 preference. An explicit disable remains in effect across installs. The launchd
-job checks GitHub at login and every ten minutes using the updater from the
-active version. Network or package validation errors leave the running Node
-available and are retried at the next scheduled check.
+job starts once at login and runs the updater from the active version; the running
+Node starts it again every ten minutes. Network or package validation errors leave
+the running Node available and are retried at the next check. launchd repeats the
+job by itself only when it exits with an error, that is when an install that broke
+off has left the Node unloaded.
 
 Publication runs the previous released macOS installer against the new Darwin
 package to catch incompatible changes to the archive before users receive it.
@@ -189,15 +246,32 @@ failed draft-tag lookup404; preserve that failed receipt. No secrets printed.
 
 ## Native lifecycle reconciliation
 
-The root-managed Linux Node can reconcile its own native timer, but only from
-its exact systemd service cgroup and with a root-owned, protected opt-in and
-installed helper. It invokes the existing updater in `--reconcile-only` mode;
-it never downloads a package, restarts the Node, or starts an updater process
-inside an MCP task. The native timer remains the sole update scheduler.
-An enabled but inactive timer is restored only after verifying exact enrolled
-instances and their running versions. Disabled/masked units and unknown holds
-are not overridden. An operator pause uses the existing `autoupdate disable`
-command. Logs expose fixed `native_lifecycle_reconcile code=...` categories.
+The running Node is the update scheduler. systemd and launchd only keep it
+running: it starts the update job of the system, reads its result from
+`last-check.json` and shows it in the machine list (`/admin/api/machines`), with
+the reason when a check failed or never came. An operator pause uses the
+`autoupdate disable` command. After its first good check the Node retires the
+systemd timer or the launchd interval that version 1279 and older left behind.
+
+### Hubs that vote update one after another
+
+Before a Hub with a vote is stopped, its installer asks it for its turn
+(`POST /admin/api/node/update-turn`), at the start and once more after the drain.
+The Hub asks every other voter over the mesh:
+
+- Every voter that is there has to agree. One that agrees does not start an update
+  of its own and agrees to nobody else until the first one is through, or for ten
+  minutes. The coordinator goes last. A voter that runs but cannot update itself
+  therefore keeps the coordinator on its version until that voter is repaired; the
+  machine list names it («ведущий обновляется последним, ждёт …»).
+- The installer says that it is through, after a success and after a rollback. A Hub
+  that was restarted without an installer agrees to nobody for ten minutes.
+- A voter that has been off or behind the others for 24 hours holds nobody back, if
+  all that agree miss it as well and are still a majority. With three voters the two
+  that are left are both needed then: while one of them restarts, writes wait. This
+  is not continuous quorum.
+- A refusal changes nothing. The machine list names it («ждёт очереди: …»), and the
+  next check asks again.
 
 After a successful manager run the updater stores a terminal receipt before
 post-update readback. A subsequent native run reconciles that receipt only

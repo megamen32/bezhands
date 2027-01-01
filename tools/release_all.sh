@@ -70,7 +70,6 @@ SAN_IGNORES=(
 	--ignore=tests/test_completion_matrix.py
 	--ignore=tests/test_real_mcp_clients.py
 	--ignore=tests/test_public_mirror.py
-	--ignore=tests/test_haos_public_distribution.py
 	--ignore=tests/test_frp_watchdog.py
 )
 SAN_DESELECTS=(
@@ -149,13 +148,10 @@ rm -rf "$PUBLIC_DIR"
 git clone -q --no-hardlinks "git@github.com:$PUBLIC_REPO.git" "$PUBLIC_DIR"
 (
   cd "$PUBLIC_DIR"
-  rm -rf .github/workflows
-  mkdir -p .github/workflows
-  cp "$ROOT/.github/workflows/publish-haos-addon.yml" .github/workflows/publish-haos-addon.yml
   printf '%s\n' "$BASE_VERSION" > VERSION
   git config user.name "GPTAdmin local release"
   git config user.email "gptadmin@bezrabotnyi.com"
-  git add VERSION .github/workflows/publish-haos-addon.yml
+  git add VERSION
   if ! git diff --cached --quiet; then
     git commit -m "release: prepare public $TAG_NAME"
     git push origin HEAD:main

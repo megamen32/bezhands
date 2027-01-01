@@ -25,6 +25,21 @@ func leftoverSelfRow(row *nodeMember, rows iter.Seq[*nodeMember]) bool {
 	return false
 }
 
+// retiredMembershipRow is an old enrollment of a name that a non-disabled
+// member still holds with its key. It stays on record; the machine panel must
+// not show the same machine twice.
+func retiredMembershipRow(row *nodeMember, rows iter.Seq[*nodeMember]) bool {
+	if row == nil || row.State != nodeStateDisabled {
+		return false
+	}
+	for other := range rows {
+		if other != nil && other != row && other.Name == row.Name && other.State != nodeStateDisabled && other.KeyHash != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // withoutLeftovers is what every lookup by name goes through.
 func withoutLeftovers(rows []*nodeMember) []*nodeMember {
 	return slices.DeleteFunc(slices.Clone(rows), func(row *nodeMember) bool {

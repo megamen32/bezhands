@@ -136,7 +136,7 @@ func (s *Server) withOriginTLS(ctx context.Context, listener net.Listener, handl
 	}
 	log.Printf("origin TLS ready addr=%s hosts=%s", listener.Addr(), strings.Join(config.Hosts, ","))
 	l := newTLSOrPlainListener(listener, tlsConfig)
-	if entryEnabled() && s.meshHubSocket != "" && s.ordered != nil && s.ordered.signedRoster != nil {
+	if s.meshHubSocket != "" && s.ordered != nil && s.ordered.signedRoster != nil {
 		if err := s.listenEntry(ctx, l, config.Hosts); err != nil {
 			log.Printf("HTTPS entry unavailable: %v", err)
 		}

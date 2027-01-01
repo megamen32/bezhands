@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 )
 
 // A child MCP server may answer a call with a question to the person or with
@@ -15,7 +16,19 @@ import (
 const (
 	childContinueArgument = "bezhands_continue"
 	childContinueMeta     = "io.gptadmin/continue"
+	childCallWaitSetting  = "child_call_wait_seconds"
 )
+
+// childCallWait is how long a call on a child's own address waits for the
+// final answer. The answer then goes to the client whole, in one response or
+// as the last event of its stream; only after this wait does the client get a
+// job number instead. It is never shorter than the ordinary relay wait.
+func (s *Server) childCallWait() time.Duration {
+	s.mu.Lock()
+	seconds := s.hubSettingIntLocked(childCallWaitSetting)
+	s.mu.Unlock()
+	return max(time.Duration(seconds)*time.Second, s.cfg.DefaultTimeout)
+}
 
 // isChildContinuation reports arguments that go on with a waiting call. They
 // are not the tool's own arguments, so its input schema does not apply.

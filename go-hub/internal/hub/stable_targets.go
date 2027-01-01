@@ -92,6 +92,9 @@ func (s *Server) shortTarget(target string) string {
 }
 
 func (s *Server) canonicalPublicTarget(target string) (string, error) {
+	if now, moved := s.floatingFormer(target); moved {
+		return now, nil
+	}
 	shellName, shellAddress := strings.CutPrefix(target, "shell:")
 	if (strings.Contains(target, ":") && (!shellAddress || !isFleetShortShellName(shellName))) ||
 		target == "hub" || target == "" {

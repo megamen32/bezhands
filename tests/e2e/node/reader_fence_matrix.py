@@ -76,7 +76,7 @@ def exercise(root, recovery, namespace, retained, routes, old_origin):
             ("public-child", [], recovery.child_url, recovery.bearer, child("public-child",90101), header),
             ("reader-direct-child", namespace, old_origin+"/server/agent-herder/mcp", recovery.bearer,
              child("reader-direct-child",90102), header),
-            ("reader-direct-child-alias", namespace, old_origin+"/agent/agent-herder/mcp", recovery.bearer,
+            ("reader-direct-child-alias", namespace, old_origin+"/server/agent-herder/mcp", recovery.bearer,
              child("reader-direct-child-alias",90103), header),
         ], effects
 

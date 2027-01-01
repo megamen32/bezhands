@@ -89,7 +89,7 @@ func TestDetachedOutputEqualsOrdinaryOutput(t *testing.T) {
 			defer daemon.Close()
 			defer worker.Close()
 			req := shell.Request{Cmd: command, Cwd: d, SpillDir: cfg.SpillDir, Timeout: 30}
-			ordinary := daemon.protectReceipt(daemon.runCallbackJob(t.Context(), "job", req))
+			ordinary := daemon.protectReceipt(daemon.runShellReceipt(t.Context(), "job", req, ""))
 
 			dir := filepath.Join(d, "op")
 			if err := os.MkdirAll(dir, 0700); err != nil {

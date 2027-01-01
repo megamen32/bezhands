@@ -4,12 +4,35 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
+	"syscall"
 	"time"
 )
 
-var directAgentHTTPClient = &http.Client{Timeout: 10 * time.Second}
+// directAgentDialControl runs on the resolved address, so a name that points
+// at a link-local service address is refused as well as a literal one.
+// Loopback and private ranges stay open: agents live on the owner's network.
+func directAgentDialControl(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("invalid agent address")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+		return fmt.Errorf("agent address not allowed")
+	}
+	return nil
+}
+
+var directAgentHTTPClient = &http.Client{
+	Timeout:   10 * time.Second,
+	Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second, Control: directAgentDialControl}).DialContext},
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 func callDirectAgent(comp *Computer, method, path string, input any, output any) error {
 	base, err := url.Parse(comp.Endpoint)

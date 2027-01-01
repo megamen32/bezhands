@@ -20,7 +20,11 @@ type ContentLimits struct {
 	TTL            time.Duration
 }
 
-const maxContentTTL = 7 * 24 * time.Hour
+const (
+	maxContentTTL        = 7 * 24 * time.Hour
+	maxContentTotalBytes = 256 << 20
+	maxContentSources    = 1000
+)
 
 func (l ContentLimits) normalized() ContentLimits {
 	if l.MaxSourceBytes <= 0 {
@@ -38,11 +42,11 @@ func (l ContentLimits) normalized() ContentLimits {
 	if l.MaxSourceBytes > 64<<20 {
 		l.MaxSourceBytes = 64 << 20
 	}
-	if l.MaxTotalBytes > 256<<20 {
-		l.MaxTotalBytes = 256 << 20
+	if l.MaxTotalBytes > maxContentTotalBytes {
+		l.MaxTotalBytes = maxContentTotalBytes
 	}
-	if l.MaxSources > 1000 {
-		l.MaxSources = 1000
+	if l.MaxSources > maxContentSources {
+		l.MaxSources = maxContentSources
 	}
 	if l.TTL > maxContentTTL {
 		l.TTL = maxContentTTL
@@ -243,33 +247,30 @@ func (s *ContentStore) storeFormatted(principal, name, origin, format, text stri
 	if len(chunks) == 0 {
 		chunks = append(chunks, chunk{1, 1, 1, ""})
 	}
-	// An identical source keeps its handle and nothing is written. The lookup
-	// stays outside the write transaction: the store allows one connection,
-	// and prepareRetirements opens a transaction of its own.
-	if existing, found, err := findIdenticalContent(s.db, principal, name, origin, format, int64(len(b)), len(chunks), eager, complete, text); err != nil {
-		return out, err
-	} else if found {
-		return existing, nil
-	}
-	automatic := !eager && name == codeModeResultSourceName
 	tx, err := s.db.Begin()
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback()
+	// Keep an identical source's handle without writing anything. Look it up
+	// in the same transaction so another admission cannot reclaim it mid-lookup.
+	if existing, found, err := findIdenticalContent(tx, principal, name, origin, format, int64(len(b)), len(chunks), eager, complete, text); err != nil {
+		return out, err
+	} else if found {
+		return existing, nil
+	}
+	automatic := !eager && name == codeModeResultSourceName
 	reclaim, err := s.reclaimCandidates(tx, principal, int64(len(b)), automatic)
 	if err != nil {
 		return out, err
 	}
-	// Reclamation and insertion commit together. An admission or write failure
-	// cannot lose a previous result, and no other principal can be reclaimed.
-	for _, sourceID := range reclaim {
-		for _, table := range []string{"content_fts", "content_chunks"} {
-			if _, err = tx.Exec("DELETE FROM "+table+" WHERE source_id=? AND principal=?", sourceID, principal); err != nil {
-				return out, err
-			}
+	// The candidates are unindexed and were selected inside this transaction.
+	// Reclamation and insertion commit together; failed writes lose no results.
+	for _, source := range reclaim {
+		if _, err = tx.Exec("DELETE FROM content_chunks WHERE source_id=? AND principal=?", source.id, source.principal); err != nil {
+			return out, err
 		}
-		if _, err = tx.Exec("DELETE FROM content_sources WHERE id=? AND principal=?", sourceID, principal); err != nil {
+		if _, err = tx.Exec("DELETE FROM content_sources WHERE id=? AND principal=?", source.id, source.principal); err != nil {
 			return out, err
 		}
 	}
@@ -293,13 +294,8 @@ func (s *ContentStore) storeFormatted(principal, name, origin, format, text stri
 	return ContentSource{Indexed: eager, ID: id, Name: name, Origin: origin, Format: format, Bytes: int64(len(b)), Chunks: len(chunks), CreatedAt: now, ExpiresAt: expires, Complete: complete}, nil
 }
 
-// contentQuerier is the read side shared by the store and its transactions.
-type contentQuerier interface {
-	Query(query string, args ...any) (*sql.Rows, error)
-}
-
-func findIdenticalContent(db contentQuerier, principal, name, origin, format string, bytes int64, chunkCount int, indexed, complete bool, text string) (ContentSource, bool, error) {
-	rows, err := db.Query(`SELECT id,created,expires FROM content_sources WHERE principal=? AND name=? AND origin=? AND format=? AND bytes=? AND chunks=? AND indexed=? AND complete=? ORDER BY created DESC`, principal, name, origin, format, bytes, chunkCount, indexed, complete)
+func findIdenticalContent(tx *sql.Tx, principal, name, origin, format string, bytes int64, chunkCount int, indexed, complete bool, text string) (ContentSource, bool, error) {
+	rows, err := tx.Query(`SELECT id,created,expires FROM content_sources WHERE principal=? AND name=? AND origin=? AND format=? AND bytes=? AND chunks=? AND indexed=? AND complete=? ORDER BY created DESC`, principal, name, origin, format, bytes, chunkCount, indexed, complete)
 	if err != nil {
 		return ContentSource{}, false, err
 	}
@@ -324,7 +320,7 @@ func findIdenticalContent(db contentQuerier, principal, name, origin, format str
 	rows.Close()
 	for _, candidate := range candidates {
 		id := candidate.id
-		chunkRows, err := db.Query(`SELECT body FROM content_chunks WHERE source_id=? AND principal=? ORDER BY chunk_id`, id, principal)
+		chunkRows, err := tx.Query(`SELECT body FROM content_chunks WHERE source_id=? AND principal=? ORDER BY chunk_id`, id, principal)
 		if err != nil {
 			return ContentSource{}, false, err
 		}
@@ -349,64 +345,38 @@ func findIdenticalContent(db contentQuerier, principal, name, origin, format str
 	return ContentSource{}, false, nil
 }
 
-func (s *ContentStore) reclaimCandidates(tx *sql.Tx, principal string, incoming int64, automatic bool) ([]string, error) {
-	var err error
-	var total int64
-	var count int
-	if err = tx.QueryRow(`SELECT COALESCE(sum(bytes),0),count(*) FROM content_sources WHERE principal=?`, principal).Scan(&total, &count); err != nil {
+func (s *ContentStore) reclaimCandidates(tx *sql.Tx, principal string, incoming int64, automatic bool) ([]contentReclaimSource, error) {
+	var usage contentQuota
+	if err := tx.QueryRow("SELECT COALESCE(sum(bytes),0),count(*) FROM content_sources WHERE principal=?", principal).Scan(&usage.principal.bytes, &usage.principal.sources); err != nil {
 		return nil, err
 	}
-	// Bound all principals together as well as each principal separately.
-	var globalBytes int64
-	var globalCount int
-	if err = tx.QueryRow(`SELECT COALESCE(sum(bytes),0),count(*) FROM content_sources`).Scan(&globalBytes, &globalCount); err != nil {
+	if err := tx.QueryRow("SELECT COALESCE(sum(bytes),0),count(*) FROM content_sources").Scan(&usage.shared.bytes, &usage.shared.sources); err != nil {
 		return nil, err
 	}
-	needsSpace := func() bool {
-		return total+incoming > s.limits.MaxTotalBytes || count >= s.limits.MaxSources ||
-			globalBytes+incoming > 256<<20 || globalCount >= 1000
+	limits := contentQuota{
+		principal: contentUsage{bytes: s.limits.MaxTotalBytes, sources: s.limits.MaxSources},
+		shared:    contentUsage{bytes: maxContentTotalBytes, sources: maxContentSources},
 	}
-	var reclaim []string
-	if automatic && needsSpace() {
-		// Oversized exec results are an automatic bounded cache. A full cache
-		// must not prevent the next successful tool call from returning its
-		// result. Only reclaim this principal's oldest automatic, unindexed
-		// results. Explicit sources and results retained by indexing survive.
-		rows, queryErr := tx.Query(`SELECT id,bytes FROM content_sources WHERE principal=? AND name=? AND indexed=0 ORDER BY created,rowid`, principal, codeModeResultSourceName)
-		if queryErr != nil {
-			return nil, queryErr
-		}
-		for needsSpace() && rows.Next() {
-			var sourceID string
-			var sourceBytes int64
-			if err = rows.Scan(&sourceID, &sourceBytes); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			reclaim = append(reclaim, sourceID)
-			total -= sourceBytes
-			count--
-			globalBytes -= sourceBytes
-			globalCount--
-		}
-		err = rows.Err()
-		if closeErr := rows.Close(); err == nil {
-			err = closeErr
-		}
+	var candidates []contentReclaimSource
+	if automatic && (usage.principal.exceeds(limits.principal, incoming) || usage.shared.exceeds(limits.shared, incoming)) {
+		// Explicit sources and automatic results pinned by indexing are not cache victims.
+		rows, err := tx.Query("SELECT id,principal,bytes FROM content_sources WHERE name=? AND indexed=0 ORDER BY created,rowid", codeModeResultSourceName)
 		if err != nil {
 			return nil, err
 		}
+		defer rows.Close()
+		for rows.Next() {
+			var source contentReclaimSource
+			if err := rows.Scan(&source.id, &source.principal, &source.bytes); err != nil {
+				return nil, err
+			}
+			candidates = append(candidates, source)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
 	}
-	if total+incoming > s.limits.MaxTotalBytes {
-		return nil, errors.New("principal content byte limit reached")
-	}
-	if count >= s.limits.MaxSources {
-		return nil, errors.New("principal content source limit reached")
-	}
-	if globalBytes+incoming > 256<<20 || globalCount >= 1000 {
-		return nil, errors.New("global content storage limit reached")
-	}
-	return reclaim, nil
+	return planContentReclaim(principal, incoming, usage, limits, candidates)
 }
 
 // Search is source-scoped when sourceID is nonempty. Query terms are converted

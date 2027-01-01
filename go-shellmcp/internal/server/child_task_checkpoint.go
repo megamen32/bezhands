@@ -214,7 +214,7 @@ func (s *Server) recoverOneChildTask(ctx context.Context, checkpoint childTaskCh
 	if err != nil || agent.OwnerProfileID != checkpoint.Profile {
 		payload.Error = "mcp child: original Tasks binding cannot be verified; do not retry"
 	} else {
-		ctx = mcpclient.WithExpectedGeneration(ctx, s.childMCP.Generation(checkpoint.ChildRef))
+		ctx = mcpclient.WithExpectedGeneration(mcpclient.WithReopenedScope(ctx), s.childMCP.Generation(checkpoint.ChildRef))
 		result, err := s.childMCP.ResumeChildTask(ctx, agent, checkpoint.Scope, checkpoint.Continuation)
 		if err != nil {
 			payload.Error = err.Error()

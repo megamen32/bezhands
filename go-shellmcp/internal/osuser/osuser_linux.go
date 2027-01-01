@@ -19,6 +19,9 @@ const unchanged = ^uintptr(0)
 // stay root, so the account can neither signal nor trace this process. The
 // effective user decides about files, and with it go all capabilities.
 func become(account Account) (restore func() error, err error) {
+	if account.UID == 0 {
+		return nil, errNotOrdinary
+	}
 	before, err := unix.Getgroups()
 	if err != nil {
 		return nil, err
