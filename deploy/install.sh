@@ -34,6 +34,19 @@ esac
 
 err(){ echo "ERROR: $*" >&2; exit 1; }
 have(){ command -v "$1" >/dev/null 2>&1; }
+
+# Reject a second installation before downloading anything or overwriting the
+# CLI from the native Full package. A sudo invocation checks its caller's home.
+if [ "$_os" = darwin ]; then
+  _full_home="${GPTADMIN_USER_HOME:-$HOME}"
+  if [ -z "${GPTADMIN_USER_HOME:-}" ] && [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
+    _full_home="$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory 2>/dev/null | sed 's/^NFSHomeDirectory: //' || true)"
+  fi
+  if [ -n "$_full_home" ] && [ -f "$_full_home/Library/LaunchAgents/com.gptadmin.node.plist" ] &&
+      [ -f "$_full_home/Library/Application Support/GPTAdmin/Node/node.env.json" ]; then
+    err "На этом Mac уже установлен BezHands full (хаб и клиент). Отдельный клиент не нужен; проверь bezhands status."
+  fi
+fi
 # A device node may exist while nothing sits behind it (docker, cloud-init, agent shells).
 tty_usable(){ [ -t 0 ] || { : </dev/tty; } 2>/dev/null; }
 

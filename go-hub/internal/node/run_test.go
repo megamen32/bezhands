@@ -9,5 +9,5 @@ import (
 )
 
 func Run(ctx context.Context, listener net.Listener, cfg hub.Config, executorConfig shell.Config) error {
-	return RunWithDirect(ctx, listener, false, cfg, executorConfig, nil)
+	return RunWithDirect(ctx, listener, false, cfg, executorConfig, nil, nil)
 }
