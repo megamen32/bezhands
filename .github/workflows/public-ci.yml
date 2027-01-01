@@ -570,7 +570,7 @@ jobs:
         # outside home. All candidates go away, then return under load.
         sudo unshare -n python3 -B tests/e2e/node/home_loss.py "$fixture/bin/gptadmin-node" "$fixture/bin"
     - name: Verify the entry watcher probes on default settings
-      if: ${{ !cancelled() && matrix.suite == 'general' }}
+      if: matrix.suite == 'general'
       timeout-minutes: 3
       run: |
         fixture="$(mktemp -d)"
