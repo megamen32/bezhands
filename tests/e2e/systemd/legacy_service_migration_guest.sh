@@ -12,6 +12,8 @@ old=gptadmin-hub.service
 current=bezhands-full.service
 node=/opt/gptadmin/bin/gptadmin-node
 cli=/usr/local/bin/bezhands
+# Refuse to test the legacy Python bootstrap by accident.
+test "$(head -c 4 "$cli")" = "$(printf '\177ELF')"
 
 assert_inactive() {
   if systemctl is-active --quiet "$1"; then

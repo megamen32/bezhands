@@ -99,8 +99,9 @@ fi
 # generic CI archive above is not a native release bundle.
 if [[ "$package_name" == bezhands-ubuntu-x64-full.tar.gz ]]; then
   start_fixture
-  docker exec "$name" env \
-    CLI_URL=file:///work/cli.py \
+  # An explicit CLI_URL selects the legacy Python bootstrap, not the native
+  # release installer under test. Let it bootstrap from the verified bundle.
+  docker exec "$name" env -u CLI_URL \
     PKG_ALL_URL="file:///work/${package#$repo/}" \
     PKG_HUB_URL="file:///work/${package#$repo/}" \
     GPTADMIN_DOWNLOAD_QUIET=1 \
