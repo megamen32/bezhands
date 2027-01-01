@@ -26,13 +26,17 @@ func validHex(s string, n int) bool {
 	return err == nil
 }
 
+func validRun(g lease.Grant) bool {
+	return validHex(g.RunID, 64) || (g.RunID == "" && lease.TLSName(g.Name))
+}
+
 func validateSnapshot(s snapshot) bool {
 	if s.Version != 1 || s.Grants == nil {
 		return false
 	}
 	identities := make(map[string]bool)
 	for name, grant := range s.Grants {
-		if !lease.ValidName(name, nil) || grant.Name != name || !strings.HasPrefix(grant.Identity, "u-") || !validHex(strings.TrimPrefix(grant.Identity, "u-"), 32) || !validHex(grant.RunID, 64) || grant.Expires.IsZero() || identities[grant.Identity] {
+		if !lease.ValidName(name, nil) || grant.Name != name || !strings.HasPrefix(grant.Identity, "u-") || !validHex(strings.TrimPrefix(grant.Identity, "u-"), 32) || !validRun(grant) || grant.Expires.IsZero() || identities[grant.Identity] {
 			return false
 		}
 		identities[grant.Identity] = true
