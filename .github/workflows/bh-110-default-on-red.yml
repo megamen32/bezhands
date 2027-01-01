@@ -52,7 +52,7 @@ jobs:
             ;;
         esac
         log="$RUNNER_TEMP/base-$FEATURE.log"
-        if sudo unshare -n "\${stand[@]}" >"$log" 2>&1; then
+        if sudo unshare -n "${stand[@]}" >"$log" 2>&1; then
           cat "$log"
           echo "Expected RED on the unchanged executable, but the stand passed." >&2
           exit 1
