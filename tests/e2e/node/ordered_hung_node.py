@@ -2,10 +2,9 @@
 
 Three voting Hubs: the one that leads is stopped while its mesh daemon goes on.
 Its role must pass to a neighbour, and a restart of a few seconds must not cost
-it. With --restart, instead, two Hubs without neighbours that started their mesh
-daemons themselves: one is stopped and must be ended, so that its service
-manager starts it again; the other only waits for its disk and must be left
-alone. That takes seven minutes. With --cooldown, a service that hangs again
+it. With --restart, systemd restarts a stopped follower and it runs another
+command; a node that only waits for its disk must be left alone. That takes
+about seven minutes. With --cooldown, a service that hangs again
 within the hour, with a new process and a new mesh daemon, must be left alone.
 Run inside a fresh network namespace:
 sudo unshare -n python3 ordered_hung_node.py NODE MESH_BIN_DIR [--restart|--cooldown]
@@ -17,13 +16,14 @@ import os
 import secrets
 from pathlib import Path
 import signal
+import ssl
 import subprocess as sp
 import sys
 from tempfile import TemporaryDirectory
 import threading
 import time
-from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 from ordered_ingress import routed, start_ingress
 from ordered_mesh import main, run, stop, wait
@@ -62,7 +62,7 @@ def role_leaves_hung_hub(root, stack, namespaces, nodes, processes, configs, tok
     moved = time.monotonic() - begin
     wait('the successor serves', lambda: call() == 200)
     print(f'a hung Hub lost the role after {moved:.0f} s, commands run again after {time.monotonic() - begin:.0f} s', flush=True)
-    assert moved < 20
+    assert moved <= 15, f'role transfer took {moved:.1f} s (limit: 15 s)'
     time.sleep(5)
     processes[0][1].send_signal(signal.SIGCONT)
     runs = directories[2] / 'hung-hub-runs'
@@ -104,9 +104,60 @@ def lonely_hub(root, stack, name, port):
     return hub, healthy, lambda: (directory / 'dev.log').read_text(errors='replace')
 
 
-def hung_process_is_restarted(root, stack):
-    sp.run(['ip', 'link', 'set', 'lo', 'up'], check=True)
-    hung, _, journal = lonely_hub(root, stack, 'hung', 4700)
+class SystemdFollower:
+    def __init__(self, stack, binary, directory, env, ns):
+        self.unit = f'bezhands-qa-hung-{secrets.token_hex(8)}.service'
+        stack.callback(sp.run, ['systemctl', 'stop', self.unit], check=True)
+        sp.run(['systemd-run', '--quiet', '--collect', '--unit', self.unit,
+                '--property=Restart=on-failure', '--property=RestartSec=3', '--property=TimeoutStopSec=5',
+                f'--property=NetworkNamespacePath={ns}', f'--property=WorkingDirectory={directory}',
+                *(f'--setenv={key}={value}' for key, value in env.items()), str(binary)], check=True)
+
+    def counters(self):
+        values = dict(line.split('=', 1) for line in
+                      run('systemctl', 'show', '-p', 'MainPID', '-p', 'NRestarts', self.unit).decode().splitlines())
+        return int(values['MainPID']), int(values['NRestarts'])
+
+    def journal(self):
+        return run('journalctl', '-u', self.unit, '--no-pager', '-o', 'cat').decode(errors='replace')
+
+
+def hung_process_is_restarted(root, stack, namespaces, nodes, processes, configs, token, in_node, *_):
+    directories = [root / node['name'] for node in nodes]
+    follower = processes[1][1]
+    tls = ssl.create_default_context(cafile=root / 'nginx.crt')
+
+    def owners():
+        return {daemon(directory, 'GET', '/v1/status')['owner_node_id'] for directory in directories}
+
+    def command(label):
+        runs = directories[1] / label
+        payload = dict(target='shell:b', tool='shell_exec', background=True, idempotency_key=secrets.token_hex(16),
+                       arguments=dict(argv=['/bin/sh', '-c', 'echo ran >> "$1"', 'sh', str(runs)],
+                                      run_as_user='root', timeout=5))
+        request = Request('https://localhost:4444/mcp-relay/call', json.dumps(payload).encode(),
+                          headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+
+        def submit():
+            try:
+                with urlopen(request, context=tls, timeout=6) as reply:
+                    receipt = json.load(reply)
+            except HTTPError as error:
+                receipt = json.load(error)
+                if receipt.get('executed') is False and receipt.get('retryable') is True:
+                    return False
+                raise AssertionError((error.code, receipt)) from error
+            assert receipt.get('status') in ('running', 'completed'), receipt
+            return True
+
+        wait(f'writer accepts command {label}', submit)
+        try:
+            wait(f'follower executes the command {label}', lambda: runs.read_text().splitlines() == ['ran'])
+        except AssertionError as error:
+            raise AssertionError(follower.journal()[-3500:]) from error
+
+    wait('node a leads before the follower hangs', lambda: owners() == {nodes[0]['node_id']})
+    command('before-hang')
     slow, healthy, slow_journal = lonely_hub(root, stack, 'slow', 4701)
     disk = stop_disk(stack, slow.pid, 390)
 
@@ -114,13 +165,36 @@ def hung_process_is_restarted(root, stack):
         with suppress(OSError):  # nobody answers while the disk stands still
             status_of('http://127.0.0.1:4701/register', CLIENT)
     threading.Thread(target=write, daemon=True).start()
-    hung.send_signal(signal.SIGSTOP)
+
+    pid, restarts = follower.counters()
+    assert pid > 0 and restarts == 0
     begin = time.monotonic()
-    code = hung.wait(timeout=360)
-    print(f'the hung process ended after {time.monotonic() - begin:.0f} s with {code}', flush=True)
-    assert code == -signal.SIGKILL, 'a stopped process can only be killed'
-    assert 'went silent and is being restarted' in journal(), journal()[-2000:]
-    time.sleep(375 - (time.monotonic() - begin))
+    os.kill(pid, signal.SIGSTOP)
+    restarted = 0
+    while time.monotonic() - begin < 360:
+        current, restarts = follower.counters()
+        assert restarts <= 1, (current, restarts, follower.journal()[-3000:])
+        if current > 0 and current != pid and restarts == 1:
+            restarted = current
+            break
+        assert daemon(directories[0], 'GET', '/v1/status')['owner_node_id'] == nodes[0]['node_id']
+        time.sleep(2)
+    assert restarted, follower.journal()[-3000:]
+    assert 'went silent and is being restarted' in follower.journal(), follower.journal()[-3000:]
+    seconds = time.monotonic() - begin
+    assert 295 <= seconds <= 360, seconds
+
+    def follower_is_healthy():
+        with in_node(1), urlopen('http://127.0.0.1:4301/healthz', timeout=2) as reply:
+            return reply.status == 200
+
+    wait('the restarted follower sees the same coordinator', lambda: owners() == {nodes[0]['node_id']})
+    wait('the restarted follower serves its Hub', follower_is_healthy)
+    command('after-hang')
+    assert follower.counters() == (restarted, 1)
+    print(f'systemd restarted the hung follower once after {seconds:.0f} s; it executed another command', flush=True)
+
+    time.sleep(max(0, 375 - (time.monotonic() - begin)))
     assert slow.poll() is None, slow_journal()[-3000:]
     assert 'ordered state is held' in slow_journal(), 'the disk did not stop'
     stop(disk)
@@ -208,7 +282,9 @@ if __name__ == '__main__':
     args.binary, args.mesh = args.binary.resolve(strict=True), args.mesh.resolve(strict=True)
     with TemporaryDirectory(prefix='gptadmin-hung-') as tmp, ExitStack() as resources:
         if args.restart:
-            hung_process_is_restarted(Path(tmp), resources)
+            main(Path(tmp), resources, args.binary, args.mesh, member_recovery=True,
+                 update=hung_process_is_restarted, third_member=True, fleet=True,
+                 managed_follower=SystemdFollower)
         elif args.cooldown:
             restart_cooldown(Path(tmp))
         else:
