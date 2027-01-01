@@ -1,0 +1,43 @@
+name: Node drain with absent executor
+on:
+  push:
+    branches: [main, 'release/**']
+    paths: &paths
+      - .github/workflows/drain-absent-machine.yml
+      - go-hub/**
+      - go-shellmcp/**
+      - scripts/gptadmin_node_manage.py
+      - scripts/gptadmin_node_autoupdate.py
+      - tests/e2e/node/**
+      - tests/test_node_autoupdate_guarded.py
+  pull_request:
+    branches: [main, 'release/**']
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  offline-queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: 1.27.2
+          cache-dependency-path: |
+            go-hub/go.sum
+            go-shellmcp/go.sum
+      - name: Node and standalone executor
+        run: |
+          hub=github.com/megamen32/gptadmin/go-hub/internal/hub
+          go -C go-hub build -ldflags "-X $hub.GitCommit=$(printf %040d 1)" -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node
+          go -C go-hub build -ldflags "-X $hub.GitCommit=$GITHUB_SHA" -o "$RUNNER_TEMP/candidate" ./cmd/gptadmin-node
+          go -C go-shellmcp build -o "$RUNNER_TEMP/shell" ./cmd/shellmcp-go
+      - name: Offline queue survives restart and busy drain reopens
+        run: python3 -B tests/e2e/node/drain_absent_machine.py "$RUNNER_TEMP/node" "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/shell"
+      - name: Existing drain and pending queue contracts
+        run: go -C go-hub test ./internal/hub -run '^(TestNodeDrain|TestDrain|TestLocalPending|Test.*Root.*Restart)' -count=1
+      - name: Confirm last-deferred metadata
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python3 -B tests/test_node_autoupdate_guarded.py -k busy_drain_deferral

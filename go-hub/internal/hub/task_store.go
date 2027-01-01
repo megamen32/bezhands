@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -164,11 +163,15 @@ func (s *Server) saveTaskStateLocked(taskIDs ...string) error {
 		}
 		state.Relay[id] = persistedRelayTask{SealedPending: sealed, ID: j.ID, RequestKey: j.RequestKey, Revision: j.Revision, OwnerID: j.OwnerID, Caller: j.Caller, MachineID: j.MachineID, AgentID: j.AgentID, TraceID: j.TraceID, TraceParent: j.TraceParent, Method: j.Method, Params: params, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, DoneAt: j.DoneAt, Status: j.Status, Result: relayResult, Error: j.Error, ParentTaskID: j.ParentTaskID}
 	}
+	var delivered []*shellJob
 	for id, j := range shell {
 		if j == nil {
 			continue
 		}
-		if strings.HasSuffix(id, historySuffix(j.Server)) {
+		if executorHistoryShell(j) && !s.nodePendingShellLocked(j) {
+			if j.Revision > 0 {
+				delivered = append(delivered, j)
+			}
 			continue
 		}
 		if j.DoneAt > 0 && j.DoneAt < cutoff {
@@ -183,8 +186,9 @@ func (s *Server) saveTaskStateLocked(taskIDs ...string) error {
 			return fmt.Errorf("seal original receipt redaction: %w", err)
 		}
 		safe := *j
-		if j.ClientOperation {
-			// Retain the caller's receipt, never the executor's retry key.
+		if j.ClientOperation || executorHistoryShell(j) {
+			// For an executor-owned job the pending envelope is the only
+			// local copy of its delivery key.
 			safe.RequestKey = ""
 		}
 		safe.Result, err = mask.value(j.Result)
@@ -236,6 +240,11 @@ func (s *Server) saveTaskStateLocked(taskIDs ...string) error {
 				}
 			}
 		}
+		for _, j := range delivered {
+			if err := tx.deleteTaskRevision("shell", j.ID, j.Revision); err != nil {
+				return err
+			}
+		}
 		if err := tx.save(state); err != nil {
 			return err
 		}
@@ -244,6 +253,9 @@ func (s *Server) saveTaskStateLocked(taskIDs ...string) error {
 	})
 	if err != nil {
 		return err
+	}
+	for _, j := range delivered {
+		j.Revision, j.pendingSealed, j.pendingUnmaterialized = 0, nil, false
 	}
 	for key, revision := range revisions {
 		if strings.HasPrefix(key, "shell:") {
@@ -276,30 +288,23 @@ func (s *Server) deleteTaskRecordLocked(kind, id string, revision int64) error {
 		return nil
 	}
 	return s.withTaskDatabase(func(tx *taskTransaction) error {
-		var currentRevision int64
-		err := tx.tx.QueryRow(`SELECT revision FROM task_records WHERE kind=? AND key=?`, kind, id).Scan(&currentRevision)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: missing %s/%s receipt", errTaskConflict, kind, id)
-		}
-		if err != nil {
-			return err
-		}
-		if currentRevision != revision {
-			return fmt.Errorf("%w: changed %s/%s receipt", errTaskConflict, kind, id)
-		}
-		result, err := tx.tx.Exec(`DELETE FROM task_records WHERE kind=? AND key=? AND revision=?`, kind, id, revision)
-		if err != nil {
-			return err
-		}
-		rows, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if rows != 1 {
-			return fmt.Errorf("%w: changed %s/%s receipt", errTaskConflict, kind, id)
-		}
-		return nil
+		return tx.deleteTaskRevision(kind, id, revision)
 	})
+}
+
+func (tx *taskTransaction) deleteTaskRevision(kind, id string, revision int64) error {
+	result, err := tx.tx.Exec("DELETE FROM task_records WHERE kind=? AND key=? AND revision=?", kind, id, revision)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows != 1 {
+		return fmt.Errorf("%w: changed %s/%s record", errTaskConflict, kind, id)
+	}
+	return nil
 }
 
 func persistableTaskParams(params map[string]any) map[string]any {
