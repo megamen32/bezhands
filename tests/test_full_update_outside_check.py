@@ -45,6 +45,7 @@ class StandInHub:
         self.refusals = 0
         self.login_attempts = 0
         self.commands = []
+        self.command_token = None
         self.errors = []
 
         class Handler(BaseHTTPRequestHandler):
@@ -90,6 +91,10 @@ class StandInHub:
                 elif self.path == SHELL_EXEC_PATH:
                     body = json.loads(raw or b'{}')
                     hub.commands.append(body)
+                    if (hub.command_token is not None
+                            and self.headers.get('Authorization') != 'Bearer ' + hub.command_token):
+                        self.send(403, {'status': 'failed', 'error': 'ctl_auth_denied'})
+                        return
 
                     def run():
                         if body.get('context') != CONTEXT:  # The Hub wants its instructions read first.
@@ -276,3 +281,41 @@ def test_entry_that_nobody_answers_rolls_nothing_back(installed, stand_in, quick
     ((503, False), 'unreachable'), ((None, False), 'unreachable')])
 def test_outside_verdict(answer, verdict):
     assert node.outside_verdict(answer) == verdict
+
+
+def test_other_hub_token_does_not_hide_broken_updated_node(installed, stand_in, quick):
+    layout, old = installed
+    hub, entry = stand_in(), stand_in()
+    hub.command_token, entry.command_token = 'unit-token', 'other-token'
+    hub.refusing = {NEW: {'command'}}
+    assert_rolled_back(layout, old, hub, lambda: run_update(layout, hub, entry=entry))
+    assert hub.refusals >= 3
+    assert entry.commands == []
+
+
+def test_separate_common_hub_login_and_updated_node_command(installed, stand_in, capsys):
+    layout, old = installed
+    hub, entry = stand_in(), stand_in()
+    hub.command_token, entry.command_token = 'unit-token', 'other-token'
+    run_update(layout, hub, entry=entry)
+    assert_stays_on_new(layout, hub)
+    assert entry.login_attempts == 2
+    assert hub.login_attempts == 0
+    assert entry.commands == []
+    assert [body.get('context') for body in hub.commands] == [None, CONTEXT, None, CONTEXT]
+    result = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert result['outside_check']['command'] == {'before': 'ok', 'after': 'ok'}
+
+
+def test_preexisting_node_command_refusal_is_reported_not_hidden(installed, stand_in, capsys):
+    layout, old = installed
+    hub, entry = stand_in(), stand_in()
+    hub.command_token, entry.command_token = 'unit-token', 'other-token'
+    hub.refusing = {OLD: {'command'}, NEW: {'command'}}
+    run_update(layout, hub, entry=entry)
+    assert_stays_on_new(layout, hub)
+    output = capsys.readouterr()
+    result = json.loads(output.out.splitlines()[-1])
+    assert result['outside_check']['command'] == {'before': 'refused', 'after': 'skipped'}
+    assert 'warning:' in output.err and 'command' in output.err and 'skipped' in output.err
+    assert 'unit-token' not in output.err and 'other-token' not in output.err
