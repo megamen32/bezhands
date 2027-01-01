@@ -160,14 +160,22 @@ func (p *Plan) useReader(req Request, identity func() (string, string, error)) e
 	if !req.SubSet {
 		p.Subdomain = assigned
 	}
-	port, err := strconv.Atoi(req.ReaderPort)
-	if err != nil || port < 1 || port > 65535 {
-		return errors.New("invalid reader gateway port")
+	gateway, err := readerGateway(req.ReaderPort)
+	if err != nil {
+		return err
 	}
 	p.ReaderKey, p.NamedReader = key, req.SubSet
-	p.Token, p.Domain, p.TLSServerName = "", DefaultDomain, "became.bezrabotnyi.com"
-	p.Endpoints = []Gateway{{Addr: p.TLSServerName, Port: port}}
+	p.Token, p.Domain, p.TLSServerName = "", DefaultDomain, gateway.Addr
+	p.Endpoints = []Gateway{gateway}
 	return nil
+}
+
+func readerGateway(portString string) (Gateway, error) {
+	port, err := strconv.Atoi(portString)
+	if err != nil || port < 1 || port > 65535 {
+		return Gateway{}, errors.New("invalid reader gateway port")
+	}
+	return Gateway{Addr: "became.bezrabotnyi.com", Port: port}, nil
 }
 
 // Settings loads the optional config file and pairs it with the environment.
