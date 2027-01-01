@@ -77,8 +77,8 @@ failover drill is useful evidence, but it is not a second physical host.
 
 ### Incident runbook
 
-1. Run the failover drill and inspect `docs/FAILOVER.md` for the expected rank,
-   fencing and reclaim sequence.
+1. Run the ordered-mesh acceptance and inspect `docs/ORDERED_MESH.md` for the
+   coordinator, fencing and recovery sequence.
 2. If file access is involved, stop the affected profile and verify the managed
    root before restoring anything.
 3. Restore the Hub first, then ShellMCP and the Tunnel; re-check `/healthz`,
@@ -87,12 +87,9 @@ failover drill is useful evidence, but it is not a second physical host.
 
 ### Verification command
 
-```bash
-bash tests/e2e/failover/run.sh
-```
-
-The Docker drill verifies failover orchestration and does not prove physical
-failover, router behavior or external client connectivity.
+Use the ordered-mesh acceptance documented in `docs/ORDERED_MESH.md`. It
+verifies repository contracts and does not prove physical failover, router
+behavior or external client connectivity.
 
 ## production
 
@@ -123,8 +120,8 @@ truth.
 
 1. Freeze release promotion and preserve manifest, SBOM, attestation and audit
    references; do not use a diagnostic bypass as a repair mechanism.
-2. Follow `docs/FAILOVER.md` for fencing, ranked fallback promotion and signed
-   reclaim. Record which physical host served traffic.
+2. Follow `docs/ORDERED_MESH.md` for fencing, coordinator selection and
+   recovery. Record which physical host served traffic.
 3. Use `docs/BACKUP_RESTORE.md` for restore and `docs/SLO_ALERTS.md` for owner,
    symptom, diagnosis and recovery evidence.
 4. Run a signed canary with client reconnect and rollback before broad release.

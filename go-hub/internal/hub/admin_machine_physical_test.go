@@ -92,18 +92,6 @@ func TestMachineNameSurvivesLearningItsComputer(t *testing.T) {
 	}
 }
 
-func TestExecutorMetaForWriterKeepsAnOlderWriterWorking(t *testing.T) {
-	meta := func() map[string]any { return map[string]any{"os": "darwin", "physical_machine_id": "p"} }
-	if sent := executorMetaForWriter(meta(), 1278); len(sent) != 1 {
-		t.Fatalf("a 1278 writer refuses this heartbeat: %v", sent)
-	}
-	if sent := executorMetaForWriter(meta(), 1279); len(sent) != 2 {
-		t.Fatalf("a 1279 writer does not learn the computer: %v", sent)
-	}
-}
-
-// The hub keeps a membership entry for itself. It is the machine the owner
-// already sees, not a second one with the same name.
 func TestAdminMachinesShowTheHubItselfOnce(t *testing.T) {
 	s := membershipWriterNode(t, "writer")
 	s.cfg.CtlToken = "compact-admin"

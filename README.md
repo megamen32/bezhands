@@ -44,7 +44,7 @@ If the landing host is unavailable, use the GitHub scripts for [Linux/macOS](htt
 
 New installations default to [Ordered Mesh](docs/ORDERED_MESH.md). Each node observes a signed candidate list and selects a coordinator by priority and node ID. This is not majority consensus: a network partition can leave each side with a writer. The optional guarded ingress has its own admission checks.
 
-[Standby recovery](docs/FAILOVER.md) is a separate mode. Task output normally remains on its accepting Server and can be unavailable while that owner is offline.
+[Ordered Mesh standby recovery](docs/ORDERED_MESH.md) is a separate mode. Task output normally remains on its accepting Server and can be unavailable while that owner is offline.
 
 An existing legacy compatibility token remains valid until its owner explicitly rotates or removes it.
 

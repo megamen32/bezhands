@@ -64,10 +64,6 @@ func hubHandoverStatus() map[string]any {
 				"manual_update_action": "sudo gptadmin node autoupdate run",
 				"manual_update_note":   "Это действие запускает обновление и может перезапустить службу; handover_status его не выполняет.",
 			},
-			"haos_failover": map[string]any{
-				"note":    "HAOS standby использует отдельный promotion controller. Локальная передача и Node updater не координируют его и не подавляют promotion автоматически.",
-				"inspect": "Перед обслуживанием отдельно проверьте failover.maintenance_until в настройках HAOS add-on и состояние его контроллера; этот ответ не проверяет HAOS.",
-			},
 		},
 	}
 }
