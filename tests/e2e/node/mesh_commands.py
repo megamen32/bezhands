@@ -11,17 +11,15 @@ import socket
 import ssl
 import struct
 import subprocess
-import sys
 import threading
 import time
+import uuid
 from collections import Counter
-from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from ordered_ws_recovery import wait_event
 
-ROOT = Path(__file__).resolve().parents[3]
 
 ETH_P_ALL = 3
 RELAY_URL = 'http://192.0.2.1:3340/'
@@ -145,22 +143,13 @@ def exercise(root, namespaces, in_node, run, nodes, processes, launch, stop, con
 
     in_node_lock = threading.Lock()  # setns changes one thread; admin calls stay serial
 
-    def cli(index, *command):
-        # The shipped command, against the installed Full of this node.
-        home = root / f'cli-{index}'
-        home.mkdir(exist_ok=True)
-        (home / 'gptadmin.env').write_text(f'GPTADMIN_AUTH_MODE={"reader" if index else "writer"}\nGPTADMIN_HUB_HOST=127.0.0.1\nGPTADMIN_HUB_PORT={4300 + index}\nCTL_TOKEN={token}\n')
-        env = dict(PATH=os.environ['PATH'], HOME=str(home), GPTADMIN_CONFIG_DIR=str(home), GPTADMIN_HOME=str(home), GPTADMIN_ROOT=str(home))
-        done = subprocess.run([*namespaces[index][0], sys.executable, ROOT / 'cli.py', '--user', 'mesh-commands', *command],
-                              env=env, cwd=home, capture_output=True, text=True, timeout=40)
-        assert token not in done.stdout + done.stderr, 'the owner credential was printed'
-        print('MESH COMMANDS cli', nodes[index]['name'], *command, '->', done.returncode, (done.stdout + done.stderr).strip(), flush=True)
-        return done.returncode
-
     def route(index):
         status = admin(index, '/admin/api/mesh-commands')
         assert status['available'] and status['node_id'] == nodes[index]['node_id'], status
-        return status['routes'][0]
+        target = 'shell:' + peers[index][0]
+        matches = [row for row in status['routes'] if row['target'] == target]
+        assert len(matches) == 1, (target, status)
+        return matches[0]
 
     def result(port, target, job):
         # Only the accepted receipt is read again; the command never is.
@@ -217,11 +206,33 @@ def exercise(root, namespaces, in_node, run, nodes, processes, launch, stop, con
 
     begun, failures = time.monotonic(), []
     trust = ssl.create_default_context(cafile=str(root / 'nginx.crt'))
-    latency('https')
-    assert cli(0, 'enable', 'absent') != 0 and admin(0, '/admin/api/mesh-commands')['routes'] == []
-    for index, (name, peer) in peers.items():
-        assert cli(index, 'enable', name) == 0 and route(index)['node_id'] == peer
-    latency('mesh')
+    # Neither node has a mesh_command_routes setting or an enable command.
+    # Its signed membership must provide the route to the approved peer.
+    def default_routes():
+        for index, (name, peer) in peers.items():
+            status = admin(index, '/admin/api/mesh-commands')
+            matches = [row for row in status['routes'] if row['target'] == 'shell:' + name]
+            if not status['available'] or len(matches) != 1 or matches[0]['node_id'] != peer:
+                return False
+        return True
+
+    wait_event('default routes to both signed peers', default_routes)
+
+    # Automatic routing must not turn an unknown name into an executor.
+    absent = root / 'b' / 'unknown-target-ledger'
+    body = dict(target='shell:absent', tool='shell_exec',
+                arguments=dict(cmd=f'echo unexpected > {shlex.quote(str(absent))}', timeout=20),
+                idempotency_key=uuid.uuid4().hex)
+    request = Request('https://localhost:4444/mcp-relay/call', json.dumps(body).encode(),
+                      {'Authorization': 'Bearer ' + bearer, 'Content-Type': 'application/json'})
+    try:
+        with urlopen(request, timeout=40, context=trust) as reply:
+            raise AssertionError(('unknown executor was admitted', reply.status, reply.read()[:300]))
+    except HTTPError as error:
+        assert error.code in (403, 404), (error.code, error.read()[:300])
+    assert not absent.exists(), 'an unknown executor ran the command'
+
+    latency('default-mesh')
     if os.environ.get('GPTADMIN_QA_LATENCY'):
         return
     wire = Wire()
@@ -258,15 +269,13 @@ def exercise(root, namespaces, in_node, run, nodes, processes, launch, stop, con
         stop(processes[1][0])
         wait_event('both Hubs noticed the lost meshd', lambda: all(route(i)['down'] for i in (0, 1)), 40)
         phase('meshd stopped', None, bypassed)
+        latency('https-fallback')
         (root / 'b' / 'core.sock').unlink(missing_ok=True)
         processes[1] = (launch([mesh / 'meshd', '--config', root / 'b' / 'meshd.toml'], root / 'b', configs[1], index=1), processes[1][1])
         wait_event('mesh route returned by itself', lambda: all(not route(i)['down'] for i in (0, 1)), 45)
         phase('meshd returned', 'relay', carried)
-        for index in (0, 1):
-            assert cli(index, 'status') == 0 and cli(index, 'disable') == 0
-            assert admin(index, '/admin/api/mesh-commands')['routes'] == []
         for load in traffic:
-            load.advance('switched off')
+            load.advance('mesh returned without manual enablement')
     finally:
         print('MESH COMMANDS failures:', Counter(row[1:] for row in failures).most_common(12), flush=True)
     wire.judge()
