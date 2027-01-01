@@ -29,6 +29,8 @@ FIXTURE_ENV = 'BEZHANDS_LEGACY_FIXTURE_ONLY'
 ENV_CASES = ('header-env-missing', 'stdio-env-missing', 'env-ready')
 OAUTH_CASES = ('oauth-missing', 'oauth-mismatch', 'oauth-ready')
 CREDENTIAL_CASES = (*ENV_CASES, *OAUTH_CASES)
+DEPENDENCY_CASES = ('duplicate-path', 'launch-agent-args', 'launch-agent-cwd', 'launch-agent-env')
+DEPENDENT = 'com.example.bezhands-fixture-dependent'
 
 
 def run(*args, **kwargs):
@@ -91,6 +93,11 @@ def scenario(binary, case, baseline=None):
         if case == 'credential':
             child['env_credential'] = 'missing-test-secret'
         registry_path = full / 'config/shellmcp-mcp.json'
+        if case == 'duplicate-path':
+            # The existing Full definition matches ref/command/args but its
+            # working directory still lives in the legacy client's tree.
+            registry_path.parent.mkdir(mode=0o700)
+            registry_path.write_text(json.dumps([dict(child, cwd=str(install / 'bin'))]))
         if case in ENV_CASES:
             with etc.joinpath('gptadmin.env').open('a') as settings:
                 settings.write(f'{FIXTURE_ENV}=disposable-fixture-value\n')
@@ -144,6 +151,26 @@ def scenario(binary, case, baseline=None):
                 wrapper.chmod(0o700)
                 load_agent(agents, label, [str(wrapper)])
                 cleanup.callback(run, 'launchctl', 'bootout', f'{DOMAIN}/{label}')
+        foreign_plist = agents / f'{DEPENDENT}.plist'
+        foreign_loaded = False
+        if case in DEPENDENCY_CASES[1:] or case == 'same':
+            # An arbitrary launch agent, not a known BezHands service. Check
+            # unloaded definitions too: their next start must remain possible.
+            foreign = {'Label': DEPENDENT, 'ProgramArguments': ['/bin/sleep', '300']}
+            if case == 'launch-agent-args':
+                foreign['ProgramArguments'].append(str(install / 'bin/run_tunnel.sh'))
+            if case == 'launch-agent-cwd':
+                foreign['WorkingDirectory'] = str(etc)
+                foreign['RunAtLoad'] = True
+                foreign['KeepAlive'] = True
+                foreign_loaded = True
+            if case == 'launch-agent-env':
+                foreign['EnvironmentVariables'] = {'PATH': f'/usr/bin:{install}/bin'}
+            foreign_plist.write_bytes(plistlib.dumps(foreign, fmt=plistlib.FMT_BINARY))
+            foreign_before = foreign_plist.read_bytes()
+            if foreign_loaded:
+                run('launchctl', 'bootstrap', DOMAIN, foreign_plist, check=True)
+                cleanup.callback(run, 'launchctl', 'bootout', f'{DOMAIN}/{DEPENDENT}')
         if case == 'same':
             # Exercise the existing service and its on-disk paths after a restart.
             config = etc / 'grepmesh.json'
@@ -222,6 +249,24 @@ def scenario(binary, case, baseline=None):
             else:
                 assert registry_path.read_bytes() == previous_registry
             return
+        if case in DEPENDENCY_CASES:
+            reason = 'depends on legacy installation paths'
+            wait(lambda: reason in log.read_text() or 'legacy client archived' in log.read_text(),
+                 'dependency decision not observed', log)
+            label = 'legacy-child' if case == 'duplicate-path' else DEPENDENT
+            assert reason in log.read_text() and label in log.read_text(), (
+                f'{case}: legacy client retired despite dependency on its paths')
+            assert etc.joinpath('gptadmin.env').is_file() and install.is_dir()
+            assert all(loaded(label) and (agents / f'{label}.plist').exists() for label in LABELS)
+            assert not list(full.glob('legacy-client-*/restore.sh'))
+            if previous_registry is None:
+                assert not registry_path.exists()
+            else:
+                assert registry_path.read_bytes() == previous_registry
+            if case != 'duplicate-path':
+                assert foreign_plist.read_bytes() == foreign_before
+                assert loaded(DEPENDENT) == foreign_loaded
+            return
         if case != 'same':
             reason = {'other': 'different hub', 'busy': 'worker directories are not empty',
                       'offline': 'full is not ready', 'credential': 'legacy-child', 'root': 'LaunchDaemon',
@@ -268,6 +313,7 @@ def scenario(binary, case, baseline=None):
         installer = str(Path(cli).parent / 'deploy/install.sh')
         boot = run('bash', installer, env=dict(env, GPTADMIN_INSTALL_ROLE='client'))
         assert boot.returncode and 'уже установлен BezHands full' in boot.stderr, boot
+        assert foreign_plist.read_bytes() == foreign_before and not loaded(DEPENDENT)
         assert loaded(GREP) and config.read_text() == 'fixture'
         run('launchctl', 'kickstart', '-k', f'{DOMAIN}/{GREP}', check=True)
         wait(lambda: 'state = running' in run('launchctl', 'print', f'{DOMAIN}/{GREP}').stdout,
@@ -282,11 +328,12 @@ def scenario(binary, case, baseline=None):
 if __name__ == '__main__':
     assert sys.platform == 'darwin' and os.geteuid()
     run('launchctl', 'print', DOMAIN, check=True)
-    assert not any(loaded(label) for label in (*LABELS, FULL, GREP))
+    assert not any(loaded(label) for label in (*LABELS, FULL, GREP, DEPENDENT))
     if len(sys.argv) > 2:
-        if sys.argv[2] == '--credential-regressions':
+        if sys.argv[2] in ('--credential-regressions', '--dependency-regressions'):
             failures = []
-            for variant in CREDENTIAL_CASES:
+            cases = CREDENTIAL_CASES if sys.argv[2] == '--credential-regressions' else DEPENDENCY_CASES
+            for variant in cases:
                 try:
                     scenario(sys.argv[1], variant)
                 except AssertionError as error:

@@ -55,6 +55,9 @@ jobs:
       - name: Verify legacy child credential dependencies
         if: ${{ !cancelled() }}
         run: python3 tests/e2e/install/macos_full_retires_client.py "$RUNNER_TEMP/full-after" --credential-regressions
+      - name: Verify other launch agents and existing Full child path dependencies
+        if: ${{ !cancelled() }}
+        run: python3 tests/e2e/install/macos_full_retires_client.py "$RUNNER_TEMP/full-after" --dependency-regressions
       - name: Verify durable registry rollback preserves independent changes
         if: ${{ !cancelled() }}
         run: (cd go-shellmcp && go test ./internal/supervisor -run '^TestLegacyAdoptionRollbackPreservesEnableState$')
