@@ -11,22 +11,19 @@ import sys
 import tempfile
 import threading
 
-from ordered_mesh import main, stop, wait
+from ordered_mesh import LEAF_IP, main, stop, wait
 
 
-def start_leaf(root, stack, binary, mesh, nodes):
-    """The public entry on 192.0.2.1:443; it learns the nodes from the signed list."""
+def start_leaf(root, stack, binary, mesh, nodes, namespace):
+    """A signed leaf defaults to port 443 for its configured HTTPS origin."""
     leaf = root/'leaf'
-    settings = dict(listen='192.0.2.1:443', sites=['localhost'], addresses=[])
     env = dict(PATH=os.environ['PATH'], HOME=str(leaf), GPTADMIN_CONFIG_DIR=str(leaf),
-               GPTADMIN_ROOT=str(leaf), GPTADMIN_MESH_MODE='ordered', SHELL_NAME='edge',
-               GPTADMIN_MESHD_BIN=str(mesh/'meshd'), GPTADMIN_MESH_ROSTER_BIN=str(mesh/'mesh-roster'),
-               GPTADMIN_LEAF_HTTPS_ENTRY=json.dumps(settings))
-    proc = subprocess.Popen([binary], cwd=leaf, env=env)
+               GPTADMIN_ROOT=str(leaf), PUBLIC_ORIGIN='https://localhost', SHELL_NAME='edge',
+               GPTADMIN_MESHD_BIN=str(mesh/'meshd'), GPTADMIN_MESH_ROSTER_BIN=str(mesh/'mesh-roster'))
+    proc = subprocess.Popen([*namespace, str(binary)], cwd=leaf, env=env)
     stack.callback(stop, proc)
-    # Clients of the test ask for https://localhost, but a node takes no loopback
-    # client from the entry. This hop gives them the address of the bridge.
-    hop = subprocess.Popen(['socat', 'TCP4-LISTEN:443,bind=127.0.0.1,reuseaddr,fork', 'TCP4:192.0.2.1:443'],
+    # Preserve the client's HTTPS origin while crossing into the leaf's namespace.
+    hop = subprocess.Popen(['socat', 'TCP4-LISTEN:443,bind=127.0.0.1,reuseaddr,fork', f'TCP4:{LEAF_IP}:443'],
                            stderr=subprocess.DEVNULL)
     stack.callback(stop, hop)
     generated = leaf/'leaf.toml'
@@ -37,7 +34,7 @@ def start_leaf(root, stack, binary, mesh, nodes):
 
 
 def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
-    start_leaf(root, stack, binary, mesh, nodes)
+    start_leaf(root, stack, binary, mesh, nodes, namespaces[-1][0])
 
     # Capture both the public TCP socket and mesh UDP on the leaf.
     capture = stack.enter_context(socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3)))
@@ -99,7 +96,6 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
 
 if __name__ == '__main__':
     binary, mesh = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
-    os.environ['GPTADMIN_QA_LEAF_ENTRY'] = '1'
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         main(Path(tmp), resources, binary, mesh, member_recovery=True, third_member=True,
-             direct=True, update=exercise)
+             direct=True, entry=True, update=exercise)

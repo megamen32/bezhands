@@ -1,7 +1,7 @@
 """All of home is lost: three candidates go away, a standby outside home serves.
 
 The fixture of ordered_entry: candidates a, b and c, the public entry on
-192.0.2.1:443, and here also the standby d (192.0.2.5) and a machine outside
+192.0.2.6:443, and here also the standby d (192.0.2.5) and a machine outside
 home that checks signed access. b joined without ordered_node_id, as members
 of older releases did. Run inside a disposable network namespace; only GitHub
 runs it.
@@ -223,10 +223,12 @@ def start_standby(root, stack, namespaces, binary, mesh, configs, admin):
     (d/'ordered.json').write_text(json.dumps(dict(
         node_id=spare['node_id'], status_file=str(d/'status'), node_config=str(d/'mesh.json'),
         mesh_socket=str(d/'core.sock'), service_socket=str(d/'control.sock'))))
-    env = {k: v for k, v in configs[1].items() if k not in ('ADMIN_PASSWORD', 'OAUTH_CLIENT_SECRET', 'GPTADMIN_NODE_PEERS')}
+    inherited = {'ADMIN_PASSWORD', 'OAUTH_CLIENT_SECRET', 'GPTADMIN_NODE_PEERS',
+                 'GPTADMIN_READER_OFFLINE_SHARED_SIGNER', 'GPTADMIN_MESH_MODE'}
+    env = {k: v for k, v in configs[1].items() if k not in inherited}
     env.update(HOME=str(d), GPTADMIN_ROOT=str(d), GPTADMIN_CONFIG_DIR=str(d), GPTADMIN_HUB_HOST='0.0.0.0',
                GPTADMIN_HUB_PORT='4303', SHELL_NAME='d', SHELL_TOKEN=os.urandom(32).hex(),
-               GPTADMIN_READER_OFFLINE_SHARED_SIGNER='0', GPTADMIN_ORIGIN_TLS_HOSTS='192.0.2.5,localhost',
+               GPTADMIN_ORIGIN_TLS_HOSTS='192.0.2.5,localhost',
                GPTADMIN_ORIGIN_TLS_CERT=str(d/'tls.crt'), GPTADMIN_ORIGIN_TLS_KEY=str(d/'tls.key'),
                GPTADMIN_NODE_PUBLIC_URL=SPARE_URL)
     started = []
@@ -317,7 +319,7 @@ def connect_app(context, password, profile):
 
 def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node, owner, reader_ready):
     context = ssl_context(root)
-    start_leaf(root, stack, binary, mesh, nodes)
+    start_leaf(root, stack, binary, mesh, nodes, namespaces[-1][0])
     spare = json.loads((root/'d'/'standby.json').read_text())
     until('entry learned the standby', lambda: spare['node_id'] in (root/'leaf'/'leaf.toml').read_text())
 
@@ -437,11 +439,10 @@ def exercise(root, stack, namespaces, nodes, processes, configs, admin, in_node,
 
 if __name__ == '__main__':
     binary, mesh = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
-    os.environ['GPTADMIN_QA_LEAF_ENTRY'] = '1'
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         try:
             main(Path(tmp), resources, binary, mesh, member_recovery=True, third_member=True,
-                 direct=True, standby=True, update=exercise)
+                 direct=True, standby=True, entry=True, update=exercise)
         except BaseException:
             resources.close()  # stop the processes, so the logs are complete
             for log in sorted(Path(tmp).rglob('*.log')):

@@ -158,6 +158,27 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
         return True
     wait('the server belongs to the network', record)
     assert until_runs('three Hubs', 'first')
+    if args.different_keys:
+        # A non-leading voter with a different key can still lead later.
+        stop(processes[2][1])
+        configs[2]['OAUTH_CLIENT_SECRET'] = secrets.token_hex(24)
+        processes[2] = processes[2][0], launch(2, [args.binary])
+
+        def set_counter(name, **options):
+            return call('floating_mcp', '', key=name, target='control:hub', bearer=control,
+                        arguments=dict(action='set', name=name, url=SERVER, **options))
+
+        def voter_answers_with_its_new_key():
+            return 'OAUTH_CLIENT_SECRET' in said(set_counter(
+                'different-key-with-headers', headers={'Authorization': 'Bearer fixture'}))
+
+        wait('every voter answered, and the changed OAuth key was detected', voter_answers_with_its_new_key)
+        answer = set_counter('different-key-without-headers')
+        assert 'OAUTH_CLIENT_SECRET' in said(answer), ('headerless floating MCP accepted or wrong error', said(answer))
+        assert call('expose_service', '', target='hub', arguments=dict(action='list'))[0] == 200
+        print('A different voter key blocks floating MCP even without headers; ordinary Hub calls still work.')
+        return
+
     started = []
     for n in range(20):
         begin = time.monotonic()
@@ -252,6 +273,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('mesh', type=Path)
+    parser.add_argument('--different-keys', action='store_true', help='refuse new floating records when any voter has a different key')
     args = parser.parse_args()
     args.binary, args.mesh = args.binary.resolve(strict=True), args.mesh.resolve(strict=True)
     with TemporaryDirectory(prefix='gptadmin-floating-') as tmp, ExitStack() as resources:
