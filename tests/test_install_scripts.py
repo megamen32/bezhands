@@ -1014,3 +1014,20 @@ def test_android_installer_requires_real_autostart_process():
     assert 'sv status "$SERVICE_NAME"' in source
     assert "did not remain running after install" in source
     assert 'kill -0 "$shellmcp_pid"' in source
+
+
+@pytest.mark.parametrize(
+    ("lang", "message", "other"),
+    [
+        ("en_US.UTF-8", "Unknown GPTADMIN_INSTALL_ACTION", "Неизвестное значение"),
+        ("ru_RU.UTF-8", "Неизвестное значение GPTADMIN_INSTALL_ACTION", "Unknown"),
+    ],
+)
+def test_bootstrap_messages_follow_lang(lang, message, other):
+    script = Path(__file__).resolve().parents[1] / "deploy/install.sh"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LC_")}
+    env.update(LANG=lang, GPTADMIN_INSTALL_ACTION="invalid")
+    result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+    assert result.returncode == 2
+    assert message in result.stderr
+    assert other not in result.stderr + result.stdout
