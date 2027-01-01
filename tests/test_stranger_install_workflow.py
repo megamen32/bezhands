@@ -3,7 +3,11 @@ machine, installs with the command the README shows, always uninstalls, and
 names the step that broke."""
 import importlib.util
 import itertools
+import json
+import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -38,6 +42,31 @@ def test_job_runs_nightly_by_hand_and_when_its_own_files_change_in_a_pr():
     upload = next(step for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@'))
     assert upload['if'] == 'always()'
     assert {'install.log', 'uninstall.log', 'inspector.log', 'hub.log'} <= set(path.strip().split('/')[-1] for path in upload['with']['path'].splitlines())
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='the stranger workflow uses a Linux terminal')
+def test_without_a_documented_independent_https_route_the_public_cli_fails_without_installing(tmp_path):
+    # Exercise the executable as Actions does. Stub external commands so an
+    # accidental install or cleanup cannot touch the real test machine.
+    commands = tmp_path / 'commands'
+    commands.mkdir()
+    for name in ('bash', 'curl', 'systemctl', 'journalctl'):
+        stub = commands / name
+        stub.write_text('#!/bin/sh\nprintf "%s\\n" "$0" >> "$HOME/external-commands"\nexit 42\n')
+        stub.chmod(0o755)
+    work = tmp_path / 'report'
+    result = subprocess.run([sys.executable, str(SCRIPT), '--work', str(work)],
+                            env={**os.environ, 'HOME': str(tmp_path), 'PATH': str(commands)},
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 1, result.stderr
+    assert not (tmp_path / 'external-commands').exists()
+    report = json.loads((work / 'stranger-report.json').read_text())
+    route, *steps = report['steps']
+    assert route['step'] == 'independent_https_route'
+    assert route['status'] == 'failed'
+    assert 'FRP' in route['error']
+    assert all(step['status'] == 'skipped' for step in steps)
+    assert not (work / 'install.log').exists()
 
 
 def test_the_hub_journal_is_kept_for_whoever_repairs_a_refused_step(monkeypatch):
