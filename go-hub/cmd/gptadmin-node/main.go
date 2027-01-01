@@ -68,7 +68,8 @@ func main() {
 		return
 	}
 	if err := shell.EnableNodeBudget(); err != nil {
-		log.Fatalf("configure Node resource budget: %v", err)
+		log.Printf("configure Node resource budget: %v", err)
+		os.Exit(shell.NodeBudgetExitCode(err))
 	}
 	standby := os.Getenv("GPTADMIN_NODE_STANDBY")
 	if standby != "" && (standby != "1" || os.Getenv("BEZHANDS_READER_PROVISIONAL") != "" ||

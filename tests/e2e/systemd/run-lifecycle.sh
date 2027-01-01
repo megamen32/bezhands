@@ -8,6 +8,22 @@ package_dir="$(dirname "$package")"
 package_name="$(basename "$package")"
 matrix="$package_dir/bezhands-release-matrix.json"
 
+mode="${2:-full}"
+base_image=ubuntu:24.04
+image=gptadmin-systemd-acceptance:24.04
+expected_memory_max=1073741824
+case "$mode" in
+  full) ;;
+  fresh-arm64)
+    [[ "$(uname -m)" == aarch64 && "$package_name" == bezhands-ubuntu-arm64-full.tar.gz ]]
+    base_image=debian:13
+    image=gptadmin-systemd-acceptance:debian13
+    expected_memory_max=$((192 << 20))
+    ;;
+  *) echo "unknown lifecycle mode: $mode" >&2; exit 2 ;;
+esac
+
+
 # Candidate CI archives are intentionally not public release assets yet, but
 # update verification must still exercise digest/size enforcement.  Give that
 # private candidate a one-entry matrix.  Real release bundles must arrive with
@@ -56,7 +72,6 @@ PY_MATRIX_CHECK
 fi
 
 name="gptadmin-lifecycle-${GITHUB_RUN_ID:-local}-$$"
-image="gptadmin-systemd-acceptance:24.04"
 cleanup(){
   status=$?
   if [ "$status" -ne 0 ]; then
@@ -72,7 +87,7 @@ cleanup(){
 }
 trap cleanup EXIT
 
-docker buildx build --builder "${GPTADMIN_LIFECYCLE_BUILDER:-default}" --load -q -t "$image" "$repo/tests/e2e/systemd" >/dev/null
+docker buildx build --build-arg "BASE_IMAGE=$base_image" --builder "${GPTADMIN_LIFECYCLE_BUILDER:-default}" --load -q -t "$image" "$repo/tests/e2e/systemd" >/dev/null
 start_fixture(){
   docker run -d --name "$name" --privileged --cgroupns=host \
     -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
@@ -96,6 +111,17 @@ fi
 
 start_fixture
 
+if [[ "$mode" == fresh-arm64 ]]; then
+  docker exec "$name" bash -ceu '
+    test "$(dpkg --print-architecture)" = arm64
+    . /etc/os-release
+    test "$VERSION_ID" = 13
+    mkdir -p /etc/systemd/system/gptadmin-hub.service.d
+    printf "[Service]\nEnvironment=GPTADMIN_HUB_MEMORY_MIB=192\n" \
+      >/etc/systemd/system/gptadmin-hub.service.d/acceptance-budget.conf
+  '
+fi
+
 docker exec "$name" env \
   CLI_URL=file:///work/cli.py \
   PKG_ALL_URL="file:///work/${package#$repo/}" \
@@ -109,12 +135,13 @@ docker exec "$name" env \
   bash /work/deploy/install.sh
 
 check_unified_process() {
-  docker exec "$name" bash -ceu '
+  docker exec "$name" env EXPECTED_MEMORY_MAX="$expected_memory_max" bash -ceu '
     systemctl is-active --quiet gptadmin-hub.service
     pid=$(systemctl show -p MainPID --value gptadmin-hub.service)
     test "$(readlink "/proc/$pid/exe")" = /opt/gptadmin/bin/gptadmin-node
     cgroup=$(cut -d: -f3 /proc/$pid/cgroup)
-    test "$(cat "/sys/fs/cgroup$cgroup/memory.max")" = 1073741824
+    test "$(cat "/sys/fs/cgroup$cgroup/memory.max")" = "$EXPECTED_MEMORY_MAX"
+    test "$(cat "/sys/fs/cgroup$cgroup/memory.swap.max")" = 0
     test "$(cat "/sys/fs/cgroup$cgroup/cpu.max")" = "100000 100000"
     curl --fail --silent --show-error --max-time 5 http://127.0.0.1:9001/healthz >/dev/null
     ! systemctl is-active --quiet shellmcp.service || exit 1
@@ -123,6 +150,16 @@ check_unified_process() {
 }
 
 check_unified_process
+if [[ "$mode" == fresh-arm64 ]]; then
+  docker exec "$name" bash -ceu '
+    systemctl show -p RestartPreventExitStatus --value gptadmin-hub.service | grep -Ex "78|CONFIG"
+    curl -fsS --max-time 5 -o /tmp/full-health.json -w "%{http_code}" http://127.0.0.1:9001/healthz | grep -x 200
+    python3 -c "import json; assert json.load(open(\"/tmp/full-health.json\"))[\"ok\"] is True"
+  '
+  docker exec "$name" bash /work/tests/e2e/install/missing-memory-controller.sh /opt/gptadmin/bin/gptadmin-node
+  echo "Debian 13 ARM64: Full health HTTP 200, Hub memory.max=$expected_memory_max, swap disabled"
+  exit 0
+fi
 docker exec "$name" systemctl is-active --quiet gptadmin-grepmesh-mcp.service
 docker exec "$name" test -s /etc/gptadmin/gptadmin.env
 docker exec "$name" test -x /opt/gptadmin/bin/gptadmin-node

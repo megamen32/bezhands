@@ -1908,7 +1908,7 @@ esac
             node = env.get('GPTADMIN_INSTALL_ROLE') == 'node'
             unit = UNIT_HUB.replace(f'ExecStart={BIN_DIR}/gptadmin_hub', f'ExecStart={BIN_DIR}/gptadmin-node') if node else UNIT_HUB
             if node:
-                unit = unit.replace('[Service]\n', '[Service]\nDelegate=cpu memory\nEnvironment=GPTADMIN_NODE_BUDGET=1\n', 1)
+                unit = unit.replace('[Service]\n', '[Service]\nDelegate=cpu memory\nEnvironment=GPTADMIN_NODE_BUDGET=1\nRestartPreventExitStatus=78\n', 1)
             UNIT_PATH_HUB.write_text(render_unit_with_hardening(unit, process_hardening_for_env(env)))
             if not IS_USER_INSTALL and not node:
                 UNIT_PATH_HUB_STANDBY.write_text(render_unit_with_hardening(UNIT_HUB_STANDBY, process_hardening_for_env(env_read())))
@@ -3377,6 +3377,20 @@ def silent_report_tail(public_url):
     return ['Для подключения облачного клиента настройте публичный HTTPS-адрес. Проверка: bezhands urls']
 
 
+def _check_full_cgroup_controllers():
+    path = Path('/sys/fs/cgroup/cgroup.controllers')
+    try:
+        controllers = path.read_text().split()
+    except FileNotFoundError:
+        return  # cgroup v1 is a separate policy.
+    except OSError as exc:
+        die(f'Cannot read {path} for the Full resource budget: {exc}')
+    for controller in ('memory', 'cpu'):
+        if controller not in controllers:
+            die(f'Full requires cgroup v2: {controller} controller unavailable at {path}. '
+                'See docs/GPTADMIN_RUNTIME_BUDGET.md before retrying.')
+
+
 def setup_interactive(args):
     need_root()
     for c in REQUIRED_CMDS:
@@ -3444,6 +3458,9 @@ def setup_interactive(args):
                                           'bezhands' if on_path else str(CLI_PATH), services)))
         if ask('Продолжить установку? [Y/n]').lower() not in ('', 'y', 'yes', 'д', 'да'):
             die('Ничего не изменено.')
+
+    if role == 'node' and sys.platform == 'linux' and not args.stage_only:
+        _check_full_cgroup_controllers()
 
     if role in ('node', 'executor'):
         fresh_slots = fresh_desktop and not any((BIN_DIR / name).exists() for name in ('gptadmin-node', 'shellmcp', 'gptadmin_hub'))

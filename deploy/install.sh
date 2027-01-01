@@ -88,6 +88,27 @@ if [ -f "$ENV_FILE" ] || [ -x "$INSTALL_DIR/bin/gptadmin-node" ] || [ -x "$INSTA
   EXISTING_INSTALL=1
 fi
 
+# Fresh Linux Full needs the same controllers as the Node's hard budget.
+# Check before creating the install paths or opening the release archive.
+require_full_cgroup_controllers() {
+  local _path=/sys/fs/cgroup/cgroup.controllers _controllers _controller
+  # The cgroup v1 policy is separate; this is the unified hierarchy preflight.
+  [ -e "$_path" ] || return 0
+  _controllers="$(tr '\n\t' '  ' < "$_path")" || err "Cannot read $_path for the Full resource budget."
+  for _controller in memory cpu; do
+    case " $_controllers " in
+      *" $_controller "*) ;;
+      *) err "Full requires cgroup v2: $_controller controller unavailable at $_path. See docs/GPTADMIN_RUNTIME_BUDGET.md before retrying." ;;
+    esac
+  done
+}
+if [ "$GPTADMIN_PLATFORM" = ubuntu ] && [ "$EXISTING_INSTALL" = 0 ] && [ "${GPTADMIN_INSTALL_ACTION:-setup}" = setup ] \
+   && [ ! -x "${GPTADMIN_NODE_BIN:-/opt/gptadmin-node/current/bin/gptadmin-node}" ]; then
+  case "${GPTADMIN_INSTALL_ROLE:-full}" in
+    full|node) require_full_cgroup_controllers ;;
+  esac
+fi
+
 have curl || err "curl required"
 have python3 || err "python3 required"
 

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,14 +37,28 @@ func Enable() error {
 	if !ok || !filepath.IsLocal(group) || !strings.HasSuffix(group, ".service") || strings.Contains(group, "\n") {
 		return fmt.Errorf("Node budget requires a delegated cgroup v2 service")
 	}
-	base := filepath.Join("/sys/fs/cgroup", group)
+	const root = "/sys/fs/cgroup"
+	base := filepath.Join(root, group)
+	for _, scope := range []struct{ path, remedy string }{
+		{root, "enable the controller through the supported host boot configuration"},
+		{base, "check systemd slice policy and Delegate=cpu memory"},
+	} {
+		path := filepath.Join(scope.path, "cgroup.controllers")
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if controller := missingBudgetController(string(raw)); controller != "" {
+			return fmt.Errorf("%w: %s controller unavailable at %s; %s (see docs/GPTADMIN_RUNTIME_BUDGET.md)", ErrMissingController, controller, path, scope.remedy)
+		}
+	}
 	var info syscall.Sysinfo_t
 	if err := syscall.Sysinfo(&info); err != nil {
 		return err
 	}
 	ram := int64(info.Totalram) * int64(info.Unit)
 	// A quota on the service or its slice throttles both leaves together.
-	for dir := base; dir != "/sys/fs/cgroup"; dir = filepath.Dir(dir) {
+	for dir := base; dir != root; dir = filepath.Dir(dir) {
 		if dir != base { // The service ceiling includes commands, not machine RAM.
 			raw, err := os.ReadFile(filepath.Join(dir, "memory.max"))
 			if err != nil {
@@ -99,6 +114,16 @@ func Enable() error {
 	}
 	work, err = os.Open(filepath.Join(base, "work"))
 	return err
+}
+
+func missingBudgetController(raw string) string {
+	available := strings.Fields(raw)
+	for _, required := range []string{"memory", "cpu"} {
+		if !slices.Contains(available, required) {
+			return required
+		}
+	}
+	return ""
 }
 
 // MemoryBudget returns Go's target and the hub leaf ceiling in bytes.

@@ -42,7 +42,8 @@ def test_public_product_gate_requires_all_actual_product_jobs():
     expected = {'go-unit-tests', 'go-unit-tests-linux', 'admin-ui-build',
                 'installer-e2e-linux', 'candidate-client-contract', 'macos-release-packages', 'macos-build',
                 'windows-shellmcp', 'public-python', 'browser-acceptance', 'android-dns', 'node-artifact', 'node-runtime-acceptance', 'desktop-installers',
-                'release-platform-critical', 'release-platform-android', 'release-platform', 'new-source-size'}
+                'release-platform-critical', 'release-platform-android', 'release-platform',
+                'full-arm64-cgroup', 'new-source-size'}
     assert set(gate['needs']) == expected | {'changes'}
     assert set(gate['needs']) == set(workflow['jobs']) - {'ci-gate'}
     script = gate['steps'][0]['run']

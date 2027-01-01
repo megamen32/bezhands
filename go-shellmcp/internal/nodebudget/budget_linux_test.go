@@ -7,6 +7,21 @@ import (
 	"testing"
 )
 
+func TestMissingBudgetController(t *testing.T) {
+	for _, tc := range []struct{ controllers, want string }{
+		{"cpuset cpu io pids\n", "memory"},
+		{"cpu pids\n", "memory"},
+		{"cpuset cpu io notmemory pids", "memory"},
+		{"memory pids", "cpu"},
+		{"cpuset cpu\tmemory io pids\n", ""},
+		{"cpu memory", ""},
+	} {
+		if got := missingBudgetController(tc.controllers); got != tc.want {
+			t.Errorf("%q: missing controller = %q, want %q", tc.controllers, got, tc.want)
+		}
+	}
+}
+
 func TestInvalidWorkGroupNeverRunsInParent(t *testing.T) {
 	dir := t.TempDir()
 	file, err := os.Open(dir) // Real descriptor, deliberately not a cgroup.

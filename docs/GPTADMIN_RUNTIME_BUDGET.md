@@ -3,6 +3,38 @@
 ## Linux Node contract (December 2026)
 
 Use cgroup v2 with `Delegate=cpu memory` and `GPTADMIN_NODE_BUDGET=1`.
+
+### Linux cgroup v2 without a memory controller (including some ARM boards)
+
+Fresh Full checks that `/sys/fs/cgroup/cgroup.controllers` lists both
+`memory` and `cpu` before the installer writes files or extracts the
+archive. The Node also checks the controllers actually delegated to its
+service before creating the `hub` and `work` leaves. An unavailable
+controller is a configuration error (exit 78); the generated Full
+service does not restart automatically on that exit. Other budget
+errors still stop startup; missing limits are never treated as unlimited.
+
+Read `/sys/fs/cgroup/cgroup.controllers` and `/proc/cmdline` first.
+If the host lists `memory` but the service does not, review the systemd
+slice policy and delegation instead of changing kernel boot options.
+`MemoryAccounting=yes` cannot enable a missing kernel controller.
+
+If the host does not list `memory`, check whether its kernel supports
+memory cgroups and follow the board and distribution's boot documentation
+to enable the controller. On DietPi/Raspberry Pi, identify the active
+kernel command-line file before proposing an edit (paths vary by image);
+check for `cgroup_disable=memory` and verify whether that kernel requires
+`cgroup_enable=memory`. Prepare a backup and rollback, and agree on the
+exact change and a maintenance window with the owner before editing or
+rebooting. BezHands does neither. After any separately approved reboot,
+verify `memory` appears in the host list before retrying Full, then verify
+`http://127.0.0.1:9001/healthz` returns HTTP 200 with `"ok":true` and
+the Hub leaf has a finite `memory.max` and `memory.swap.max=0`.
+If the kernel has no memory-controller support, use a supported kernel or
+another host for Full; do not lower or remove the limits.
+
+### Budget calculation and enforcement
+
 The managed service and its slices must have unlimited CPU bandwidth. Each
 leaf gets `cpu.max=100000 100000` by default; Hub and meshd share `hub`, with
 weight 1000. `hub` follows `GOMAXPROCS`: a writer that serves the fleet needs

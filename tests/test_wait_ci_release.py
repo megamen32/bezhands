@@ -382,8 +382,8 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
         for child in children:
             matrix = child.get("strategy", {}).get("matrix", {})
             expanded_jobs += len(matrix["include"]) if "include" in matrix else math.prod(len(values) for values in matrix.values())
-    # 46 after retiring the obsolete failover matrix.
-    assert expanded_jobs == 46
+    # 47 after retiring the obsolete failover matrix and adding the Linux ARM64 cgroup gate.
+    assert expanded_jobs == 47
 
     visiting, visited = set(), set()
 
