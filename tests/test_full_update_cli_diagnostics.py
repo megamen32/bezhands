@@ -71,9 +71,11 @@ def test_read_only_host_cli_refresh_helper_is_fenced_and_reports_failure(tmp_pat
     bin_dir.mkdir()
     current = tmp_path / 'current'
     monkeypatch.setattr(manager, 'FULL_CLI_BIN', bin_dir)
-    real_statvfs = os.statvfs
-    monkeypatch.setattr(manager.os, 'statvfs', lambda path:
-                        SimpleNamespace(f_flag=os.ST_RDONLY) if path == bin_dir else real_statvfs(path))
+    def isolated_statvfs(path):
+        assert path == bin_dir
+        return SimpleNamespace(f_flag=os.ST_RDONLY)
+
+    monkeypatch.setattr(manager, 'os', SimpleNamespace(statvfs=isolated_statvfs, ST_RDONLY=os.ST_RDONLY))
     layout = SimpleNamespace(cli_bin=bin_dir, current_link=lambda: current)
     calls = []
 
