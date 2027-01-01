@@ -723,6 +723,8 @@ jobs:
         run_consent
         run_consent --issuance-only
         run_consent --reconnect-app-owner
+        "$venv/bin/python" tests/e2e/node/fresh_connection_revoke.py cli.py \
+          .tmp/node-packages/bezhands-full-linux-amd64.tar.gz
         sudo unshare -n -- /bin/sh -eu -c \
           'ip link set lo up; actor="$1"; shift; exec sudo -H -u "$actor" -- "$@"' \
           sh "$native_user" "$venv/bin/python" \
