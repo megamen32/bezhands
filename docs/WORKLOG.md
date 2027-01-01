@@ -1415,7 +1415,7 @@ listed in [`ROADMAP.md`](../ROADMAP.md).
 - Verification: Build, Sync, Release run `29581385996` passed all jobs,
   including Linux/Ubuntu, macOS, Windows and Android artifact checks;
   failover-e2e also passed. Public release `v127` in
-  `megamen32/gptadmin_opensource` is published with nine assets, including
+  `megamen32/bezhands` is published with nine assets, including
   Android arm64, Linux amd64/arm64, macOS amd64/arm64, Windows CLI/Hub/
   ShellMCP and the combined package.
 - Delivery: `v127` is published and the public mirror sync completed.
