@@ -49,7 +49,8 @@ def main(node, executor, *, include_jobs=True):
         outside.write_text("native-outside-proof\n")
         browser = pw.chromium.launch(executable_path=os.environ.get('CHROME_BIN') or None)
         stack.callback(browser.close)
-        owner, guest = browser.new_context(), browser.new_context()
+        owner = browser.new_context(locale="ru-RU")
+        guest = browser.new_context()
         page = owner.new_page()
         page.set_default_timeout(12000)
 
