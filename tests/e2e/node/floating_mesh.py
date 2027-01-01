@@ -221,17 +221,22 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
             except (HTTPError, OSError) as error:
                 return getattr(error, 'code', type(error).__name__)
     # 2. A frozen former leader wakes up and both try the same key.
-    stopped_at = time.monotonic()
     resumed_at = None
-    for process in processes[0]:
-        process.send_signal(signal.SIGSTOP)
     try:
+        for process in processes[0]:
+            process.send_signal(signal.SIGSTOP)
+        _, hub = processes[0]
+        wait('the former Hub is stopped', lambda: os.waitid(os.P_PID, hub.pid, os.WSTOPPED | os.WNOHANG))
+        stopped_at = time.monotonic()
         wait('the successor leads', leads(2, (1, 2)))
 
         waiting = [sp.Popen([*namespaces[0][0], 'curl', '-s', '-m', '20', '-o', '/dev/null', '-H', 'Authorization: Bearer ' + token, '-H', 'Content-Type: application/json',
                              '-d', json.dumps(dict(target='mcp:net:counter', tool='add', arguments=dict(mark=f'both-{n}'), idempotency_key=f'both-{n}')),
                              'http://127.0.0.1:4300/mcp-relay/call']) for n in range(5)]
-        time.sleep(1)
+        # The successor can take over before the Hub's own 10 s pause detector
+        # trips. Hold SIGSTOP across that threshold and its 500 ms polling
+        # interval, as well as giving the queued clients a second to connect.
+        time.sleep(max(1, stopped_at + 12 - time.monotonic()))
         resumed_at = time.monotonic()
         for process in reversed(processes[0]):
             process.send_signal(signal.SIGCONT)
