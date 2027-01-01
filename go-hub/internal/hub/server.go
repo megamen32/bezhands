@@ -789,6 +789,8 @@ type Server struct {
 	memberAuthRefreshDone     chan struct{}
 	membershipLoadErr         error
 	nodeIdentity              *nodeIdentity
+	localCommandPollAt        int64        // protected by mu; set on admitted embedded executor polls
+	memberReadyHeartbeat      atomic.Int64 // current authenticated writer heartbeat, after reporting ready
 	memberProblem             atomic.Pointer[string]
 	memberCandidate           string                 // membership loop only
 	memberRoute               string                 // guarded by mu
@@ -3864,6 +3866,9 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				"arguments": map[string]any{"task_id": control.TaskID},
 			})
 			return
+		}
+		if s.localExecutors["shell:"+name] != nil && tokenMatches(r, s.localExecutorTokens["shell:"+name]) {
+			s.localCommandPollAt = time.Now().UnixNano()
 		}
 		if s.takeParkedPollLocked(w, name, fallbackOrigin != "") {
 			return

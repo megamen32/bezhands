@@ -1,0 +1,66 @@
+name: macOS Full replaces the standalone client
+on:
+  pull_request:
+    branches: [main, 'release/**']
+    paths:
+      - '.github/workflows/macos-full-only.yml'
+      - 'tests/e2e/install/macos_full_retires_client.py'
+      - 'go-hub/cmd/gptadmin-node/main.go'
+      - 'go-hub/internal/node/node.go'
+      - 'go-hub/internal/node/macos_legacy_*'
+      - 'go-hub/internal/hub/**'
+      - 'go-shellmcp/internal/server/macos_legacy_*'
+      - 'go-shellmcp/internal/oauth/macos_legacy_*'
+      - 'go-shellmcp/internal/server/operation_worker_cleanup.go'
+      - 'go-shellmcp/internal/supervisor/**'
+      - 'go-shellmcp/runtime/macos_legacy_*'
+      - 'go-shellmcp/workerstorage/**'
+      - 'cli.py'
+      - 'deploy/install.sh'
+permissions:
+  contents: read
+jobs:
+  macos-full-only:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: 1.27.2
+          cache-dependency-path: go-hub/go.sum
+      - name: Prove the old binary leaves the duplicate running
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git cat-file -e "$BASE:go-hub/internal/node/node.go"
+          if ! git cat-file -e "$BASE:go-hub/internal/node/macos_legacy_darwin.go" 2>/dev/null; then
+            git worktree add --detach "$RUNNER_TEMP/full-before" "$BASE"
+            (cd "$RUNNER_TEMP/full-before/go-hub" && go build -o "$RUNNER_TEMP/full-before.bin" ./cmd/gptadmin-node)
+            code=0
+            python3 tests/e2e/install/macos_full_retires_client.py "$RUNNER_TEMP/full-before.bin" --baseline || code=$?
+            test "$code" -eq 42
+          fi
+      # The current base supplies the RED proof above. The same and busy
+      # cases below retain the capacity-lock regression and active-work refusal
+      # without rebuilding a historical commit from a divergent release branch.
+      - name: Build current Full for macOS acceptance
+        run: (cd go-hub && go build -o "$RUNNER_TEMP/full-after" ./cmd/gptadmin-node)
+      - name: Verify retirement and safeties on macOS
+        run: |
+          python3 tests/e2e/install/macos_full_retires_client.py "$RUNNER_TEMP/full-after"
+          (cd go-hub && go test ./internal/node -run '^Test(LegacyBlocker|PlanLegacyChildren|PlanLegacyChildrenPathDependencies|LegacyRetryDelay)$')
+      - name: Verify legacy child credential dependencies
+        if: ${{ !cancelled() }}
+        run: python3 tests/e2e/install/macos_full_retires_client.py "$RUNNER_TEMP/full-after" --credential-regressions
+      - name: Verify other launch agents and existing Full child path dependencies
+        if: ${{ !cancelled() }}
+        run: python3 tests/e2e/install/macos_full_retires_client.py "$RUNNER_TEMP/full-after" --dependency-regressions
+      - name: Verify durable registry rollback preserves independent changes
+        if: ${{ !cancelled() }}
+        run: (cd go-shellmcp && go test ./internal/supervisor -run '^TestLegacyAdoptionRollbackPreservesEnableState$')
+      - name: Verify local OAuth authorization proof
+        if: ${{ !cancelled() }}
+        run: (cd go-shellmcp && go test ./internal/oauth -run '^TestLegacyAuthorizationUsable$')
