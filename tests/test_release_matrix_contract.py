@@ -48,3 +48,14 @@ def test_full_release_bundle_carries_hub_public_payload():
     assert 'cp -a "$ART_DIR/public" "$tmp/public"' in source
     assert '[[ -f "$tmp/public/openapi.yaml" ]]' in source
     assert 'ERROR: full release public payload has no openapi.yaml' in source
+
+
+def test_ubuntu_bundles_carry_the_native_cli():
+    """deploy/install.sh boots a fresh Linux install from bin/bezhands of the role bundle: no Python."""
+    source = (ROOT / "tools" / "build.sh").read_text(encoding="utf-8")
+    emitter = source[source.index('emit_release_bundle() {'):].split('\n}\n', 1)[0]
+    assert 'if [[ "$platform" == ubuntu ]]; then' in emitter
+    assert '-ldflags "-s -w -X main.buildVersion=$BUILD_VERSION -X main.gitCommit=$GIT_COMMIT" -o "$tmp/bin/bezhands" ./cmd/bezhands' in emitter
+    assert emitter.index('-o "$tmp/bin/bezhands" ./cmd/bezhands') < emitter.index('if [[ "$edition" == full ]]; then\n    cp -f "$hub"')
+    installer = (ROOT / "deploy" / "install.sh").read_text(encoding="utf-8")
+    assert 'tar -xzOf "$TMP_DIR/$_pkg_name" ./bin/bezhands' in installer
