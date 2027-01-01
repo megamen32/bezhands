@@ -54,6 +54,19 @@ macOS the user controls Accessibility and Screen Recording permissions in System
 Settings. On Linux an accessible desktop session and its accessibility services
 are prerequisites; an AT-SPI failure or permission denial is not a successful input.
 
+
+The Android/Termux installer instead registers the local `agent-device mcp`
+stdio child and uses it as the default `computer_use` provider. It reuses Agent
+Device on `PATH` or installs a pinned copy in its own user directory. Set
+`GPTADMIN_SLOT_COMPUTER_USE=disabled` on first install to opt out. Re-running the
+installer preserves the saved choice, the existing Agent Device definition,
+and any explicitly configured catalog heartbeat settings. A machine assignment
+or an explicit global assignment in Hub settings takes precedence over the
+Android installer default. The installer does not pair ADB, grant Android
+permissions, or change Hub access profiles. Install Termux `android-tools` and
+authorize the intended ADB target yourself; call `devices` to check availability
+before trying to control it.
+
 ## Hub settings and discovery
 
 Read `settings_get` and use the existing authorized `settings_set` writer with the

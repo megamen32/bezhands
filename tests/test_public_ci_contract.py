@@ -104,6 +104,19 @@ def test_oauth_browser_contract_blocks_node_publication():
     assert not install.get('continue-on-error')
 
 
+def test_owner_switch_auth_fence_blocks_node_publication():
+    """The A-over-stale-B owner switch must stay fenced on the packaged Node."""
+    steps = yaml.safe_load(WORKFLOW.read_text())['jobs']['node-runtime-acceptance']['steps']
+    verify = next(i for i, step in enumerate(steps) if step.get('name') == 'Verify the exact Node package before runtime acceptance')
+    upload = next(i for i, step in enumerate(steps) if step.get('uses', '').startswith('actions/upload-artifact@'))
+    step = next(s for s in steps if 'tests/e2e/node/owner_switch_auth_run.py' in s.get('run', ''))
+    assert verify < steps.index(step) < upload
+    assert step['if'] == "matrix.suite == 'general'"
+    assert not step.get('continue-on-error') and step.get('timeout-minutes')
+    assert 'bezhands-full-linux-amd64.tar.gz' in step['run'] and '"$fixture/bin/gptadmin-node"' in step['run']
+    assert 'sudo unshare -n' in step['run']
+
+
 def test_public_checks_have_no_untrusted_secret_input_or_private_checkout():
     text = WORKFLOW.read_text()
     assert 'self-hosted' not in text
