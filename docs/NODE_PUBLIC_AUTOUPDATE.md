@@ -41,6 +41,9 @@ alias of `bezhands`. The 1280 package manager recognizes the old standalone
 Python CLI even when upgrading from 1279. Replacements are atomic and do not
 write through symlinks. `bezhands version` reads the selected package's build
 number; rollback changes the `current` slot, not the command files.
+The verified public package directories and manifest keep explicit readable
+permissions even under the updater’s private umask; application state and
+credentials retain their existing private permissions.
 
 An unrelated file or symlink is kept unchanged and named in the manager's
 `cli_warnings` receipt. The verified Node update is still successful. The

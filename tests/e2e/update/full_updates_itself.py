@@ -161,6 +161,10 @@ class Systemd:
         assert self.alias.is_symlink() and self.alias.resolve() == self.cli, self.cli_diagnostics(source)
         for command in (self.cli, self.alias):
             assert f'BezHands {version}' in run(command, 'version'), self.cli_diagnostics(source)
+            # A root success must not hide an inaccessible public release slot.
+            assert f'BezHands {version}' in run(
+                command, 'version', user=65534, group=65534, extra_groups=[], cwd='/',
+                env={'HOME': '/nonexistent', 'PATH': '/usr/bin:/bin'}), self.cli_diagnostics(source)
 
     def update_finished(self, source):
         try:

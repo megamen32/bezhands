@@ -508,7 +508,12 @@ def install_full_cli(bin_dir, current):
         directories = (bin_dir.parent.parent, bin_dir.parent, bin_dir) if bin_dir == FULL_CLI_BIN else (bin_dir,)
         for path in directories:
             if path == bin_dir:
-                path.mkdir(mode=0o755, exist_ok=True)
+                try:
+                    path.mkdir(mode=0o755)
+                except FileExistsError:
+                    pass  # Existing directory permissions are not ours to change.
+                else:
+                    path.chmod(0o755)  # Public entry directory created by this updater.
             directory = path.lstat()
             if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.geteuid()
                     or directory.st_mode & 0o022):
@@ -880,6 +885,13 @@ def verify_and_extract(package: Path, expected_arch: str, dest: Path, *,
             with tar.extractfile(members[name]) as source, open(target, 'wb') as out:
                 shutil.copyfileobj(source, out)
             os.chmod(target, 0o755 if name.startswith('bin/') else 0o644)
+        if layout is not None and only is None:
+            # The exclusive new slot contains only digest-verified public package bytes.
+            # Keep its public CLI traversable even when the updater inherits umask 0077.
+            (dest / 'manifest.json').chmod(0o644)
+            directories = {parent for name in listed for parent in Path(name).parents}
+            for relative in sorted(directories, key=lambda path: len(path.parts), reverse=True):
+                (dest / relative).chmod(0o755)
     return manifest
 
 
