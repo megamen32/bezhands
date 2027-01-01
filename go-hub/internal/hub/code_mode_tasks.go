@@ -21,10 +21,9 @@ func (b *codeModeBridge) createdTask(r *http.Request, response map[string]any, t
 	hint := lookupHint(response)
 	reply := b.server.lookupOwner(r, ownerRead{Action: "task", ID: id, Hint: hint})
 	if reply.Failure != nil {
-		return nil, true, b.fail(reply.Failure.Code, reply.Failure.Message, map[string]any{
-			"taskId": id, "owner_id": hint.OwnerID, "owner_target": hint.OwnerTarget, "owner_endpoint": hint.OwnerEndpoint,
-			"retryable": reply.Failure.Retryable, "target": target, "tool": tool,
-		})
+		receipt := taskLookupReceipt(id, hint, reply.Failure.Retryable)
+		receipt["accepted"], receipt["target"], receipt["tool"] = true, target, tool
+		return nil, true, b.fail(reply.Failure.Code, reply.Failure.Message, receipt)
 	}
 	task := cloneMap(mapValue(reply.Value))
 	if key, ok := response["idempotency_key"].(string); ok && key != "" {
@@ -44,6 +43,12 @@ func (b *codeModeBridge) createdTask(r *http.Request, response map[string]any, t
 	b.lastReceipt = map[string]any{"taskId": id, "target": target, "tool": tool, "status": task["status"]}
 	b.mu.Unlock()
 	return task, true, nil
+}
+
+func taskLookupReceipt(id string, hint ownerHint, retryable bool) map[string]any {
+	receipt := ownerHintArgs(hint)
+	receipt["taskId"], receipt["retryable"] = id, retryable
+	return receipt
 }
 
 func (b *codeModeBridge) task(this *qjs.This) (*qjs.Value, error) {
@@ -114,8 +119,12 @@ func (b *codeModeBridge) task(this *qjs.This) (*qjs.Value, error) {
 			}
 			task = mapValue(value)
 		} else {
-			reply := b.server.lookupOwner(request, ownerRead{Action: "task", ID: id, Hint: lookupHint(args)})
+			hint := lookupHint(args)
+			reply := b.server.lookupOwner(request, ownerRead{Action: "task", ID: id, Hint: hint})
 			if reply.Failure != nil {
+				if reply.Failure.Retryable {
+					return nil, b.fail(reply.Failure.Code, reply.Failure.Message, taskLookupReceipt(id, hint, true))
+				}
 				return nil, b.lookupError(reply.Failure, id)
 			}
 			task = mapValue(reply.Value)

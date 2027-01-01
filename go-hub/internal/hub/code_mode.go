@@ -354,8 +354,14 @@ func codeModeFailedWith(code, message string, calls int, receipt map[string]any)
 // condition (429), a bad request is 400, and a runtime fault is 500.
 func codeModeStatusFor(code string) int {
 	switch code {
-	case "owner_unavailable":
+	case "owner_unavailable", "owner_read_rejected", "task_read_persistence_failed":
 		return http.StatusServiceUnavailable
+	case "owner_read_timeout":
+		return http.StatusGatewayTimeout
+	case "owner_read_denied":
+		return http.StatusForbidden
+	case "owner_identity_mismatch", "owner_read_unsupported", "owner_read_invalid_reply":
+		return http.StatusBadGateway
 	case "not_found":
 		return http.StatusNotFound
 	case "history_unavailable", "task_outcome_unknown":
