@@ -50,7 +50,10 @@ bezhands mesh-commands status  # direct or relay, delivered, fallback
 If the route cannot be identified, opened, or served by an older \`meshd\`,
 the previous WebSocket and HTTPS routes remain available. Existing
 \`mesh_command_routes\` aliases are retained in 1280 for older enrollments
-that lack a mesh identity binding.
+that lack a mesh identity binding. In an ordered mesh such an alias is
+used only while a current signed roster admits that remote candidate; a stale
+or revoked roster entry leaves the existing WebSocket/HTTPS route in place.
+Standalone installations keep their explicit aliases.
 
 - **Order:** meshd first, then the member WebSocket, then the HTTPS origin. iroh
   chooses between the direct path and the relay and can move a running command
