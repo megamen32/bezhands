@@ -172,6 +172,18 @@ func TestOwnerLookupMCP(t *testing.T) {
 	if got := get(client, id, hint); firstString(mapValue(got["result"]), "taskId") != id {
 		t.Fatalf("owner hint failed on URL-only route: %s", code(got))
 	}
+	// A TLS/relay alias describes where the ingress sent the call, not the
+	// origin configured on the receipt-owning process.
+	owner.cfg.NodePublicURL = "https://listener.example.test"
+	if got := get(client, id, hint); firstString(mapValue(got["result"]), "taskId") != id {
+		t.Errorf("configured origin alias refused by owner: %s", code(got))
+	}
+	// A route pinned by endpoint and target must beat speculative shell
+	// history lookup, including on a static route without a node_id.
+	if got := get(client, active, hint); firstString(mapValue(got["result"]), "taskId") != active {
+		t.Errorf("exact owner route lost to shell history lookup: %s", code(got))
+	}
+	owner.cfg.NodePublicURL = peer.URL
 	foreignID, err := encodeOwnerHandle("task", "wrong-owner", "new-job")
 	if err != nil {
 		t.Fatal(err)

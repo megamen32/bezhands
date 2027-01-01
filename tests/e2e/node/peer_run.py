@@ -30,7 +30,14 @@ def main():
     parser.add_argument('--share-copy', action='store_true')
     parser.add_argument('--archive-reconnect', action='store_true',
                         help='scoped synthetic 13-member archive across sender restart')
+    parser.add_argument('--task-receipt-only', action='store_true',
+                        help='start a remote Code Mode task once and read its result')
+    parser.add_argument('--owner-binary', type=Path,
+                        help='run the static, non-voting owner on a different build')
     args = parser.parse_args()
+    if (args.task_receipt_only and (args.protocol != 'mcp' or args.file_share or args.archive_reconnect)
+            or args.owner_binary and not args.task_receipt_only):
+        parser.error('the task receipt scenario requires --protocol mcp and no file-share scenario')
     if args.archive_reconnect and (args.protocol != 'mcp' or args.file_share or args.share_copy):
         parser.error('--archive-reconnect requires --protocol mcp and no other file-share scenario')
     for protocol in (('rest', 'mcp') if args.protocol == 'both' else (args.protocol,)):
@@ -217,7 +224,11 @@ def run_canary(binary, protocol, legacy_probe=None, file_share=False, share_byte
             node['env'] = env
             node['log'] = (directory / 'runtime.log').open('w')
             node['reservation'].close()
-            node['proc'] = subprocess.Popen([str(binary)], cwd=directory, env=env,
+            if task_receipt_only and name == 'nodeB':
+                # The enrolled route is a public TLS alias, not the owner's listener.
+                env['GPTADMIN_NODE_PUBLIC_URL'] = node['origin']
+            executable = owner_binary if name == 'nodeB' and owner_binary else binary
+            node['proc'] = subprocess.Popen([str(executable)], cwd=directory, env=env,
                                             stdout=node['log'], stderr=node['log'])
         if protocol == 'mcp':
             for name, node in nodes.items():
@@ -285,6 +296,31 @@ def run_canary(binary, protocol, legacy_probe=None, file_share=False, share_byte
             tools = request('nodeA', '/mcp', {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/list'})['result']['tools']
             job_schema = next(tool['inputSchema'] for tool in tools if tool['name'] == 'job')
             assert 'owner_target' in job_schema['properties']
+        if task_receipt_only:
+            marker = secrets.token_hex(16)
+            arguments = {'cmd': f'printf "%s\\n" {marker} >> task-marker.txt; cat task-marker.txt',
+                         'timeout': 15}
+            entry = 'nodeA'
+            task = mcp_tool(entry, 'exec', {'code':
+                f"return await mcp.tasks.start('shell:nodeB','shell_exec',{json.dumps(arguments)},"
+                f"{{idempotency_key:'remote-receipt-{marker}'}})"})['result']
+            assert task['taskId'] and task['owner_endpoint'] == peer_origin, task
+            handle = {key: task[key] for key in ('taskId', 'owner_id', 'owner_target', 'owner_endpoint')
+                      if key in task}
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                waited = mcp_tool(entry, 'exec', {'code':
+                    f"return await mcp.tasks.wait({json.dumps({**handle, 'timeout_ms': 1000})})"})['result']
+                if waited['status'] != 'working':
+                    break
+            else:
+                raise AssertionError('remote task did not reach a terminal state')
+            assert waited['taskId'] == task['taskId'] and waited['status'] == 'completed', waited
+            assert marker in json.dumps(waited['result']), waited
+            assert (nodes['nodeB']['directory'] / 'task-marker.txt').read_text().splitlines() == [marker]
+            assert not (nodes['nodeA']['directory'] / 'task-marker.txt').exists()
+            print('Remote task receipt: completion and output read through the Hub; executed once.')
+            return
         if file_share:
             discovery = mcp_tool('nodeA', 'discover', {'query': 'download link'})
             assert discovery.get('files', {}).get('tool') == 'file_share', 'discover omitted the file tool'
