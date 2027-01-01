@@ -60,3 +60,35 @@ def test_missing_launcher_still_fails_with_sanitized_diagnostic(tmp_path):
     assert 'receipt_matched' in message
     assert 'directories' in message and 'mode' in message and 'read_only' in message
     assert PRIVATE not in message
+
+
+def test_read_only_host_cli_refresh_helper_is_fenced_and_reports_failure(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import os
+    from scripts import gptadmin_node_manage as manager
+
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    current = tmp_path / 'current'
+    monkeypatch.setattr(manager, 'FULL_CLI_BIN', bin_dir)
+    real_statvfs = os.statvfs
+    monkeypatch.setattr(manager.os, 'statvfs', lambda path:
+                        SimpleNamespace(f_flag=os.ST_RDONLY) if path == bin_dir else real_statvfs(path))
+    layout = SimpleNamespace(cli_bin=bin_dir, current_link=lambda: current)
+    calls = []
+
+    class FakeRunner:
+        def run(self, argv, timeout=None):
+            calls.append((argv, timeout))
+            return SimpleNamespace(returncode=1, stdout='not a terminal receipt')
+
+    assert manager.refresh_full_cli(layout, FakeRunner(), SOURCE) == [
+        f'{bin_dir}: Full CLI refresh could not be completed']
+    argv, timeout = calls[0]
+    assert argv[0] == '/usr/bin/systemd-run'
+    assert '--property=ProtectSystem=strict' in argv
+    assert '--property=ReadWritePaths=/usr/local/bin' in argv
+    assert argv[-4:] == [str(current / 'scripts/gptadmin_node_manage.py'),
+                        'refresh-cli', '--expected-revision', SOURCE]
+    assert timeout == 30 and len(calls) == 1
+    assert list(bin_dir.iterdir()) == []

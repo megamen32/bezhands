@@ -107,16 +107,24 @@ def cli_log_tail(path):
 def cli_directory_metadata(path):
     try:
         info = path.lstat()
-        result = {'mode': f'{stat.S_IMODE(info.st_mode):04o}', 'uid': info.st_uid,
-                  'directory': stat.S_ISDIR(info.st_mode)}
-        if result['directory']:
-            result['read_only'] = bool(os.statvfs(path).f_flag & os.ST_RDONLY)
+    except OSError as error:
+        return {'errno': error.errno}
+    result = {'mode': f'{stat.S_IMODE(info.st_mode):04o}', 'uid': info.st_uid,
+              'directory': stat.S_ISDIR(info.st_mode)}
+    if not result['directory']:
+        return result
+    try:
+        result['read_only'] = bool(os.statvfs(path).f_flag & os.ST_RDONLY)
+    except OSError as error:
+        result['statvfs_errno'] = error.errno
+    if hasattr(os, 'listxattr'):
+        try:
             attrs = os.listxattr(path, follow_symlinks=False)
             result['access_acl'] = 'system.posix_acl_access' in attrs
             result['default_acl'] = 'system.posix_acl_default' in attrs
-        return result
-    except OSError as error:
-        return {'errno': error.errno}
+        except OSError as error:
+            result['acl_errno'] = error.errno
+    return result
 
 
 class Systemd:
