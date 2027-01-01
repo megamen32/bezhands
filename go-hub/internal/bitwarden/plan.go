@@ -66,7 +66,7 @@ func Plan(key []byte, last map[string]Copied, remote []Secret, unreadable []stri
 	}
 	skip := make(map[string]bool, len(unreadable))
 	for _, id := range unreadable {
-		skip[externalPrefix+id] = true
+		skip[externalPrefix+id], skip[externalPrefix+noteTag+id] = true, true
 	}
 	keys := unionKeys(last, remoteByKey, local)
 	out := make([]Action, 0, len(keys))

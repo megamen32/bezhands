@@ -98,6 +98,26 @@ def test_full_api_sends_a_json_object_body(stand):
     assert (request["method"], request["body"], request["headers"]["content-type"]) == ("PUT", b'{"names": {"a": "b"}}', "application/json")
 
 
+def test_full_api_reads_a_screen_frame_larger_than_the_ordinary_response_limit(stand):
+    hub, layout, _ = stand
+    path = "/admin/api/mcp/tool"
+    body = json.dumps({"target": "hub", "method": "tools/call", "name": "desktop_screen",
+                       "arguments": {"action": "frame", "machine": "shell:box", "session": "window"}})
+    # This fixture tests the CLI reader, not the validity of an image from a provider.
+    frame = {"data": "A" * (6 * 1024 * 1024)}
+    hub.answer(path, 200, {"result": {"structuredContent": {"frame": frame}}})
+    code, out = run(layout, "POST", path, "--body", body)
+    assert code == 0
+    payload = json.loads(out)
+    assert payload["body"] is not None, "CLI discarded a frame inside the screen wire ceiling"
+    assert payload["body"]["result"]["structuredContent"]["frame"] == frame
+
+    # Over the frame wire limit the CLI must not return a successful empty result.
+    hub.answer(path, 200, b" " * (8 * 1024 * 1024 + 16 * 1024 + 1))
+    code, out = run(layout, "POST", path, "--body", body)
+    assert (code, json.loads(out)) == (EX_RUNTIME, {"status": 200, "body": None, "incomplete": True})
+
+
 def test_full_api_never_follows_redirects_and_fails_on_http_errors(stand):
     hub, layout, _ = stand
     hub.answer("/admin/api/update", 302, None)

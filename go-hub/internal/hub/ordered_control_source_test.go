@@ -97,6 +97,7 @@ func TestVoterFollowsOnlyTheElectedCoordinator(t *testing.T) {
 		}
 		s := ingressServer(t, mesh, "c", 7)
 		s.nodeIdentity = &nodeIdentity{WriterID: "old-id"}
+		s.adoptRecordedSource()
 		network := s.networkSource()
 		if got := s.takesControlSource(context.Background(), bundle, orderedObservation{}); got != c.want {
 			t.Errorf("%s: taken=%t", name, got)
@@ -107,6 +108,20 @@ func TestVoterFollowsOnlyTheElectedCoordinator(t *testing.T) {
 		}
 		if s.networkSource() != network {
 			t.Errorf("%s: a coordinator that does not state the network's id changed it to %q", name, s.networkSource())
+		}
+	}
+}
+
+// The rights name the network only after the role has moved once. Until then a
+// coordinator that restarts is the network itself and must say so, and a voter
+// must know whom it follows: members refuse a server that names nothing.
+func TestRestartedNodeKnowsTheNetworkBeforeTheRoleEverMoved(t *testing.T) {
+	for name, reads := range map[string]bool{"the coordinator": false, "a voter": true} {
+		s := ingressServer(t, &ingressMesh{coordinator: "b", roster: ingressRoster}, "c", 7)
+		s.authState.WriterID, s.authState.ControlSource, s.authState.ReadOnly = "first-id", "", reads
+		s.adoptRecordedSource()
+		if s.networkSource() != "first-id" || s.authSource() != "first-id" {
+			t.Errorf("%s: network %q, follows %q", name, s.networkSource(), s.authSource())
 		}
 	}
 }

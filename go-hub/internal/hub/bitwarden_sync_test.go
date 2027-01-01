@@ -168,6 +168,38 @@ func TestBitwardenLoginAppearsForAgents(t *testing.T) {
 	}
 }
 
+// A key kept as a secure note in the agents' folder is a secret; other notes stay unseen.
+func TestBitwardenNotesOfTheAgentsFolderAreSecrets(t *testing.T) {
+	acc := bw.Accounts(t)[0]
+	f := bw.New(t, acc)
+	s := bitwardenServerForTest(t, f, acc)
+	changeBitwarden(f, func() {
+		acc.Put("c-key", acc.SharedNote(t, "c-key", "Search Key", "made-up-note-key\n", bw.FakeFolderID))
+		acc.Put("c-other", acc.SharedNote(t, "c-other", "Other Note", "elsewhere", "another-folder"))
+		personal := acc.SharedNote(t, "c-mine", "My Note", "mine", bw.FakeFolderID)
+		personal["organizationId"] = nil
+		acc.Put("c-mine", personal)
+	})
+	syncRound(t, s)
+
+	if got := agentEnvValue(t, s, "Search-Key"); got != "made-up-note-key" {
+		t.Fatalf("note value = %q", got)
+	}
+	for _, name := range []string{"Other-Note", "My-Note", "A-Note"} {
+		if found := s.secretStore.Find(sharedVault, SecretQuery{Name: name}); len(found) != 0 {
+			t.Fatalf("%s was copied", name)
+		}
+	}
+	// A note is changed in Bitwarden only: the hub refuses a new value it could not write back.
+	agentCall(t, s, "secret_request", `{"name":"Search-Key","generate":true}`)
+	if out := agentCall(t, s, "secret_request", `{"name":"Search-Key","promote":true}`); !strings.Contains(out, "note") {
+		t.Fatalf("promote of a note was not refused: %.300s", out)
+	}
+	if got := agentEnvValue(t, s, "Search-Key"); got != "made-up-note-key" {
+		t.Fatalf("value after the refused promote = %q", got)
+	}
+}
+
 func TestBitwardenPasswordChangedInBitwardenBecomesCurrent(t *testing.T) {
 	acc := bw.Accounts(t)[0]
 	f := bw.New(t, acc)

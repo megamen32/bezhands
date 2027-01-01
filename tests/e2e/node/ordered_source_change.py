@@ -129,7 +129,7 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
         assert ask('/admin/api/nodes/enable', dict(node_id=source))[0] == 200
         stop(processes[0][1])
         start_hub(0)
-        wait('a follows as a member', lambda: 'shell:a' in [row['name'] for row in ask('/admin/api/nodes')[1]['nodes'] if row['state'] == 'ready' and row['node_id'] != source])
+        wait('a follows as a member', lambda: 'shell:a' in [row['name'] for row in (ask('/admin/api/nodes')[1] or {}).get('nodes', []) if row['state'] == 'ready' and row['node_id'] != source])
         daemon(root / 'a', 'POST', '/v1/withdraw', dict(for_ms=0))
         wait('the first coordinator returns', coordinates(0, (0, 1, 2)))
     wait('the entry grants enrollment', grant)
@@ -303,6 +303,17 @@ def scenario(root, stack, namespaces, nodes, processes, configs, token, in_node,
     kept = new_rights('successor')
     print(f'rights issued by the successor reached the member: {kept}', flush=True)
     assert kept or args.report
+    if not args.stall:
+        # An update restarts the successor while it leads. It must go on under
+        # the network's name, not begin a network of its own.
+        stop(processes[2][1])
+        start_hub(2)
+        wait('the successor leads again', coordinates(2, (1, 2)))
+        wait('the entry follows it again', lambda: ask('/healthz')[0] == 200)
+        observe('successor restarted', 12, not args.report)
+        kept = new_rights('successor-restarted')
+        print(f'rights issued by the restarted successor reached the member: {kept}', flush=True)
+        assert kept or args.report, 'the member does not know the restarted successor'
     if args.own_addresses:
         print('the member keeps', member_address(), flush=True)
         assert member_address() == ENTRY or args.report, 'the successor gave the member its own address'
