@@ -366,7 +366,7 @@ func TestOAuthConsentFlowPasswordRightsRedirect(t *testing.T) {
 	ownerAccess := access
 	checkPersonal(ownerAccess, true)
 	checkPersonal(previousAccess, true)
-	verifyPersonalRootCall(t, s, previousAccess, ownerAccess)
+	verifyPersonalRootCall(t, s, nil, previousAccess, ownerAccess)
 	// 4. Change the rights to an approved profile from the same screen. An
 	// empty choice is explained on the screen and is on record: the failed
 	// reconnect of 2026-12-11 left nothing to read back.

@@ -51,6 +51,20 @@ func launchConnection(id, tokenID string, clients map[string]oauthClientMetadata
 	return executionOrigin{ConnectionID: id, ConnectionName: nameOAuthConnection(id, clients).Name}
 }
 
+// Keep the explicitly selected application profile on reconnect without
+// changing its role or granting any delegation.
+func oauthPersonalRoot(client oauthClientMetadata, bound, legacy AccessProfile) AccessProfile {
+	if oauthHasFullOwnerShape(client) && oauthUnrestrictedOwnerProfile(legacy) {
+		return legacy
+	}
+	if !client.Revoked && client.Role == "client" && client.Onboarded &&
+		client.ProfileID == client.ConsentProfileID && bound.ID == client.ProfileID &&
+		oauthUnrestrictedOwnerProfile(bound) {
+		return bound
+	}
+	return AccessProfile{}
+}
+
 func (s *Server) withLaunchConnection(r *http.Request, claims map[string]any) *http.Request {
 	id, tokenID := oauthConnectionID(claims), firstString(claims, "jti")
 	s.mu.Lock()
@@ -61,8 +75,9 @@ func (s *Server) withLaunchConnection(r *http.Request, claims map[string]any) *h
 		if profile, ok := AccessProfileFromRequest(r); ok && profile.ID == record.ProfileID {
 			personal = profile
 		}
-	} else if !managed && registered && oauthHasFullOwnerShape(client) && oauthUnrestrictedOwnerProfile(s.accessProfiles["owner-superuser"]) {
-		personal = s.accessProfiles["owner-superuser"]
+	} else if !managed && registered {
+		bound, _ := AccessProfileFromRequest(r)
+		personal = oauthPersonalRoot(client, bound, s.accessProfiles[ownerPersonalProfileID])
 	}
 	origin := launchConnection(id, tokenID, s.oauthClients, record, managed)
 	s.mu.Unlock()
