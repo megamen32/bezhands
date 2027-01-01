@@ -34,7 +34,7 @@ def bundle(root, label, version, cli, node):
     package = folder / "bezhands-ubuntu-x64-full.tar.gz"
     with tarfile.open(package, "w:gz") as archive:
         archive.add(cli, arcname="./bin/bezhands")
-        archive.add(node, arcname="./bin/gptadmin-node")
+        archive.add(node.resolve(strict=True), arcname="./bin/gptadmin-node")
     matrix = {
         "schema": "gptadmin.release-matrix/v2",
         "build_version": version,
