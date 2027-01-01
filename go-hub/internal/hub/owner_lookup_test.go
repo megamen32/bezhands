@@ -176,8 +176,8 @@ func TestOwnerLookupMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := get(client, foreignID, hint); code(got) != "owner_unavailable" {
-		t.Fatal("unpinned route accepted a handle issued by a different owner")
+	if got := get(client, foreignID, hint); code(got) != "owner_identity_mismatch" {
+		t.Fatal("unpinned route did not report a mismatched owner identity")
 	}
 	entry.nodePeers["shell:owner-b"] = nodePeerRoute{NodeID: "hub-b", URL: peer.URL}
 	peer.Close()

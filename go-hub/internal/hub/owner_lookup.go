@@ -54,10 +54,17 @@ type lookupFailure struct {
 }
 
 var (
-	readMissing = lookupFailure{"not_found", "no accessible record at this owner", false}
-	readHistory = lookupFailure{"history_unavailable", "The owner of this legacy ID is unknown. Supply the owner hint from the original receipt. You can send new commands to available executors.", false}
-	readOffline = lookupFailure{"owner_unavailable", "The original owner is unavailable. Retry this lookup when the owner returns. You can send new commands to available executors.", true}
-	readInvalid = lookupFailure{"invalid_arguments", "invalid or conflicting owner handle or hint", false}
+	readMissing     = lookupFailure{"not_found", "no accessible record at this owner", false}
+	readHistory     = lookupFailure{"history_unavailable", "The owner of this legacy ID is unknown. Supply the owner hint from the original receipt. You can send new commands to available executors.", false}
+	readOffline     = lookupFailure{"owner_unavailable", "The original owner is unavailable. Retry this lookup when the owner returns. You can send new commands to available executors.", true}
+	readInvalid     = lookupFailure{"invalid_arguments", "invalid or conflicting owner handle or hint", false}
+	readDenied      = lookupFailure{"owner_read_denied", "The owner rejected the credential or authorization context for this task read.", false}
+	readRejected    = lookupFailure{"owner_read_rejected", "The owner answered but rejected the task read's identity or authorization context.", true}
+	readWrongOwner  = lookupFailure{"owner_identity_mismatch", "The answering node does not match the selected task owner.", false}
+	readUnsupported = lookupFailure{"owner_read_unsupported", "The answering route does not serve the task read endpoint.", false}
+	readBadReply    = lookupFailure{"owner_read_invalid_reply", "The owner route returned an invalid answer for this exact task read.", true}
+	readTimedOut    = lookupFailure{"owner_read_timeout", "The task read did not return a receipt before its deadline.", true}
+	readTaskStore   = lookupFailure{"task_read_persistence_failed", "The owner could not read its saved task record.", true}
 )
 
 type ownerReadReply struct {
@@ -282,8 +289,7 @@ func drainingReceiptPeer(m *nodeMember, q ownerRead, now time.Time) (lookupPeer,
 }
 
 func (s *Server) forwardOwnerRead(r *http.Request, q ownerRead, peer lookupPeer, conn *nodeConn) ownerReadReply {
-	// Only a caller-provided endpoint is a continuity pin. A route's public
-	// alias can differ from the owner's local listener (e.g. behind NAT).
+	q.Hint = forwardedOwnerHint(q, peer)
 	q.RO = readOnlyExecRequest(r)
 	q.Principal = operationPrincipal(r)
 	body, err := json.Marshal(q)
@@ -298,12 +304,65 @@ func (s *Server) forwardOwnerRead(r *http.Request, q ownerRead, peer lookupPeer,
 	} else if !s.forwardNodePeerRequest(w, r, peer.target, body, ownerReadPath) {
 		return ownerReadReply{Failure: &readOffline}
 	}
-	var reply ownerReadReply
-	if w.Code != http.StatusOK || decodeOwnerReply(w.Body.Bytes(), &reply) != nil || reply.ID != q.ID ||
-		(peer.id != "" && reply.OwnerID != peer.id) || reply.Value == nil && reply.Failure == nil {
-		return ownerReadReply{Failure: &readOffline}
+	return forwardedOwnerReply(q, peer, w.Code, w.Body.Bytes())
+}
+
+// The receipt's endpoint already matched a configured route. On the wire,
+// pin the task owner by identity: its local public URL can be unset or
+// different from the alias by which the Hub reaches it.
+func forwardedOwnerHint(q ownerRead, peer lookupPeer) ownerHint {
+	hint := q.Hint
+	if q.Action == "task" && peer.id != "" {
+		hint.OwnerID = peer.id
+		hint.OwnerEndpoint = ""
 	}
-	return reply
+	return hint
+}
+
+func forwardedOwnerReply(q ownerRead, peer lookupPeer, status int, body []byte) ownerReadReply {
+	failure := &readOffline
+	if status == http.StatusOK {
+		var reply ownerReadReply
+		if decodeOwnerReply(body, &reply) == nil && reply.ID == q.ID &&
+			(reply.Value != nil || reply.Failure != nil) {
+			if peer.id == "" || reply.OwnerID == peer.id {
+				if q.Action == "task" && reply.Failure != nil && reply.Failure.Code == readOffline.Code {
+					// The receipt service answered; its own record read failed.
+					reply.Failure = &readTaskStore
+				}
+				return reply
+			}
+			if q.Action == "task" {
+				failure = &readWrongOwner
+			}
+		} else if q.Action == "task" {
+			failure = &readBadReply
+		}
+	} else if q.Action == "task" {
+		switch status {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			failure = &readDenied
+		case http.StatusNotFound, http.StatusMethodNotAllowed:
+			failure = &readUnsupported
+		case http.StatusGatewayTimeout:
+			failure = &readTimedOut
+		case http.StatusServiceUnavailable:
+			// A 1279 endpoint returns this typed failure if reachable
+			// but rejecting the owner hint or authorization context.
+			var remote lookupFailure
+			if json.Unmarshal(body, &remote) == nil {
+				switch remote.Code {
+				case readWrongOwner.Code:
+					failure = &readWrongOwner
+				case readDenied.Code:
+					failure = &readDenied
+				case readOffline.Code:
+					failure = &readRejected
+				}
+			}
+		}
+	}
+	return ownerReadReply{Failure: failure}
 }
 
 func decodeOwnerReply(data []byte, reply *ownerReadReply) error {
@@ -329,8 +388,20 @@ func (s *Server) ownerReadHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	here := s.localLookupPeer()
-	if !q.Hint.matches(here) || q.Principal == "" || q.Principal != operationPrincipal(r) {
-		writeJSON(w, http.StatusServiceUnavailable, readOffline)
+	if !q.Hint.matches(here) {
+		failure := readOffline
+		if q.Action == "task" {
+			failure = readWrongOwner
+		}
+		writeJSON(w, http.StatusServiceUnavailable, failure)
+		return
+	}
+	if q.Principal == "" || q.Principal != operationPrincipal(r) {
+		failure := readOffline
+		if q.Action == "task" {
+			failure = readDenied
+		}
+		writeJSON(w, http.StatusServiceUnavailable, failure)
 		return
 	}
 	if q.RO || requestAccessMode(r) == accessModeReadonly {
@@ -357,10 +428,13 @@ func (s *Server) readAtOwner(r *http.Request, q ownerRead, ownerID string) owner
 		value, rpcErr := s.mcpTaskGetForRequest(r, q.ID, "")
 		if rpcErr == nil {
 			reply.Value = value
-		} else if intFromAny(mapValue(rpcErr)["code"]) == -32602 {
+			break
+		}
+		switch intFromAny(mapValue(rpcErr)["code"]) {
+		case -32602:
 			reply.Failure = &readMissing
-		} else {
-			reply.Failure = &readOffline
+		default:
+			reply.Failure = &readTaskStore
 		}
 	case "job":
 		if err := validateToolOutputDetail(q.Opts["detail"]); err != nil {

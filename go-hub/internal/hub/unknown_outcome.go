@@ -49,12 +49,22 @@ func ownerHintArgs(hint ownerHint) map[string]any {
 // failedNextStep is the one place that tells the model what to do after a failure.
 func failedNextStep(failed map[string]any) map[string]any {
 	out := cloneMap(failed)
+	receipt := mapValue(mapValue(failed["error"])["receipt"])
+	if id := firstString(receipt, "taskId"); id != "" && (receipt["accepted"] == true || receipt["retryable"] == true) {
+		out["next_action"] = "Could not read the task. This does not say whether the command ran. Do not start it again."
+		if receipt["retryable"] == true {
+			args := ownerHintArgs(lookupHint(receipt))
+			args["taskId"] = id
+			encoded, _ := json.Marshal(args)
+			out["next_call"] = readCall("return await mcp.tasks.wait(" + string(encoded) + ")")
+		}
+		return out
+	}
 	if !outcomeUnknown(failed, "") {
 		out["next_action"] = "Inspect the error and any job receipt. Use discover for the target and schema for exact tool arguments before another call."
 		return out
 	}
 	out["next_action"] = outcomeUnknownAction
-	receipt := mapValue(mapValue(failed["error"])["receipt"])
 	if id := firstString(receipt, "job_id"); id != "" {
 		quoted, _ := json.Marshal(id)
 		args := string(quoted)

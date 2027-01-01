@@ -332,6 +332,19 @@ jobs:
       run: |
         go -C go-hub build -o "$RUNNER_TEMP/gptadmin-node" ./cmd/gptadmin-node
         python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --file-share --share-bytes 1073741824
+    - name: Read the original task receipt from a current and a v1279 non-voting Full
+      if: matrix.shard == 0
+      timeout-minutes: 5
+      run: |
+        old="$(mktemp -d)"
+        trap 'rm -rf -- "$old"' EXIT
+        curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+          https://github.com/megamen32/bezhands/releases/download/v1279/bezhands-full-linux-amd64.tar.gz \
+          --output "$old/full.tar.gz"
+        echo "c4ccc75ad748f5b1012e24f0089300b5394e098f88c65a7279ad06388355ed7e  $old/full.tar.gz" | sha256sum --check
+        tar -xzf "$old/full.tar.gz" -C "$old" bin/gptadmin-node
+        python3 -B tests/e2e/node/remote_task_receipt.py "$RUNNER_TEMP/gptadmin-node" "$RUNNER_TEMP/gptadmin-node"
+        python3 -B tests/e2e/node/remote_task_receipt.py "$RUNNER_TEMP/gptadmin-node" "$old/bin/gptadmin-node"
     - name: Run every test in its deterministic shard
       env:
         SHARD: ${{ matrix.shard }}
