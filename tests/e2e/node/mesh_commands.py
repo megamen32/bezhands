@@ -160,7 +160,11 @@ def exercise(root, namespaces, in_node, run, nodes, processes, launch, stop, con
     def route(index):
         status = admin(index, '/admin/api/mesh-commands')
         assert status['available'] and status['node_id'] == nodes[index]['node_id'], status
-        return status['routes'][0]
+        name, peer = peers[index]
+        matches = [row for row in status['routes'] if row['target'] == f'shell:{name}']
+        assert len(matches) == 1 and matches[0]['node_id'] == peer, (
+            'signed mesh peer has no default command route', name, status['routes'])
+        return matches[0]
 
     def result(port, target, job):
         # Only the accepted receipt is read again; the command never is.
@@ -217,11 +221,12 @@ def exercise(root, namespaces, in_node, run, nodes, processes, launch, stop, con
 
     begun, failures = time.monotonic(), []
     trust = ssl.create_default_context(cafile=str(root / 'nginx.crt'))
-    latency('https')
-    assert cli(0, 'enable', 'absent') != 0 and admin(0, '/admin/api/mesh-commands')['routes'] == []
-    for index, (name, peer) in peers.items():
-        assert cli(index, 'enable', name) == 0 and route(index)['node_id'] == peer
-    latency('mesh')
+    for index in peers:
+        assert cli(index, 'status') == 0
+    before = [route(index)['delivered'] for index in peers]
+    latency('mesh-default')
+    for index in peers:
+        assert route(index)['delivered'] >= before[index] + 8, ('default mesh command used another route', index)
     if os.environ.get('GPTADMIN_QA_LATENCY'):
         return
     wire = Wire()
@@ -262,11 +267,6 @@ def exercise(root, namespaces, in_node, run, nodes, processes, launch, stop, con
         processes[1] = (launch([mesh / 'meshd', '--config', root / 'b' / 'meshd.toml'], root / 'b', configs[1], index=1), processes[1][1])
         wait_event('mesh route returned by itself', lambda: all(not route(i)['down'] for i in (0, 1)), 45)
         phase('meshd returned', 'relay', carried)
-        for index in (0, 1):
-            assert cli(index, 'status') == 0 and cli(index, 'disable') == 0
-            assert admin(index, '/admin/api/mesh-commands')['routes'] == []
-        for load in traffic:
-            load.advance('switched off')
     finally:
         print('MESH COMMANDS failures:', Counter(row[1:] for row in failures).most_common(12), flush=True)
     wire.judge()
