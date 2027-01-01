@@ -85,6 +85,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Удалена просроченная HAOS/failover-схема и переходные пути выпуска; сохранён единый ordered mesh standby.
 
 ### Проверено
+- Проверка обновления узла передаёт неизменный ключ идемпотентности пробной команды на обоих исполнителях; явный повтор у владельца не должен создавать второе выполнение.
 
 - E2E continuity can run through disposable TLS nginx to a separately enrolled Node over WebSocket; explicit pre-execution refusals are recorded instead of being treated as lost replies. Existing ordered-entry, rolling-upgrade and pause-bound checks remain the coverage for those separate cases.
 - The remote executor in that check is approved only when the hub sees the fingerprint it enrolled with; any other identity is refused.

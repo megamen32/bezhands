@@ -43,6 +43,40 @@ def test_only_explicit_unexecuted_refusals_are_retried():
     assert not decide('write', receipt, 40, 0, 10)
 
 
+@pytest.mark.parametrize("executor", ["a", "b"])
+def test_probe_start_sends_same_idempotency_key_to_every_executor(executor, tmp_path):
+    import ast
+
+    calls = []
+
+    def request(url, method, params):
+        assert url == "https://synthetic.invalid/mcp"
+        assert method == "tools/call"
+        assert params["name"] == "exec"
+        code = params["arguments"]["code"]
+        assert code.startswith("return await ")
+        # Decode the outbound MCP call as data, never run it or its shell command.
+        call = ast.parse(code.removeprefix("return await ").rstrip(";"), mode="eval").body
+        assert ast.unparse(call.func) == "mcp.tasks.start"
+        calls.append([ast.literal_eval(arg) for arg in call.args])
+        return {"structuredContent": {"status": "completed", "result": {"taskId": "synthetic"}}}
+
+    recovery = object.__new__(module.Recovery)
+    recovery.root = tmp_path
+    recovery.shell_url = "https://synthetic.invalid/mcp"
+    recovery.request = request
+    nonce = "probe-fixed"
+    for _ in range(2):
+        recovery.start("probe", executor=executor, nonce=nonce)
+
+    assert len(calls) == 2
+    assert calls[0] == calls[1]
+    for call in calls:
+        assert call[:2] == ["shell:" + executor, "shell_exec"]
+        assert len(call) == 4, "every probe needs a native task idempotency key"
+        assert call[3] == {"idempotency_key": nonce}
+
+
 def test_write_retry_reuses_nonce_and_checks_receipt(monkeypatch):
     class Recovery:
         def __init__(self):

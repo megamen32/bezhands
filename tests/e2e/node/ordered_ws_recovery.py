@@ -434,7 +434,7 @@ class Recovery:
         cmd += "; printf '%s ' " + shlex.quote(nonce) + "; cat " + q(directory / "executor-name")
         cmd += "; : > " + q(finished)
         call = {"target": "shell:" + executor, "tool": "shell_exec", "args": {"cmd": cmd, "timeout": 90}}
-        opts = ', ' + json.dumps({'idempotency_key': nonce}) if executor == 'a' else ''
+        opts = ', ' + json.dumps({'idempotency_key': nonce})
         code = "return await mcp.tasks.start(" + json.dumps(call["target"]) + ", 'shell_exec', " + json.dumps(call["args"]) + opts + ");"
         outcome = self.request(self.shell_url, "tools/call", {"name": "exec", "arguments": {"code": code}})
         detail = outcome.get("structuredContent") or {}
