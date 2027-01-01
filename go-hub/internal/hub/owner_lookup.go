@@ -54,10 +54,13 @@ type lookupFailure struct {
 }
 
 var (
-	readMissing = lookupFailure{"not_found", "no accessible record at this owner", false}
-	readHistory = lookupFailure{"history_unavailable", "The owner of this legacy ID is unknown. Supply the owner hint from the original receipt. You can send new commands to available executors.", false}
-	readOffline = lookupFailure{"owner_unavailable", "The original owner is unavailable. Retry this lookup when the owner returns. You can send new commands to available executors.", true}
-	readInvalid = lookupFailure{"invalid_arguments", "invalid or conflicting owner handle or hint", false}
+	readMissing  = lookupFailure{"not_found", "no accessible record at this owner", false}
+	readHistory  = lookupFailure{"history_unavailable", "The owner of this legacy ID is unknown. Supply the owner hint from the original receipt. You can send new commands to available executors.", false}
+	readOffline  = lookupFailure{"owner_unavailable", "The original owner is unavailable. Retry this lookup when the owner returns. You can send new commands to available executors.", true}
+	readRejected = lookupFailure{"owner_read_rejected", "The owner rejected the receipt lookup. Check the original caller and owner identity; do not resubmit the task.", false}
+	readProtocol = lookupFailure{"owner_read_protocol", "The peer route did not return a valid owner receipt. Check the read route; do not resubmit the task.", false}
+	readTimeout  = lookupFailure{"owner_read_timeout", "The receipt lookup timed out. Retry the lookup, not the task.", true}
+	readInvalid  = lookupFailure{"invalid_arguments", "invalid or conflicting owner handle or hint", false}
 )
 
 type ownerReadReply struct {
@@ -202,6 +205,15 @@ func (s *Server) lookupOwner(r *http.Request, q ownerRead) ownerReadReply {
 			return s.forwardOwnerRead(r.WithContext(ctx), q, peer, conn)
 		}
 	}
+	// An explicit physical route from a task receipt takes precedence over
+	// the shell-history suffix. URL-only static peers have no NodeID in the
+	// routing table, so the history heuristic cannot recognize their IDs.
+	if q.Action == "task" && (q.Hint.OwnerTarget != "" || q.Hint.OwnerEndpoint != "") &&
+		!q.Hint.matches(here) && r != nil && r.Header.Get(nodePeerHopHeader) == "" && r.Header.Get("Authorization") != "" {
+		if peer, ok := s.lookupPeer(q.Hint); ok {
+			return s.forwardOwnerRead(r, q, peer, nil)
+		}
+	}
 	if q.kind() == "task" && clientHistoryID(q.ID) && len(s.historySources(r, q.ID)) > 0 {
 		reply := s.readAtOwner(r, q, here.id)
 		if reply.Failure == &readMissing && q.Hint == (ownerHint{}) {
@@ -225,11 +237,6 @@ func (s *Server) lookupOwner(r *http.Request, q ownerRead) ownerReadReply {
 	}
 	reply := ownerReadReply{Failure: &readOffline}
 	if ok {
-		if peer.id != "" {
-			q.Hint.OwnerID = peer.id
-		} else if q.Hint.OwnerTarget == "" {
-			q.Hint.OwnerTarget = peer.target
-		}
 		reply = s.forwardOwnerRead(r, q, peer, nil)
 	}
 	return reply
@@ -282,8 +289,7 @@ func drainingReceiptPeer(m *nodeMember, q ownerRead, now time.Time) (lookupPeer,
 }
 
 func (s *Server) forwardOwnerRead(r *http.Request, q ownerRead, peer lookupPeer, conn *nodeConn) ownerReadReply {
-	// Only a caller-provided endpoint is a continuity pin. A route's public
-	// alias can differ from the owner's local listener (e.g. behind NAT).
+	q.Hint = forwardedOwnerHint(q, peer)
 	q.RO = readOnlyExecRequest(r)
 	q.Principal = operationPrincipal(r)
 	body, err := json.Marshal(q)
@@ -295,8 +301,11 @@ func (s *Server) forwardOwnerRead(r *http.Request, q ownerRead, peer lookupPeer,
 		if !s.forwardViaNodeConn(conn, w, r, peer.target, peer.origin, body, ownerReadPath, true) {
 			return ownerReadReply{Failure: &readOffline}
 		}
-	} else if !s.forwardNodePeerRequest(w, r, peer.target, body, ownerReadPath) {
+	} else if !s.forwardNodePeerRequestPinned(w, r, peer.target, body, ownerReadPath, &peer) {
 		return ownerReadReply{Failure: &readOffline}
+	}
+	if q.Action == "task" {
+		return taskOwnerReadReply(w.Code, w.Body.Bytes(), q.ID, peer.id, r.Context().Err())
 	}
 	var reply ownerReadReply
 	if w.Code != http.StatusOK || decodeOwnerReply(w.Body.Bytes(), &reply) != nil || reply.ID != q.ID ||
@@ -304,6 +313,57 @@ func (s *Server) forwardOwnerRead(r *http.Request, q ownerRead, peer lookupPeer,
 		return ownerReadReply{Failure: &readOffline}
 	}
 	return reply
+}
+
+func forwardedOwnerHint(q ownerRead, peer lookupPeer) ownerHint {
+	hint := q.Hint
+	if peer.id != "" {
+		hint.OwnerID = peer.id
+	} else if hint.OwnerTarget == "" {
+		hint.OwnerTarget = peer.target
+	}
+	if q.Action == "task" {
+		// The ingress compared the receipt endpoint with its configured route.
+		// The route can be a TLS/relay alias not configured on the owner. The
+		// owner (including 1279) still checks the exact target and/or owner ID,
+		// caller principal and receipt ACL. The endpoint isn't an identity.
+		hint.OwnerEndpoint = ""
+	}
+	return hint
+}
+
+func taskOwnerReadReply(status int, body []byte, id, ownerID string, requestErr error) ownerReadReply {
+	var reply ownerReadReply
+	switch status {
+	case http.StatusOK:
+		if decodeOwnerReply(body, &reply) == nil && reply.ID == id &&
+			(ownerID == "" || reply.OwnerID == ownerID) && (reply.Value == nil) != (reply.Failure == nil) {
+			return reply
+		}
+		return ownerReadReply{Failure: &readProtocol}
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return ownerReadReply{Failure: &readRejected}
+	case http.StatusServiceUnavailable:
+		var refused lookupFailure
+		// The 1279 owner used the same status/code for both identity and
+		// caller-principal mismatches. Do not invent a finer diagnosis.
+		if json.Unmarshal(body, &refused) == nil && refused.Code == readOffline.Code {
+			return ownerReadReply{Failure: &readRejected}
+		}
+	case http.StatusGatewayTimeout:
+		return ownerReadReply{Failure: &readTimeout}
+	case http.StatusBadGateway:
+		var failure struct{ Detail string }
+		if json.Unmarshal(body, &failure) == nil && failure.Detail == "node peer redirects are forbidden" {
+			return ownerReadReply{Failure: &readProtocol}
+		}
+	case http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed:
+		return ownerReadReply{Failure: &readProtocol}
+	}
+	if errors.Is(requestErr, context.DeadlineExceeded) {
+		return ownerReadReply{Failure: &readTimeout}
+	}
+	return ownerReadReply{Failure: &readOffline}
 }
 
 func decodeOwnerReply(data []byte, reply *ownerReadReply) error {

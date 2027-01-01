@@ -332,6 +332,26 @@ jobs:
       run: |
         go -C go-hub build -o "$RUNNER_TEMP/gptadmin-node" ./cmd/gptadmin-node
         python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --file-share --share-bytes 1073741824
+    - name: Read remote receipts from current and previous non-voting nodes
+      if: runner.os == 'Linux' && matrix.shard == 0
+      timeout-minutes: 3
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        current="$RUNNER_TEMP/gptadmin-node"
+        probe=tests/e2e/node/peer_run.py
+        python3 -B "$probe" "$current" --protocol mcp --task-receipt-only
+        old="$(mktemp -d)"
+        trap 'rm -rf -- "$old"' EXIT
+        version="$(cat VERSION)"
+        gh api "repos/megamen32/bezhands/releases/tags/v$((version - 1))" | jq -s '[.]' > "$old/release.json"
+        previous="$(python3 tools/select_node_upgrade_base.py "$version" < "$old/release.json")"
+        read -r tag sha archive <<< "$previous"
+        curl --fail --location --retry 2 --max-time 60 \
+          "https://github.com/megamen32/bezhands/releases/download/$tag/$archive" --output "$old/previous.tar.gz"
+        printf '%s  %s\n' "$sha" "$old/previous.tar.gz" | sha256sum --check
+        tar -xzf "$old/previous.tar.gz" -C "$old" bin/gptadmin-node
+        python3 -B "$probe" "$current" --protocol mcp --task-receipt-only --owner-binary "$old/bin/gptadmin-node"
     - name: Run every test in its deterministic shard
       env:
         SHARD: ${{ matrix.shard }}

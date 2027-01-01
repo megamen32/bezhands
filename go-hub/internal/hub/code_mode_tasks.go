@@ -21,9 +21,9 @@ func (b *codeModeBridge) createdTask(r *http.Request, response map[string]any, t
 	hint := lookupHint(response)
 	reply := b.server.lookupOwner(r, ownerRead{Action: "task", ID: id, Hint: hint})
 	if reply.Failure != nil {
-		return nil, true, b.fail(reply.Failure.Code, reply.Failure.Message, map[string]any{
+		return nil, true, b.fail(reply.Failure.Code, "Task was accepted. Read its receipt without starting it again. "+reply.Failure.Message, map[string]any{
 			"taskId": id, "owner_id": hint.OwnerID, "owner_target": hint.OwnerTarget, "owner_endpoint": hint.OwnerEndpoint,
-			"retryable": reply.Failure.Retryable, "target": target, "tool": tool,
+			"retryable": reply.Failure.Retryable, "target": target, "tool": tool, "accepted": true,
 		})
 	}
 	task := cloneMap(mapValue(reply.Value))
@@ -114,9 +114,16 @@ func (b *codeModeBridge) task(this *qjs.This) (*qjs.Value, error) {
 			}
 			task = mapValue(value)
 		} else {
-			reply := b.server.lookupOwner(request, ownerRead{Action: "task", ID: id, Hint: lookupHint(args)})
-			if reply.Failure != nil {
-				return nil, b.lookupError(reply.Failure, id)
+			hint := lookupHint(args)
+			reply := b.server.lookupOwner(request, ownerRead{Action: "task", ID: id, Hint: hint})
+			if failure := reply.Failure; failure != nil {
+				switch failure.Code {
+				case readOffline.Code, readRejected.Code, readProtocol.Code, readTimeout.Code:
+					receipt := ownerHintArgs(hint)
+					receipt["taskId"], receipt["retryable"], receipt["read_only_recovery"] = id, failure.Retryable, true
+					return nil, b.fail(failure.Code, failure.Message, receipt)
+				}
+				return nil, b.lookupError(failure, id)
 			}
 			task = mapValue(reply.Value)
 		}

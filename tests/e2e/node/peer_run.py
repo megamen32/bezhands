@@ -224,9 +224,12 @@ def run_canary(binary, protocol, legacy_probe=None, file_share=False, share_byte
             node['env'] = env
             node['log'] = (directory / 'runtime.log').open('w')
             node['reservation'].close()
-            if task_receipt_only and name == 'nodeB':
-                # The enrolled route is a public TLS alias, not the owner's listener.
-                env['GPTADMIN_NODE_PUBLIC_URL'] = node['origin']
+            if task_receipt_only:
+                # The scenario exercises receipt routing, not instruction delivery.
+                env['GPTADMIN_INSTRUCTION_CONTEXT_REQUIRED'] = '0'
+                if name == 'nodeB':
+                    # The enrolled route is a public TLS alias, not the owner's listener.
+                    env['GPTADMIN_NODE_PUBLIC_URL'] = node['origin']
             executable = owner_binary if name == 'nodeB' and owner_binary else binary
             node['proc'] = subprocess.Popen([str(executable)], cwd=directory, env=env,
                                             stdout=node['log'], stderr=node['log'])
@@ -316,7 +319,8 @@ def run_canary(binary, protocol, legacy_probe=None, file_share=False, share_byte
             else:
                 raise AssertionError('remote task did not reach a terminal state')
             assert waited['taskId'] == task['taskId'] and waited['status'] == 'completed', waited
-            assert marker in json.dumps(waited['result']), waited
+            result = waited['result']
+            assert result['stdout'].strip() == marker and result['returncode'] == 0, waited
             assert (nodes['nodeB']['directory'] / 'task-marker.txt').read_text().splitlines() == [marker]
             assert not (nodes['nodeA']['directory'] / 'task-marker.txt').exists()
             print('Remote task receipt: completion and output read through the Hub; executed once.')
