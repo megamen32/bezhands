@@ -42,7 +42,15 @@ def test_release_builds_overlap_ci_and_native_lifecycle_precedes_upload():
     assert set(names) <= set(ci["jobs"]["ci-gate"]["needs"])
     assert set(ci["jobs"]["ci-gate"]["needs"]) == set(ci["jobs"]) - {"ci-gate"}
     job = groups[0]
-    profile = {key: value for key, value in groups[1].items() if key not in {"needs", "strategy"}}
+    # Android waits for its direct artifact producer because the skipped
+    # classifier must not implicitly skip a full-tier release job.
+    full_if = groups[0]["if"]
+    assert groups[2]["if"] == full_if
+    assert groups[1]["if"] == (
+        "${{ !cancelled() && " + full_if.removeprefix("${{ ").removesuffix(" }}")
+        + " && needs.node-artifact.result == 'success' }}"
+    )
+    profile = {key: value for key, value in groups[1].items() if key not in {"needs", "strategy", "if"}}
     assert profile["timeout-minutes"] == 15
     rust = {
         "name": "Install pinned Rust toolchain for the full Ubuntu MeshD bundle",
@@ -52,7 +60,7 @@ def test_release_builds_overlap_ci_and_native_lifecycle_precedes_upload():
     critical = {**profile, "timeout-minutes": 40, "steps": [rust, *profile["steps"]]}
     for group in groups:
         expected = critical if group is job else profile
-        assert {key: value for key, value in group.items() if key not in {"needs", "strategy"}} == expected
+        assert {key: value for key, value in group.items() if key not in {"needs", "strategy", "if"}} == expected
         assert group["permissions"] == {"contents": "read", "actions": "read"}
         assert group["strategy"]["fail-fast"] is False
         assert group["env"]["PUBLIC_SOURCE"] == "${{ github.sha }}"

@@ -58,7 +58,7 @@ class NodeAcceptanceSplit(unittest.TestCase):
         self.assertIn("needs.changes.result == 'skipped'", python['if'])
         initial = {name: job for name,job in self.jobs.items()
                    if name not in {'changes', 'go-cross-compile-platforms'}
-                   and job.get('needs') in (None, 'changes')}
+                   and job.get('needs') in (None, 'changes', ['changes'])}
         self.assertEqual(set(initial), {'go-unit-tests','node-artifact',
             'candidate-client-contract','macos-release-packages','public-python','release-platform-critical'})
         def expanded(job):

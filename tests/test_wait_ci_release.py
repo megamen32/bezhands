@@ -342,7 +342,7 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
     assert "needs.changes.result == 'skipped'" in jobs["public-python"]["if"]
     initial = {name: job for name, job in jobs.items()
                if name not in {"changes", "go-cross-compile-platforms"}
-               and job.get("needs") in (None, "changes")}
+               and job.get("needs") in (None, "changes", ["changes"])}
     assert set(initial) == {"go-unit-tests", "node-artifact",
                             "candidate-client-contract", "macos-release-packages",
                             "public-python", "release-platform-critical"}
