@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   focused:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -24,7 +24,7 @@ jobs:
           bwrap --unshare-user --unshare-net --uid 0 --gid 0 --cap-drop ALL --ro-bind / / --dev /dev python3 -c 'import socket; socket.socket().bind(("127.0.0.1", 18443))'
       - name: Read through unchanged 1280-dev.2 into published 1279
         run: |
-          archive=bezhands-full-linux-amd64.tar.gz
+          archive=bezhands-full-linux-arm64.tar.gz
           fixture=$(mktemp -d "$RUNNER_TEMP/receipt-red.XXXXXX")
           fetch() {
             local tag=$1 sha=$2
@@ -35,6 +35,6 @@ jobs:
             tar -xzf "$fixture/$tag/$archive" -C "$fixture/$tag" bin/gptadmin-node
           }
           candidate=v1280-dev.2-43611aef2f98
-          fetch "$candidate" fdcf2b577560621ddb822249aca34e86df3704c1a242b165606b6983408d77f1
-          fetch v1279 c4ccc75ad748f5b1012e24f0089300b5394e098f88c65a7279ad06388355ed7e
+          fetch "$candidate" 555b9d33250fdf014aaac3cbcc8f3f8a5c8776510b7e019c9416703535d45dae
+          fetch v1279 1fc2dd231361a3f91710efdc1efa064b86c1d0d61aab34ea131a72eada3de0e7
           python3 -B tests/e2e/node/peer_run.py "$fixture/$candidate/bin/gptadmin-node" --protocol mcp --task-owner "$fixture/v1279/bin/gptadmin-node"
