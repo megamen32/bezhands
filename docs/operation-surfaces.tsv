@@ -135,12 +135,10 @@ HTTP	go-hub/internal/hub	* /admin/api/clients	s.requireCtl(s.adminClients))	serv
 HTTP	go-hub/internal/hub	* /admin/api/jobs	s.requireCtl(s.adminJobs))	server.go:adminJobs	8eee0f1757499a28	no verified counterpart
 HTTP	go-hub/internal/hub	* /admin/api/node/planned-capability	s.plannedCapabilityHTTP)	planned_capability.go:plannedCapabilityHTTP	ec5afa04c526138b	no verified counterpart
 HTTP	go-hub/internal/hub	* /admin/api/nodes/file-stream	s.acceptFileShareStream)	file_share_tunnel.go:acceptFileShareStream	3384ddbc375794e4	no verified counterpart
-HTTP	go-hub/internal/hub	* /admin/api/overview	s.requireCtl(s.adminOverview))	server.go:adminOverview	d3dffeb095a7c679	related: local vs remote status
+HTTP	go-hub/internal/hub	* /admin/api/overview	s.requireCtl(s.adminOverview))	server.go:adminOverview	214e1b01f370af6c	related: local vs remote status
 HTTP	go-hub/internal/hub	* /admin/expose-auth	s.exposeAuthHTTP)	expose.go:exposeAuthHTTP	a0784879049fdc78	no verified counterpart
 HTTP	go-hub/internal/hub	* /admin/legacy/	s.adminLegacyStatic)	server.go:adminLegacyStatic	9059c674e41c704d	no verified counterpart
 HTTP	go-hub/internal/hub	* /admin/logout	s.adminLogout)	server.go:adminLogout	16a18f40e8187bb0	no verified counterpart
-HTTP	go-hub/internal/hub	* /artifacts/rootd.json	s.requireArtifact(s.shellmcpArtifactManifest))	server.go:shellmcpArtifactManifest	d1940ba9e8963aba	alias: executor manifest
-HTTP	go-hub/internal/hub	* /artifacts/rootd.tar.gz	s.requireArtifact(s.shellmcpArtifactDownload))	server.go:shellmcpArtifactDownload	0b98d042245e7416	alias: executor download
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp-android-arm64.bin	s.requireArtifact(s.androidShellmcpArtifactDownload))	server.go:androidShellmcpArtifactDownload	f92df04bbb791391	no verified counterpart
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp-android-arm64.json	s.requireArtifact(s.androidShellmcpArtifactManifest))	server.go:androidShellmcpArtifactManifest	ce99ad2b1647d5ae	no verified counterpart
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp.json	s.requireArtifact(s.shellmcpArtifactManifest))	server.go:shellmcpArtifactManifest	d1940ba9e8963aba	alias: executor manifest
@@ -152,7 +150,6 @@ HTTP	go-hub/internal/hub	* /livez	s.livez)	server.go:livez	e5c12542303c58eb	no v
 HTTP	go-hub/internal/hub	* /mcp-relay/agents	s.requireCtl(s.mcpRelayAgents))	server.go:mcpRelayAgents	fde98b5b3c55d3e1	related: relay agents
 HTTP	go-hub/internal/hub	* /mcp-relay/get_mcp_job/	s.requireCtl(s.mcpRelayJob))	server.go:mcpRelayJob	fcff3fd19262e575	related: job receipt
 HTTP	go-hub/internal/hub	* /mcp-relay/job/	s.requireCtl(s.mcpRelayJob))	server.go:mcpRelayJob	fcff3fd19262e575	related: job receipt; published: GET /mcp-relay/job/{job_id}
-HTTP	go-hub/internal/hub	* /mcp-relay/list_mcp_agents	s.requireCtl(s.mcpRelayAgents))	server.go:mcpRelayAgents	fde98b5b3c55d3e1	related: relay agents
 HTTP	go-hub/internal/hub	* /mcp-relay/list_mcp_servers	s.requireCtl(s.mcpRelayServers))	server.go:mcpRelayServers	923a7dd5f66cd7b1	related: local vs relay discovery
 HTTP	go-hub/internal/hub	* /mcp-relay/servers	s.requireCtl(s.mcpRelayServers))	server.go:mcpRelayServers	923a7dd5f66cd7b1	related: local vs relay discovery; published: GET /mcp-relay/servers
 HTTP	go-hub/internal/hub	* /version	s.version)	server.go:version	7afc6d30a3e5b66f	related: build identity
@@ -288,7 +285,7 @@ HTTP	go-hub/internal/hub	POST /admin/api/servers/resources	s.requireCtl(s.adminS
 HTTP	go-hub/internal/hub	POST /admin/api/settings	s.requireCtl(s.adminSettings))	server.go:adminSettings	d5720715252b79b9	related: settings write
 HTTP	go-hub/internal/hub	POST /admin/api/settings/rollback	s.requireCtl(s.adminSettingsRollback))	server.go:adminSettingsRollback	bbb6cb24e1575cf2	related: settings rollback
 HTTP	go-hub/internal/hub	POST /admin/api/telemetry/event	s.requireCtl(s.adminTelemetry))	telemetry.go:adminTelemetry	7fcf4ed19d94f83e	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/update	s.requireCtl(s.adminTriggerUpdate))	server.go:adminTriggerUpdate	a7287cecfec44135	partial: legacy launcher
+HTTP	go-hub/internal/hub	POST /admin/api/update	s.requireCtl(s.adminTriggerUpdate))	server.go:adminTriggerUpdate	1953005019395c5b	partial: legacy launcher
 HTTP	go-hub/internal/hub	POST /admin/login	s.adminLogin)	server.go:adminLogin	ee72bb3878d01248	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
 HTTP	go-hub/internal/hub	POST /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
@@ -305,7 +302,7 @@ HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/shell/write	s.cloudOSShellWrite)	
 HTTP	go-hub/internal/hub	POST /authorize	s.oauthAuthorize)	server.go:oauthAuthorize	a19fa349b4fd2b52	alias: authorization
 HTTP	go-hub/internal/hub	POST /bulk/exec	s.requireCtl(s.bulkExec))	server.go:bulkExec	10cb95b0fda59598	related: shell execution
 HTTP	go-hub/internal/hub	POST /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	5f89a7050d9ca5f2	no verified counterpart
-HTTP	go-hub/internal/hub	POST /heartbeat	s.requireShell(s.heartbeat))	server.go:heartbeat	548803ab2ed3cd74	no verified counterpart
+HTTP	go-hub/internal/hub	POST /heartbeat	s.requireShell(s.heartbeat))	server.go:heartbeat	4a7e5ea49f739bb7	no verified counterpart
 HTTP	go-hub/internal/hub	POST /internal/ordered/sync	s.orderedSync)	ordered_control.go:orderedSync	4b5ee37fd6ad0546	no verified counterpart
 HTTP	go-hub/internal/hub	POST /internal/owner/read	s.ownerReadHTTP)	owner_lookup.go:ownerReadHTTP	4a2d0c517f0538a2	no verified counterpart
 HTTP	go-hub/internal/hub	POST /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	f4cad1bdaf3d1b4c	no verified counterpart
