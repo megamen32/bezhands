@@ -912,7 +912,6 @@ class RefreshInstalledHelpersTest(unittest.TestCase):
             root = Path(tmp)
             verified = self._verified_root(root / 'verified')
             destination = root / 'helpers'
-            destination.mkdir()
             mgr.refresh_installed_helpers(verified, destination=destination)
             for name in ('gptadmin_node_manage.py', 'gptadmin_node_probe.py', 'gptadmin_node_autoupdate.py', 'gptadmin_dns_sweb.py'):
                 self.assertEqual((destination / name).read_text(encoding='utf-8'), '# %s\n' % name)
@@ -924,12 +923,13 @@ class RefreshInstalledHelpersTest(unittest.TestCase):
             (verified / 'scripts' / 'gptadmin_node_manage.py').write_bytes(
                 Path(mgr.__file__).read_bytes())
             destination = root / 'helpers'
-            destination.mkdir()
             previous_umask = os.umask(0o077)
             try:
                 mgr.refresh_installed_helpers(verified, destination=destination)
             finally:
                 os.umask(previous_umask)
+            self.assertTrue(destination.is_dir())
+            self.assertFalse(destination.stat().st_mode & 0o022)
             for path in destination.iterdir():
                 expected = 0o755 if path.name == 'gptadmin_dns_sweb.py' else 0o644
                 with self.subTest(helper=path.name):
@@ -948,6 +948,7 @@ class RefreshInstalledHelpersTest(unittest.TestCase):
             (verified / 'scripts' / 'gptadmin_node_manage.py').write_text('# x\n', encoding='utf-8')
             destination = root / 'helpers'
             destination.mkdir()
+            destination.chmod(0o755)
             with self.assertRaises(mgr.PreflightError):
                 mgr.refresh_installed_helpers(verified, destination=destination)
 
@@ -962,7 +963,18 @@ class RefreshInstalledHelpersTest(unittest.TestCase):
             target.symlink_to(real)
             destination = root / 'helpers'
             destination.mkdir()
+            destination.chmod(0o755)
             with self.assertRaises(mgr.PreflightError):
+                mgr.refresh_installed_helpers(verified, destination=destination)
+
+    def test_group_writable_destination_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            verified = self._verified_root(root / 'verified')
+            destination = root / 'helpers'
+            destination.mkdir()
+            destination.chmod(0o775)
+            with self.assertRaisesRegex(mgr.PreflightError, 'directory is not protected'):
                 mgr.refresh_installed_helpers(verified, destination=destination)
 
 
