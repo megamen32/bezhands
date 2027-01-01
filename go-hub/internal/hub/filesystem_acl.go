@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -339,6 +340,14 @@ func (s *Server) validateFilesystemACLJobLocked(job *shellJob, argsDigest string
 		return errors.New("filesystem ACL target does not match executor")
 	}
 	profile, ok := s.accessProfiles[policy.ProfileID]
+	standby := standbyBinding{}
+	if s.localStandby() {
+		bundle, _ := s.connectionRights.current()
+		if standby = bundle.standbyCaller(job.Caller); standby.ProfileID != policy.ProfileID {
+			return errors.New("filesystem ACL caller binding changed after enqueue")
+		}
+		profile, ok = bundle.Profiles[policy.ProfileID]
+	}
 	if policy.Version == fullInspectionACLVersion && job.Caller != nil && job.Caller.ProfileID == "" {
 		profile = fullClientReadProfile(job.Caller)
 		ok = profile.ID == policy.ProfileID
@@ -357,7 +366,7 @@ func (s *Server) validateFilesystemACLJobLocked(job *shellJob, argsDigest string
 		}
 		binding := record.ProfileID
 		if binding == "" {
-			binding = s.oauthClients[c.ClientID].ProfileID
+			binding = cmp.Or(s.oauthClients[c.ClientID].ProfileID, standby.ProfileID)
 		}
 		if binding != c.ProfileID {
 			return errors.New("GrepMesh caller profile binding changed after enqueue")

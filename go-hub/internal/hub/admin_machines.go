@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -111,11 +112,19 @@ func clientUpdateView(meta map[string]any) map[string]any {
 	return map[string]any{"checked_at": checked, "state": firstString(meta, "self_repair_state"), "problem": firstString(meta, "self_repair_problem")}
 }
 
-func clientUpdateReason(update map[string]any, build, target int) string {
-	if build <= 0 || build >= target || firstString(update, "problem") == "" {
+func clientUpdateReason(update map[string]any, build, target int, full bool) string {
+	problem := firstString(update, "problem")
+	if problem == "" || build <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("Клиент не смог обновиться до %d и попробует снова: %s", target, firstString(update, "problem"))
+	// A full finds its next version itself. Nobody here knows which one it is.
+	if full {
+		return "Full не смог обновиться и попробует снова: " + problem
+	}
+	if build >= target {
+		return ""
+	}
+	return fmt.Sprintf("Клиент не смог обновиться до %d и попробует снова: %s", target, problem)
 }
 
 func machineStatusReason(o machineObservation, available bool) string {
@@ -236,22 +245,23 @@ func (s *Server) machineObservationsWithPhysicalID(physicalID string) ([]machine
 	// never hold both while projecting the inventory.
 	members := []nodeMember{}
 	s.membershipMu.Lock()
-	copyMember := func(m *nodeMember) {
-		if m != nil {
-			c := *m
-			c.ExecutorMeta = cloneMap(m.ExecutorMeta)
-			c.ExecutorCatalog = append([]nodeExecutorDescriptor(nil), m.ExecutorCatalog...)
-			members = append(members, c)
-		}
-	}
+	var source []*nodeMember
 	if s.membership != nil {
-		for _, m := range s.membership.Nodes {
-			copyMember(m)
-		}
+		source = memberRows(s.membership.Nodes)
 	} else if s.membershipView != nil {
-		for _, m := range s.membershipView.Nodes {
-			copyMember(m)
+		source = s.membershipView.Nodes
+	}
+	// A retired row stays on record for the mesh, but the panel must show one
+	// machine per name: the live keyed member, or the lone disabled one.
+	rows := slices.Values(source)
+	for _, m := range source {
+		if m == nil || leftoverSelfRow(m, rows) || retiredMembershipRow(m, rows) {
+			continue
 		}
+		c := *m
+		c.ExecutorMeta = cloneMap(m.ExecutorMeta)
+		c.ExecutorCatalog = append([]nodeExecutorDescriptor(nil), m.ExecutorCatalog...)
+		members = append(members, c)
 	}
 	s.membershipMu.Unlock()
 	s.mu.Lock()
@@ -301,6 +311,11 @@ func (s *Server) machineObservationsWithPhysicalID(physicalID string) ([]machine
 			(m.LocalFingerprint == pin["fingerprint"] || m.LocalFingerprint == "" && m.NodeID == s.authLocalID) {
 			m.HubBuildVersion = machineBuild(BuildVersion)
 			meta["build_version"] = localMachineShellBuild(s.agents[m.Name], pin)
+			if own := s.agents[m.Name]; localMachinePinMatches(own, pin) {
+				for _, key := range []string{"self_repair_state", "self_repair_problem", updateCheckedAt} {
+					meta[key] = own.Meta[key]
+				}
+			}
 			// This process is that member: it needs no heartbeat to know who and
 			// how alive it is, and its row must join the one of its own executor.
 			m.LocalID, m.LocalFingerprint = pin["server_id"], pin["fingerprint"]
@@ -577,9 +592,10 @@ func (s *Server) adminMachines(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		row["target_build_version"] = targetBuild
 		if row["status_reason"] == "" {
-			row["status_reason"] = clientUpdateReason(mapValue(row["client_update"]), intFromAny(row["shell_build_version"]), intFromAny(targetBuild))
+			row["status_reason"] = clientUpdateReason(mapValue(row["client_update"]), intFromAny(row["shell_build_version"]), intFromAny(targetBuild), intFromAny(row["hub_build_version"]) > 0)
 		}
 		s.memberTroubles.showRefusal(row, firstString(row, "primary_target"), s.now())
+		s.showSigner(row, firstString(row, "primary_target"))
 		if row["identity_verified"] == true {
 			verified++
 		}

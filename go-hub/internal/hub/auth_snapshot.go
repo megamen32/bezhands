@@ -403,6 +403,11 @@ func (s *Server) acquireAuthSnapshotAdmission(r *http.Request, guard *authAdmiss
 	guard.unlock = s.authMu.RUnlock
 	guard.mu.Unlock()
 	r = r.WithContext(context.WithValue(r.Context(), authAdmissionReleaseKey{}, guard))
+	if s.localStandby() {
+		// A standby keeps no copy of home's access and waits for none: each
+		// credential is checked against the signed decisions.
+		return r, nil
+	}
 	s.mu.Lock()
 	initialized := s.authInitialized
 	state := s.authState

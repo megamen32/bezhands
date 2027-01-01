@@ -47,9 +47,11 @@ type orderedControl struct {
 	rosterDomain      string
 	rosterFiles       rosterFiles
 	signedRoster      func() (verifiedRoster, error)
+	self              atomic.Pointer[rosterNode] // this node in the last accepted roster
 	mesh              *meshcore.Client
 	witnesses         singleflight.Group
 	doubted           atomic.Bool // no majority sees this node as the coordinator with the latest rights
+	turns             updateTurns
 	questioned        atomic.Bool // one member refused a vote, perhaps because it knows newer rights
 	sync              orderedSyncState
 	mirror            orderedMirror
@@ -251,9 +253,8 @@ func (s *Server) orderedNodeID() string {
 }
 
 func (s *Server) startOrdered(ctx context.Context) error {
-	// REMOVE_AFTER(1279): 1278 is the last version that could run on Raft.
 	if s.cfg.MeshMode == "raft" {
-		return errors.New("GPTADMIN_MESH_MODE=raft is gone: go back to 1.2.7.8, start it once with GPTADMIN_MESH_MODE=ordered, then update")
+		return errors.New("GPTADMIN_MESH_MODE=raft is unsupported: migrate on 1.2.7.8 with GPTADMIN_MESH_MODE=ordered, then update")
 	}
 	if s.cfg.MeshMode != "ordered" {
 		return nil
@@ -374,11 +375,18 @@ func (s *Server) startOrdered(ctx context.Context) error {
 		s.superviseOrdered(ctx, cfg)
 	}
 	if s.localStandby() {
+		r, _ := control.signedRoster()
+		if err := standbyStartProblem(s.cfg.OAuthClientSecret, os.Getenv("GPTADMIN_LEAF_HTTPS_ENTRY"), r.nodes[control.id], localAddresses(), entryAddresses(ctx, s.cfg.PublicOrigin)); err != nil {
+			return err
+		}
 		if err := s.clearStandbyCopies(); err != nil {
 			return err
 		}
 		s.serveOrderedMesh(ctx, cfg.ServiceSocket)
 		go s.maintainOrderedRoster(ctx)
+		if s.ordered.mesh != nil {
+			go vouchForNode(ctx, s.ordered.mesh)
+		}
 		return nil
 	}
 	if err := s.seedOrderedFromLocal(); err != nil {
@@ -397,13 +405,16 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	if err := s.applyOrderedMembers(); err != nil {
 		return err
 	}
+	s.startFloating(ctx)
 	go s.stateLocks.watch(ctx, stateLockInterval, s.takeStateLocks)
 	s.serveOrderedMesh(ctx, cfg.ServiceSocket)
 	if control.signedRoster != nil {
 		go s.maintainOrderedRoster(ctx)
 	}
 	if s.ordered.mesh != nil {
+		go vouchForNode(ctx, s.ordered.mesh)
 		go s.yieldStalledRole(ctx)
+		go s.followUpdateTurns(ctx)
 		if cfg.StatusFile != "" {
 			s.republishOrderedView(ctx, time.Second)
 			go s.mirrorOrderedStatus(ctx, time.Second, orderedStatusRefresh)
@@ -649,12 +660,22 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 			Write  *orderedWriteVote     `json:"ordered-write-v1"`
 			Renew  *renewalProposal      `json:"ordered-renew-v2"`
 			Rights *orderedRightsRequest `json:"ordered-rights-v1"`
+			Turn   *updateTurnAsk        `json:"node-update-turn-v1"`
+			Float  *floatingAsk          `json:"floating-mcp-v1"`
 		}
 		if json.Unmarshal(request.Body, &vote) != nil {
 			return
 		}
+		if vote.Turn != nil {
+			_, _ = conn.Write(orderedJSON(s.answerUpdateTurn(request.Peer, *vote.Turn)))
+			return
+		}
 		if vote.Rights != nil {
 			s.answerOrderedRights(conn, request.Peer, *vote.Rights)
+			return
+		}
+		if vote.Float != nil {
+			s.answerFloating(conn, request.Peer, *vote.Float)
 			return
 		}
 		if vote.Renew != nil {
@@ -688,7 +709,9 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 	}
 	if string(request.Body) == `"ordered-admission-v1"` {
 		if s.ordered.currentPeer(context.Background(), request.Peer) {
-			_, _ = conn.Write(orderedJSON(s.orderedAdmission()))
+			observation := s.orderedAdmission()
+			observation.Turns = true
+			_, _ = conn.Write(orderedJSON(observation))
 		}
 		return
 	}
@@ -705,16 +728,21 @@ func orderedJSON(value any) []byte {
 	return raw
 }
 func (s *Server) projectOrdered(records []controlstore.ControlRecord) error {
-	var registry, membership, toolLists bool
+	var registry, membership, toolLists, floats bool
 	for _, r := range records {
 		switch r.Namespace {
 		case connectionToolListsDomain:
 			toolLists = true
+		case floatingDomain:
+			floats = true
 		case "enrollment":
 			registry = true
 		case "member", "grant":
 			membership = true
 		}
+	}
+	if floats {
+		s.loadFloating()
 	}
 	if toolLists {
 		s.mu.Lock()

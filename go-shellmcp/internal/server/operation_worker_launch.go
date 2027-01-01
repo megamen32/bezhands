@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux || darwin || windows
 
 package server
 
@@ -180,6 +180,7 @@ func (s *Server) awaitDetachedOperation(ctx context.Context, root *os.Root, out 
 		}
 		switch status {
 		case workerReplayTerminal:
+			s.detachedWorkerMisses.Store(0)
 			terminal.Receipt.Portable = terminal.plain()
 			return terminal.Receipt, true
 		case workerNeverStarted:
@@ -191,13 +192,14 @@ func (s *Server) awaitDetachedOperation(ctx context.Context, root *os.Root, out 
 			if err := s.unbindDetachedOperation(record.Worker.PreparedUnit); err != nil {
 				return notStartedReceipt(out), true
 			}
-			s.pauseDetachedWorker(record.Job)
+			s.missDetachedWorker(record.Job)
 			return out, false
 		case workerOutcomeUnknown:
 			return operationFailure(out, "task_outcome_unknown"), true
 		}
 		if !started {
 			if started = s.reportDetachedStart(ctx, root, record); started {
+				s.detachedWorkerMisses.Store(0)
 				defer s.followDetachedCallback(record.Job)()
 			}
 		}
@@ -219,15 +221,25 @@ func (s *Server) awaitDetachedOperation(ctx context.Context, root *os.Root, out 
 	}
 }
 
-// detachedWorkerPause is how long commands take the ordinary path after a worker
-// could not start, so a broken supervisor does not delay every command.
-const detachedWorkerPause = 5 * time.Minute
+// detachedWorkerPause is how long commands take the ordinary path after
+// detachedWorkerMissLimit launches in a row did not start, so a broken
+// supervisor does not delay every command by detachedLaunchDeadline. A single
+// slow start, of a busy disk or manager, leaves the next command protected.
+const (
+	detachedWorkerPause     = 5 * time.Minute
+	detachedWorkerMissLimit = 3
+)
 
-func (s *Server) pauseDetachedWorker(job string) {
+func (s *Server) missDetachedWorker(job string) {
 	s.detachedWorkerFallbacks.Add(1)
 	s.detachedWorkerBudget.Store(nil)
+	if misses := s.detachedWorkerMisses.Add(1); misses < detachedWorkerMissLimit {
+		log.Printf("separate command worker did not start job=%s (%d in a row): this command does not survive a restart", job, misses)
+		return
+	}
+	s.detachedWorkerMisses.Store(0)
 	s.detachedWorkerPausedTo.Store(time.Now().Add(detachedWorkerPause).Unix())
-	log.Printf("separate command worker did not start job=%s: commands do not survive a restart for %s", job, detachedWorkerPause)
+	log.Printf("separate command worker did not start job=%s %d times in a row: commands do not survive a restart for %s", job, detachedWorkerMissLimit, detachedWorkerPause)
 }
 
 const detachedCancelWait = 5 * time.Second

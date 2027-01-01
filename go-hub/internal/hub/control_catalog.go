@@ -29,7 +29,6 @@ func (s *Server) controlCatalog(r *http.Request, target, section string) map[str
 	settings := redactControlValue(s.hubSettingsLocked())
 	schema := hubSettingsSchema()
 	shellRuntime := s.shellRuntimeSettingsLocked()
-	failover := s.failover
 	membershipMode := s.membershipModeLocked()
 	var descriptors []any
 	if strings.HasPrefix(target, "control:") && target != "control:hub" {
@@ -53,7 +52,6 @@ func (s *Server) controlCatalog(r *http.Request, target, section string) map[str
 	canWebhookRead := authorizeToolCall(r, "hub", webhookRoutesListTool) == nil
 	webhookWriters := allowedCatalogTools(r, "hub", webhookRouteCreateTool, webhookRouteReplaceTool, webhookRouteDeleteTool)
 	canWebhookWrite := len(webhookWriters) != 0
-	canFailoverRead := s.requestHasAdminRole(r) && profileAllowsTarget(r, "hub")
 	proxyReaders := allowedCatalogTools(r, "hub", "network_proxy_status", "network_access_status")
 	proxyWriters := allowedCatalogTools(r, "hub", "network_proxy_request", "network_proxy_approve", "network_proxy_issue", "network_proxy_revoke", "network_access_enable", "network_access_disable")
 	canProxyRead := len(proxyReaders) != 0
@@ -146,27 +144,6 @@ func (s *Server) controlCatalog(r *http.Request, target, section string) map[str
 		delete(proxy, "values")
 	}
 
-	failoverSection := map[string]any{
-		"id": "failover", "title": "Hub failover and mesh",
-		"scope": "Hub deployment topology",
-		"values": func() any {
-			if canFailoverRead {
-				return redactControlValue(failover)
-			}
-			return nil
-		}(),
-		"schema": failoverConfigSchema(), "writable": false, "access": map[string]any{"read": canFailoverRead, "write": false},
-		"capabilities":     []any{map[string]any{"name": "GET /admin/api/failover", "description": "Read current failover config and state; authenticated admin API", "schema": map[string]any{"type": "object"}}, map[string]any{"name": "PUT /admin/api/failover", "description": "Validate, persist, and apply failover configuration; authenticated admin API", "schema": failoverConfigSchema()}},
-		"writer":           "authenticated admin API PUT /admin/api/failover (outside MCP; this catalog cannot write it)",
-		"read_api":         []string{"authenticated admin API GET /admin/api/failover", "authenticated admin API GET /admin/api/failover/state"},
-		"persistence":      "failover_config.json and failover_state.json; config is loaded by Hub",
-		"restart_required": true,
-		"notes":            "This MCP catalog is read-only for failover. Use the existing admin API; no settings_set alias is provided.",
-	}
-	if !canFailoverRead {
-		delete(failoverSection, "values")
-	}
-
 	nodeSection := map[string]any{
 		"id": "node-shellmcp", "title": "ShellMCP node daemon and child MCP lifecycle",
 		"scope": "Selected control:<host> node; child MCP definitions belong to that node",
@@ -193,7 +170,7 @@ func (s *Server) controlCatalog(r *http.Request, target, section string) map[str
 	}
 
 	// Guidance is public product metadata. Report live membership only for the
-	// selected Hub, using the same scope as the failover reader.
+	// selected Hub and only to a caller with administrator access to it.
 	enroll := []any{
 		"On the managed computer: gptadmin setup --role executor --hub-url URL",
 		"On the managing Hub use exec: return await mcp.call('hub','pending',{}); match the displayed fingerprint to the device.",
@@ -242,7 +219,7 @@ func (s *Server) controlCatalog(r *http.Request, target, section string) map[str
 		"access_tools": allowedCatalogTools(r, "hub", "access_profiles", "access_clients"),
 		"references":   []string{"docs/NODE_PUBLIC_AUTOUPDATE.md", "docs/NODE_PEER_ROUTING.md", "docs/ACCESS_OPERATIONS.md"},
 	}
-	if (section == "" || section == "deployment") && target == "control:hub" && canFailoverRead {
+	if (section == "" || section == "deployment") && target == "control:hub" && s.requestHasAdminRole(r) && profileAllowsTarget(r, "hub") {
 		s.mu.Lock()
 		deployment["state"] = s.meshSummaryLocked()
 		s.mu.Unlock()
@@ -254,7 +231,7 @@ func (s *Server) controlCatalog(r *http.Request, target, section string) map[str
 		deployment["values"] = map[string]any{"membership_mode": membershipMode}
 	}
 	operations := map[string]any{"id": "operations", "title": "Registered business operations", "operations": s.visibleOperations(r, target)}
-	sections := []map[string]any{hubSection, nodeSection, webhooks, failoverSection, proxy, deployment, operations}
+	sections := []map[string]any{hubSection, nodeSection, webhooks, proxy, deployment, operations}
 	if section != "" {
 		available := make([]string, 0, len(sections))
 		for _, item := range sections {
@@ -321,14 +298,6 @@ func selectedToolDefinitions(definitions []map[string]any, names ...string) []ma
 		}
 	}
 	return result
-}
-
-func failoverConfigSchema() map[string]any {
-	return map[string]any{"type": "object", "properties": map[string]any{
-		"enabled": map[string]any{"type": "boolean"}, "primary_public_url": map[string]any{"type": "string"}, "primary_health_url": map[string]any{"type": "string"},
-		"primary_reclaim_url": map[string]any{"type": "string"}, "primary_reclaim_accept_url": map[string]any{"type": "string"}, "state_url": map[string]any{"type": "string"},
-		"reclaim_max_age_sec": map[string]any{"type": "integer"}, "check_interval_sec": map[string]any{"type": "integer"}, "public_confirm_timeout_sec": map[string]any{"type": "integer"}, "fail_count_base": map[string]any{"type": "integer"}, "promotion_cooldown_sec": map[string]any{"type": "integer"}, "deterministic_rank_backoff": map[string]any{"type": "boolean"}, "nodes": map[string]any{"type": "array", "items": map[string]any{"type": "object", "additionalProperties": true}},
-	}, "additionalProperties": false}
 }
 
 func redactControlValue(value any) any {

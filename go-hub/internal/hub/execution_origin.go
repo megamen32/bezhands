@@ -66,6 +66,12 @@ func (s *Server) withLaunchConnection(r *http.Request, claims map[string]any) *h
 	}
 	origin := launchConnection(id, tokenID, s.oauthClients, record, managed)
 	s.mu.Unlock()
+	if firstString(claims, "sub") == "standby" && s.localStandby() {
+		if tokenID != "" {
+			id = tokenID
+		}
+		origin = executionOrigin{ConnectionID: id, ConnectionName: id}
+	}
 	r = withOwnerChat(r, ownerChat{Is: !managed && registered && oauthHasOwnerRole(client), SecretSet: client.SecretSet})
 	r = r.WithContext(context.WithValue(r.Context(), personalRootKey{}, personal))
 	return r.WithContext(context.WithValue(r.Context(), launchConnectionKey{}, origin))

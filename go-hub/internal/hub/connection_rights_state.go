@@ -31,6 +31,7 @@ const (
 // file lock while holding mu, so the queue may read a record under Server.mu.
 type connectionRightsState struct {
 	delivery standbyDelivery
+	proofs   sync.Map // subject -> credential digest a connection showed this standby
 	refresh  sync.Mutex
 
 	mu      sync.RWMutex
@@ -346,6 +347,7 @@ func (s *Server) nodeConnectionRightsHTTP(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusConflict, map[string]any{"detail": "writer required"})
 		return
 	}
+	s.noteSigner(member.Name, r.URL.Query().Get("signer"))
 	if known, revision := r.URL.Query().Get("known"), s.settledConnectionRights(); !standby && known != "" && known == revision {
 		writeJSON(w, http.StatusOK, connectionRightsBundle{Schema: 1, Revision: revision, Unchanged: true})
 		return
@@ -370,6 +372,9 @@ func (s *Server) nodeConnectionRightsHTTP(w http.ResponseWriter, r *http.Request
 	}
 	if r.URL.Query().Get("known") == bundle.Revision {
 		bundle = connectionRightsBundle{Schema: 1, Revision: bundle.Revision, Unchanged: true}
+	}
+	if report := r.URL.Query().Get(standbyAccessParam); standby && report != "" {
+		bundle.StandbyAccess = s.recordStandbyAccess(member.Name, report)
 	}
 	writeJSON(w, http.StatusOK, bundle)
 }
@@ -405,8 +410,15 @@ func (s *Server) settledConnectionRights() string {
 // access gate, and a request already holds the shared one.
 func (s *Server) pullConnectionRights(client *http.Client, writer string, sync bool) {
 	known, _ := s.connectionRights.current()
-	raw, err := getNodeJSON(client, writer+connectionRightsPath+"?known="+url.QueryEscape(known.Revision),
-		"Bearer "+s.memberNodeKey(), connectionRightsLimit)
+	query := "?known=" + url.QueryEscape(known.Revision) + s.signerQuery()
+	var reported map[string]standbySignIn
+	if s.localStandby() {
+		var report string
+		if report, reported = standbyAccessReport(s.standbySignIns()); report != "" {
+			query += "&" + standbyAccessParam + "=" + report
+		}
+	}
+	raw, err := getNodeJSON(client, writer+connectionRightsPath+query, "Bearer "+s.memberNodeKey(), connectionRightsLimit)
 	var remote *nodeHTTPError
 	if errors.As(err, &remote) && remote.status == http.StatusNotFound {
 		s.connectionRights.report(nil)
@@ -415,6 +427,10 @@ func (s *Server) pullConnectionRights(client *http.Client, writer string, sync b
 	var bundle connectionRightsBundle
 	if err == nil {
 		err = json.Unmarshal(raw, &bundle)
+	}
+	if err == nil && bundle.StandbyAccess {
+		s.forgetStandbySignIns(reported)
+		bundle.StandbyAccess = false
 	}
 	if err == nil && !bundle.Unchanged {
 		// This node may lead next and will then sign from its own access state.

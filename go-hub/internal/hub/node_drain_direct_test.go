@@ -20,6 +20,7 @@ func directDrainFixture(t *testing.T, approval bool) (*Server, Agent, Agent, str
 	s := New(Config{ConfigDir: t.TempDir(), CtlToken: "direct-drain-owner",
 		OAuthClientSecret: "direct-drain-signing", PublicOrigin: "https://direct-drain.example",
 		MCPResource: "https://direct-drain.example", DefaultTimeout: time.Millisecond})
+	s.settings.Values[childCallWaitSetting] = 1
 	t.Cleanup(func() { _ = s.Close() })
 	parent := Agent{AgentID: "shell:direct-drain", Name: "direct-drain", Kind: "virtual_shell",
 		Status: "online", Meta: map[string]any{"approved": true,

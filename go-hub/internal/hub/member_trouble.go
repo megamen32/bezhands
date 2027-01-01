@@ -20,6 +20,8 @@ const (
 
 	troubleRights = "rights" // it does not take the network's current rights
 	troubleQueue  = "queue"  // it is not given its commands
+
+	troubleChildren = "children" // some of its MCP servers are hidden; shown at once
 )
 
 type memberTrouble struct {
@@ -34,12 +36,14 @@ type memberTroubles struct {
 	rows map[[2]string]memberTrouble
 }
 
-func (m *memberTroubles) note(target, kind, reason string, mark uint64, now time.Time) {
+// note reports whether this is a new trouble rather than the old one going on.
+func (m *memberTroubles) note(target, kind, reason string, mark uint64, now time.Time) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := [2]string{target, kind}
 	row, known := m.rows[key]
-	if !known || row.Mark != mark || now.Sub(row.Last) > memberTroubleFresh {
+	begun := !known || row.Mark != mark || now.Sub(row.Last) > memberTroubleFresh
+	if begun {
 		row = memberTrouble{Since: now, Mark: mark}
 	}
 	row.Last, row.Reason = now, reason
@@ -47,6 +51,14 @@ func (m *memberTroubles) note(target, kind, reason string, mark uint64, now time
 		m.rows = map[[2]string]memberTrouble{}
 	}
 	m.rows[key] = row
+	return begun
+}
+
+func (m *memberTroubles) lasts(target, kind string, now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, known := m.rows[[2]string{target, kind}]
+	return known && row.Last.Sub(row.Since) >= memberTroubleShown && now.Sub(row.Last) <= memberTroubleFresh
 }
 
 func (m *memberTroubles) clear(target, kind string) {
@@ -109,13 +121,35 @@ next:
 func (m *memberTroubles) text(target string, now time.Time) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, kind := range []string{troubleQueue, troubleRights} {
+	for _, kind := range []string{troubleQueue, troubleRights, troubleSigning} {
 		row, known := m.rows[[2]string{target, kind}]
 		if known && row.Last.Sub(row.Since) >= memberTroubleShown && now.Sub(row.Last) <= memberTroubleFresh {
 			return fmt.Sprintf("for %d min: %s", int(now.Sub(row.Since).Minutes()), row.Reason)
 		}
 	}
+	if row, known := m.rows[[2]string{target, troubleChildren}]; known && now.Sub(row.Last) <= memberTroubleFresh {
+		return row.Reason
+	}
 	return ""
+}
+
+// A machine asks for commands every few seconds. One refusal can be a change of
+// coordinator; a machine refused for longer would only pile commands up and run
+// them all at once later.
+const (
+	queueRefusedAfter = 10 * time.Second
+	queueRefusedFresh = 30 * time.Second
+)
+
+// queueRefusedNow says why this machine is not given its commands at present.
+func (m *memberTroubles) queueRefusedNow(target string, now time.Time) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, known := m.rows[[2]string{target, troubleQueue}]
+	if !known || row.Last.Sub(row.Since) < queueRefusedAfter || now.Sub(row.Last) > queueRefusedFresh {
+		return ""
+	}
+	return row.Reason
 }
 
 // noteMemberRights follows one heartbeat: a client may lag for a moment, but

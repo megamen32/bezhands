@@ -23,7 +23,7 @@ the bound credential, changing the requested identity, or bypassing the
 reader gate.
 
 If an approved follow-up is necessary, record only a bounded local refusal
-stage (shell admission, queue ownership, or forwarded response), the selected
+stage (shell admission or queue ownership), the selected
 credential class, and HTTP status. Keep the public error generic, and omit
 credentials, credential hashes, request queries and response bodies.
 
@@ -31,9 +31,9 @@ credentials, credential hashes, request queries and response bodies.
 
 The Hub's local service log records `durable_queue_probe_denied` only for
 401/403 on the existing durable-capability GET path. The `stage` enum
-distinguishes `require_shell`, `queue_ownership` and
-`forwarded_response`. The latter reports the reply seen by the forwarding
-Hub, not the underlying cause at the destination. `expected_credential`
+distinguishes `require_shell` and `queue_ownership`. The probe is not
+forwarded: a refusal by the coordinator reaches the executor with its poll,
+and the executor logs it. `expected_credential`
 describes the class selected by the Hub, not a received value or a verdict
 on that specific credential. Each stage emits at most one line per Hub
 process per minute. Request paths, target IDs, secret material and request

@@ -110,9 +110,11 @@ required = bundles | nodes | {n + '.sha256' for n in nodes} | {
     'bezhands-checksums.txt', 'bezhands-release-matrix.json', 'bezhands-desktop-installers.json',
     'bezhands-setup.exe', 'bezhands-setup.exe.sha256', 'bezhands-setup.exe.build.json'}
 
-def read(url, limit=8*1024*1024):
+def read(url, limit=8*1024*1024, quiet=False):
     path = pathlib.Path(tmp, 'metadata')
-    subprocess.run(['curl', '-fsSL', '--retry', '5', '--max-time', '45', url, '-o', str(path)], check=True)
+    # A refused GitHub API is expected (rate limit); the release feed answers instead.
+    subprocess.run(['curl', '-fsSL', '--retry', '5', '--max-time', '45', url, '-o', str(path)], check=True,
+                   stderr=subprocess.DEVNULL if quiet else None)
     if path.stat().st_size > limit: sys.exit('Release metadata exceeds installer limit')
     return path.read_bytes()
 
@@ -123,7 +125,7 @@ def next_version(versions):
 
 def api_versions():
     for page in itertools.count(1):
-        releases = json.loads(read(f'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page={page}'))
+        releases = json.loads(read(f'https://api.github.com/repos/megamen32/bezhands/releases?per_page=100&page={page}', quiet=True))
         if not isinstance(releases, list) or len(releases) > 100: sys.exit('Invalid release list')
         for release in releases:
             tag = release.get('tag_name', '')
@@ -292,6 +294,13 @@ if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
   export SHELLMCP_DEFAULT_HOME="${SHELLMCP_DEFAULT_HOME:-$_home}"
 fi
 
+# A person at a terminal on a fresh machine hears what happens before any download.
+if [ "$EXISTING_INSTALL" = "0" ] && [ -z "${GPTADMIN_INSTALL_SILENT:-}" ] && [ "${GPTADMIN_INSTALL_ACTION:-setup}" = "setup" ] \
+   && tty_usable && ! { [ "${GPTADMIN_INSTALL_ROLE:-}" = executor ] && [ -n "${GPTADMIN_SETUP_HUB_URL:-}" ]; }; then
+  echo "BezHands: сначала скачаю программу установки из GitHub и положу команду bezhands в $CLI_PATH."
+  echo "Потом покажу, что именно и куда будет установлено, и спрошу, продолжать ли."
+  echo
+fi
 mkdir -p "$INSTALL_DIR" "$(dirname "$CLI_PATH")"
 TMP_DIR="$(mktemp -d)"
 _cli_tmp=""
@@ -407,6 +416,7 @@ if [ -z "$ACTION" ] && [ "$EXISTING_INSTALL" = "1" ]; then
     echo "Найдена существующая установка BezHands: $ENV_FILE"
     echo "  1) Обновить существующую установку in-place (по умолчанию)"
     echo "  2) Запустить полный setup заново"
+    echo "  Не знаете — выбирайте 1: настройки и подключения сохранятся."
     printf "Ваш выбор [1]: " > /dev/tty
     read -r _choice < /dev/tty || _choice=""
     case "${_choice:-1}" in
@@ -441,16 +451,21 @@ elif [ "$ACTION" = "setup" ]; then
     esac
     "$CLI_PATH" "${_setup_args[@]}" || err "setup failed"
   elif [ -t 0 ]; then
+    _told_next_step=1
     "$CLI_PATH" setup --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL" || err "setup failed"
   else
+    _told_next_step=1
     "$CLI_PATH" setup --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL" < /dev/tty || err "setup failed"
   fi
 else
   err "unknown GPTADMIN_INSTALL_ACTION=$ACTION (use update or setup)"
 fi
 
+# An interactive setup has just ended with its one next step; keep it the last line.
+[ -n "${_told_next_step:-}" ] && exit 0
 cat <<EOF
-\n✅ BezHands CLI установлен: $CLI_PATH
+
+✅ BezHands CLI установлен: $CLI_PATH
 Режим установки: $INSTALL_MODE
 Настройка ролей: bezhands setup --help
 Пакет: ${_verified_package_url:-$PKG_ALL_URL}

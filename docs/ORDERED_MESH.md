@@ -78,7 +78,8 @@ failure to establish an agreed writer, `coordinator_disagreement` and
 `coordinator_in_transition` are views that have not converged, such as a member
 that still waits before it gives a returning owner its role back, `writer_behind`
 and `divergent_authority` are a returning owner behind this reader,
-`writer_not_writable` is the routed writer before its own authority is ready.
+`writer_not_writable` is the routed writer before its own authority is ready. The
+resolver names it too when the coordinator answers that its rights are not confirmed yet.
 Log `$gptadmin_writer_reason` beside the request to attribute a 503 window
 instead of guessing.
 
@@ -86,6 +87,11 @@ The resolver asks the signed roster, ignoring the legacy fixed `peer` selector.
 It retries a failed read of the nominated writer once within the existing witness
 deadline, and asks a writer that said nothing again while its budget lasts
 (`writer_unanswered`). A conflicting observation is not retried.
+
+The Hub keeps a copy of the view that its MeshD publishes and routes only while
+the copy and the live view name the same coordinator. When they differ it renews
+the copy at once instead of waiting for the next round of a second, and looks again
+at most 100 ms later, so a request that meets a change of the role is not held for longer.
 
 A member writes several files when rights change, and a loaded disk can hold
 that for seconds. Meanwhile it states the authority being replaced, for routing
@@ -109,6 +115,18 @@ goes to the next candidate, which still needs its majority before it writes. The
 withdrawal ends 5 minutes after the last sign of a stopped disk, so a series of
 pauses moves the role once. Shorter pauses never move it. While any live member
 runs a MeshD without this call, the role stays where it is.
+
+A process that hangs as a whole can ask for nothing. So a node, whether it may
+lead or not, tells its MeshD every 2 seconds that it runs (`POST /v1/ready`),
+from a loop that waits for no lock and no disk. After 10 seconds of silence the
+MeshD withdraws the node by itself, until it hears from it again. After 5 minutes
+it ends the process: SIGABRT first, which leaves the stacks of a process that
+still runs in the journal, SIGKILL 10 seconds later. The service manager then
+starts the node again. That happens once an hour at most, also when both
+processes are new: a node that hangs again only stays withdrawn. A start and an orderly stop are not watched, and a slow or
+stopped disk never leads here. If the process runs, but its state locks stay
+taken for 5 minutes while no call for a file is under way, its requests wait for
+each other: it writes its stacks and ends itself.
 
 A change of rights that takes longer than a second asks the majority again before
 it counts. When the role moved meanwhile, the former coordinator puts its previous

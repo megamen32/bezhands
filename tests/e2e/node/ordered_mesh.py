@@ -48,7 +48,7 @@ def stop(proc):
         proc.wait()
 
 
-def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False, member_urls=()):
+def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False, member_urls=(), standby=False):
     try:
         assert os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino
     except PermissionError:
@@ -64,7 +64,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
     run("ip","addr","add","192.0.2.1/24","dev","lan")
     run("ip","link","set","lan","up")
     namespaces = []
-    for i in range(3 if third_member else 2):
+    for i in range((3 if third_member else 2) + standby):
         keeper = sp.Popen(["unshare","-n","sleep","infinity"])
         stack.callback(stop, keeper)
         path = f"/proc/{keeper.pid}/ns/net"
@@ -126,6 +126,17 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
             extra += ',DNS:localhost'
         (d/"ext").write_text(f"subjectAltName=DNS:{name}.test{extra}\nextendedKeyUsage=serverAuth,clientAuth\nauthorityKeyIdentifier=keyid\n")
         run("openssl","x509","-req","-in",d/"req","-CA",ca,"-CAkey",str(ca)+".key","-CAcreateserial","-days","1","-extfile",d/"ext","-out",d/"tls.crt")
+    spare = []
+    if standby:
+        # A standby outside home: in the signed list, started by the scenario.
+        assert entry and direct and third_member
+        d, addr = root/'d', '192.0.2.5'
+        d.mkdir(mode=0o700)
+        spare.append(dict(name='d', node_id=keygen(d/'node.key'), priority=4, roles=['standby'], addrs_hint=[f'{addr}:4104']))
+        run('openssl','req','-newkey','rsa:2048','-nodes','-subj','/CN=d.test','-keyout',d/'tls.key','-out',d/'req')
+        (d/'ext').write_text(f'subjectAltName=DNS:d.test,IP:{addr},DNS:localhost\nextendedKeyUsage=serverAuth,clientAuth\nauthorityKeyIdentifier=keyid\n')
+        run('openssl','x509','-req','-in',d/'req','-CA',ca,'-CAkey',str(ca)+'.key','-CAcreateserial','-days','1','-extfile',d/'ext','-out',d/'tls.crt')
+        (d/'standby.json').write_text(json.dumps(dict(spare[0], domain=domain)))
     relays = []
     relay_binary = os.environ.get("GPTADMIN_QA_MESH_COMMANDS")
     if relay_binary:
@@ -146,7 +157,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
                     addrs_hint=['192.0.2.1:4103'])
         (root/'draft').write_text(json.dumps(dict(draft, nodes=[nodes[0], edge])))
         (leaf/'signed').write_bytes(run(signer,'sign',root/'draft','--key',root/'domain.key'))
-        draft.update(serial=2, nodes=nodes+[edge])
+        draft.update(serial=2, nodes=nodes+[edge]+spare)
         (leaf/'ordered.json').write_text(json.dumps(dict(node_id=edge['node_id'], mesh_socket=str(leaf/'core.sock'),
             observer_config=str(leaf/'meshd.toml'), status_file=str(leaf/'status'))))
         observer = dict(key_path=str(leaf/'node.key'),domain_pubkey=domain,roster_file=str(leaf/'signed'),
@@ -246,13 +257,13 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
                        GPTADMIN_ORIGIN_TLS_KEY=str(d/'tls.key'), GPTADMIN_NODE_PUBLIC_URL=f'https://{addr}:{4300+i}',
                        GPTADMIN_NODE_WRITER_CONNECT_TO='192.0.2.2')
             if entry:
-                env.update(GPTADMIN_HTTPS_ENTRY='1', GPTADMIN_ORIGIN_TLS_HOSTS=addr+',localhost')
+                env.update(GPTADMIN_ORIGIN_TLS_HOSTS=addr+',localhost')
             if i == 1:
                 env['GPTADMIN_NODE_PEERS'] = json.dumps({'shell:a': {'url': writer_url, 'connect_to': '192.0.2.2'}})
         if connection_rights:
             # The older fallback would admit an OAuth client by itself.
             env['GPTADMIN_READER_OFFLINE_SHARED_SIGNER'] = '0'
-        if client_access or expose_recovery or connection_rights:
+        if client_access or expose_recovery or connection_rights or standby:
             env.update(ADMIN_PASSWORD=browser_password, GPTADMIN_PUBLIC_DIR=str(binary.parent.parent / 'public'))
         if i:
             env["GPTADMIN_AUTH_SOURCE_ID"] = source

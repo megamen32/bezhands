@@ -73,10 +73,10 @@ def _node_release_packages(root: Path, source: str = SOURCE,
             for member in required:
                 if member.startswith('bin/'):
                     files[member] = header + member.encode()
-            mesh_bundle = platform == 'linux' and arch == 'amd64'
+            mesh_bundle = platform == 'linux'
             if mesh_bundle:
-                elf_amd64 = b'\x7fELF\x02\x01' + bytes(12) + b'\x3e\x00'
-                files.update({member: elf_amd64 + member.encode() for member in release.node.ORDERED_FILES})
+                elf = b'\x7fELF\x02\x01' + bytes(12) + {'amd64': b'\x3e\x00', 'arm64': b'\xb7\x00'}[arch]
+                files.update({member: elf + member.encode() for member in release.node.ORDERED_FILES})
             manifest = {
                 'schema': 'gptadmin.node-package/v1', 'platform': platform,
                 'arch': manifest_arch_override.get((platform, arch), arch),
@@ -193,7 +193,7 @@ def test_public_workflows_run_macos_gate_then_auto_publish_node_and_manual_full_
     command = next(step['run'] for step in ci['jobs']['macos-release-packages']['steps']
                    if step.get('name') == 'Build and verify both macOS client bundles')
     assert './tools/build.sh macos-client' in command and 'verify_macos_release.py' in command
-    assert ci['jobs']['macos-build']['needs'] == 'macos-release-packages'
+    assert ci['jobs']['macos-build']['needs'] == ['macos-release-packages', 'node-artifact']
     mac_steps = ci['jobs']['macos-build']['steps']
     assert any('actions/download-artifact@' in step.get('uses', '') for step in mac_steps)
     assert any('smoke_macos_release.py' in step.get('run', '') for step in mac_steps)

@@ -98,7 +98,7 @@ def routes(directory):
         for match in re.finditer(r'^func (?:\([^\n]+?\) )?(\w+)\(.*?(?:^}|(?=^func )|\Z)', text, re.M | re.S):
             funcs[match[1]] = file, match[0]
     for file, text in files.items():
-        for match in re.finditer(r'\.Handle(?:Func)?\(([^,]+), (.+)', text):
+        for match in re.finditer(r'\bmux\.Handle(?:Func)?\(([^,]+), (.+)', text):
             key, expr = match.groups()
             path = key.strip('"') if key.startswith('"') else constants[key]
             if 'func(' in expr:
@@ -256,12 +256,12 @@ LINKS = {
     'related: connection setup': link('connect-mcp|mcp-connect;mcp connect|self-install|install-self', 'GET /connect;GET /connect.json'),
     'related: client inventory': link('tokens', '* /admin/api/clients', 'access_clients list'),
     'related: local vs connection diagnostics': link('auth-diagnose', 'GET /admin/api/connection-debug'),
-    'related: relay agents': link(http='* /mcp-relay/agents;* /mcp-relay/list_mcp_agents', mcp='discover'),
+    'related: relay agents': link(http='* /mcp-relay/agents', mcp='discover'),
     'alias: authorization': link(http='GET /authorize;GET /oauth/authorize;POST /authorize;POST /oauth/authorize'),
     'alias: token exchange': link(http='POST /token;POST /oauth/token'),
     'alias: browser tabs': link(http='POST /api/v1/cloud-os/browser/pages;POST /api/v1/cloud-os/browser/tabs'),
-    'alias: executor manifest': link(http='* /artifacts/rootd.json;* /artifacts/shellmcp.json'),
-    'alias: executor download': link(http='* /artifacts/rootd.tar.gz;* /artifacts/shellmcp.tar.gz'),
+    'alias: executor manifest': link(http='* /artifacts/shellmcp.json'),
+    'alias: executor download': link(http='* /artifacts/shellmcp.tar.gz'),
     'related: webhook list': link(http='GET /webhook-routes', mcp='webhook_routes_list'),
     'related: webhook create': link(http='POST /webhook-routes', mcp='webhook_route_create'),
     'related: webhook replace': link(http='PUT /webhook-routes/', mcp='webhook_route_replace'),

@@ -19,7 +19,6 @@ import (
 
 func TestOriginTLSEntry(t *testing.T) {
 	client := originTLSFixture(t)
-	t.Setenv("GPTADMIN_HTTPS_ENTRY", "1")
 	d := t.TempDir()
 	cfg := orderedConfig{MeshSocket: filepath.Join(d, "core.sock"), ObserverConfig: filepath.Join(d, "meshd.toml")}
 	if err := os.WriteFile(cfg.ObserverConfig, []byte("[stream_services]\nother = 'preserved'\n"), 0600); err != nil {

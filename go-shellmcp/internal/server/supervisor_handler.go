@@ -162,7 +162,7 @@ func (s *Server) mcpAgentsForCapabilities() []map[string]any {
 			"connection_mode":           a.ConnectionMode,
 			"owner_profile_id":          a.OwnerProfileID,
 			"child_task_poll_only":      a.TaskBridge,
-			"connection_scopes_version": 1,
+			"connection_scopes_version": 2,
 			"connection_instance":       s.mcpConnectionInstance(a.Ref),
 			"managed_stdio_owner":       configuredUser != "" && configuredUser == runnerUser,
 			"managed_stdio_platform":    mcpclient.ScopedProcessGroupsSupported(),

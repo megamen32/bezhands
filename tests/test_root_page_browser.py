@@ -145,11 +145,21 @@ def _browse(playwright, chrome, base):
     expect(page.get_by_role("heading", name="Запросов нет")).to_be_visible()
     assert _poll(base) is None
 
-    # Next time the phone needs the passkey alone.
+    # Next time the phone needs the passkey alone, for the panel and for this page.
+    context.clear_cookies()
+    page.goto(f"{base}/admin/login?next=%2Fadmin%2Froot%2F")
+    _picture(page, "sign-in")
+    page.get_by_role("button", name="Войти лицом или отпечатком").click()
+    page.wait_for_url(f"{base}/admin/root/")
     context.clear_cookies()
     page.reload()
     page.get_by_role("button", name="Войти лицом или отпечатком").click()
     expect(page.get_by_label("Режим для box")).to_have_value("window")
+    page.get_by_role("button", name="Открыть меню").click()
+    _picture(page, "root-menu")
+    expect(page.get_by_role("link", name="Журнал")).to_have_attribute("href", "/admin/#calls")
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("link", name="Журнал")).to_have_count(0)
 
     # A notification opens this page; the worker shows only what the Hub sent.
     context.grant_permissions(["notifications"], origin=base)
@@ -160,12 +170,13 @@ def _browse(playwright, chrome, base):
     }""")
     assert shown == [f"{base}/admin/root/", 1]
     manifest = page.evaluate("async () => (await fetch(document.querySelector('link[rel=manifest]').href)).json()")
-    assert manifest["display"] == "standalone" and manifest["start_url"] == "/admin/root/"
+    assert manifest["display"] == "standalone" and manifest["start_url"] == "/admin/"
 
-    page.emulate_media(color_scheme="dark")
     _ask_root(base, "apt-get upgrade -y")
     expect(page.locator("article")).to_be_visible()
-    _picture(page, "root-request-dark")
+    page.set_viewport_size({"width": 1280, "height": 800})
+    _picture(page, "root-request-desktop")
+    page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "the page scrolls sideways on a phone"
     assert problems == []
     browser.close()

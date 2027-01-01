@@ -56,6 +56,9 @@ func (o *orderedControl) liveElection(ctx context.Context) (orderedElectorate, s
 	case group.limited:
 		return group, "", "roster_limited"
 	case reason != "":
+		if reason == coordinatorInTransition {
+			o.mirror.outdated()
+		}
 		return group, "", reason
 	case err != nil || !o.matchesRoster(group, roster) || !slices.Contains(group.ids, o.id) || !slices.Contains(group.ids, writer):
 		return group, "", "invalid_roster"
@@ -88,7 +91,7 @@ func trustedCoordinator(mirror, live meshRoleView, mirrorErr, liveErr error, mir
 	case live.Candidates[writer] == nil:
 		return "", "node_not_in_view"
 	case writer != mirror.Roles["coordinator"].Owner:
-		return "", "coordinator_in_transition"
+		return "", coordinatorInTransition
 	}
 	return writer, ""
 }
@@ -105,6 +108,9 @@ type orderedObservation struct {
 	// ControlSource is the network's source id, stated in answers and never in
 	// a vote: a witness echoes the vote, and the previous version drops it.
 	ControlSource string `json:",omitempty"`
+	// Turns says that this Hub answers the question of its peers about their update.
+	// REMOVE_AFTER(1280): every member does from then on.
+	Turns bool `json:",omitempty"`
 }
 
 // agreementRefusal is why an ingress lookup must not name a writer from two
@@ -256,10 +262,12 @@ func (s *Server) describeAdmission(ctx context.Context, group orderedElectorate,
 	}
 	// A coordinator on a stopped disk says so at once: silence would cost every
 	// caller the whole resolver budget.
-	view.Writable = view.Writable && writer == view.Node && !s.rightsUnconfirmed.Load()
+	leads := view.Writable && writer == view.Node
 	view.ControlSource = s.networkSource()
-	view.Stalled = view.Writable && s.stateLocks.stalled(time.Now())
-	view.Writable = view.Writable && !view.Stalled
+	// It gives the role up because of the disk, and then its rights count as
+	// unconfirmed. The disk stays the reason.
+	view.Stalled = leads && s.stateLocks.stalled(time.Now())
+	view.Writable = leads && !view.Stalled && !s.rightsUnconfirmed.Load()
 	return view, ""
 }
 
@@ -313,6 +321,9 @@ func (s *Server) ingressDecision(r *http.Request) (string, string) {
 const (
 	orderedIngressBudget  = 2500 * time.Millisecond
 	orderedWitnessTimeout = 2 * time.Second
+	// orderedTransitionPause is the longest pause between two looks at a
+	// coordinator that is changing.
+	orderedTransitionPause = 100 * time.Millisecond
 )
 
 // rosterIngressDecision is the roster resolver's answer: the agreed writer,
@@ -348,7 +359,8 @@ func (s *Server) rosterIngressAttempt(ctx context.Context) (string, string) {
 	defer stop()
 	local, reason := s.routingAdmission(ctx)
 	// Let the observer mirror catch up before collecting any witnesses or dispatching.
-	for delay := 25 * time.Millisecond; reason == "coordinator_in_transition"; delay *= 2 {
+	// Every further look is as likely to be the last one: longer pauses only hold requests.
+	for delay := 25 * time.Millisecond; reason == coordinatorInTransition; delay = min(2*delay, orderedTransitionPause) {
 		select {
 		case <-witnesses.Done():
 			return "", reason

@@ -17,15 +17,15 @@ MIRROR = SOURCE
 SOURCE_TRAILER = '3' * 40
 
 
-def package(root, arch='amd64', platform='linux', **changes):
+def package(root, arch='amd64', platform='linux', mesh_machine=None, **changes):
     path = Path(root) / f'bezhands-full-{platform}-{arch}.tar.gz'
     required = release.LINUX_FILES if platform == 'linux' else release.DARWIN_FILES
     blobs = {name: b'local-logic-fixture' for name in required}
     blobs['bin/gptadmin-node'] = b'\x7fELF-node-fixture'
     if platform == 'linux':
-        if arch == 'amd64':
-            for name in release.ORDERED_FILES:
-                blobs[name] = b'\x7fELF\x02\x01' + bytes(12) + b'\x3e\x00'
+        machine = mesh_machine or {'amd64': b'\x3e\x00', 'arm64': b'\xb7\x00'}[arch]
+        for name in release.ORDERED_FILES:
+            blobs[name] = b'\x7fELF\x02\x01' + bytes(12) + machine
         blobs['bin/shellmcp'] = b'\x7fELF-shellmcp-fixture'
         blobs['systemd/gptadmin-proxy-route-relay02.service'] = b'[Unit]\nDescription=fixture\n[Service]\nUser=admin\nExecStart=/usr/bin/ssh\n'
         ui_asset = 'public/admin/assets/index-a1b2c3.js'; ui_css = 'public/admin/assets/index-d4e5f6.css'
@@ -39,7 +39,7 @@ def package(root, arch='amd64', platform='linux', **changes):
                 'git_commit': SOURCE, 'build_version': 123, 'source_dirty': False,
                 'files': {name: {'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw)}
                           for name, raw in blobs.items()}}
-    if platform == 'linux' and arch == 'amd64':
+    if platform == 'linux':
         manifest['mesh_core_commit'] = Path(release.__file__).with_name('mesh_core_commit.txt').read_text().strip()
     manifest.update(changes)
     blobs['manifest.json'] = json.dumps(manifest).encode()
@@ -62,6 +62,12 @@ class NodeReleaseTests(unittest.TestCase):
             path = package(root, mesh_core_commit='0' * 40)
             with self.assertRaisesRegex(ValueError, 'pinned mesh-core'):
                 release.verify_package(path, 'amd64', SOURCE)
+
+    def test_arm64_linux_requires_the_same_pinned_mesh_bundle_as_aarch64(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(release.verify_package(package(root, 'arm64'), 'arm64', SOURCE)['arch'], 'arm64')
+            with self.assertRaisesRegex(ValueError, 'arm64 ELF'):
+                release.verify_package(package(root, 'arm64', mesh_machine=b'\x3e\x00'), 'arm64', SOURCE)
 
     def test_oauth_browser_consent_remains_a_mandatory_node_gate(self):
         root = Path(__file__).resolve().parents[1]

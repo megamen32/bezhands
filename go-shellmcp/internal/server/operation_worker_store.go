@@ -144,7 +144,7 @@ func readWorkerFrame(root *os.Root, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() < 1 || info.Size() > limit {
+	if !info.Mode().IsRegular() || !privateWorkerMode(info, 0600) || info.Size() < 1 || info.Size() > limit {
 		return nil, errors.New("invalid detached worker file mode or size")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))

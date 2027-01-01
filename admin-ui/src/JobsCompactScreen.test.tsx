@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import JobsScreen from "./JobsScreen";
+import { parseCompactTask, queueContextView } from "./compactTasks";
 
 afterEach(()=>{cleanup();window.history.replaceState(null,"","#jobs");vi.restoreAllMocks();});
 const task = {job_id:"run-1",task_id:"run-1",target:"shell:old",tool_name:"hostname",status:"running",created_at:1700000000,started_at:1700000002,caller:{client_id:"client-retained",profile_id:"owner-profile",source:"task_admission"},machine_id:"physical-stable",revision:7,cancel:{supported:true,state:"not_requested",reason:""},state_source:"durable_task_ledger",observed_at:1700000010};
@@ -209,4 +210,61 @@ it("does not paginate a previous filter snapshot after a failed first page",asyn
  const more=screen.getByRole("button",{name:"Показать ещё"});
  expect(more).toBeDisabled();fireEvent.click(more);
  expect(fetchMock.mock.calls.filter(([url])=>new URL(String(url),"http://localhost").searchParams.has("cursor"))).toHaveLength(0);
+});
+
+it("shows queue context without opening the task receipt or trusting an arbitrary classification",async()=>{
+ const requests:string[]=[];
+ const queued={...task,status:"queued",started_at:undefined,caller:{...task.caller,connection_name:"Recorded connection",connection_id:"recorded-connection"},queue_context:{initiator_status:"authenticated_connection",purpose_status:"not_recorded",operation_class:"unknown",deadline_status:"unknown"}};
+ vi.spyOn(globalThis,"fetch").mockImplementation(async input=>{requests.push(String(input));return response(page([queued]));});
+ render(<JobsScreen/>);
+ await screen.findByText(/Назначение: не указано/);
+ expect(screen.getByText(/Класс операции: неизвестен/)).toBeInTheDocument();
+ expect(screen.getByText(/Подключение подтверждено/)).toBeInTheDocument();
+ expect(requests.some(x=>x.startsWith("/admin/api/tasks/"))).toBe(false);
+});
+
+it("does not infer missing queue context or display arbitrary payload-like metadata",()=>{
+ const legacy = parseCompactTask(task);
+ const supplied = parseCompactTask({...task,queue_context:{initiator_status:"claimed",purpose_status:"SYNTHETIC_PRIVATE_TEXT",operation_class:"read_only",deadline_status:"12345",command:"DO_NOT_RENDER"}});
+ expect(supplied.queue_context).toEqual(legacy.queue_context);
+ expect(queueContextView(supplied)).toEqual({initiator:"Инициатор не подтверждён",purpose:"не указано",operationClass:"неизвестен",deadline:"не записан",session:"не записана"});
+});
+
+it("labels controlled purpose as declared and owner TTL as calculated",()=>{
+ const observed=parseCompactTask({...task,queue_context:{initiator_status:"authenticated_connection",purpose_status:"declared",declared_purpose:"diagnostics",operation_class:"unknown",deadline_status:"current_owner_policy",queue_expires_at:1700000060}});
+ expect(queueContextView(observed).purpose).toBe("заявлено инициатором: диагностика");
+ expect(queueContextView(observed).deadline).toMatch(/по текущему TTL/);
+ const invalid=parseCompactTask({...task,queue_context:{purpose_status:"declared",declared_purpose:"PRIVATE_FIXTURE",deadline_status:"current_owner_policy",queue_expires_at:-1}});
+ expect(queueContextView(invalid).purpose).toBe("не указано");
+ expect(queueContextView(invalid).deadline).toBe("не записан");
+ const unknown=parseCompactTask({...task,queue_context:{purpose_status:"declared",declared_purpose:"diagnostics",initiator_status:"unknown"}});
+ expect(queueContextView(unknown).purpose).toBe("не указано");
+});
+it("renders a declared purpose in the queue row and card without displaying private metadata",async()=>{
+ const requests:string[]=[];
+ let finishReceipt:(r:Response)=>void=()=>{};
+ const queued={...task,status:"queued",started_at:undefined,caller:{...task.caller,connection_name:"Recorded connection",connection_id:"recorded-connection",native_session_status:"client_declared",token_id:"SYNTHETIC_SECRET_MARKER"},queue_context:{initiator_status:"authenticated_connection",purpose_status:"declared",declared_purpose:"diagnostics",operation_class:"read_only",deadline_status:"unknown",command:"SYNTHETIC_COMMAND_MARKER",payload:"SYNTHETIC_PAYLOAD_MARKER"}};
+ vi.spyOn(globalThis,"fetch").mockImplementation(async input=>{
+  const path=String(input);requests.push(path);
+  if(path.startsWith("/admin/api/jobs?"))return response(page([queued],{total:1,next_cursor:undefined}));
+  if(path==="/admin/api/tasks/run-1")return new Promise<Response>(resolve=>{finishReceipt=resolve;});
+  throw new Error("Unexpected request "+path);
+ });
+ const {container}=render(<JobsScreen/>);
+ const row=await screen.findByRole("button",{name:"Открыть задачу run-1"});
+ expect(within(row).getByText(/Назначение: заявлено инициатором: диагностика/)).toBeInTheDocument();
+ expect(within(row).getByText(/Класс операции: неизвестен/)).toBeInTheDocument();
+ expect(within(row).getByText(/Сессия: заявлена, не подтверждена/)).toBeInTheDocument();
+ expect(requests.some(path=>path.startsWith("/admin/api/tasks/"))).toBe(false);
+ expect(container).not.toHaveTextContent(/SYNTHETIC_(SECRET|COMMAND|PAYLOAD)_MARKER/);
+ fireEvent.click(row);
+ const card=await screen.findByRole("complementary");
+ expect(within(card).getByText("заявлено инициатором: диагностика")).toBeInTheDocument();
+ expect(within(card).getByText("неизвестен")).toBeInTheDocument();
+ expect(within(card).getByText("заявлена, не подтверждена")).toBeInTheDocument();
+ expect(container).not.toHaveTextContent(/SYNTHETIC_(SECRET|COMMAND|PAYLOAD)_MARKER/);
+ await waitFor(()=>expect(requests.filter(path=>path==="/admin/api/tasks/run-1")).toHaveLength(1));
+ finishReceipt(response({resultType:"complete",status:"working",taskId:"run-1"}));
+ await screen.findByRole("heading",{name:"Сохранённый результат"});
+ expect(container).not.toHaveTextContent(/SYNTHETIC_(SECRET|COMMAND|PAYLOAD)_MARKER/);
 });

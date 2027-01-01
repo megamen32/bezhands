@@ -79,20 +79,20 @@ func TestPinnedReaderWriterRouteRejectsUnprovenSeed(t *testing.T) {
 	}
 }
 
-func TestPinnedReaderDurableProbeStillRequiresLocalAndRemoteAuthorization(t *testing.T) {
+func TestPinnedReaderPollStillRequiresLocalAndRemoteAuthorization(t *testing.T) {
 	// The local HTTP handler is real; the remote endpoint deliberately denies
-	// the member credential. A route change must never convert that denial
-	// into a capability or call any ordinary queue endpoint.
+	// the member credential. The denial must reach the executor with its poll
+	// and must not stop it from serving the queue of this Hub.
 	const localKey = "fixture-local-auth-token-1234567890123456"
 	const memberKey = "fixture-member-auth-token-123456789012345"
-	var probeCount, unexpected atomic.Int64
+	var pollCount, unexpected atomic.Int64
 	writer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != memberQueuePrefix+"fixture/durable-capability" || r.Header.Get("Authorization") != "Bearer "+memberKey {
+		if r.URL.Path != memberQueuePrefix+"fixture" || r.Header.Get("Authorization") != "Bearer "+memberKey {
 			unexpected.Add(1)
 			http.Error(w, "unexpected", http.StatusBadRequest)
 			return
 		}
-		probeCount.Add(1)
+		pollCount.Add(1)
 		http.Error(w, "denied", http.StatusForbidden)
 	}))
 	defer writer.Close()
@@ -106,25 +106,30 @@ func TestPinnedReaderDurableProbeStillRequiresLocalAndRemoteAuthorization(t *tes
 		t.Fatal(err)
 	}
 	handler := s.Handler()
-	probe := func(key string) int {
-		r := httptest.NewRequest(http.MethodGet, "/queue/fixture/durable-capability?server_id=signed-id&public_key=public&fingerprint=fingerprint", nil)
+	get := func(path, key string) int {
+		r := httptest.NewRequest(http.MethodGet, path+"?timeout=1&server_id=signed-id&public_key=public&fingerprint=fingerprint", nil)
 		r.Header.Set("Authorization", "Bearer "+key)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		return w.Code
 	}
-	if got := probe("wrong-local-credential"); got != http.StatusUnauthorized || probeCount.Load() != 0 {
-		t.Fatal("unauthenticated local probe reached writer")
+	for _, path := range []string{"/queue/fixture/durable-capability", "/queue/fixture"} {
+		if got := get(path, "wrong-local-credential"); got != http.StatusUnauthorized || pollCount.Load() != 0 {
+			t.Fatalf("unauthenticated %s was answered with %d or reached the writer", path, got)
+		}
 	}
-	if got := probe(localKey); got != http.StatusForbidden || probeCount.Load() != 1 || unexpected.Load() != 0 {
-		t.Fatalf("remote denial was not preserved: status=%d probes=%d unexpected=%d", got, probeCount.Load(), unexpected.Load())
+	if got := get("/queue/fixture/durable-capability", localKey); got != http.StatusOK || pollCount.Load() != 0 {
+		t.Fatalf("the writer's denial stops this Hub's own queue: %d", got)
+	}
+	if got := get("/queue/fixture", localKey); got != http.StatusForbidden || pollCount.Load() != 1 || unexpected.Load() != 0 {
+		t.Fatalf("remote denial was not preserved: status=%d polls=%d unexpected=%d", got, pollCount.Load(), unexpected.Load())
 	}
 }
 
 // Positive real HTTP boundary: an enrolled local executor authenticates to
-// the reader, and only the explicitly pinned writer receives member-authenticated
-// capability/idle-poll requests. No command, private key or production data.
-func TestPinnedReaderDurableProbeAndPollReachMovedWriter(t *testing.T) {
+// the reader, and only the explicitly pinned writer receives the
+// member-authenticated idle poll. No command, private key or production data.
+func TestPinnedReaderPollReachesMovedWriter(t *testing.T) {
 	const localKey = "fixture-local-auth-token-1234567890123456"
 	const memberKey = "fixture-member-auth-token-123456789012345"
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
@@ -135,7 +140,7 @@ func TestPinnedReaderDurableProbeAndPollReachMovedWriter(t *testing.T) {
 	sum := sha256.Sum256(pub)
 	fingerprint := "SHA256:" + base64.RawURLEncoding.EncodeToString(sum[:])
 	const executorID = "signed-id"
-	var staleHits, probes, polls, unexpected atomic.Int64
+	var staleHits, polls, unexpected atomic.Int64
 	stale := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		staleHits.Add(1)
 		http.Error(w, "obsolete writer", http.StatusServiceUnavailable)
@@ -150,9 +155,6 @@ func TestPinnedReaderDurableProbeAndPollReachMovedWriter(t *testing.T) {
 			return
 		}
 		switch r.URL.Path {
-		case memberQueuePrefix + "fixture/durable-capability":
-			probes.Add(1)
-			writeJSON(w, http.StatusOK, map[string]any{"durable_accept": 1})
 		case memberQueuePrefix + "fixture":
 			polls.Add(1)
 			if r.URL.Query().Get("durable_accept") != "1" {
@@ -209,15 +211,15 @@ func TestPinnedReaderDurableProbeAndPollReachMovedWriter(t *testing.T) {
 		Durable int `json:"durable_accept"`
 	}
 	if probe.Code != http.StatusOK || json.Unmarshal(probe.Body.Bytes(), &capability) != nil || capability.Durable != 1 {
-		t.Fatalf("local capability did not reach moved writer: HTTP %d %s", probe.Code, probe.Body.String())
+		t.Fatalf("no local capability: HTTP %d %s", probe.Code, probe.Body.String())
 	}
 	poll := get("/queue/fixture?timeout=1&durable_accept=1&"+identityQuery, localKey)
 	var idle map[string]any
 	if poll.Code != http.StatusOK || json.Unmarshal(poll.Body.Bytes(), &idle) != nil || idle["id"] != nil || idle["runtime_settings"] == nil {
 		t.Fatalf("idle poll did not reach moved writer: HTTP %d %s", poll.Code, poll.Body.String())
 	}
-	if probes.Load() != 1 || polls.Load() != 1 || staleHits.Load() != 0 || unexpected.Load() != 0 {
-		t.Fatalf("route evidence: probes=%d polls=%d stale=%d unexpected=%d", probes.Load(), polls.Load(), staleHits.Load(), unexpected.Load())
+	if polls.Load() != 1 || staleHits.Load() != 0 || unexpected.Load() != 0 {
+		t.Fatalf("route evidence: polls=%d stale=%d unexpected=%d", polls.Load(), staleHits.Load(), unexpected.Load())
 	}
 	if s.nodeIdentity.WriterURL != stale.URL || s.nodeIdentity.WriterID != "writer" {
 		t.Fatal("route test rewrote enrollment")
