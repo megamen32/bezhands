@@ -21,7 +21,7 @@ await mcp.call('control:hub','floating_mcp',{action:'remove',name:'phone'})
 - `owner_profile_id` keeps the server personal, exactly as on a machine. `allowed_tools` narrows its tools.
 - `move` keeps the owner and the allowed tools. The machine gives its record up only after the server has answered at the new address. Access profiles that name the old address get the new one. The old address, also as a web address, works for 90 more days, and the Hub logs every use of it.
 - A machine never shows the headers it keeps, so `move` asks for them again as `<secret:NAME>`.
-- Every voting Hub must answer and run 1.2.8.0 or newer. One that does not know floating servers could lead tomorrow, and the server would be gone.
+- No feature switch is needed. Before `set` or `move` can place a server on the network, every voting Hub (including the current leader) must run 1.2.8.0 or newer, answer, and hold the same nonempty `OAUTH_CLIENT_SECRET`. This also applies when the server has no request headers. If readiness cannot be proved, the operation reports why and leaves registrations as they are.
 
 ## What is stored where
 
@@ -31,7 +31,7 @@ await mcp.call('control:hub','floating_mcp',{action:'remove',name:'phone'})
 | Whether the server answers, its tools, open sessions | Memory of the Hub that saw it |
 | Which calls were already asked for | Memory of every voting Hub |
 
-Headers are sealed with a key derived from `OAUTH_CLIENT_SECRET`, together with the name and the address: a changed record cannot send them elsewhere. To change that secret, give the Hubs the new one in turn and leave the old one in `OAUTH_CLIENT_SECRET_PREVIOUS`. Once every voting Hub has the new secret, the leading Hub seals the headers again within a minute; after that the old one can go. Machines that only run commands get neither the headers nor the secret.
+Headers are sealed with a key derived from `OAUTH_CLIENT_SECRET`, together with the name and the address: a changed record cannot send them elsewhere. To change that secret, give the Hubs the new one in turn and leave the old one in `OAUTH_CLIENT_SECRET_PREVIOUS`. Existing registrations keep working during the rotation; new placements wait. Once every voting Hub has the new secret, the leading Hub seals the headers again within a minute; after that the old one can go. Machines that only run commands get neither the headers nor the secret.
 
 ## One call, one execution
 

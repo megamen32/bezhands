@@ -16,9 +16,10 @@ import (
 const nodePeerHopHeader = "X-Gptadmin-Node-Hop"
 
 type nodePeerRoute struct {
-	NodeID    string `json:"node_id,omitempty"`
-	URL       string `json:"url"`
-	ConnectTo string `json:"connect_to,omitempty"`
+	NodeID        string `json:"node_id,omitempty"`
+	URL           string `json:"url"`
+	ConnectTo     string `json:"connect_to,omitempty"`
+	OrderedNodeID string `json:"-"`
 	// LocalID pins the route to a previously approved shell identity.
 	LocalID          string `json:"-"`
 	LocalFingerprint string `json:"-"`
@@ -60,10 +61,11 @@ func (s *Server) rememberRemoteJobOwner(receipt map[string]json.RawMessage) {
 // upstream call returned a background job. The endpoint is only a consistency
 // pin; the actual destination is always the enrolled node peer route.
 func (s *Server) forwardRememberedRemoteJob(w http.ResponseWriter, r *http.Request, jobID string, detail string, ack bool) bool {
+	self, roster := s.meshCommandView()
 	s.mu.Lock()
 	owner, ok := s.remoteJobOwners[jobID]
 	route, routed := s.nodePeerRouteLocked(owner.Target)
-	meshPeer := s.meshCommandPeerLocked(owner.Target)
+	meshPeer, _ := s.meshCommandPeerLocked(owner.Target, self, roster)
 	if ok && time.Since(owner.Recorded) > remoteJobOwnerTTL {
 		delete(s.remoteJobOwners, jobID)
 		ok = false
@@ -363,6 +365,7 @@ func finalizeNodePeerReceipt(endpoint, target, origin string, data []byte) []byt
 // admission, approval and queue path. MCP is never converted to a CTL call.
 func (s *Server) forwardNodePeerRequest(w http.ResponseWriter, r *http.Request, target string, body []byte, endpoint string) bool {
 	target = strings.TrimSpace(target)
+	self, roster := s.meshCommandView()
 	s.mu.Lock()
 	queueTarget := target
 	local := s.localExecutors[target] != nil
@@ -385,7 +388,7 @@ func (s *Server) forwardNodePeerRequest(w http.ResponseWriter, r *http.Request, 
 	// so the destination still authorizes and dispatches that exact surface.
 	target = queueTarget
 	route, routed := s.nodePeerRouteLocked(target)
-	meshPeer := s.meshCommandPeerLocked(target)
+	meshPeer, _ := s.meshCommandPeerLocked(target, self, roster)
 	approved := local || routed || meshPeer != "" || s.nodeConns.get(target) != nil
 	if a := s.agents[target]; a != nil && truthy(a.Meta["approved"]) {
 		approved = true

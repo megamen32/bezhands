@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"sync"
@@ -115,12 +116,17 @@ func (r *Router) open(ctx context.Context, peer string) (net.Conn, error) {
 	if err != nil && ctx.Err() != nil {
 		return nil, err // The caller left; that says nothing about the peer.
 	}
+	becameUnavailable := false
 	r.update(peer, func(state peerState) peerState {
 		if err != nil {
+			becameUnavailable = !state.Down
 			state.Fallback++
 		}
 		return opened(state, time.Now(), err)
 	})
+	if becameUnavailable {
+		log.Printf("commands over meshd: peer %s unavailable before dispatch (%v); trying the existing route", peer, err)
+	}
 	return conn, err
 }
 

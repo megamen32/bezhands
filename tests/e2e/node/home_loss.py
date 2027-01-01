@@ -24,10 +24,10 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from ordered_entry import start_leaf
+from ordered_entry import ENTRY_PORT, start_leaf
 from ordered_mesh import main, stop
 
-ENTRY = 'https://localhost'
+ENTRY = f'https://localhost:{ENTRY_PORT}'
 WRITER = 'https://192.0.2.2:4300'
 SPARE_URL = 'https://192.0.2.5:4303'
 SPARE = 3  # namespace of the standby
@@ -67,7 +67,7 @@ def call(context, method, url, bearer, body=None, timeout=10, headers=None):
 
 def served_by(root, context):
     """Which node answered TLS at the entry: the entry passes TLS through."""
-    link = http.client.HTTPSConnection('localhost', context=context, timeout=4)
+    link = http.client.HTTPSConnection('localhost', ENTRY_PORT, context=context, timeout=4)
     try:
         link.connect()
         der = link.sock.getpeercert(True)

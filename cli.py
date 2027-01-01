@@ -11120,27 +11120,39 @@ def cmd_mesh_commands(args):
     status = client.request('GET', api)
     if args.action != 'status':
         target = args.target if not args.target or args.target.startswith('shell:') else 'shell:' + args.target
-        if args.action == 'enable':
-            if not target:
-                die('Укажи машину, например: bezhands mesh-commands enable home-pc')
-            if status.get('available') is not True:
-                die('На этом узле нет meshd, поэтому команды остаются на HTTPS')
-            peer, problem = _mesh_command_peer(status.get('members') or [], target, args.peer)
-            if problem:
-                die(problem)
-            # The client dies here when the peer cannot be reached: nothing changed yet.
-            client.request('POST', api, {'probe': peer})
+        # REMOVE_AFTER(1280): only legacy bindings can be configured. A
+        # signed membership route needs no administrative transport switch.
+        automatic = any(route['target'] == target and route.get('source') == 'membership'
+                        for route in status.get('routes') or [])
+        if automatic:
+            if args.peer:
+                die('У машины уже есть mesh-идентификатор из подписанного состава; заменить его переключателем нельзя')
+            if not getattr(args, 'json', False):
+                print('Маршрут включён по подписанному составу и не управляется ручной привязкой.')
         else:
-            peer = None
-        current = {route['target']: route['node_id'] for route in status.get('routes') or []}
-        client.request('POST', '/admin/api/settings',
-                       {'settings': {'mesh_command_routes': _mesh_command_routes(current, args.action, target, peer)}})
-        status = client.request('GET', api)
+            if args.action == 'enable':
+                if not target:
+                    die('Укажи машину, например: bezhands mesh-commands enable home-pc')
+                if status.get('available') is not True:
+                    die('На этом узле нет meshd, поэтому команды остаются на HTTPS')
+                peer, problem = _mesh_command_peer(status.get('members') or [], target, args.peer)
+                if problem:
+                    die(problem)
+                # The client dies here when the peer cannot be reached: nothing changed yet.
+                client.request('POST', api, {'probe': peer})
+            else:
+                peer = None
+            current = status.get('configured_routes') or {}
+            if 'configured_routes' not in status:
+                current = {route['target']: route['node_id'] for route in status.get('routes') or []}
+            client.request('POST', '/admin/api/settings',
+                           {'settings': {'mesh_command_routes': _mesh_command_routes(current, args.action, target, peer)}})
+            status = client.request('GET', api)
     routes = status.get('routes') or []
     if getattr(args, 'json', False):
         return {'available': status.get('available') is True, 'routes': routes}
     print('\n'.join(map(_mesh_command_line, routes)) or 'Команды идут по прежнему маршруту, через meshd ничего не включено.')
-    if args.action == 'enable':
+    if args.action == 'enable' and not automatic:
         print(f'Вернуть как было: bezhands mesh-commands disable {target.removeprefix("shell:")}')
 
 

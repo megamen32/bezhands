@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -20,49 +22,130 @@ type entryWatch struct {
 	Nodes, Addresses      []string
 }
 
-// Generate a separate daemon config so disabling the watcher restores the original.
-func prepareEntryWatch(cfg *orderedConfig) (*entryWatch, error) {
-	path := os.Getenv("BEZHANDS_ENTRY_WATCH")
-	if path == "" {
-		return nil, nil
-	}
-	var w entryWatch
-	data, err := os.ReadFile(path)
+const (
+	entryWatchFile     = "entry-watch.json"
+	entryWatchMaxBytes = 64 << 10
+)
+
+func readEntryWatch(path string) ([]byte, error) {
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	if err = json.Unmarshal(data, &w); err != nil {
-		return nil, err
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, entryWatchMaxBytes+1))
+	if len(data) > entryWatchMaxBytes {
+		return nil, errors.New("entry-watch.json exceeds 64 KiB")
 	}
-	if cfg.ObserverConfig == "" || cfg.MeshSocket == "" || w.Site == "" || (len(w.Nodes) == 0) != (w.Listen == "") || w.Service == "" || len(w.Addresses) == 0 || len(w.Addresses) > 64 {
-		return nil, errors.New("invalid entry watcher configuration")
+	return data, err
+}
+
+func parseEntryWatch(data []byte) (*entryWatch, error) {
+	var w entryWatch
+	if err := json.Unmarshal(data, &w); err != nil {
+		return nil, errors.New("invalid entry watcher JSON")
 	}
-	var addresses []string
+	if !validFRPDNSZone(w.Site) || (len(w.Nodes) == 0) != (w.Listen == "") || len(w.Addresses) == 0 || len(w.Addresses) > 64 {
+		return nil, errors.New("entry watcher needs a site and 1–64 ranked IPv4 addresses; a listener needs remote nodes")
+	}
+	if w.Service == "" {
+		w.Service = entryService
+	}
 	for i, ip := range w.Addresses {
 		if !validFRPRelayIPv4(ip) || slices.Contains(w.Addresses[:i], ip) {
 			return nil, errors.New("invalid or duplicate entry address")
 		}
-		addresses = append(addresses, ip+":443")
 	}
-	base, err := os.ReadFile(cfg.ObserverConfig)
-	if err != nil {
+	return &w, nil
+}
+
+func entryWatchDaemon(base []byte, w *entryWatch) ([]byte, error) {
+	var daemon map[string]any
+	if err := toml.Unmarshal(base, &daemon); err != nil {
 		return nil, err
+	}
+	if _, exists := daemon["https_entry"]; exists {
+		return nil, errors.New("managed meshd already has an https_entry section")
+	}
+	addresses := make([]string, 0, len(w.Addresses))
+	for _, ip := range w.Addresses {
+		addresses = append(addresses, ip+":443")
 	}
 	section := map[string]any{"service": w.Service, "sites": []string{w.Site}, "addresses": addresses}
 	if w.Listen != "" {
 		section["listen"], section["nodes"] = w.Listen, w.Nodes
 	}
-	extra, err := toml.Marshal(map[string]any{"https_entry": section})
+	daemon["https_entry"] = section
+	return toml.Marshal(daemon)
+}
+
+// Use a generated daemon config only once the local data, the DNS scope,
+// and the daemon config have all been validated.
+func prepareEntryWatch(cfg *orderedConfig, root string) (*entryWatch, error) {
+	if cfg.ObserverConfig == "" || cfg.MeshSocket == "" {
+		return nil, errors.New("managed meshd is required")
+	}
+	path := filepath.Join(root, entryWatchFile)
+	data, err := readEntryWatch(path)
+	legacy := false
+	// REMOVE_AFTER(1280): import the 1279 environment path once into entry-watch.json.
+	if errors.Is(err, os.ErrNotExist) {
+		if previous := os.Getenv("BEZHANDS_ENTRY_WATCH"); previous != "" {
+			data, err = readEntryWatch(previous)
+			legacy = err == nil
+		}
+	}
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, errors.New("no ranked site and addresses in entry-watch.json")
+		}
+		return nil, err
+	}
+	w, err := parseEntryWatch(data)
 	if err != nil {
 		return nil, err
 	}
-	combined := append(append(base, '\n'), extra...)
-	var check map[string]any
-	if err = toml.Unmarshal(combined, &check); err != nil {
+	if _, err := entryDNSHelper(w.Site); err != nil {
 		return nil, err
 	}
-	cfg.ObserverConfig += ".entries.toml"
-	return &w, writeSecretFileAtomic(cfg.ObserverConfig, combined)
+	base, err := os.ReadFile(cfg.ObserverConfig)
+	if err != nil {
+		return nil, err
+	}
+	config, err := entryWatchDaemon(base, w)
+	if err != nil {
+		return nil, err
+	}
+	destination := cfg.ObserverConfig + ".entries.toml"
+	if err := writeSecretFileAtomic(destination, config); err != nil {
+		return nil, err
+	}
+	if legacy {
+		if err := importEntryWatch(path, data); err != nil {
+			return nil, err
+		}
+	}
+	cfg.ObserverConfig = destination
+	return w, nil
+}
+
+// REMOVE_AFTER(1280): legacy import publishes a complete file without replacing
+// an operator's new entry-watch.json, even if it appeared during startup.
+func importEntryWatch(path string, data []byte) error {
+	temp, err := os.CreateTemp(filepath.Dir(path), ".entry-watch-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	_, err = temp.Write(data)
+	if err == nil {
+		err = temp.Sync()
+	}
+	closeErr := temp.Close()
+	if err = errors.Join(err, closeErr); err != nil {
+		return err
+	}
+	return os.Link(temp.Name(), path)
 }
 
 func (s *Server) runEntryWatch(ctx context.Context, w *entryWatch) {

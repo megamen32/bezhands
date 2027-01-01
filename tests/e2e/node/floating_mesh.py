@@ -106,6 +106,11 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
     def leads(i, members=(0, 1, 2)):
         return lambda: all(owner(j) == nodes[i]['node_id'] for j in members)
 
+    def reader_health(index):
+        with in_node(index):
+            with urlopen(f'http://127.0.0.1:{4300+index}/healthz', timeout=2) as reply:
+                return json.load(reply)['ok']
+
     def call(tool, mark, key='', target='mcp:net:counter', arguments=None, bearer=token, timeout=40):
         body = dict(target=target, tool=tool, arguments=arguments or dict(mark=mark), timeout=20)
         if key:
@@ -149,6 +154,27 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
 
     failures = []
     wait('the entry works', lambda: call('expose_service', '', target='hub', arguments=dict(action='list'))[0] == 200)
+
+    # A headerless server is still a network record. A different secret on
+    # even one eligible successor must leave it untouched.
+    original = configs[2]['OAUTH_CLIENT_SECRET']
+    stop(processes[2][1])
+    configs[2]['OAUTH_CLIENT_SECRET'] = secrets.token_hex(24)
+    processes[2] = processes[2][0], launch(2, [args.binary])
+    wait('all voters including the mismatched successor are available', leads(0))
+    wait('the mismatched successor is serving',
+         lambda: daemon(root / 'c', 'GET', '/v1/status')['node_id'] == nodes[2]['node_id']
+         and reader_health(2))
+    answer = call('floating_mcp', '', key=uuid7(), target='control:hub',
+                  arguments=dict(action='set', name='headerless', url=SERVER), bearer=control)
+    assert 'different OAUTH_CLIENT_SECRET' in json.dumps(answer[1]), said(answer)
+    status, inventory = call('floating_mcp', '', target='control:hub',
+                             arguments=dict(action='list'), bearer=control)
+    assert status == 200 and inventory.get('response', {}).get('servers') == [], inventory
+    stop(processes[2][1])
+    configs[2]['OAUTH_CLIENT_SECRET'] = original
+    processes[2] = processes[2][0], launch(2, [args.binary])
+    wait('the matching successor is back', lambda: reader_health(2) and leads(0)())
 
     def record():
         answer = call('floating_mcp', '', target='control:hub', arguments=dict(action='set', name='counter', url=SERVER, headers=dict(Authorization='Bearer secret-of-the-server')), bearer=control)

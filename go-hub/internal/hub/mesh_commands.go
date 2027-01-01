@@ -13,12 +13,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 	"github.com/megamen32/gptadmin/go-hub/internal/meshlink"
 )
 
 const (
-	// meshCommandRoutesKey maps an executor to the mesh identity of its Hub.
-	// An absent entry keeps the executor on its WebSocket or HTTPS route.
+	// REMOVE_AFTER(1280): explicit bindings for installs enrolled before
+	// membership pinned the mesh identity. Signed membership is now the default.
 	meshCommandRoutesKey = "mesh_command_routes"
 	meshCommandsPath     = "/admin/api/mesh-commands"
 	maxMeshCommandRoutes = 256
@@ -45,14 +46,38 @@ func validateMeshCommandRoutes(value any) (any, error) {
 	return clean, nil
 }
 
-// meshCommandPeerLocked returns the mesh identity commands for target go to.
-func (s *Server) meshCommandPeerLocked(target string) string {
-	if s.meshRouter == nil {
-		return ""
+// Roster refresh can read disk. Take the snapshot outside the Hub lock.
+func (s *Server) meshCommandView() (string, controlstore.RosterState) {
+	if s.meshRouter == nil || s.ordered == nil {
+		return "", controlstore.RosterState{}
 	}
+	return s.ordered.id, s.ordered.RosterState()
+}
+
+func meshCommandRoutePeer(bound, legacy, self string, roster controlstore.RosterState) (peer, source string) {
+	if bound != "" {
+		if !roster.Limited && roster.Serial != 0 && roster.Members[bound] && bound != self && meshlink.PeerID(bound) {
+			return bound, "membership"
+		}
+		// Revocation or a stale roster cannot restore an old override.
+		return "", ""
+	}
+	// REMOVE_AFTER(1280): keep the configured identity for 1279 upgrades
+	// without an enrolled binding, not as an opt-in for signed members.
+	if legacy != self && meshlink.PeerID(legacy) && !roster.Limited && roster.Allows(legacy) {
+		return legacy, "legacy"
+	}
+	return "", ""
+}
+
+func (s *Server) meshCommandPeerLocked(target, self string, roster controlstore.RosterState) (peer, source string) {
+	if s.meshRouter == nil || s.localExecutors[target] != nil {
+		return "", ""
+	}
+	bound := s.membershipRoutes[target].OrderedNodeID
 	routes, _ := s.settings.Values[meshCommandRoutesKey].(map[string]any)
-	peer, _ := routes[target].(string)
-	return peer
+	legacy, _ := routes[target].(string)
+	return meshCommandRoutePeer(bound, legacy, self, roster)
 }
 
 // meshPeerSocket sits beside the daemon socket, in the same private directory.
@@ -91,6 +116,8 @@ func registerMeshStreamService(cfg orderedConfig) error {
 			return err
 		}
 		changed = !slices.Equal(current, updated)
+	} else {
+		log.Print("meshd HTTPS entry inactive: no usable origin TLS configuration; keeping existing ingress")
 	}
 	if changed {
 		return writeSecretFileAtomic(cfg.ObserverConfig, updated)
@@ -173,6 +200,7 @@ type meshCommandMember struct {
 type meshCommandRoute struct {
 	Target string         `json:"target"`
 	NodeID string         `json:"node_id"`
+	Source string         `json:"source"`
 	Path   *meshlink.Path `json:"path"`
 	meshlink.Stats
 }
@@ -191,32 +219,45 @@ func rosterCommandMembers(roster verifiedRoster, local string) []meshCommandMemb
 
 func (s *Server) meshCommandStatus(ctx context.Context) map[string]any {
 	if s.meshRouter == nil {
-		return map[string]any{"available": false, "routes": []meshCommandRoute{}, "members": []meshCommandMember{}}
+		return map[string]any{"available": false, "reason": "meshd is not configured", "routes": []meshCommandRoute{}, "members": []meshCommandMember{}}
 	}
+	self, roster := s.meshCommandView()
 	s.mu.Lock()
 	configured, _ := s.settings.Values[meshCommandRoutesKey].(map[string]any)
 	configured = cloneMap(configured)
 	revision := s.settingsRevision
+	routes := make([]meshCommandRoute, 0)
+	for target := range s.membershipRoutes {
+		if peer, source := s.meshCommandPeerLocked(target, self, roster); peer != "" {
+			routes = append(routes, meshCommandRoute{Target: target, NodeID: peer, Source: source})
+		}
+	}
+	for target := range configured {
+		if _, known := s.membershipRoutes[target]; known {
+			continue
+		}
+		if peer, source := s.meshCommandPeerLocked(target, self, roster); peer != "" {
+			routes = append(routes, meshCommandRoute{Target: target, NodeID: peer, Source: source})
+		}
+	}
 	s.mu.Unlock()
 	stats := s.meshRouter.Stats()
-	routes := make([]meshCommandRoute, 0, len(configured))
-	for target, raw := range configured {
-		peer, _ := raw.(string)
-		path, _ := s.meshRouter.Path(ctx, peer)
-		routes = append(routes, meshCommandRoute{Target: target, NodeID: peer, Path: path, Stats: stats[peer]})
+	for i := range routes {
+		peer := routes[i].NodeID
+		routes[i].Path, _ = s.meshRouter.Path(ctx, peer)
+		routes[i].Stats = stats[peer]
 	}
 	slices.SortFunc(routes, func(a, b meshCommandRoute) int { return strings.Compare(a.Target, b.Target) })
 	members := []meshCommandMember{}
-	if s.ordered.signedRoster != nil {
+	if s.ordered != nil && s.ordered.signedRoster != nil {
 		if roster, err := s.ordered.signedRoster(); err == nil {
 			members = rosterCommandMembers(roster, s.ordered.id)
 		}
 	}
-	return map[string]any{"available": true, "node_id": s.ordered.id, "routes": routes, "members": members, "settings_revision": revision}
+	return map[string]any{"available": true, "node_id": self, "routes": routes, "members": members, "settings_revision": revision, "configured_routes": configured}
 }
 
-// meshCommandsHTTP reports the mesh command routes and checks a peer before
-// it is enabled. The routes themselves are an ordinary Hub setting.
+// meshCommandsHTTP reports signed command routes and probes legacy bindings.
 func (s *Server) meshCommandsHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:

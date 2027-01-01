@@ -381,6 +381,7 @@ func (s *Server) ensureWriterSelfEntry() {
 		return
 	}
 	now, identity := s.now(), s.selfNodeID()
+	meshID, roster := s.meshCommandView()
 	s.membershipMu.Lock()
 	if s.membership == nil {
 		s.membershipMu.Unlock()
@@ -421,6 +422,9 @@ func (s *Server) ensureWriterSelfEntry() {
 		s.membership.Nodes[self.NodeID] = self
 	}
 	self.Name = localNames[0]
+	if meshID != "" && !roster.Limited && roster.Members[meshID] {
+		self.OrderedNodeID, self.OrderedRole = meshID, "candidate"
+	}
 	if s.cfg.NodePublicURL != "" {
 		self.Endpoints = []string{s.cfg.NodePublicURL}
 	}
@@ -460,9 +464,9 @@ func (s *Server) rebuildMembershipRoutes() {
 	heartbeatWriterID, heartbeatWriterURL := s.writerHeartbeatContextLocked()
 	s.membershipMu.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	routes := map[string]nodePeerRoute{}
 	routeMeta := map[string]map[string]any{}
+	var withoutMeshBinding []string
 	for _, member := range withoutLeftovers(nodes) {
 		if member == nil || member.NodeID == s.authLocalID || member.NodeID == s.selfNodeIDLocked() {
 			continue
@@ -480,8 +484,13 @@ func (s *Server) rebuildMembershipRoutes() {
 		if len(member.Endpoints) > 0 {
 			endpoint = member.Endpoints[0]
 		}
-		routes[member.Name] = nodePeerRoute{NodeID: member.NodeID, URL: endpoint, ConnectTo: member.ConnectTo, OutboundWS: writer && member.OutboundWS,
+		routes[member.Name] = nodePeerRoute{NodeID: member.NodeID, OrderedNodeID: member.OrderedNodeID,
+			URL: endpoint, ConnectTo: member.ConnectTo, OutboundWS: writer && member.OutboundWS,
 			LocalID: member.LocalID, LocalFingerprint: member.LocalFingerprint, CatalogFresh: member.CatalogFresh}
+		if previous, known := s.membershipRoutes[member.Name]; s.meshRouter != nil && member.OrderedNodeID == "" &&
+			(!known || previous.OrderedNodeID != "") {
+			withoutMeshBinding = append(withoutMeshBinding, member.Name)
+		}
 		if len(member.ExecutorMeta) > 0 || member.ExecutorCatalogSet {
 			meta := cloneMap(member.ExecutorMeta)
 			if member.ExecutorCatalogSet {
@@ -501,6 +510,10 @@ func (s *Server) rebuildMembershipRoutes() {
 	_ = heartbeatWriterID
 	s.membershipRoutes = routes
 	s.membershipRouteMeta = routeMeta
+	s.mu.Unlock()
+	for _, name := range withoutMeshBinding {
+		log.Printf("commands over meshd: %s has no enrolled mesh identity; keeping the existing route", name)
+	}
 }
 
 // writerHeartbeatContextLocked returns the writer identity and URL the local

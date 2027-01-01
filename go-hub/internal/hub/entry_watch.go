@@ -95,14 +95,22 @@ func chooseEntry(s entryState, now int64, required int) (string, string) {
 	return "", "waiting for independent diagnosis"
 }
 
-func readEntryPool(ctx context.Context, site string) ([]string, error) {
+func entryDNSHelper(site string) (frpDNSHelper, error) {
 	p, err := frpDNSPublisherFromEnv(nil)
 	if err != nil {
-		return nil, err
+		return frpDNSHelper{}, err
 	}
 	helper, ok := p.(frpDNSHelper)
 	if !ok || helper.name != site {
-		return nil, errors.New("entry DNS helper or site mismatch")
+		return frpDNSHelper{}, errors.New("entry DNS helper or site mismatch")
+	}
+	return helper, nil
+}
+
+func readEntryPool(ctx context.Context, site string) ([]string, error) {
+	helper, err := entryDNSHelper(site)
+	if err != nil {
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

@@ -103,6 +103,9 @@ func (s *Server) floatingSummary(r floating.Record) map[string]any {
 // and which header key it uses. One that is silent makes the answer an error:
 // it could lead tomorrow, and the server would be gone.
 func (s *Server) floatingPrints(ctx context.Context) ([]string, error) {
+	if s.ordered.mesh == nil && len(s.ordered.RosterState().Members) > 1 {
+		return nil, errors.New("meshd is required to verify the secret on every voting Hub")
+	}
 	ctx, stop := context.WithTimeout(ctx, 2*orderedWitnessTimeout)
 	defer stop()
 	others, _, err := s.floatingVoters(ctx)
@@ -121,7 +124,31 @@ func (s *Server) floatingPrints(ctx context.Context) ([]string, error) {
 	if len(silent) > 0 {
 		return nil, fmt.Errorf("every voting Hub must answer and run 1.2.8.0 or newer before a server can belong to the network; no answer from: %s", strings.Join(silent, ", "))
 	}
+	if len(others) > 0 {
+		current, _, err := s.floatingVoters(ctx)
+		if err != nil {
+			return nil, err
+		}
+		slices.Sort(others)
+		slices.Sort(current)
+		if !slices.Equal(others, current) {
+			return nil, errors.New("the voting Hubs changed; retry when the roster has settled")
+		}
+	}
 	return prints, nil
+}
+
+func floatingSharedSecret(local string, voters []string) error {
+	if local == "" {
+		return errors.New("OAUTH_CLIENT_SECRET is required before a server can belong to the network")
+	}
+	if slices.ContainsFunc(voters, func(print string) bool { return print == "" }) {
+		return errors.New("every voting Hub needs OAUTH_CLIENT_SECRET before a server can belong to the network")
+	}
+	if slices.ContainsFunc(voters, func(print string) bool { return print != local }) {
+		return errors.New("the voting Hubs hold different OAUTH_CLIENT_SECRET values; make the values equal first")
+	}
+	return nil
 }
 
 func (s *Server) changeFloating(r *http.Request, args map[string]any) (map[string]any, error) {
@@ -153,11 +180,12 @@ func (s *Server) changeFloating(r *http.Request, args map[string]any) (map[strin
 		return nil, fmt.Errorf("there is no access profile %q", record.Owner)
 	}
 	prints, err := s.floatingPrints(r.Context())
-	if err != nil {
-		return nil, err
+	if err == nil {
+		err = floatingSharedSecret(floating.KeyPrint(s.cfg.OAuthClientSecret), prints)
 	}
-	if len(headers) > 0 && slices.ContainsFunc(prints, func(p string) bool { return p != floating.KeyPrint(s.cfg.OAuthClientSecret) }) {
-		return nil, errors.New("the voting Hubs hold different OAUTH_CLIENT_SECRET values, so some of them could not open the headers; make the values equal first")
+	if err != nil {
+		log.Printf("floating MCP placement inactive: %v; keeping existing registrations", err)
+		return nil, err
 	}
 	if record, err = record.Seal(headers, s.cfg.OAuthClientSecret); err != nil {
 		return nil, err
