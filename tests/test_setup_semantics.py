@@ -194,6 +194,8 @@ def test_unified_install_uses_versioned_full_release_and_preserves_local_overrid
     monkeypatch.setattr(cli, '_published_full_release', lambda: (1234, {name}))
     root = 'https://github.com/megamen32/bezhands/releases/'
     assert cli._role_package_url(root + 'latest/download/' + name) == root + 'download/v1234/' + name
+    old_root = 'https://github.com/megamen32/gptadmin_opensource/releases/'
+    assert cli._role_package_url(old_root + 'latest/download/' + name) == root + 'download/v1234/' + name
     assert cli._role_package_url('/work/' + name) == '/work/' + name
     with pytest.raises(ValueError):
         cli._role_package_url(root + 'latest/download/absent.tar.gz')

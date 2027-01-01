@@ -2,7 +2,7 @@
 
 **Isolated acceptance, 2026-12-14.** This note records the repair of the
 public `member-outage` job that failed in
-[megamen32/gptadmin_opensource run 49177949206](https://github.com/megamen32/gptadmin_opensource/actions/runs/49177949206)
+[megamen32/bezhands run 49177949206](https://github.com/megamen32/bezhands/actions/runs/49177949206)
 (`before outage node100: accepted task did not finish`,
 `member_outage_run.py:257/397`). It also covers the three quorum jobs of the
 same run that shared the symptom. Nothing here changes an installed service,

@@ -2,7 +2,7 @@
 
 **Назначение:** одна единица развёртывания совмещает Server (Hub) и Client (Shell MCP), принимает разрешённые запросы и исполняет локальную работу; несколько Node могут образовать одноранговую сеть. Это не третья роль и не синоним одного только Server.
 
-**Исходник:** [публичный GPTAdmin](https://github.com/megamen32/gptadmin_opensource), [точка входа](../../go-hub/cmd/gptadmin-node/main.go), [связка runtime](../../go-hub/internal/node/node.go), [архитектура Node](../UNIFIED_NODE_ARCHITECTURE.md), [ordered mesh](../ORDERED_MESH.md). Исторические статусы в архитектурной заметке сохраняются как датированные, а не как обещание текущего развёртывания.
+**Исходник:** [публичный GPTAdmin](https://github.com/megamen32/bezhands), [точка входа](../../go-hub/cmd/gptadmin-node/main.go), [связка runtime](../../go-hub/internal/node/node.go), [архитектура Node](../UNIFIED_NODE_ARCHITECTURE.md), [ordered mesh](../ORDERED_MESH.md). Исторические статусы в архитектурной заметке сохраняются как датированные, а не как обещание текущего развёртывания.
 
 **Интеграция:** Hub проверяет полномочия и цель; локальный исполнитель зарегистрирован с собственной идентичностью и credential. Peer topology, управление и ordered writer — разные понятия. В состав ordered-пакета могут входить `meshd`, `mesh-node`, `mesh-roster`; единый Node и эти процессы не один бинарник.
 

@@ -7,7 +7,7 @@ and welcomes community contributions.
 
 ```bash
 git clone https://github.com/megamen32/bezhands.git
-cd gptadmin_opensource
+cd bezhands
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt   # or: pip install fastapi uvicorn
 ```
