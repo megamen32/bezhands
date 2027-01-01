@@ -2,6 +2,7 @@ bindAddr = "127.0.0.1"
 bindPort = 26470
 proxyBindAddr = "127.0.0.1"
 vhostHTTPPort = 26471
+vhostHTTPSPort = 26473
 subDomainHost = "t.became.bezrabotnyi.com"
 maxPortsPerClient = 1
 log.to = "/dev/null"

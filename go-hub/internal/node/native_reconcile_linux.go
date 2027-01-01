@@ -79,12 +79,16 @@ func nativeUpdateOptedIn() bool {
 	return err == nil && json.Unmarshal(raw, &config) == nil && config.Enabled
 }
 
-func startNativeLifecycleReconcile(ctx context.Context) func() {
+func nativeUpdateOperatorManaged() bool {
 	if os.Geteuid() != 0 {
-		return func() {}
+		return false
 	}
 	data, err := os.ReadFile("/proc/self/cgroup")
-	if err != nil || !isNativeNodeService(string(data)) {
+	return err == nil && isNativeNodeService(string(data))
+}
+
+func startNativeLifecycleReconcile(ctx context.Context, operatorManaged bool) func() {
+	if !operatorManaged {
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)

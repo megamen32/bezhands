@@ -50,32 +50,20 @@ func (s *Server) authSource() string {
 	return s.cfg.AuthSourceID
 }
 
-// recordedNetworkSource reads the id out of the state a node starts with. A
-// state of the previous version does not name it, but holds it: a reader keeps
-// the announced id, the first coordinator its own. pin is that version's
-// setting for a coordinator which had already changed.
-func recordedNetworkSource(state authSnapshotState, pin string) string {
-	switch {
-	case state.Generation == 0:
-		return ""
-	case state.ControlSource != "":
-		return state.ControlSource
-	case !state.ReadOnly && pin != "":
-		return pin
-	}
-	return state.WriterID
-}
-
 // adoptRecordedSource makes a voter go by the rights it holds. Its settings
-// and enrollment may still name a coordinator from before the ordered mode.
+// and enrollment may still name a coordinator from before the ordered mode, and
+// a coordinator that restarts must go on under the network's id: members refuse
+// any other.
 func (s *Server) adoptRecordedSource() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// REMOVE_AFTER(1279): from then on every state names the id itself.
-	pin := s.cfg.LegacyMemberControlSource
-	id := recordedNetworkSource(s.authState, pin)
-	if id == "" {
+	if s.authState.Generation == 0 {
 		return
+	}
+	// Until the role first moves, the id is that of the coordinator itself.
+	id := s.authState.ControlSource
+	if id == "" {
+		id = s.authState.WriterID
 	}
 	s.controlSource.Store(&id)
 	s.authState.ControlSource = id
@@ -171,13 +159,8 @@ func (s *Server) takesControlSource(ctx context.Context, bundle authSnapshot, he
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// A coordinator of the previous version does not state the network's id:
-	// the one announced may be only its own, so the id recorded here stays.
-	id := held.ControlSource
-	if id == "" && s.networkSource() == "" {
-		id = bundle.WriterID
-	}
-	if id != "" {
+	// A coordinator's own identity is not the network's identity.
+	if id := held.ControlSource; id != "" {
 		s.controlSource.Store(&id)
 	}
 	s.followSourceLocked(bundle.WriterID)

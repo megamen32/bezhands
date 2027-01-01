@@ -43,7 +43,7 @@ publication. The reviewed receipt binds those results to the source commit and
 tree, and push rejects missing or mismatched evidence. The public gate checks
 that the website and its private tests are absent while the public installer
 role contract remains. Public CI keeps Go, Python/CLI, admin UI, real candidate,
-installer/failover and platform checks. It must report failures honestly.
+installer and platform checks. It must report failures honestly.
 
 In the private checkout, install the local pre-push hook once:
 
@@ -68,7 +68,7 @@ python3 tools/publish_public_source.py push --receipt /home/admin/gptadmin/.tmp/
 A pull request merged on GitHub skips the local pre-push hook. Fast-forward the
 canonical checkout to the merged `origin/main` and use the same prepare and push
 commands. Verify the public commit's `Source-Commit` trailer against the private
-merge. On that public commit, the `failover-e2e` job exercises a fresh MCP client
+merge. On that public commit, the product jobs exercise fresh MCP clients
 after the former writer's membership expires and checks its return to service.
 
 Create the private receipt directory first. The publisher reads committed bytes,

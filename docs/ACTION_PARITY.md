@@ -32,6 +32,7 @@ row; port it natively to all three surfaces before lowering the limits in the te
 
 | action | web | mcp | cli | status | note |
 |---|---|---|---|---|---|
+| Machine screen and mouse lease | bridge | desktop_screen frame; desktop_screen take; desktop_screen click; desktop_screen release | bridge | bridge | Panel and `full api`: `POST /admin/api/mcp/tool`, `target: hub`, `name: desktop_screen`. Calls bypass the task journal as on `/mcp`. |
 | Generic: call any Hub tool from the panel | POST /admin/api/mcp/tool | - | - | generic | ToolsScreen «Выполнить вручную», target `hub` or `control:hub`. |
 | Generic: call any admin API route from MCP | - | admin_api | - | generic | The route authorizes the caller again, so a restricted connection gains nothing. |
 | Generic: call any admin API route from the CLI | - | - | full api | generic | Loopback Hub, owner token, the route authorizes the caller again. |
@@ -63,7 +64,7 @@ row; port it natively to all three surfaces before lowering the limits in the te
 | Machine registry and display names | GET /admin/api/machines;PUT /admin/api/machine-display | bridge | bridge | bridge | |
 | Tombstones | bridge | agent_tombstones | bridge | bridge | |
 | Pending servers and approvals | GET /admin/api/approvals;POST /admin/api/approvals/{} | pending;approve_pending_server | bridge | bridge | |
-| Handover and failover controls | GET /admin/api/handover;POST /admin/api/handover;GET /admin/api/failover;POST /admin/api/failover | bridge | bridge | bridge | The 1281 base still serves the standalone failover panel. Both routes go through Hub authorization. |
+| Handover controls | GET /admin/api/handover;POST /admin/api/handover | bridge | bridge | bridge | Handover uses the same Hub authorization on all three surfaces. |
 | Mesh commands | bridge | bridge | mesh-commands status;mesh-commands enable;mesh-commands disable | bridge | admin_api GET and POST /admin/api/mesh-commands. |
 | Owner OAuth registration status | bridge | bridge | oauth-registration-status | bridge | |
 | Registry cleanup (preview, run) | GET /admin/api/registry-maintenance;POST /admin/api/registry-maintenance | stale_cleanup_preview;stale_cleanup_run | bridge | bridge | |

@@ -1,3 +1,5 @@
+import { locale, t } from "./i18n";
+import LanguagePicker, { usePanelLanguage } from "./LanguagePicker";
 import { useRef, useState } from "react";
 import type { AccessProfile, ClientInventoryItem } from "./api";
 import { accessLevelForConnection, accessLevelLabel, defaultConsentLevel, isBuiltinProfile, type AccessLevel } from "./accessLevels";
@@ -33,6 +35,7 @@ function ConsentForm({
   error = "",
   integrationNote,
 }: ConsentScreenProps) {
+  usePanelLanguage();
   const isOwner = viewerRole === "owner";
   const [level, setLevel] = useState<AccessLevel>(() => defaultConsentLevel(isOwner, previousConnection, profiles));
   const [customProfileId, setCustomProfileId] = useState(previousConnection?.profile_id ?? "");
@@ -60,7 +63,7 @@ function ConsentForm({
     try {
       await onAuthorize(level, level === "custom" ? customProfileId : undefined);
     } catch (failure) {
-      setSubmitError(failure instanceof Error ? failure.message : "Не удалось разрешить подключение. Повторите попытку.");
+      setSubmitError(failure instanceof Error ? failure.message : t("consent.could-not-authorize-the-connection"));
     } finally {
       submissionLock.current = false;
       setSubmitting(false);
@@ -70,43 +73,44 @@ function ConsentForm({
   return (
     <div className="consent-screen">
       <main className="consent-card" aria-labelledby="consent-title" aria-busy={busy}>
+        <LanguagePicker />
         <div className="consent-identities" aria-hidden="true">
-          <span className="consent-app-mark">{client.name.slice(0, 1).toLocaleUpperCase("ru-RU") || "?"}</span>
+          <span className="consent-app-mark">{client.name.slice(0, 1).toLocaleUpperCase(locale()) || "?"}</span>
           <svg width="56" height="12" viewBox="0 0 56 12"><path d="M2 6h52" stroke="#C7C7CC" strokeWidth="2" strokeDasharray="4 5" strokeLinecap="round" /><circle cx="28" cy="6" r="5" fill="#34C759" /></svg>
           <span className="consent-hub-mark">G</span>
         </div>
         <header className="consent-heading">
-          <h1 id="consent-title">{client.name} подключается</h1>
-          <p>{client.origin || client.id} · {isOwner ? "вход как владелец" : viewerRole ? "выбор доступа" : "роль аккаунта: нет данных"}</p>
+          <h1 id="consent-title">{t("consent.is-connecting", { name: client.name })}</h1>
+          <p>{client.origin || client.id} · {isOwner ? t("consent.signed-in-as-owner") : viewerRole ? t("consent.choose-access") : t("consent.account-role-unknown")}</p>
         </header>
 
         {previousLevel && (
           <div className="consent-reconnect" role="note">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" /></svg>
-            <span>Переподключение. Было: <strong>{accessLevelLabel(previousLevel)}</strong>{previousLevel === "custom" && previousProfile ? ` (${previousProfile.name})` : ""}</span>
+            <span>{t("consent.reconnecting-previous-access") + " "}<strong>{accessLevelLabel(previousLevel)}</strong>{previousLevel === "custom" && previousProfile ? ` (${previousProfile.name})` : ""}</span>
           </div>
         )}
 
-        <AccessLevelPicker value={level} onChange={chooseLevel} disabled={busy} ownerAvailable={isOwner} layout="rows" label="Какой доступ дать" idPrefix="consent-level" />
-        <p className="consent-legend">вызывать · писать · shell · секреты · админка</p>
+        <AccessLevelPicker value={level} onChange={chooseLevel} disabled={busy} ownerAvailable={isOwner} layout="rows" label={t("consent.choose-access-2")} idPrefix="consent-level" />
+        <p className="consent-legend">{t("consent.calls-writes-shell-secrets-admin")}</p>
 
         {level === "custom" && (
           <div className="consent-custom-profile">
-            <label htmlFor="consent-profile">Свой профиль</label>
+            <label htmlFor="consent-profile">{t("consent.custom-profile")}</label>
             <select id="consent-profile" value={customProfile ? customProfileId : ""} onChange={(event) => { setCustomProfileId(event.target.value); setSubmitError(""); }} disabled={busy}>
-              <option value="">Выберите профиль</option>
+              <option value="">{t("consent.select-a-profile")}</option>
               {customProfiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name || profile.id}</option>)}
             </select>
-            {customProfiles.length === 0 && <p role="status">Своих профилей пока нет.</p>}
-            {customProfile && <span className="consent-profile-mode">{customProfile.access_mode === "readonly" ? "Только чтение" : "Полный доступ"}</span>}
+            {customProfiles.length === 0 && <p role="status">{t("consent.no-custom-profiles-yet")}</p>}
+            {customProfile && <span className="consent-profile-mode">{customProfile.access_mode === "readonly" ? t("consent.read-only") : t("consent.full-access")}</span>}
           </div>
         )}
 
         {integrationNote && <p className="consent-integration-note" role="note">{integrationNote}</p>}
         {shownError && <p className="consent-error" role="alert">{shownError}</p>}
         <div className="consent-actions">
-          <button className="consent-allow" type="button" onClick={() => void authorize()} disabled={!canAuthorize}>{busy ? "Применяем…" : `Разрешить: ${accessLevelLabel(level)}`}</button>
-          <button className="consent-cancel" type="button" onClick={onCancel} disabled={busy}>Отмена</button>
+          <button className="consent-allow" type="button" onClick={() => void authorize()} disabled={!canAuthorize}>{busy ? t("consent.applying") : t("consent.allow", { v0: accessLevelLabel(level) })}</button>
+          <button className="consent-cancel" type="button" onClick={onCancel} disabled={busy}>{t("consent.cancel")}</button>
         </div>
       </main>
     </div>

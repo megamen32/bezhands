@@ -16,7 +16,8 @@ var buildVersion, gitCommit = "dev", "unknown"
 const helpText = `BezHands — одна программа: установка, настройка, запуск и обновление.
 
   bezhands setup [--role full|client] [--silent] [--hub-url URL] [--public-url URL]
-                 [--join] [--install-link URL] [--system|--user]
+                 [--install-link URL] [--system|--user]
+  bezhands setup --join --hub-url HTTPS_ORIGIN --name NAME [--silent] [--system|--user]
   bezhands status [--json] [--system|--user]
   bezhands update [--auto] [--force] [--trigger timer|server] [--system|--user]
   bezhands version

@@ -15,6 +15,7 @@ import urllib.request
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "scripts"))
 from live_canary_native import CanaryFailure, native_rpc
+from native_full_request import issue_local_cert, receipt, run_join
 
 
 def http(origin, path, token=None, body=None, method=None, *, match=None):
@@ -32,7 +33,7 @@ def http(origin, path, token=None, body=None, method=None, *, match=None):
         return response.status, json.load(response)
 
 
-def exercise(root, origin, ctl, env):
+def exercise(root, origin, ctl, env, bezhands, cert, tools):
     def issue(role, label, **extra):
         status, reply = http(origin, "/admin/api/mcp/issue-token", ctl,
                              {"client_id": "stand-" + label, "role": role, "ttl_days": 1, **extra})
@@ -142,7 +143,28 @@ def exercise(root, origin, ctl, env):
     assert after["candidates"][-1]["priority"] > max(x["priority"] for x in before["candidates"])
     assert after["roster"]["serial"] == before["roster"]["serial"] + 1
 
-    print("Full admission: pending identity, owner only, single approval, candidate last, one-use invitation; replay/revoked/expired/wrong identity refused")
+    native_home = root / "native"
+    native_id, native_fingerprint = receipt(run_join(bezhands, native_home, origin, cert), "pending")
+    native_pending = composition()
+    matches = [row for row in native_pending["requests"] if row["request_id"] == native_id]
+    assert len(matches) == 1 and matches[0]["status"] == "pending"
+    assert (matches[0]["name"], matches[0]["fingerprint"]) == ("shell:native-full", native_fingerprint)
+    assert native_pending["candidates"] == after["candidates"], "pending request joined without owner"
+    seed = native_home / "config" / "full-admission" / "ordered-mesh" / "node.key"
+    roster_key = sp.run([tools / "mesh-roster", "keygen", "--key", seed],
+                        check=True, capture_output=True, text=True, timeout=5).stdout.strip()
+    assert roster_key == native_fingerprint, "staged identity is not usable by the packaged roster tool"
+    assert call("approve", request_id=native_id, fingerprint=native_fingerprint)["status"] == "approved"
+    assert receipt(run_join(bezhands, native_home, origin, cert), "approved") == (native_id, native_fingerprint)
+    assert composition()["candidates"] == after["candidates"], "request command joined or changed the roster"
+    native_admitted = join("native-full", identity_dir="native/config/full-admission")
+    assert native_admitted.returncode == 0, native_admitted.stderr
+    joined = json.loads(native_admitted.stdout)
+    assert (joined["status"], joined["request_id"], joined["fingerprint"]) == (
+        "admitted", native_id, native_fingerprint)
+    assert composition()["candidates"][-1]["fingerprint"] == native_fingerprint
+
+    print("Full admission: native HTTPS request visible to owner; pending identity, owner only, single approval, candidate last, one-use invitation; replay/revoked/expired/wrong identity refused")
 
 
 def main():
@@ -150,9 +172,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="full-admission-") as work:
         root = Path(work)
         cert, key = root / "tls.crt", root / "tls.key"
-        sp.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key,
-                "-out", cert], check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        issue_local_cert(cert, key)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -187,7 +207,7 @@ def main():
                     time.sleep(.25)
                 else:
                     raise AssertionError("HTTPS Node did not become ready")
-                exercise(root, origin, ctl, env)
+                exercise(root, origin, ctl, env, node.with_name("bezhands"), cert, tools)
             finally:
                 proc.terminate()
                 try:

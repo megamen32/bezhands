@@ -18,7 +18,48 @@ import (
 
 type personalReader struct{ localSchemaReaderStub }
 
-func verifyPersonalRootCall(t *testing.T, s *Server, bearers ...string) {
+func TestFullOwnerProfilesReachPersonalUserIO(t *testing.T) {
+	const origin = "https://hub.example"
+	s := New(Config{ConfigDir: t.TempDir(), OAuthClientSecret: "fixture-signing-key", PublicOrigin: origin, MCPResource: origin})
+	full := AccessProfile{Version: 1, AccessMode: accessModeFull, ApprovalMode: approvalModeUnrestricted, AllowedTargets: []string{"*"}, AllowedTools: []string{"*"}}
+	if _, err := s.updateAccessProfiles(func(profiles map[string]AccessProfile) error {
+		for _, id := range []string{"owner-superuser", "named-full", "limited"} {
+			p := full
+			p.ID = id
+			if id == "limited" {
+				p.DeniedTools = []string{"shell:qa/shell_exec"}
+			}
+			profiles[id] = p
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bearer := func(id, profile, consent string) string {
+		t.Helper()
+		s.mu.Lock()
+		s.oauthClients[id] = oauthClientMetadata{Role: "client", ProfileID: profile, ConsentProfileID: consent, Onboarded: true,
+			CreatedAt: time.Now().Unix(), RedirectURIs: []string{"https://app.example/callback"}}
+		saveErr := s.saveOAuthClientsStateLocked()
+		s.mu.Unlock()
+		if saveErr != nil {
+			t.Fatal(saveErr)
+		}
+		token, err := s.signJWT(map[string]any{"sub": "admin", "aud": origin, "resource": origin, "scope": "gptadmin.read gptadmin.exec",
+			"client_id": id, "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix(), "kid": defaultJWTKeyID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	first := bearer("full-client-one", "named-full", "named-full")
+	second := bearer("full-client-two", "owner-superuser", "owner-superuser")
+	restricted := bearer("limited-client", "limited", "limited")
+	withoutConsent := bearer("unconfirmed-client", "named-full", "")
+	verifyPersonalRootCall(t, s, []string{restricted, withoutConsent}, first, second)
+}
+
+func verifyPersonalRootCall(t *testing.T, s *Server, denied []string, bearers ...string) {
 	t.Helper()
 	const target = "mcp:shell:qa:PersonalQA"
 	token := strings.Repeat("q", 32)
@@ -121,7 +162,7 @@ func verifyPersonalRootCall(t *testing.T, s *Server, bearers ...string) {
 		t.Fatal("missing local catalog")
 	}
 	var expected int32
-	for _, bearer := range bearers {
+	for i, bearer := range append(append([]string(nil), denied...), bearers...) {
 		call := func(name string, args map[string]any) map[string]any {
 			w := oauthInventoryRequest(t, s, "POST", "/mcp", bearer, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
 			var reply map[string]any
@@ -129,6 +170,25 @@ func verifyPersonalRootCall(t *testing.T, s *Server, bearers ...string) {
 				t.Fatalf("%s HTTP %d", name, w.Code)
 			}
 			return mapValue(mapValue(reply["result"])["structuredContent"])
+		}
+		discovery := call("discover", map[string]any{"query": target, "detail": "full"})
+		var personal map[string]any
+		for _, row := range outputRows(discovery["servers"]) {
+			if item := mapValue(row); firstString(item, "ref") == "PersonalQA" {
+				personal = item
+			}
+		}
+		visible := personal != nil
+		if i < len(denied) {
+			out := call("exec", map[string]any{"code": fmt.Sprintf("return await mcp.call(%q,%q,{});", target, "userio.accounts.list")})
+			data, _ := json.Marshal(out)
+			if visible || out["status"] != "failed" || mapValue(out["error"])["code"] != "forbidden" || calls.Load() != expected {
+				t.Fatalf("private child not fenced: visible=%v outcome=%s calls=%d", visible, data, calls.Load())
+			}
+			continue
+		}
+		if !visible || firstString(mapValue(personal["managed_connection"]), "target") != target {
+			t.Fatalf("full connection %d did not discover a managed personal child", i-len(denied)+1)
 		}
 		for _, tool := range []string{"userio.accounts.list", "userio.messages.scheduled_list"} {
 			search := call("search", map[string]any{"target": target, "query": tool})

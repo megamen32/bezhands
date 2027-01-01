@@ -375,6 +375,9 @@ func (c *Client) session(ctx context.Context, agent supervisor.Agent, method str
 func (c *Client) stdioSession(ctx context.Context, agent supervisor.Agent, method string, params any) (result map[string]any, resultErr error) {
 	// A queued call may recover a failed pipe, but cannot outlive an explicit Close.
 	generation := c.rememberStdioGeneration(agent.Ref)
+	if expected, ok := ctx.Value(expectedGenerationKey{}).(uint64); ok && expected != generation {
+		return nil, fmt.Errorf("mcp child %q configuration changed before admission", agent.Ref)
+	}
 	var session *stdioClient
 	for {
 		var err error

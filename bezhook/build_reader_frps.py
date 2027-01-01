@@ -68,6 +68,41 @@ func (c *readerDeadlineConn) Close() error {
 '''
 
 
+def gate_tls_readers(data):
+    if hashlib.sha256(data).hexdigest() != '8da0f5458979a9b0ec3c15a7b61f62c62d5aa633d17e8c39e30d42478d434bfd':
+        raise SystemExit('Unexpected FRP stream proxy source')
+    text = data.decode().replace('"io"\n', '"io"\n\t"maps"\n\t"strings"\n', 1)
+    return text.replace("""	_, err := rc.PluginManager.NewUserConn(content)
+	if err != nil {
+		xl.Warnf("the user conn [%s] was rejected, err:%v", content.RemoteAddr, err)
+		return
+	}
+""", """	// A deadline is returned by the reader gate, never supplied by frpc.
+	gatedTLS := cfg.Type == "https" && content.User.Metas["reader_name"] != ""
+	if gatedTLS {
+		content.User.Metas = maps.Clone(content.User.Metas)
+		delete(content.User.Metas, "reader_expires")
+	}
+	decision, err := rc.PluginManager.NewUserConn(content)
+	if err != nil {
+		xl.Warnf("the user conn [%s] was rejected, err:%v", content.RemoteAddr, err)
+		return
+	}
+	if gatedTLS {
+		if decision == nil {
+			return
+		}
+		expires := decision.User.Metas["reader_expires"]
+		deadline, err := time.Parse(time.RFC3339Nano, expires)
+		if err != nil || !strings.HasSuffix(expires, "Z") || !deadline.After(time.Now()) {
+			return
+		}
+		timer := time.AfterFunc(time.Until(deadline), func() { userConn.Close() })
+		defer timer.Stop()
+	}
+""", 1)
+
+
 def build(output):
     root = Path(__file__).resolve().parent
     module = json.loads(subprocess.check_output(
@@ -98,6 +133,10 @@ def build(output):
         formatted = subprocess.check_output(['gofmt'], input=gate_http_readers(http.read_bytes()).encode())
         http.chmod(0o600)
         http.write_bytes(formatted)
+        proxy = work / 'server' / 'proxy' / 'proxy.go'
+        formatted = subprocess.check_output(['gofmt'], input=gate_tls_readers(proxy.read_bytes()).encode())
+        proxy.chmod(0o600)
+        proxy.write_bytes(formatted)
         subprocess.run(['go', 'build', '-mod=readonly', '-trimpath', '-buildvcs=false',
                         '-o', str(output), './cmd/frps'], cwd=work, check=True)
 

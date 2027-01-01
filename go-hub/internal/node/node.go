@@ -19,7 +19,10 @@ import (
 )
 
 // RunWithDirect binds an optional local service to the registered executor for its lifetime.
-func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, cfg hub.Config, executorConfig shell.Config, start func(context.Context, *shell.Server) (func(), error)) error {
+func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, cfg hub.Config, executorConfig shell.Config,
+	start func(context.Context, *shell.Server) (func(), error),
+	maintenance func(context.Context, hub.Config, shell.Config, *hub.Server, *shell.Server, string) func(),
+) error {
 	defer listener.Close()
 	if err := executorConfig.Validate(); err != nil {
 		return err
@@ -70,6 +73,7 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 	if executorConfig.OutboxDir == "" {
 		executorConfig.OutboxDir = filepath.Join(executorConfig.SpillDir, "outbox")
 	}
+	cfg.NativeUpdateOperatorManaged = nativeUpdateOperatorManaged()
 	router := hub.New(cfg)
 	defer router.Close()
 	if err := router.CheckSequenceStartup(); err != nil {
@@ -99,6 +103,7 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 		listener = router.EnableNodeHandoff(listener)
 	}
 	router.SetLocalFileShareExecutor(executor)
+	router.SetLocalDesktopScreenExecutor(executor)
 	if ref := os.Getenv("BEZHANDS_COMMAND_HERDER_REF"); ref != "" {
 		router.SetCommandHerder(func(ctx context.Context, name string, args map[string]any) map[string]any {
 			return executor.CommandHerder(ctx, ref, name, args)
@@ -128,8 +133,11 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 	reader := managedReaderStart(hubCtx, cfg)
 	shellCtx, cancelShell := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelShell()
-	stopNativeReconcile := startNativeLifecycleReconcile(ctx)
+	stopNativeReconcile := startNativeLifecycleReconcile(ctx, cfg.NativeUpdateOperatorManaged)
 	defer stopNativeReconcile()
+	if maintenance != nil {
+		defer maintenance(ctx, cfg, executorConfig, router, executor, name)()
+	}
 	if activated {
 		var shellErr error
 		var stopping atomic.Int64

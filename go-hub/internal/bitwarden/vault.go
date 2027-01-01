@@ -3,16 +3,20 @@ package bitwarden
 import (
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 )
 
 // OpenVault reads a sync body and returns the logins of the organisations the
-// account belongs to. Items of the personal vault, deleted items, other item
-// types and logins without a password are skipped and counted by reason. An
+// account belongs to, and the secure notes of the agents' folder. Items of the
+// personal vault, deleted items, other item types, logins without a password
+// and empty notes are skipped and counted by reason. An
 // item that cannot be decrypted is reported by id, and the rest still load. A user,
 // private or organisation key that cannot be opened is an error.
 
 const (
 	itemTypeLogin = 1
+	itemTypeNote  = 2
 	skipDeleted   = "deleted"
 	skipType      = "type"
 	skipPersonal  = "personal"
@@ -44,6 +48,8 @@ type Login struct {
 	Username       string
 	Password       string
 	URIs           []URI
+	// Note marks a secure note: Password holds its text, and it is only read.
+	Note bool
 }
 
 // Vault is the result of OpenVault. Skipped counts items by reason. Unreadable
@@ -108,6 +114,8 @@ type kdfDoc struct {
 
 type cipherDoc struct {
 	ID             string    `json:"id"`
+	CollectionIDs  []string  `json:"collectionIds"`
+	Notes          string    `json:"notes"`
 	Type           int       `json:"type"`
 	OrganizationID string    `json:"organizationId"`
 	Key            string    `json:"key"`
@@ -172,15 +180,33 @@ func kdfFromFields(typ, iterations, memory, parallelism *int) (Kdf, error) {
 	return kdf, nil
 }
 
-// skipReason says why an item is not a login of an organisation, or "" when it is one.
-func skipReason(c cipherDoc) string {
+// agentFolderIDs are the shared folders named AgentsFolder. Only notes in them are read.
+func agentFolderIDs(docs []collectionDoc, orgKeys map[string]Key) map[string]bool {
+	out := map[string]bool{}
+	for _, d := range docs {
+		key, ok := orgKeys[d.OrganizationID]
+		if !ok || d.ID == "" {
+			continue
+		}
+		if name, err := decryptOptional(key, d.Name); err == nil && isAgentsFolder(name) {
+			out[d.ID] = true
+		}
+	}
+	return out
+}
+
+// skipReason says why an item is not one to copy, or "" when it is a login of
+// an organisation or a note in one of the agents' folders.
+func skipReason(c cipherDoc, agentFolders map[string]bool) string {
 	switch {
 	case c.DeletedDate != nil && *c.DeletedDate != "":
 		return skipDeleted
-	case c.Type != itemTypeLogin:
+	case c.Type != itemTypeLogin && c.Type != itemTypeNote:
 		return skipType
 	case c.OrganizationID == "":
 		return skipPersonal
+	case c.Type == itemTypeNote && !slices.ContainsFunc(c.CollectionIDs, func(id string) bool { return agentFolders[id] }):
+		return skipType
 	case c.Login != nil && c.Login.Password == "":
 		return skipNoPass
 	default:
@@ -203,6 +229,20 @@ func itemKey(c cipherDoc, orgKeys map[string]Key) (Key, error) {
 		return Key{}, err
 	}
 	return ParseKey(raw)
+}
+
+// openNote decrypts a secure note. Its text, without the space around it, is the value.
+func openNote(c cipherDoc, key Key) (Login, error) {
+	name, err := decryptOptional(key, c.Name)
+	if err != nil {
+		return Login{}, err
+	}
+	text, err := decryptOptional(key, c.Notes)
+	if err != nil {
+		return Login{}, err
+	}
+	return Login{ID: c.ID, OrganizationID: c.OrganizationID, RevisionDate: c.RevisionDate,
+		Name: name, Password: strings.TrimSpace(text), Note: true}, nil
 }
 
 // openLogin decrypts the fields of a login. Any field that fails makes the whole item fail.
@@ -324,12 +364,13 @@ func OpenVault(syncJSON []byte, email, password string) (Vault, error) {
 	}
 
 	vault := Vault{Skipped: map[string]int{}, Folders: openFolders(doc.Folders, orgKeys), itemKeys: map[string]Key{}, orgKeys: orgKeys}
+	agentFolders := agentFolderIDs(doc.Folders, orgKeys)
 	for _, raw := range doc.Ciphers {
 		var c cipherDoc
 		if err := json.Unmarshal(raw, &c); err != nil || c.ID == "" {
 			return Vault{}, errSyncFormat // without its id the item would look deleted
 		}
-		if reason := skipReason(c); reason != "" {
+		if reason := skipReason(c, agentFolders); reason != "" {
 			vault.Skipped[reason]++
 			continue
 		}
@@ -338,9 +379,17 @@ func OpenVault(syncJSON []byte, email, password string) (Vault, error) {
 			vault.Unreadable = append(vault.Unreadable, c.ID)
 			continue
 		}
-		login, err := openLogin(c, key)
+		open := openLogin
+		if c.Type == itemTypeNote {
+			open = openNote
+		}
+		login, err := open(c, key)
 		if err != nil {
 			vault.Unreadable = append(vault.Unreadable, c.ID)
+			continue
+		}
+		if login.Note && login.Password == "" {
+			vault.Skipped[skipNoPass]++
 			continue
 		}
 		vault.Logins = append(vault.Logins, login)

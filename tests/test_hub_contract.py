@@ -225,9 +225,6 @@ def hub_contract(
             "GPTADMIN_OUTPUT_DIR": str(tmp_path / "outputs"),
             "GPTADMIN_HOME": str(tmp_path / "home"),
             "GPTADMIN_REGISTRY_STATE_FILE": str(state_dir / "registry_state.json"),
-            "GPTADMIN_FAILOVER_CONFIG_FILE": str(state_dir / "failover_config.json"),
-            "GPTADMIN_FAILOVER_STATE_FILE": str(state_dir / "failover_state.json"),
-            "GPTADMIN_FAILOVER_RECLAIM_COMMAND_FILE": str(state_dir / "failover_reclaim_command.json"),
             "PUBLIC_ORIGIN": f"http://127.0.0.1:{port}",
             "MCP_RESOURCE": f"http://127.0.0.1:{port}",
             "MCP_RELAY_DEFAULT_TIMEOUT": "1",
@@ -642,7 +639,7 @@ def test_hub_contract_global_mcp(hub_contract: HubProcess) -> None:
     tools = tools_result.get("tools")
     assert isinstance(tools, list)
     names = {tool.get("name") for tool in tools if isinstance(tool, dict)}
-    assert names == {"discover", "schema", "search", "exec", "ro", "job", "expand", "secret_request", "file_share", "fleet_transfer"}
+    assert names == {"discover", "schema", "search", "exec", "ro", "job", "expand", "secret_request", "file_share", "fleet_transfer", "desktop_screen"}
     discover_schema = next(tool for tool in tools if tool.get("name") == "discover")
     assert discover_schema["inputSchema"]["properties"]["detail"]["enum"] == ["compact", "full"]
 

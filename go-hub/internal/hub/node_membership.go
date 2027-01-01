@@ -1168,7 +1168,6 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		LocalName             string            `json:"local_name,omitempty"`
 		LocalFingerprint      string            `json:"local_fingerprint,omitempty"`
 		ExecutorMeta          map[string]any    `json:"executor_meta,omitempty"`
-		ExecutorMeta1279      map[string]any    `json:"executor_meta_1279,omitempty"`
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &request) != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "heartbeat body must be JSON"})
@@ -1188,7 +1187,6 @@ func (s *Server) nodeMembershipHeartbeat(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if request.ExecutorMeta != nil {
-		maps.Copy(request.ExecutorMeta, request.ExecutorMeta1279)
 	}
 	executorMeta, metaErr := validateNodeExecutorMeta(request.ExecutorMeta)
 	if metaErr != nil {
@@ -1797,20 +1795,6 @@ var nodeExecutorMetaStringKeys = []string{"git_commit", "os", "hostname", "backe
 
 var nodeExecutorMetaKeys = append(append([]string{}, nodeExecutorMetaIntKeys...), nodeExecutorMetaStringKeys...)
 
-// splitNodeExecutorMeta keeps the keys that 1278 does not know apart.
-// REMOVE_AFTER(1279): a writer of 1278 refuses the whole heartbeat over an
-// unknown key and ignores an unknown field. Then all keys go in executor_meta.
-func splitNodeExecutorMeta(meta map[string]any) (known, added map[string]any) {
-	known, added = maps.Clone(meta), map[string]any{}
-	for _, key := range []string{rootDoorMeta, rootRunsAsMeta, rootChildrenMeta} {
-		if value, ok := known[key]; ok {
-			added[key] = value
-			delete(known, key)
-		}
-	}
-	return known, added
-}
-
 // validateNodeExecutorMeta bounds the heartbeat capability announcement to
 // whitelisted scalar fields before it is stored or projected.
 func validateNodeExecutorMeta(meta map[string]any) (map[string]any, error) {
@@ -1848,16 +1832,6 @@ func validateNodeExecutorMeta(meta map[string]any) (map[string]any, error) {
 		out[key] = text
 	}
 	return out, nil
-}
-
-// executorMetaForWriter leaves out what the writer would refuse the whole
-// heartbeat for.
-// REMOVE_AFTER(1279): a 1280 node meets no writer older than 1279.
-func executorMetaForWriter(meta map[string]any, writerBuild int) map[string]any {
-	if writerBuild < 1279 {
-		delete(meta, "physical_machine_id")
-	}
-	return meta
 }
 
 // memberLocalExecutorMeta reads the pinned local executor's advertised
@@ -1984,14 +1958,9 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		defer client.CloseIdleConnections()
 	}
 	s.membershipMu.Lock()
-	viewRevision, writerBuild := uint64(0), 0
+	viewRevision := uint64(0)
 	if s.membershipView != nil {
 		viewRevision = s.membershipView.Revision
-		for _, node := range s.membershipView.Nodes {
-			if node != nil && node.NodeID == s.membershipView.WriterID {
-				writerBuild = node.HubBuildVersion
-			}
-		}
 	}
 	s.membershipMu.Unlock()
 	probes := make(map[string]string)
@@ -2000,16 +1969,17 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		log.Printf("membership executor catalog incomplete: %v", err)
 	}
 	localName, localID, localFingerprint := s.memberLocalExecutorIdentity()
-	executorMeta := executorMetaForWriter(s.memberLocalExecutorMeta(), writerBuild)
+	executorMeta := s.memberLocalExecutorMeta()
 	generation := s.writerAuthGeneration()
+	reportedState := s.membershipReportedState()
 	payload := map[string]any{
-		"revision": viewRevision, "state": s.membershipReportedState(), "build": GitCommit,
+		"revision": viewRevision, "state": reportedState, "build": GitCommit,
 		"hub_build_version": machineBuild(BuildVersion),
 		"outbound_ws":       true, "storage_ok": true, "snapshot_revision": generation,
 		"endpoint": s.cfg.NodePublicURL, "local_name": localName, "local_id": localID, "local_fingerprint": localFingerprint,
 	}
 	if executorMeta != nil {
-		payload["executor_meta"], payload["executor_meta_1279"] = splitNodeExecutorMeta(executorMeta)
+		payload["executor_meta"] = executorMeta
 	}
 	if err != nil {
 		payload["executor_catalog_status"] = "incomplete"
@@ -2144,6 +2114,9 @@ func (s *Server) membershipMemberTick(client *http.Client, forceSync bool) {
 		s.membershipApplyControlSnapshot(client, writer)
 	}
 	s.pullConnectionRights(client, writer, true)
+	if !heartbeatResponse.Follower && reportedState == nodeStateReady {
+		s.memberReadyHeartbeat.Store(s.now().UnixNano())
+	}
 }
 
 func (s *Server) membershipReportedState() string {

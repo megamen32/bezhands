@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useId } from "react";
 import { ACCESS_LEVELS, type AccessLevel } from "./accessLevels";
 import "./AccessLevelPicker.css";
@@ -30,7 +31,7 @@ export default function AccessLevelPicker({
   allowedLevels,
   unavailableReasons,
   layout = "cards",
-  label = "Уровень доступа",
+  label = t("accessPicker.access-level"),
   idPrefix,
 }: AccessLevelPickerProps) {
   const instanceId = useId();

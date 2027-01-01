@@ -18,7 +18,7 @@ import (
 	"github.com/megamen32/gptadmin/bezhook/internal/bezhook"
 )
 
-var version = "0.4.0"
+var version = "0.5.0"
 
 // Set at build time only for the isolated reader fixture.
 var readerPort = "443"
@@ -26,6 +26,7 @@ var readerPort = "443"
 func usage(fs *flag.FlagSet) {
 	fmt.Fprintf(os.Stderr, "bezhook v%s — expose a local port over HTTPS\n\n", version)
 	fmt.Fprintf(os.Stderr, "Usage: bezhook [flags] <local-port>\n")
+	fmt.Fprintln(os.Stderr, "       bezhook tls --sub <name> <port>   publish an origin TLS listener (JSON readiness)")
 	fmt.Fprintf(os.Stderr, "       bezhook mcp         MCP server with the expose_service tool (stdio)\n")
 	fmt.Fprintf(os.Stderr, "       bezhook list        links open on this computer\n")
 	fmt.Fprintf(os.Stderr, "       bezhook stop <id>   close one of them\n\n")

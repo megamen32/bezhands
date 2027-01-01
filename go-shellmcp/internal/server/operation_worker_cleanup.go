@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/megamen32/gptadmin/go-shellmcp/workerstorage"
 )
 
 const retiredWorkerPrefix = ".retired-"
@@ -46,7 +47,7 @@ func workerStorageDisposable(state workerJournalState, age, replayWindow, unknow
 func workerOperationNames(items []fs.DirEntry) []string {
 	names := make([]string, 0, len(items))
 	for _, item := range items {
-		if !strings.HasPrefix(item.Name(), ".") {
+		if workerstorage.IsOperationEntry(item.Name()) {
 			names = append(names, item.Name())
 		}
 	}

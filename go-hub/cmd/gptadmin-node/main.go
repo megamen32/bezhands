@@ -104,6 +104,7 @@ func main() {
 	}
 	executor := shell.FromEnv()
 	executor = applyExecutorDefaults(cfg, executor)
+	maintain := node.StartLegacyClientRetirement
 	if socket, err := hub.StartOrderedLeaf(ctx, cfg); err != nil {
 		log.Fatal(err)
 	} else if socket != "" {
@@ -146,7 +147,7 @@ func main() {
 			return startDirect(ctx, live, executor, cfg.ConfigDir, service, os.Getenv("GPTADMIN_MESH_CORE_SOCKET"))
 		}
 	}
-	if err := node.RunWithDirect(ctx, listener, activated, cfg, executor, start); err != nil {
+	if err := node.RunWithDirect(ctx, listener, activated, cfg, executor, start, maintain); err != nil {
 		log.Fatal(err)
 	}
 }

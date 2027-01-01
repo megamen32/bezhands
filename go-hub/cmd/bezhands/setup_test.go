@@ -287,19 +287,16 @@ func TestWizardClientAsksForTheServer(t *testing.T) {
 	}
 }
 
-func TestWizardFullOwnDomainAndJoin(t *testing.T) {
+func TestWizardFullOwnDomain(t *testing.T) {
 	f := newFixture(t)
 	server := healthServer(t)
 	pkg := f.bundle("bezhands-ubuntu-x64-full.tar.gz", map[string]string{"bin/gptadmin-node": "\x7fELFnode"})
 	f.publish(1281, pkg)
-	code, out, errOut := f.bezhands("1\ny\ny\nhttps://my.example\n\n", "setup", "--hub-port", portOf(server), "--pkg-all", pkg)
-	f.expect(code, out, errOut, 0, "Подключение к существующей сети", "my.example")
+	code, out, errOut := f.bezhands("1\nn\ny\nhttps://my.example\n\n", "setup", "--hub-port", portOf(server), "--pkg-all", pkg)
+	f.expect(code, out, errOut, 0, "отдельный Server", "my.example")
 	env := f.env()
 	if env["HUB_URL"] != "https://my.example" || env["HUB_PUBLIC_URL"] != "https://my.example" || env["TUNNEL_MODE"] != "none" || env["FRP_ENABLE"] != "false" {
 		t.Errorf("own domain shape: %v", env)
-	}
-	if !strings.Contains(out, "Владелец сети должен разрешить") {
-		t.Errorf("join must name the missing step: %s", out)
 	}
 }
 

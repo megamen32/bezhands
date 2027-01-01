@@ -12,23 +12,6 @@ import (
 	"time"
 )
 
-func TestRecordedNetworkSource(t *testing.T) {
-	for name, c := range map[string]struct {
-		state     authSnapshotState
-		pin, want string
-	}{
-		"no rights yet":                              {authSnapshotState{WriterID: "a"}, "p", ""},
-		"the id is recorded":                         {authSnapshotState{Generation: 5, WriterID: "b", ControlSource: "a"}, "p", "a"},
-		"1278 reader holds the announced id":         {authSnapshotState{Generation: 5, WriterID: "a", ReadOnly: true}, "", "a"},
-		"1278 first coordinator, its own id":         {authSnapshotState{Generation: 5, WriterID: "a"}, "", "a"},
-		"1278 successor with the installation's pin": {authSnapshotState{Generation: 5, WriterID: "b"}, "a", "a"},
-	} {
-		if got := recordedNetworkSource(c.state, c.pin); got != c.want {
-			t.Errorf("%s: got %q, want %q", name, got, c.want)
-		}
-	}
-}
-
 func TestNewestRights(t *testing.T) {
 	local := orderedObservation{Node: "a", Generation: 5, Digest: "x"}
 	at := func(node string, generation uint64, digest string) orderedObservation {
@@ -125,6 +108,20 @@ func TestVoterFollowsOnlyTheElectedCoordinator(t *testing.T) {
 		}
 		if s.networkSource() != network {
 			t.Errorf("%s: a coordinator that does not state the network's id changed it to %q", name, s.networkSource())
+		}
+	}
+}
+
+// The rights name the network only after the role has moved once. Until then a
+// coordinator that restarts is the network itself and must say so, and a voter
+// must know whom it follows: members refuse a server that names nothing.
+func TestRestartedNodeKnowsTheNetworkBeforeTheRoleEverMoved(t *testing.T) {
+	for name, reads := range map[string]bool{"the coordinator": false, "a voter": true} {
+		s := ingressServer(t, &ingressMesh{coordinator: "b", roster: ingressRoster}, "c", 7)
+		s.authState.WriterID, s.authState.ControlSource, s.authState.ReadOnly = "first-id", "", reads
+		s.adoptRecordedSource()
+		if s.networkSource() != "first-id" || s.authSource() != "first-id" {
+			t.Errorf("%s: network %q, follows %q", name, s.networkSource(), s.authSource())
 		}
 	}
 }

@@ -37,9 +37,16 @@ func allowProxy(c plugin.NewProxyContent) bool {
 func proxyFor(c plugin.NewProxyContent, name string) bool {
 	p := c.NewProxy
 	return c.User.User == "" && len(c.User.RunID) == 64 &&
-		p.ProxyType == "http" && p.ProxyName == "reader-"+name && p.SubDomain == name &&
+		p.ProxyType == readerProxyType(name) && p.ProxyName == "reader-"+name && p.SubDomain == name &&
 		len(p.CustomDomains) == 0 && p.Group == "" && p.GroupKey == "" && p.RemotePort == 0 &&
 		len(p.Locations) == 0 && p.HTTPUser == "" && p.HTTPPwd == "" && p.RouteByHTTPUser == ""
+}
+
+func readerProxyType(name string) string {
+	if lease.TLSName(name) {
+		return "https"
+	}
+	return "http"
 }
 
 type namedSession struct {
@@ -212,7 +219,13 @@ func NewWithState(bandwidth string, randomness io.Reader, clock func() time.Time
 			run := runReference(c.User.RunID)
 			if name != "" && ok && c.User.User == "" && c.ProxyName == "reader-"+name && lease.Active(grants[name], name, identity, run, now) {
 				next := copyGrants(grants)
-				delete(next, name)
+				if lease.TLSName(name) {
+					grant := next[name]
+					grant.RunID = ""
+					next[name] = grant
+				} else {
+					delete(next, name)
+				}
 				if !persist(next) {
 					reject()
 					return
@@ -238,7 +251,7 @@ func NewWithState(bandwidth string, randomness io.Reader, clock func() time.Time
 			if name == "" {
 				name, _ = label(c.User.Metas["reader_key"])
 			}
-			if c.ProxyName != "reader-"+name || c.ProxyType != "http" {
+			if c.ProxyName != "reader-"+name || c.ProxyType != readerProxyType(name) {
 				reject()
 				return
 			}

@@ -106,7 +106,6 @@ CLI	scripts/gptadmin_node_manage.py	full ui-publish	operator; installation scope
 CLI	scripts/gptadmin_node_manage.py	full uninstall	operator; installation scoped	--name! --purge --purge-and-delete-data	cmd_uninstall	no verified counterpart
 CLI	scripts/gptadmin_node_manage.py	full update	operator; installation scoped	--package --expected-revision --name --wait-secs --require-drain --node-public-url --legacy-public-origins --ordered-invitation --operation-deadline-secs --planned-profile --planned-receipt --ordered-domain-pubkey	cmd_update	no verified counterpart
 Catalog	control:hub	deployment	caller filtered	access_tools,authorization,id,installations,intents,references,title,topologies,writable	control_catalog.go	metadata: control_catalog
-Catalog	control:hub	failover	caller filtered	access,capabilities,id,notes,persistence,read_api,restart_required,schema,scope,title,writable,writer	control_catalog.go	metadata: control_catalog
 Catalog	control:hub	hub-shellmcp	caller filtered	access,capabilities,definitions,id,notes,persistence,read_api,restart_required,schema,scope,title,values,writable,writer	control_catalog.go	metadata: control_catalog
 Catalog	control:hub	network-proxy	caller filtered	access,capabilities,id,notes,persistence,read_api,restart_required,schema,scope,title,unavailable,values,writable,writer	control_catalog.go	metadata: control_catalog
 Catalog	control:hub	node-shellmcp	caller filtered	access,id,notes,persistence,read_api,restart_required,schema,scope,title,unavailable,writable,writer	control_catalog.go	metadata: control_catalog
@@ -136,12 +135,10 @@ HTTP	go-hub/internal/hub	* /admin/api/clients	s.requireCtl(s.adminClients))	serv
 HTTP	go-hub/internal/hub	* /admin/api/jobs	s.requireCtl(s.adminJobs))	server.go:adminJobs	8eee0f1757499a28	no verified counterpart
 HTTP	go-hub/internal/hub	* /admin/api/node/planned-capability	s.plannedCapabilityHTTP)	planned_capability.go:plannedCapabilityHTTP	ec5afa04c526138b	no verified counterpart
 HTTP	go-hub/internal/hub	* /admin/api/nodes/file-stream	s.acceptFileShareStream)	file_share_tunnel.go:acceptFileShareStream	3384ddbc375794e4	no verified counterpart
-HTTP	go-hub/internal/hub	* /admin/api/overview	s.requireCtl(s.adminOverview))	server.go:adminOverview	d3dffeb095a7c679	related: local vs remote status
+HTTP	go-hub/internal/hub	* /admin/api/overview	s.requireCtl(s.adminOverview))	server.go:adminOverview	214e1b01f370af6c	related: local vs remote status
 HTTP	go-hub/internal/hub	* /admin/expose-auth	s.exposeAuthHTTP)	expose.go:exposeAuthHTTP	a0784879049fdc78	no verified counterpart
 HTTP	go-hub/internal/hub	* /admin/legacy/	s.adminLegacyStatic)	server.go:adminLegacyStatic	9059c674e41c704d	no verified counterpart
 HTTP	go-hub/internal/hub	* /admin/logout	s.adminLogout)	server.go:adminLogout	16a18f40e8187bb0	no verified counterpart
-HTTP	go-hub/internal/hub	* /artifacts/rootd.json	s.requireArtifact(s.shellmcpArtifactManifest))	server.go:shellmcpArtifactManifest	d1940ba9e8963aba	alias: executor manifest
-HTTP	go-hub/internal/hub	* /artifacts/rootd.tar.gz	s.requireArtifact(s.shellmcpArtifactDownload))	server.go:shellmcpArtifactDownload	0b98d042245e7416	alias: executor download
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp-android-arm64.bin	s.requireArtifact(s.androidShellmcpArtifactDownload))	server.go:androidShellmcpArtifactDownload	f92df04bbb791391	no verified counterpart
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp-android-arm64.json	s.requireArtifact(s.androidShellmcpArtifactManifest))	server.go:androidShellmcpArtifactManifest	ce99ad2b1647d5ae	no verified counterpart
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp.json	s.requireArtifact(s.shellmcpArtifactManifest))	server.go:shellmcpArtifactManifest	d1940ba9e8963aba	alias: executor manifest
@@ -153,7 +150,6 @@ HTTP	go-hub/internal/hub	* /livez	s.livez)	server.go:livez	e5c12542303c58eb	no v
 HTTP	go-hub/internal/hub	* /mcp-relay/agents	s.requireCtl(s.mcpRelayAgents))	server.go:mcpRelayAgents	fde98b5b3c55d3e1	related: relay agents
 HTTP	go-hub/internal/hub	* /mcp-relay/get_mcp_job/	s.requireCtl(s.mcpRelayJob))	server.go:mcpRelayJob	fcff3fd19262e575	related: job receipt
 HTTP	go-hub/internal/hub	* /mcp-relay/job/	s.requireCtl(s.mcpRelayJob))	server.go:mcpRelayJob	fcff3fd19262e575	related: job receipt; published: GET /mcp-relay/job/{job_id}
-HTTP	go-hub/internal/hub	* /mcp-relay/list_mcp_agents	s.requireCtl(s.mcpRelayAgents))	server.go:mcpRelayAgents	fde98b5b3c55d3e1	related: relay agents
 HTTP	go-hub/internal/hub	* /mcp-relay/list_mcp_servers	s.requireCtl(s.mcpRelayServers))	server.go:mcpRelayServers	923a7dd5f66cd7b1	related: local vs relay discovery
 HTTP	go-hub/internal/hub	* /mcp-relay/servers	s.requireCtl(s.mcpRelayServers))	server.go:mcpRelayServers	923a7dd5f66cd7b1	related: local vs relay discovery; published: GET /mcp-relay/servers
 HTTP	go-hub/internal/hub	* /version	s.version)	server.go:version	7afc6d30a3e5b66f	related: build identity
@@ -179,9 +175,6 @@ HTTP	go-hub/internal/hub	GET /admin/api/connection-debug	s.requireCtl(s.connecti
 HTTP	go-hub/internal/hub	GET /admin/api/console	s.requireCtl(s.adminConsole))	admin_console.go:adminConsole	005f1b81c9eaae0d	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/diagnose	s.requireCtl(s.adminDiagnose))	server.go:adminDiagnose	f9af519b30a40901	related: diagnosis
 HTTP	go-hub/internal/hub	GET /admin/api/direct-mcp/pair-confirmation	s.requireCtl(s.adminPairConfirmation))	admin_pair_confirmation.go:adminPairConfirmation	8a3f14524d6f5573	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/failover	s.requireCtl(s.adminFailover))	failover.go:adminFailover	b14bbdda6b75d557	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/failover/reclaim	s.requireCtl(s.adminFailoverReclaim))	failover.go:adminFailoverReclaim	7806ecaa1916a7ec	no verified counterpart
-HTTP	go-hub/internal/hub	GET /admin/api/failover/state	s.requireCtl(s.adminFailoverState))	failover.go:adminFailoverState	cdc569784cedb79b	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/handover	s.requireCtl(s.adminHandover))	server.go:adminHandover	1b47c6248cbed201	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/instruction-sets	s.requireCtl(s.adminInstructionSets))	named_instruction_sets.go:adminInstructionSets	5320f649e413e2e0	verified: instruction list
 HTTP	go-hub/internal/hub	GET /admin/api/instruction-sets/	s.requireCtl(s.adminInstructionSet))	named_instruction_sets.go:adminInstructionSet	bf80ef0456bd38da	verified: named non-default read
@@ -210,9 +203,8 @@ HTTP	go-hub/internal/hub	GET /admin/api/virtual-mcps	s.requireCtl(s.adminVirtual
 HTTP	go-hub/internal/hub	GET /admin/api/virtual-mcps/	s.requireCtl(s.adminVirtualMCPEndpoint))	virtual_mcp.go:adminVirtualMCPEndpoint	bce550870cea3c2f	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/webhook-jobs	s.requireCtl(s.adminWebhookJobEndpoint))	webhook_tools.go:adminWebhookJobEndpoint	cda28990c5eb582b	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/webhook-jobs/	s.requireCtl(s.adminWebhookJobEndpoint))	webhook_tools.go:adminWebhookJobEndpoint	cda28990c5eb582b	related: webhook job; published: GET /admin/api/webhook-jobs/{job_id}
-HTTP	go-hub/internal/hub	GET /admin/login	s.adminLogin)	server.go:adminLogin	ee72bb3878d01248	no verified counterpart
+HTTP	go-hub/internal/hub	GET /admin/login	s.adminLogin)	server.go:adminLogin	53428b97d5ecac5a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
-HTTP	go-hub/internal/hub	GET /agent/	s.agentMCPEndpoint)	server.go:agentMCPEndpoint	f5e90a4c4ce0e0e8	no verified counterpart
 HTTP	go-hub/internal/hub	GET /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
 HTTP	go-hub/internal/hub	GET /api/v1/cloud-os/browser/connectors	s.cloudOSBrowserConnectors)	cloudos_shell.go:cloudOSBrowserConnectors	16df58ad2cfbcfbf	no verified counterpart
 HTTP	go-hub/internal/hub	GET /api/v1/cloud-os/shell/computers	s.cloudOSShellComputers)	cloudos_shell.go:cloudOSShellComputers	b3fedd2379414a4d	no verified counterpart
@@ -222,7 +214,7 @@ HTTP	go-hub/internal/hub	GET /connect	s.connectionPage)	connection_page.go:conne
 HTTP	go-hub/internal/hub	GET /connect.json	s.connectionPage)	connection_page.go:connectionPage	530ae826b81c4229	related: connection setup; published: GET /connect.json
 HTTP	go-hub/internal/hub	GET /connect/callback	s.browserOAuthCallback)	browser_oauth.go:browserOAuthCallback	e529d3001f031547	no verified counterpart
 HTTP	go-hub/internal/hub	GET /internal/ordered/sync	s.orderedSync)	ordered_control.go:orderedSync	4b5ee37fd6ad0546	no verified counterpart
-HTTP	go-hub/internal/hub	GET /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	f4cad1bdaf3d1b4c	no verified counterpart
+HTTP	go-hub/internal/hub	GET /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	119b5809c629ec97	no verified counterpart
 HTTP	go-hub/internal/hub	GET /mcp-relay/grepmesh	s.requireCtl(s.mcpRelayGrepMeshTopology))	grepmesh_topology.go:mcpRelayGrepMeshTopology	c1353bb425b8d6fd	no verified counterpart
 HTTP	go-hub/internal/hub	GET /mcp-relay/poll/	s.mcpRelayPoll)	server.go:mcpRelayPoll	7ecb29bf2695ea9a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /metrics	s.hubMetrics)	hub_metrics.go:hubMetrics	8f2b0ac82dd3416a	no verified counterpart
@@ -243,10 +235,9 @@ HTTP	go-hub/internal/hub	GET /webhook-routes/	s.requireCtl(s.webhookRoutesEndpoi
 HTTP	go-hub/internal/hub	HEAD /_file-share/	s.httpFileShare)	file_share.go:httpFileShare	804d556f762d3c26	no verified counterpart
 HTTP	go-hub/internal/hub	HEAD /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
 HTTP	go-hub/internal/hub	HEAD /bootstrap/	bootstrapNoStore(s.externalBootstrap))	external_bootstrap.go:externalBootstrap	294b9568bc754cbf	no verified counterpart
-HTTP	go-hub/internal/hub	OPTIONS /agent/	s.agentMCPEndpoint)	server.go:agentMCPEndpoint	f5e90a4c4ce0e0e8	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	5f89a7050d9ca5f2	no verified counterpart
-HTTP	go-hub/internal/hub	OPTIONS /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	f4cad1bdaf3d1b4c	no verified counterpart
+HTTP	go-hub/internal/hub	OPTIONS /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	119b5809c629ec97	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /mcp-prompt/call	s.mcpPromptCall)	server.go:mcpPromptCall	6293a278485f0b44	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /mcp-prompt/prompt	s.mcpPrompt)	server.go:mcpPrompt	0ba46a151d2598db	no verified counterpart
 HTTP	go-hub/internal/hub	OPTIONS /server/	s.serverMCPEndpoint)	server.go:serverMCPEndpoint	0e989aa1a35f71b0	no verified counterpart
@@ -257,15 +248,13 @@ HTTP	go-hub/internal/hub	POST /admin/api/auth/rotate-oauth	s.requireCtl(s.adminR
 HTTP	go-hub/internal/hub	POST /admin/api/bootstrap-links	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/bootstrap-links/	bootstrapNoStore(s.requireCtl(s.adminBootstrapLinks)))	external_bootstrap.go:adminBootstrapLinks	0f27aa193f7b8d34	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/clients/revoke-all	s.requireCtl(s.adminClientsRevokeAll))	server.go:adminClientsRevokeAll	4f6ffdbdb4cf35d5	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/failover	s.requireCtl(s.adminFailover))	failover.go:adminFailover	b14bbdda6b75d557	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/failover/reclaim/accept	s.requireCtl(s.adminFailoverReclaimAccept))	failover.go:adminFailoverReclaimAccept	20c12272e873ad0c	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/handover	s.requireCtl(s.adminHandover))	server.go:adminHandover	1b47c6248cbed201	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/mcp/issue-token	s.requireCtl(s.trackAccessOperation(s.adminMCPIssueToken)))	server.go:adminMCPIssueToken	d25a43093003efbe	related: client issuance
 HTTP	go-hub/internal/hub	POST /admin/api/mcp/manage	s.requireCtl(s.handleAdminMCPManage))	mcp_manage_admin.go:handleAdminMCPManage	6538fd745b93e716	related: child config
 HTTP	go-hub/internal/hub	POST /admin/api/mcp/resources/list	s.requireCtl(s.adminMCPResourcesList))	server.go:adminMCPResourcesList	7a3fd2538de8cc05	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/mcp/resources/read	s.requireCtl(s.adminMCPResourceRead))	server.go:adminMCPResourceRead	4150d680108cf551	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/mcp/tokens/{id}/rotate	s.requireCtl(s.trackAccessOperation(s.adminMCPTokenAction)))	server.go:adminMCPTokenAction	e571443a4b3f0195	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/mcp/tool	s.requireCtl(s.adminMCPTool))	admin_mcp_tool.go:adminMCPTool	8406620b38a03782	related: routed call
+HTTP	go-hub/internal/hub	POST /admin/api/mcp/tool	s.requireCtl(s.adminMCPTool))	admin_mcp_tool.go:adminMCPTool	1a8b3b88de109d90	related: routed call
 HTTP	go-hub/internal/hub	POST /admin/api/mesh-commands	s.requireCtl(s.meshCommandsHTTP))	mesh_commands.go:meshCommandsHTTP	5e3dee8226aaa345	pair: commands over meshd
 HTTP	go-hub/internal/hub	POST /admin/api/node/drain	s.requireCtl(s.nodeDrainHTTP))	node_drain.go:nodeDrainHTTP	6c0b320aad30e56f	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/node/handoff	s.requireCtl(s.nodeHandoffHTTP))	node_handoff.go:nodeHandoffHTTP	320dd432b4bf28bd	no verified counterpart
@@ -296,10 +285,9 @@ HTTP	go-hub/internal/hub	POST /admin/api/servers/resources	s.requireCtl(s.adminS
 HTTP	go-hub/internal/hub	POST /admin/api/settings	s.requireCtl(s.adminSettings))	server.go:adminSettings	d5720715252b79b9	related: settings write
 HTTP	go-hub/internal/hub	POST /admin/api/settings/rollback	s.requireCtl(s.adminSettingsRollback))	server.go:adminSettingsRollback	bbb6cb24e1575cf2	related: settings rollback
 HTTP	go-hub/internal/hub	POST /admin/api/telemetry/event	s.requireCtl(s.adminTelemetry))	telemetry.go:adminTelemetry	7fcf4ed19d94f83e	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/update	s.requireCtl(s.adminTriggerUpdate))	server.go:adminTriggerUpdate	a7287cecfec44135	partial: legacy launcher
-HTTP	go-hub/internal/hub	POST /admin/login	s.adminLogin)	server.go:adminLogin	ee72bb3878d01248	no verified counterpart
+HTTP	go-hub/internal/hub	POST /admin/api/update	s.requireCtl(s.adminTriggerUpdate))	server.go:adminTriggerUpdate	1953005019395c5b	partial: legacy launcher
+HTTP	go-hub/internal/hub	POST /admin/login	s.adminLogin)	server.go:adminLogin	53428b97d5ecac5a	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
-HTTP	go-hub/internal/hub	POST /agent/	s.agentMCPEndpoint)	server.go:agentMCPEndpoint	f5e90a4c4ce0e0e8	no verified counterpart
 HTTP	go-hub/internal/hub	POST /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
 HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/browser/click	s.cloudOSBrowserClick)	cloudos_shell.go:cloudOSBrowserClick	2ff003371238c465	no verified counterpart
 HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/browser/navigate	s.cloudOSBrowserNavigate)	cloudos_shell.go:cloudOSBrowserNavigate	ab5935334ceb3936	no verified counterpart
@@ -314,10 +302,10 @@ HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/shell/write	s.cloudOSShellWrite)	
 HTTP	go-hub/internal/hub	POST /authorize	s.oauthAuthorize)	server.go:oauthAuthorize	a19fa349b4fd2b52	alias: authorization
 HTTP	go-hub/internal/hub	POST /bulk/exec	s.requireCtl(s.bulkExec))	server.go:bulkExec	10cb95b0fda59598	related: shell execution
 HTTP	go-hub/internal/hub	POST /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	5f89a7050d9ca5f2	no verified counterpart
-HTTP	go-hub/internal/hub	POST /heartbeat	s.requireShell(s.heartbeat))	server.go:heartbeat	548803ab2ed3cd74	no verified counterpart
+HTTP	go-hub/internal/hub	POST /heartbeat	s.requireShell(s.heartbeat))	server.go:heartbeat	4a7e5ea49f739bb7	no verified counterpart
 HTTP	go-hub/internal/hub	POST /internal/ordered/sync	s.orderedSync)	ordered_control.go:orderedSync	4b5ee37fd6ad0546	no verified counterpart
 HTTP	go-hub/internal/hub	POST /internal/owner/read	s.ownerReadHTTP)	owner_lookup.go:ownerReadHTTP	4a2d0c517f0538a2	no verified counterpart
-HTTP	go-hub/internal/hub	POST /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	f4cad1bdaf3d1b4c	no verified counterpart
+HTTP	go-hub/internal/hub	POST /mcp	s.mcpEndpoint)	server.go:mcpEndpoint	119b5809c629ec97	no verified counterpart
 HTTP	go-hub/internal/hub	POST /mcp-relay/call	s.requireCtl(s.mcpRelayCall))	server.go:mcpRelayCall	215031d0306c9462	related: routed call; published: POST /mcp-relay/call
 HTTP	go-hub/internal/hub	POST /mcp-relay/call_mcp_tool	s.requireCtl(s.mcpRelayCall))	server.go:mcpRelayCall	215031d0306c9462	related: routed call
 HTTP	go-hub/internal/hub	POST /mcp-relay/expand	s.requireCtl(s.mcpRelayExpand))	token_output.go:mcpRelayExpand	96305b351bb77678	related: expansion; published: POST /mcp-relay/expand
@@ -485,6 +473,10 @@ MCP	optional:webhooks	webhook_route_create	target/profile/action filtered	route!
 MCP	optional:webhooks	webhook_route_delete	target/profile/action filtered	confirm!,id!	bdec28ec60b09c27	related: webhook delete
 MCP	optional:webhooks	webhook_route_replace	target/profile/action filtered	id!,route!	e5a525f840d2d07d	related: webhook replace
 MCP	optional:webhooks	webhook_routes_list	target/profile/action filtered		fdca8d9bd184204b	related: webhook list
+MCP	root	desktop_screen click	target/profile/action filtered	action!,approval_id,frame,machine!,session!,x{"maximum": 16383, "minimum": 0},y{"maximum": 16383, "minimum": 0}	b192d65dcc40f5cc	no verified counterpart
+MCP	root	desktop_screen frame	target/profile/action filtered	action!,approval_id,frame,machine!,session!,x{"maximum": 16383, "minimum": 0},y{"maximum": 16383, "minimum": 0}	b192d65dcc40f5cc	no verified counterpart
+MCP	root	desktop_screen release	target/profile/action filtered	action!,approval_id,frame,machine!,session!,x{"maximum": 16383, "minimum": 0},y{"maximum": 16383, "minimum": 0}	b192d65dcc40f5cc	no verified counterpart
+MCP	root	desktop_screen take	target/profile/action filtered	action!,approval_id,frame,machine!,session!,x{"maximum": 16383, "minimum": 0},y{"maximum": 16383, "minimum": 0}	b192d65dcc40f5cc	no verified counterpart
 MCP	root	discover	target/profile/action filtered	client,context,detail{"enum": ["compact", "full"]},query,status	4f3cc33b95627c80	related: relay agents; related: local vs relay discovery
 MCP	root	exec	target/profile/action filtered	call,check,code{"maxLength": 1048576, "minLength": 1},context,draft,draft_delete,draft_read,include_partial_results,max_calls{"maximum": 1000, "minimum": 1},max_output_bytes{"maximum": 1048576, "minimum": 256},query,reuse,timeout_ms{"minimum": 100},verbose	97b69d8ecd801932	related: routed call
 MCP	root	expand	target/profile/action filtered	id!,limit{"maximum": 16000, "minimum": 1},offset{"minimum": 0},path	503ac8157f082062	related: expansion
