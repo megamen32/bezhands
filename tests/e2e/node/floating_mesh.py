@@ -157,6 +157,48 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
             return False
         return True
     wait('the server belongs to the network', record)
+
+    def set_without_headers(name, operation):
+        return call('floating_mcp', '', key=operation, target='control:hub',
+                    arguments=dict(action='set', name=name, url=SERVER), bearer=control)
+
+    # Even a server with no headers may float only when every possible leader
+    # has the same signing secret. First prove this fixture can register one.
+    answer = set_without_headers('key-baseline', uuid7())
+    assert answer[0] == 200 and answer[1].get('status') != 'failed', said(answer)
+
+    # Keep the third voter and its meshd up; restart only its Hub with a
+    # different secret. Observe the actual coordinator's warning before testing.
+    mesh = processes[2][0]
+    stop(processes[2][1])
+    configs[2]['OAUTH_CLIENT_SECRET'] = secrets.token_hex(32)
+    processes[2] = mesh, launch(2, [args.binary])
+    warning = 'shell:c: this server signs sign-ins with another key'
+    wait('the coordinator reports the different signing key',
+         lambda: warning in (root / 'a' / 'dev.log').read_text())
+    assert owner(0) == nodes[0]['node_id'], 'the coordinator changed during the key check'
+
+    answer = set_without_headers('key-mismatch', uuid7())
+    assert answer[0] != 200 or answer[1].get('status') == 'failed', (
+        'a server without headers became floating with different leader keys', said(answer))
+    assert 'OAUTH_CLIENT_SECRET' in json.dumps(answer), ('the refusal must explain the mismatch', said(answer))
+    ordinary = call('expose_service', '', target='hub', arguments=dict(action='list'))
+    assert ordinary[0] == 200 and ordinary[1].get('status') != 'failed', said(ordinary)
+
+    # Put the original key back before the existing failover workload.
+    stop(processes[2][1])
+    configs[2]['OAUTH_CLIENT_SECRET'] = configs[0]['OAUTH_CLIENT_SECRET']
+    processes[2] = mesh, launch(2, [args.binary])
+
+    def third_ready():
+        try:
+            with in_node(2), urlopen('http://127.0.0.1:4302/healthz', timeout=3) as reply:
+                return reply.status == 200
+        except OSError:
+            return False
+
+    wait('the third Hub returned with the original key', third_ready)
+
     assert until_runs('three Hubs', 'first')
     started = []
     for n in range(20):
