@@ -30,14 +30,23 @@ def main():
     parser.add_argument('--share-copy', action='store_true')
     parser.add_argument('--archive-reconnect', action='store_true',
                         help='scoped synthetic 13-member archive across sender restart')
+    parser.add_argument('--task-owner-alias', action='store_true',
+                        help='read a remote task when the peer route differs from its local public URL')
+    parser.add_argument('--peer-binary', type=Path,
+                        help='optional previous-version Node binary for the remote peer')
     args = parser.parse_args()
     if args.archive_reconnect and (args.protocol != 'mcp' or args.file_share or args.share_copy):
         parser.error('--archive-reconnect requires --protocol mcp and no other file-share scenario')
+    if args.task_owner_alias and args.protocol != 'mcp':
+        parser.error('--task-owner-alias requires --protocol mcp')
+    peer_binary = args.peer_binary.resolve(strict=True) if args.peer_binary else None
     for protocol in (('rest', 'mcp') if args.protocol == 'both' else (args.protocol,)):
-        run_canary(args.binary.resolve(), protocol, args.legacy_probe, args.file_share or args.archive_reconnect, args.share_bytes, args.share_copy, args.archive_reconnect)
+        run_canary(args.binary.resolve(), protocol, args.legacy_probe, args.file_share or args.archive_reconnect,
+                   args.share_bytes, args.share_copy, args.archive_reconnect, args.task_owner_alias, peer_binary)
 
 
-def run_canary(binary, protocol, legacy_probe=None, file_share=False, share_bytes=4096, share_copy=False, archive_reconnect=False):
+def run_canary(binary, protocol, legacy_probe=None, file_share=False, share_bytes=4096, share_copy=False,
+               archive_reconnect=False, task_owner_alias=False, peer_binary=None):
     project = Path(__file__).resolve().parents[3]
     (project / '.tmp').mkdir(exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix='node-peer-canary-', dir=project / '.tmp'))
@@ -214,10 +223,15 @@ def run_canary(binary, protocol, legacy_probe=None, file_share=False, share_byte
             if file_share:
                 # Root-boundary checks need an explicitly scoped client, not owner access.
                 env['HUB_PUBLIC_URL'] = ingress_origin
+            if task_owner_alias and name == 'nodeB':
+                # The configured route uses the TLS alias; the peer itself only
+                # knows its different local origin, as behind a proxy or NAT.
+                env['GPTADMIN_NODE_PUBLIC_URL'] = node['origin']
             node['env'] = env
             node['log'] = (directory / 'runtime.log').open('w')
             node['reservation'].close()
-            node['proc'] = subprocess.Popen([str(binary)], cwd=directory, env=env,
+            executable = peer_binary if name == 'nodeB' and peer_binary else binary
+            node['proc'] = subprocess.Popen([str(executable)], cwd=directory, env=env,
                                             stdout=node['log'], stderr=node['log'])
         if protocol == 'mcp':
             for name, node in nodes.items():
@@ -285,6 +299,31 @@ def run_canary(binary, protocol, legacy_probe=None, file_share=False, share_byte
             tools = request('nodeA', '/mcp', {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/list'})['result']['tools']
             job_schema = next(tool['inputSchema'] for tool in tools if tool['name'] == 'job')
             assert 'owner_target' in job_schema['properties']
+        if task_owner_alias:
+            context = request('nodeA', '/mcp-relay/servers').get('context', '')
+            marker = 'task-' + secrets.token_hex(16)
+            command = {'cmd': f"printf '%s\\n' {marker} >> task-owner-invocations; printf '%s' {marker}",
+                       'timeout': 5}
+            options = {'idempotency_key': 'task-owner-alias-' + marker}
+            start = ('return await mcp.tasks.start("shell:nodeB","shell_exec",'
+                     + json.dumps(command) + ',' + json.dumps(options) + ');')
+            submitted = mcp_tool('nodeA', 'exec', {'code': start, 'context': context, 'timeout_ms': 12000})
+            assert submitted.get('status') == 'completed', submitted
+            task = submitted['result']
+            task_id = task.get('taskId')
+            assert isinstance(task_id, str) and task_id, task
+            assert task.get('owner_target') == 'shell:nodeB' and task.get('owner_endpoint') == peer_origin, task
+            wait_options = {'owner_target': task['owner_target'], 'owner_endpoint': task['owner_endpoint'],
+                            'timeout_ms': 8000}
+            wait = 'return await mcp.tasks.wait(' + json.dumps(task_id) + ',' + json.dumps(wait_options) + ');'
+            waited = mcp_tool('nodeA', 'exec', {'code': wait, 'context': context, 'timeout_ms': 12000})
+            assert waited.get('status') == 'completed', waited
+            result = waited['result']
+            assert result.get('taskId') == task_id and result.get('status') == 'completed', result
+            output = result.get('result') or {}
+            assert output.get('stdout') == marker and output.get('returncode') == 0, output
+            assert (nodes['nodeB']['directory'] / 'task-owner-invocations').read_text().splitlines() == [marker]
+            assert not (nodes['nodeA']['directory'] / 'task-owner-invocations').exists()
         if file_share:
             discovery = mcp_tool('nodeA', 'discover', {'query': 'download link'})
             assert discovery.get('files', {}).get('tool') == 'file_share', 'discover omitted the file tool'
