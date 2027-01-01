@@ -130,6 +130,13 @@ func TestAClosedFolderIsClosedForTheUser(t *testing.T) {
 	if _, err := os.ReadFile(key); err != nil {
 		t.Fatalf("the client lost its key: %v", err)
 	}
+	if err := Do(account, func() {
+		if _, err := os.ReadFile(program); err != nil {
+			t.Errorf("the user lost read access to a program in bin: %v", err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(program)
 	if err := Prepare(cmd, account); err != nil {
 		t.Fatal(err)
