@@ -12,10 +12,9 @@ name: Public Product CI
 permissions:
   contents: read
 # Two tiers. Full (main, tags, pull requests to main, manual runs) runs every
-# job and is the only tier that can feed a release. Fast (pushes to a
-# release/<VERSION> integration branch and pull requests to it) runs only the
-# cheap source gates below, sharded for about three minutes of wall time; every
-# release-only job is skipped. Its docs-only route skips all source jobs.
+# product job and is the only tier that can feed a release. Fast runs sharded
+# source checks and Linux cross-compilation, with native runners only for PRs
+# touching that platform. Its docs-only route skips all source jobs.
 concurrency:
   group: public-product-${{ github.ref }}-${{ startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && 'fast' || 'full' }}
   cancel-in-progress: true
@@ -37,6 +36,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       tier: ${{ steps.classify.outputs.tier }}
+      windows: ${{ steps.platforms.outputs.windows }}
+      darwin: ${{ steps.platforms.outputs.darwin }}
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
@@ -97,6 +98,21 @@ jobs:
             print(f'tier={tier}', file=output)
         print(f'Release-branch CI route: {tier}')
         PYCODE
+    - name: Detect platform-specific source changes from the PR diff
+      id: platforms
+      shell: bash
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.sha }}
+        EVENT: ${{ github.event_name }}
+        TIER: ${{ steps.classify.outputs.tier }}
+      run: |
+        set -euo pipefail
+        if [[ "$EVENT" == pull_request && "$TIER" == fast ]]; then
+          python3 "$GITHUB_WORKSPACE/tools/ci_platform_changes.py" "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
+        else
+          printf '%s\n' windows=false darwin=false >> "$GITHUB_OUTPUT"
+        fi
     - name: Set up documentation test runner
       if: steps.classify.outputs.tier == 'docs'
       uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39
@@ -381,8 +397,48 @@ jobs:
           ${{ runner.temp }}/gptadmin-go-build
           ${{ runner.temp }}/gptadmin-go-mod
         key: ${{ steps.go-cache.outputs.cache-primary-key }}
+  go-cross-compile-platforms:
+    name: Go compile (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: changes
+    if: ${{ needs.changes.result == 'success' && needs.changes.outputs.tier == 'fast' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - goos: windows
+          goarch: amd64
+        - goos: darwin
+          goarch: amd64
+        - goos: darwin
+          goarch: arm64
+    steps:
+    - name: Checkout exact source
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - name: Setup Go
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      with:
+        go-version: 1.27.2
+        cache: false
+    - name: Compile Go modules for the target platform (without running)
+      shell: bash
+      env:
+        GOOS: ${{ matrix.goos }}
+        GOARCH: ${{ matrix.goarch }}
+        CGO_ENABLED: '0'
+      run: |
+        set -euo pipefail
+        modules=(bezhook computer-use-adapter go-hub go-proxyrelay go-shellmcp)
+        # The macOS tray needs Apple's native CGO toolchain; the Windows tray does not.
+        if [[ "$GOOS" == windows ]]; then modules+=(desktop-status); fi
+        for module in "${modules[@]}"; do
+          echo "Compiling $module for $GOOS/$GOARCH"
+          (cd "$module" && go build ./...)
+        done
   node-artifact:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    needs: [changes]
+    if: ${{ !cancelled() && (!startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') || (needs.changes.result == 'success' && needs.changes.outputs.tier == 'fast' && needs.changes.outputs.darwin == 'true')) }}
     name: Exact Node package (${{ matrix.platform }}/${{ matrix.arch }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -456,7 +512,7 @@ jobs:
           ${{ runner.temp }}/gptadmin-go-mod
         key: ${{ steps.node-go-cache.outputs.cache-primary-key }}
   node-runtime-acceptance:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    if: ${{ !cancelled() && !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && needs.node-artifact.result == 'success' }}
     name: Linux Node runtime acceptance (${{ matrix.suite }})
     needs: [node-artifact]
     runs-on: ubuntu-latest
@@ -970,7 +1026,8 @@ jobs:
           --package build/gptadmin-hub.tar.gz \
           --local-origin
   macos-release-packages:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    needs: [changes]
+    if: ${{ !cancelled() && (!startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') || (needs.changes.result == 'success' && needs.changes.outputs.tier == 'fast' && needs.changes.outputs.darwin == 'true')) }}
     name: Verify both macOS ShellMCP release packages
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1039,6 +1096,8 @@ jobs:
         retention-days: 7
   macos-build:
     needs: [macos-release-packages, node-artifact]
+    # A full run skips the classifier; test the direct producers, not transitive success().
+    if: ${{ !cancelled() && needs.macos-release-packages.result == 'success' && needs.node-artifact.result == 'success' }}
     runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
@@ -1122,7 +1181,8 @@ jobs:
           .tmp/node-packages/bezhands-full-darwin-amd64.tar.gz
     name: Run exact macOS release package
   windows-shellmcp:
-    needs: [node-artifact]
+    needs: [node-artifact, changes]
+    if: ${{ !cancelled() && ((!startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && needs.node-artifact.result == 'success') || (needs.changes.result == 'success' && needs.changes.outputs.tier == 'fast' && needs.changes.outputs.windows == 'true')) }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -1426,7 +1486,7 @@ jobs:
         if-no-files-found: ignore
         retention-days: 7
   desktop-installers:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    if: ${{ !cancelled() && !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && needs.node-artifact.result == 'success' && needs.release-platform.result == 'success' }}
     name: Desktop installers
     needs: [node-artifact, release-platform]
     uses: ./.github/workflows/native-installers.yml
@@ -1447,6 +1507,7 @@ jobs:
     - new-source-size
     - go-unit-tests
     - go-unit-tests-linux
+    - go-cross-compile-platforms
     - node-artifact
     - node-runtime-acceptance
     - android-dns
@@ -1473,14 +1534,22 @@ jobs:
         python3 - <<'PY'
         import json,os
         results=json.loads(os.environ['RESULTS'])
-        product_fast={'new-source-size','go-unit-tests-linux','public-python'}
-        assert (product_fast | {'changes','node-runtime-acceptance'}) <= set(results), results
+        fast_only={'changes','go-cross-compile-platforms'}
+        product_fast={'new-source-size','go-unit-tests-linux','public-python','go-cross-compile-platforms'}
+        platforms={'windows': {'windows-shellmcp'},
+                   'darwin': {'node-artifact','macos-release-packages','macos-build'}}
+        assert fast_only | product_fast | set.union(*platforms.values()) | {'node-runtime-acceptance'} <= results.keys(), results
         full={'true':True,'false':False}[os.environ['FULL_TIER']]
         if full:
-            required=set(results)-{'changes'}
+            required=set(results)-fast_only
         else:
-            route=results['changes']['outputs']['tier']
+            outputs=results['changes']['outputs']
+            route=outputs['tier']
             required={'changes'} | {'fast':product_fast, 'docs':set()}[route]
+            if route == 'fast':
+                for platform,jobs in platforms.items():
+                    if {'true':True,'false':False}[outputs[platform]]:
+                        required.update(jobs)
         bad={name:job['result'] for name,job in results.items()
              if job['result']!=('success' if name in required else 'skipped')}
         assert not bad, bad
@@ -1630,7 +1699,7 @@ jobs:
         compression-level: 0
         retention-days: 1
   release-platform-android:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    if: ${{ !cancelled() && !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') && needs.node-artifact.result == 'success' }}
     name: Release bundles (${{ matrix.pair }})
     needs: node-artifact
     runs-on: ubuntu-latest

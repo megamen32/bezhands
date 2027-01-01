@@ -57,7 +57,8 @@ class NodeAcceptanceSplit(unittest.TestCase):
         python = self.jobs['public-python']
         self.assertIn("needs.changes.result == 'skipped'", python['if'])
         initial = {name: job for name,job in self.jobs.items()
-                   if name != 'changes' and job.get('needs') in (None, 'changes')}
+                   if name not in {'changes', 'go-cross-compile-platforms'}
+                   and job.get('needs') in (None, 'changes', ['changes'])}
         self.assertEqual(set(initial), {'go-unit-tests','node-artifact',
             'candidate-client-contract','macos-release-packages','public-python','release-platform-critical'})
         def expanded(job):
@@ -67,11 +68,14 @@ class NodeAcceptanceSplit(unittest.TestCase):
             if isinstance(limit,str): limit=int(re.search(r'\|\| (\d+) \}\}',limit).group(1))
             return min(count,limit)
         self.assertEqual(sum(expanded(job) for job in initial.values()),13)
-        self.assertEqual(self.jobs['node-runtime-acceptance']['if'],self.jobs['node-artifact']['if'])
-        self.assertEqual(self.jobs['desktop-installers']['if'],self.jobs['node-artifact']['if'])
+        for name in ('node-runtime-acceptance', 'desktop-installers'):
+            self.assertIn("!" + self.jobs['changes']['if'].removeprefix("${{ ").removesuffix(" }}"),
+                          self.jobs[name]['if'])
+            self.assertIn("needs.node-artifact.result == 'success'", self.jobs[name]['if'])
         script=self.jobs['ci-gate']['steps'][0]['run']
         results={name:{'result':'success'} for name in self.jobs['ci-gate']['needs']}
         results['changes']={'result':'skipped'}
+        results['go-cross-compile-platforms']={'result':'skipped'}
         def admitted(payload):
             return subprocess.run(['bash','-c',script],env=dict(os.environ,FULL_TIER='true',RESULTS=json.dumps(payload)),capture_output=True,timeout=5).returncode==0
         self.assertTrue(admitted(results))

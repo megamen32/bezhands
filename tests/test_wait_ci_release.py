@@ -341,7 +341,8 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
     # remains eligible in the first wave alongside the root product jobs.
     assert "needs.changes.result == 'skipped'" in jobs["public-python"]["if"]
     initial = {name: job for name, job in jobs.items()
-               if name != "changes" and job.get("needs") in (None, "changes")}
+               if name not in {"changes", "go-cross-compile-platforms"}
+               and job.get("needs") in (None, "changes", ["changes"])}
     assert set(initial) == {"go-unit-tests", "node-artifact",
                             "candidate-client-contract", "macos-release-packages",
                             "public-python", "release-platform-critical"}
@@ -355,7 +356,7 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
     assert jobs["go-unit-tests-linux"]["needs"] == ["macos-release-packages", "changes"]
     assert jobs["macos-build"]["needs"] == ["macos-release-packages", "node-artifact"]
     assert jobs["release-platform-android"]["needs"] == "node-artifact"
-    assert jobs["windows-shellmcp"]["needs"] == ["node-artifact"]
+    assert jobs["windows-shellmcp"]["needs"] == ["node-artifact", "changes"]
     assert jobs["release-platform"]["needs"] == "release-platform-critical"
     for name in ("admin-ui-build", "installer-e2e-linux", "android-dns"):
         assert jobs[name]["needs"] == ["release-platform-critical"]
@@ -369,7 +370,7 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
     assert native["jobs"]["windows"]["needs"] == "windows-package"
     expanded_jobs = 0
     for name, job in jobs.items():
-        if name == "changes":  # release branch only
+        if name in {"changes", "go-cross-compile-platforms"}:  # release branch only
             continue
         children = [job]
         if job.get("uses", "").startswith("./.github/workflows/"):
