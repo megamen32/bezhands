@@ -75,6 +75,31 @@ class Counting(BaseHTTPRequestHandler):
         pass
 
 
+def report_resume_failure(root, nodes):
+    names = {node['node_id']: node['name'] for node in nodes}
+    for member in (nodes[0], nodes[2]):
+        name = member['name']
+        directory = root / name
+        try:
+            view = daemon(directory, 'GET', '/v1/status')
+            table = {
+                names[node_id]: {key: peer.get(key) for key in ('status', 'misses', 'withdrawn')}
+                for node_id, peer in view['alive_table'].items() if node_id in names
+            }
+            coordinator = view['roles']['coordinator']['owner_node_id']
+            print(f"{name} mesh: coordinator={names.get(coordinator)} epoch={view['epoch']} peers={table}", flush=True)
+        except (OSError, ValueError, KeyError, AssertionError) as error:
+            print(f'{name} mesh: status unavailable ({type(error).__name__})', flush=True)
+        try:
+            with (directory / 'dev.log').open('rb') as log:
+                log.seek(max(0, log.seek(0, os.SEEK_END) - 65536))
+                lines = log.read().decode(errors='replace').splitlines()
+            for line in [line for line in lines if 'local state blocked for' in line][-4:]:
+                print(f'{name} Hub: {line}', flush=True)
+        except OSError as error:
+            print(f'{name} Hub: log unavailable ({type(error).__name__})', flush=True)
+
+
 def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
     control = configs[0]['CTL_TOKEN']
     server = ThreadingHTTPServer(('192.0.2.1', 4600), Counting)
@@ -187,11 +212,6 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
     assert ran('lost') == 1, 'a lost call ran twice after the return'
     until_runs('after the return', 'returned', key=uuid7)
 
-    # 2. A frozen former leader wakes up and both try the same key.
-    for process in processes[0]:
-        process.send_signal(signal.SIGSTOP)
-    wait('the successor leads', leads(2, (1, 2)))
-
     def direct(member, mark, key):
         body = dict(target='mcp:net:counter', tool='add', arguments=dict(mark=mark), idempotency_key=key, timeout=10)
         request = Request(f'http://127.0.0.1:{4300 + member}/mcp-relay/call', json.dumps(body).encode(), {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token})
@@ -200,23 +220,40 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
                 return urlopen(request, timeout=20).status
             except (HTTPError, OSError) as error:
                 return getattr(error, 'code', type(error).__name__)
-    waiting = [sp.Popen([*namespaces[0][0], 'curl', '-s', '-m', '20', '-o', '/dev/null', '-H', 'Authorization: Bearer ' + token, '-H', 'Content-Type: application/json',
-                         '-d', json.dumps(dict(target='mcp:net:counter', tool='add', arguments=dict(mark=f'both-{n}'), idempotency_key=f'both-{n}')),
-                         'http://127.0.0.1:4300/mcp-relay/call']) for n in range(5)]
-    time.sleep(1)
-    for process in reversed(processes[0]):
-        process.send_signal(signal.SIGCONT)
-    for n in range(5):
-        direct(2, f'both-{n}', f'both-{n}')
-    for process in waiting:
-        process.wait()
-    print('one key at the woken former leader and at its successor, runs:', [ran(f'both-{n}') for n in range(5)], flush=True)
-    assert max(ran(f'both-{n}') for n in range(5)) <= 1
-    # Five minutes pass here: a node that stood still leads no sooner. It says so
-    # up to half a second after it wakes, and the calls above may end before that.
-    wait('the woken Hub keeps the role away', lambda: daemon(root / 'a', 'GET', '/v1/status')['alive_table'][nodes[0]['node_id']]['withdrawn'])
-    daemon(root / 'a', 'POST', '/v1/withdraw', dict(for_ms=0))
-    wait('the first Hub leads again', leads(0))
+    # 2. A frozen former leader wakes up and both try the same key.
+    stopped_at = time.monotonic()
+    resumed_at = None
+    for process in processes[0]:
+        process.send_signal(signal.SIGSTOP)
+    try:
+        wait('the successor leads', leads(2, (1, 2)))
+
+        waiting = [sp.Popen([*namespaces[0][0], 'curl', '-s', '-m', '20', '-o', '/dev/null', '-H', 'Authorization: Bearer ' + token, '-H', 'Content-Type: application/json',
+                             '-d', json.dumps(dict(target='mcp:net:counter', tool='add', arguments=dict(mark=f'both-{n}'), idempotency_key=f'both-{n}')),
+                             'http://127.0.0.1:4300/mcp-relay/call']) for n in range(5)]
+        time.sleep(1)
+        resumed_at = time.monotonic()
+        for process in reversed(processes[0]):
+            process.send_signal(signal.SIGCONT)
+        print(f'former leader: STOP to CONT took {resumed_at - stopped_at:.3f} s', flush=True)
+        for n in range(5):
+            direct(2, f'both-{n}', f'both-{n}')
+        for process in waiting:
+            process.wait()
+        print('one key at the woken former leader and at its successor, runs:', [ran(f'both-{n}') for n in range(5)], flush=True)
+        assert max(ran(f'both-{n}') for n in range(5)) <= 1
+        # Five minutes pass here: a node that stood still leads no sooner. It says so
+        # up to half a second after it wakes, and the calls above may end before that.
+        wait('the woken Hub keeps the role away', lambda: daemon(root / 'a', 'GET', '/v1/status')['alive_table'][nodes[0]['node_id']]['withdrawn'])
+        daemon(root / 'a', 'POST', '/v1/withdraw', dict(for_ms=0))
+        wait('the first Hub leads again', leads(0))
+    except Exception:
+        if resumed_at is None:
+            for process in reversed(processes[0]):
+                if process.poll() is None:
+                    process.send_signal(signal.SIGCONT)
+        report_resume_failure(root, nodes)
+        raise
 
     # 3. An update restarts the Hubs one after another.
     for i in (1, 2, 0):
