@@ -3,9 +3,11 @@
 This slice transfers existing credentials to another unified node. It does not
 elect a primary or promote a reader automatically.
 
-`GPTADMIN_AUTH_MODE` defaults to `legacy`, preserving the previous file layout
-and behavior. Set it explicitly to `writer` or `reader` to enable snapshots.
-Both modes require the unified node's pinned local executor identity.
+The Hub binary defaults `GPTADMIN_AUTH_MODE` to `legacy`, preserving the
+previous file layout and behavior. Fresh per-user Full setup writes `writer`
+when no mode was specified so the panel can revoke connections without a mesh.
+Setup does not change the mode of an existing installation. `writer` and
+`reader` both require the unified node's pinned local executor identity.
 
 - Writer: auth issuance, registration, rotation, revocation and profile changes
   remain available through the existing APIs and MCP management tools.
