@@ -1,7 +1,12 @@
+import json
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def panel_copy(language):
+    return json.loads((ROOT / "go-hub/internal/hub/panelcopy" / f"{language}.json").read_text(encoding="utf-8"))
 
 
 def test_authenticated_admin_page_has_no_topbar_password_field():
@@ -11,26 +16,34 @@ def test_authenticated_admin_page_has_no_topbar_password_field():
 
 
 def test_react_admin_explains_the_current_mcp_auth_choice():
-    app = (ROOT / "admin-ui" / "src" / "App.tsx").read_text()
-    assert "Авторизация" in app
-    assert "Токены подключения и управление OAuth" in app
-    assert "Выпустить токен" in app
+    app = (ROOT / "admin-ui" / "src" / "App.tsx").read_text(encoding="utf-8")
+    ru = panel_copy("ru")
+    for key in ("nav.connection", "authScreen.description", "legacyToken.issue"):
+        assert f't("{key}")' in app
+    assert ru["nav.connection"] == "Подключение"
+    assert "Токены подключения и управление OAuth" in ru["authScreen.description"]
+    assert ru["legacyToken.issue"] == "Выпустить токен"
 
 
 def test_react_admin_uses_user_facing_auth_labels():
-    app = (ROOT / "admin-ui" / "src" / "App.tsx").read_text()
-    assert "OAuth secret" in app
-    assert "Выпустить токен" in app
-    assert "Режим доступа" in app
+    app = (ROOT / "admin-ui" / "src" / "App.tsx").read_text(encoding="utf-8")
+    for key in ("authScreen.oauth-secret", "legacyToken.issue", "profiles.mode"):
+        assert f't("{key}")' in app
+    assert panel_copy("en")["authScreen.oauth-secret"] == "OAuth secret"
+    ru = panel_copy("ru")
+    assert ru["authScreen.oauth-secret"] == "Секрет OAuth"
+    assert ru["legacyToken.issue"] == "Выпустить токен"
+    assert ru["profiles.mode"] == "Режим доступа"
 
 
 def test_react_admin_offers_managed_token_issue_and_rotation_for_non_oauth_clients():
     """Clients without OAuth keep an explicit managed-token fallback path."""
-    app = (ROOT / "admin-ui" / "src" / "App.tsx").read_text()
-    api = (ROOT / "admin-ui" / "src" / "api.ts").read_text()
-    assert "Выпустить токен" in app
-    assert "Режим доступа" in app
-    assert '<option value="readonly">Только чтение</option>' in app
+    app = (ROOT / "admin-ui" / "src" / "App.tsx").read_text(encoding="utf-8")
+    api = (ROOT / "admin-ui" / "src" / "api.ts").read_text(encoding="utf-8")
+    assert 't("legacyToken.issue")' in app
+    assert 't("profiles.mode")' in app
+    assert '<option value="readonly">{t("profiles.preset-readonly")}</option>' in app
+    assert panel_copy("ru")["profiles.preset-readonly"] == "Только чтение"
     assert "issueMcpToken" in api
     assert "rotateMcpToken" in api
     assert "/admin/api/mcp/issue-token" in api
