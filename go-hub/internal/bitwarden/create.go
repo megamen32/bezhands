@@ -51,6 +51,11 @@ func openFolders(docs []collectionDoc, orgKeys map[string]Key) []Folder {
 	return out
 }
 
+// isAgentsFolder reads a folder name as a person does, ignoring case and outer spaces.
+func isAgentsFolder(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), AgentsFolder)
+}
+
 // TargetFolder is where new logins go: the only folder, or the agents' one.
 func TargetFolder(folders []Folder) (Folder, error) {
 	switch len(folders) {
@@ -60,7 +65,7 @@ func TargetFolder(folders []Folder) (Folder, error) {
 		return folders[0], nil
 	}
 	for _, f := range folders {
-		if strings.EqualFold(strings.TrimSpace(f.Name), AgentsFolder) {
+		if isAgentsFolder(f.Name) {
 			return f, nil
 		}
 	}
