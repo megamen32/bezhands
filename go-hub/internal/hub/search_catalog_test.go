@@ -212,9 +212,8 @@ func TestSQLiteFTSSearchNamesDescriptionsLabelsAndPunctuation(t *testing.T) {
 	rows := []map[string]any{
 		{"target": "shell:fixture", "name": "shell_exec", "title": "Run command", "description": "Execute a command in this terminal", "labels": "shell fixture", "settings": ""},
 		{"target": "control:node-a", "name": "mcp_manage", "title": "Child MCP lifecycle", "description": "Enable or disable a child service", "labels": "node control", "settings": ""},
-		{"target": "control:hub", "name": "failover_config_get", "title": "Failover config", "description": "Read persisted promotion limits", "labels": "proxy webhook failover", "settings": ""},
 	}
-	checks := []struct{ query, target, want string }{{"mcp_manage", "control:node-a", "mcp_manage"}, {"persisted promotion", "control:hub", "failover_config_get"}, {"child-service", "control:node-a", "mcp_manage"}, {"shell_exec", "shell:fixture", "shell_exec"}}
+	checks := []struct{ query, target, want string }{{"mcp_manage", "control:node-a", "mcp_manage"}, {"child-service", "control:node-a", "mcp_manage"}, {"shell_exec", "shell:fixture", "shell_exec"}}
 	for _, check := range checks {
 		hits, err := index.search(check.query, check.target, 10, rows)
 		if err != nil {

@@ -251,9 +251,8 @@ func (s *Server) orderedNodeID() string {
 }
 
 func (s *Server) startOrdered(ctx context.Context) error {
-	// REMOVE_AFTER(1279): 1278 is the last version that could run on Raft.
 	if s.cfg.MeshMode == "raft" {
-		return errors.New("GPTADMIN_MESH_MODE=raft is gone: go back to 1.2.7.8, start it once with GPTADMIN_MESH_MODE=ordered, then update")
+		return errors.New("GPTADMIN_MESH_MODE=raft is unsupported; configure GPTADMIN_MESH_MODE=ordered before starting the Hub")
 	}
 	if s.cfg.MeshMode != "ordered" {
 		return nil
@@ -359,7 +358,7 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	s.ordered = control
 	if meshClient != nil {
 		s.rightsUnconfirmed.Store(true)
-		s.adoptRecordedSource()
+		s.restoreOrderedControlSource()
 	}
 	if snapshot := s.sequenceAdmissionBindings; snapshot != nil && snapshot.provisioned != nil {
 		s.ordered.sequenceVoters = snapshot.provisioned.voters

@@ -27,7 +27,6 @@
 | [MCP 代理中继](./MCP_PROXY_RELAY.md) |使用 BezHands 作为安全的每服务器 MCP 和 OpenAPI 操作代理 |
 | [安全](./SECURITY_DOCS.md) |身份验证、令牌、OAuth、负责任的披露 |
 | [隧道](./TUNNELS_DOCS.md) | FRP 和 Cloudflare 隧道公开集线器 |
-| [故障转移](./FAILOVER.md) |后备节点如何在降级模式下使 BezHands 保持活动状态以及如何恢复 |
 | [路线图](./ROADMAP.md) |已构建什么，即将发生什么，开放核心拆分 |
 | [常见问题解答](./FAQ.md) |常见问题 |
 
@@ -37,4 +36,4 @@
 - **想要了解设计吗？** 阅读 [Architecture](./ARCHITECTURE.md)。
 - **连接特定 AI？** 跳转至 [Adapters](./ADAPTERS.md)。
 - **进入生产？** 请参阅 [Security](./SECURITY_DOCS.md) 和 [Tunnels](./TUNNELS_DOCS.md)。
-- **规划弹性？** 在 [Tunnels](./TUNNELS_DOCS.md) 之后阅读 [故障转移](./FAILOVER.md)。
+- **规划弹性？** 在 [Tunnels](./TUNNELS_DOCS.md) 之后阅读 [有序网格](./ORDERED_MESH.md)。

@@ -44,7 +44,7 @@ https://hub.example.com
 | OpenAPI 操作架构、JSON | `https://hub.example.com/server/{slug}/actions/openapi.json` |
 | OpenAPI Action工具调用| `POST https://hub.example.com/server/{slug}/actions/tools/{tool_name}` |
 
-旧版 `/agent/{slug}/...` 路由保留为兼容性别名，但新客户端应使用 `/server/{slug}/...`。
+规范 MCP 路由是 `/server/{slug}/...`；旧 `/agent/` 别名已在 1280 版本移除。
 
 ## 示例：仅向自定义 GPT 公开 OpenMemory
 
