@@ -54,11 +54,11 @@ describe("profile tool tree", () => {
     const machine = screen.getByRole("checkbox", { name: "Доступ к машине: host" }) as HTMLInputElement;
     expect(machine).toHaveAttribute("aria-checked", "mixed");
     expect(machine.indeterminate).toBe(true);
-    expect(screen.getByRole("img", { name: "8 источников, разрешено 1" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Источников: 8, разрешено 1" })).toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox", { name: "Поиск инструментов" }), { target: { value: "read-7" } });
     expect(screen.getByRole("group", { name: "mcp:shell:host:app-7" })).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "mcp:shell:host:app-0" })).not.toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "8 источников, разрешено 1" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Источников: 8, разрешено 1" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "Доступ к машине: host" }));
     expect(onMachine).toHaveBeenCalledWith("host", true);
     expect(onMachine.mock.results[0].value).toHaveLength(8);

@@ -1,5 +1,7 @@
-import cli
+import json
 from pathlib import Path
+
+import cli
 
 
 def test_normal_system_mode_does_not_add_privilege_blocking_hardening():
@@ -50,5 +52,9 @@ def test_unified_admin_exposes_explicit_security_presets():
     security = (root / "admin-ui/src/SecurityScreen.tsx").read_text(encoding="utf-8")
     for marker in ("working_default", "private_access", "locked_down"):
         assert marker in security
-    assert "Профиль безопасности" in security
+    assert 't("security.preset")' in security
+    dictionaries = root / "go-hub/internal/hub/panelcopy"
+    for language, label in (("ru", "Профиль безопасности"), ("en", "Security profile")):
+        copy = json.loads((dictionaries / f"{language}.json").read_text(encoding="utf-8"))
+        assert copy["security.preset"] == label
     assert "/admin/api/security/preset" in security

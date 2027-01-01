@@ -67,7 +67,7 @@ describe("machine catalog selection", () => {
   it("keeps the original profile intact if a later source fails its legacy-grant safeguard", () => {
     const profile = { allowed_targets: ["shell:host", "mcp:shell:host:browser"], allowed_tools: ["shell:host/*", "mcp:shell:host:browser/*", "open"] };
     const before = structuredClone(profile);
-    expect(() => changeMachineAccess(profile, [{ target: "shell:host", tools: ["exec"] }, { target: "mcp:shell:host:browser", tools: ["open"] }], false)).toThrow(/прежние общие разрешения/);
+    expect(() => changeMachineAccess(profile, [{ target: "shell:host", tools: ["exec"] }, { target: "mcp:shell:host:browser", tools: ["open"] }], false)).toThrow("profileTree.legacy-source-rules");
     expect(profile).toEqual(before);
   });
 });

@@ -27,20 +27,116 @@ COPY = {
 
 
 def assert_copy(page, language):
-    # Names, acronyms, commands, URLs and IDs are not translated.
-    visible = page.locator("body").inner_text()
-    for payload in page.locator("textarea:visible, code:visible").evaluate_all(
-        "(fields) => fields.map((field) => field.value ?? field.innerText)"
-    ):
-        if payload and len(payload) > 3:
-            visible = visible.replace(payload, "")
+    # Examine UI text and accessible copy, not command output, raw logs, or
+    # example values entered into controls. Stand fixtures use neutral names.
+    visible = page.locator("body").evaluate("""body => {
+      const copy = [];
+      const text = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let node; (node = text.nextNode());) {
+        const parent = node.parentElement;
+        if (!node.data.trim() || parent.closest("pre, code, textarea, .console-message")) continue;
+        range.selectNodeContents(node);
+        if (range.getClientRects().length && getComputedStyle(parent).visibility === "visible")
+          copy.push(node.data);
+      }
+      for (const element of body.querySelectorAll(
+        "[alt], [aria-label], [aria-description], [aria-valuetext], [aria-roledescription], [title], [placeholder], select"
+      )) {
+        if (!element.checkVisibility({visibilityProperty: true})) continue;
+        if (element instanceof HTMLSelectElement)
+          copy.push(...Array.from(element.options, option => option.label));
+        for (const attribute of ["alt", "aria-label", "aria-description", "aria-valuetext", "aria-roledescription", "title", "placeholder"]) {
+          if (element.hasAttribute(attribute)) copy.push(element.getAttribute(attribute));
+        }
+      }
+      return copy;
+    }""")
     if language == "en":
-        assert not re.search(r"[\u0400-\u052f]", visible), visible
+        foreign = re.compile(r"[\u0400-\u052f]")
     else:
-        english = re.compile(r"(?<![\w./-])[A-Za-z][a-z]+(?:[ \t]+[A-Za-z][a-z]+){2,}(?![\w./-])")
-        assert not english.search(visible), visible
+        # Match prose, not protocol IDs. Exact headings and controls below also
+        # catch short untranslated labels that this heuristic cannot classify.
+        foreign = re.compile(r"(?<![\w./-])[A-Za-z][a-z]+(?:[ \t]+[A-Za-z][a-z]+){2,}(?![\w./-])")
         for key in ("sign_in", "password_label", "overview", "new", "attach", "issue", "bootstrap"):
-            assert COPY["en"][key] not in visible, visible
+            assert COPY["en"][key] not in map(str.strip, visible), (page.url, key)
+    leaks = [text for text in visible if foreign.search(text)]
+    assert not leaks, (page.url, language, leaks[:12])
+
+
+# Pages already exercised by walk(): overview, agents, clients, bootstrap, consent.
+# Use the public fragment routes and require their actual headings: the default
+# Overview page must not accidentally pass if a route stops working.
+SCREENS = (
+    ("profiles", "Profiles", "Профили"),
+    ("secrets", "Secrets", "Секреты"),
+    ("operations", "Access changes", "Изменения доступа"),
+    ("calls", "Commands", "Команды"),
+    ("activity", "Timeline", "Таймлайн"),
+    ("requests", "Requests", "Запросы"),
+    ("audit", "Audit log", "Журнал"),
+    ("console", "Application logs", "Логи приложения"),
+    ("security", "Security", "Безопасность"),
+    ("jobs", "Tasks", "Задачи"),
+    ("tools", "Run a tool manually", "Выполнить вручную"),
+    ("raw", "Technical data", "Технические данные"),
+    ("instructions", "Instructions", "Инструкции"),
+    ("webhooks", "Automation", "Автоматизация"),
+    ("auth", "Connection", "Подключение"),
+    ("capabilities", "System settings", "Системные настройки"),
+    ("client-tools", "Tokens and access", "Токены и доступ"),
+    ("agents-legacy", "Servers", "Серверы"),
+    ("mcpmanage", "MCP services", "Сервисы MCP"),
+    ("resources", "Resources", "Ресурсы"),
+    ("proxyroute", "Proxy route", "Маршрут через прокси"),
+    ("system", "Overview", "Обзор"),
+)
+
+
+def exercise_screen(page, fragment, language):
+    en = language == "en"
+    if fragment == "profiles":
+        expect(page.get_by_text("Work", exact=True).first).to_be_visible()
+        page.get_by_role("button", name="+ New profile" if en else "+ Новый профиль", exact=True).click()
+        expect(page.get_by_label("Profile name" if en else "Название профиля", exact=True)).to_be_visible()
+    elif fragment == "secrets":
+        expect(page.get_by_role("heading", name="github-token", exact=True)).to_be_visible()
+        page.get_by_role("button", name="+ Add secret" if en else "+ Добавить секрет", exact=True).click()
+        expect(page.get_by_role("dialog", name="New secret" if en else "Новый секрет")).to_be_visible()
+    elif fragment == "webhooks":
+        page.get_by_role("button", name="Show detailed help" if en else "Показать подробную подсказку").click()
+        page.get_by_role("button", name="Create automation" if en else "Создать автоматизацию", exact=True).click()
+        expect(page.get_by_label("Short name" if en else "Короткое имя", exact=True)).to_be_visible()
+    elif fragment == "console":
+        expect(page.get_by_label("Search the console" if en else "Поиск по консоли", exact=True)).to_be_visible()
+        # The isolated runner may not have a system journal. Check the panel
+        # after it receives either data or an unavailable response.
+        expect(page.get_by_text("Reading the log…" if en else "Чтение журнала…", exact=True)).to_have_count(0)
+        expect(page.get_by_text(re.compile(r"^\d+ of \d+ messages" if en else r"^\d+ / \d+ сообщений"))).to_be_visible()
+    elif fragment == "capabilities":
+        expect(page.get_by_text("Request time limit" if en else "Срок запроса", exact=True)).to_be_visible()
+        page.get_by_role("checkbox", name="Advanced" if en else "Расширенные", exact=True).check()
+        expect(page.get_by_text("Default exec result size" if en else "Размер результата exec по умолчанию", exact=True)).to_be_visible()
+        assert_copy(page, language)
+        other = "ru" if en else "en"
+        page.get_by_label(COPY[language]["language"], exact=True).select_option(other)
+        expect(page.get_by_text("Размер результата exec по умолчанию" if en else "Default exec result size", exact=True)).to_be_visible()
+        assert_copy(page, other)
+        page.get_by_label(COPY[other]["language"], exact=True).select_option(language)
+
+
+def walk_remaining_screens(page, origin, language):
+    main = page.get_by_role("main")
+    for fragment, en, ru in SCREENS:
+        # Reload instead of reusing the previous view's state; a modal on the
+        # preceding route must not hide this screen from the accessibility tree.
+        page.goto(f"{origin}/admin/?check=language-{fragment}#{fragment}")
+        heading = en if language == "en" else ru
+        expect(main.get_by_role("heading", level=1, name=heading, exact=True)).to_be_visible()
+        expect(page.locator("html")).to_have_attribute("lang", language)
+        assert_copy(page, language)
+        exercise_screen(page, fragment, language)
+        assert_copy(page, language)
 
 
 def walk(browser, origin, language):
@@ -101,6 +197,7 @@ def walk(browser, origin, language):
         page.goto(origin + "/admin/#bootstrap")
         expect(page.get_by_role("heading", name=copy["bootstrap"], exact=True).first).to_be_visible()
         assert_copy(page, language)
+        walk_remaining_screens(page, origin, language)
         # Exercise the client-owned error for an HTTP failure without a server detail.
         def fail_connections(route):
             route.fulfill(status=503, content_type="text/plain", body="")

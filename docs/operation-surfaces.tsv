@@ -194,7 +194,7 @@ HTTP	go-hub/internal/hub	GET /admin/api/registry-maintenance	s.requireCtl(s.admi
 HTTP	go-hub/internal/hub	GET /admin/api/security/env	s.requireCtl(s.adminSecurityEnv))	server.go:adminSecurityEnv	0b0b5eb6c356ee0e	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/security/preset	s.requireCtl(s.adminSecurityPreset))	security_settings.go:adminSecurityPreset	c4a3f10da7e1042e	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/security/profile	s.requireCtl(s.adminSecurityProfile))	security_settings.go:adminSecurityProfile	5319c61f57628b03	related: security policy
-HTTP	go-hub/internal/hub	GET /admin/api/settings	s.requireCtl(s.adminSettings))	server.go:adminSettings	d5720715252b79b9	related: settings read
+HTTP	go-hub/internal/hub	GET /admin/api/settings	s.requireCtl(s.adminSettings))	server.go:adminSettings	47dd80aa4cc5fd11	related: settings read
 HTTP	go-hub/internal/hub	GET /admin/api/settings/history	s.requireCtl(s.adminSettingsHistory))	server.go:adminSettingsHistory	0aba5406ee575d69	related: settings history
 HTTP	go-hub/internal/hub	GET /admin/api/tasks/	s.requireCtl(s.adminTaskReceipt))	admin_tasks_api.go:adminTaskReceipt	afca68a35ed6d3f3	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/api/telemetry	s.requireCtl(s.adminTelemetry))	telemetry.go:adminTelemetry	7fcf4ed19d94f83e	no verified counterpart
@@ -282,7 +282,7 @@ HTTP	go-hub/internal/hub	POST /admin/api/security/mfa/webauthn/register/begin	s.
 HTTP	go-hub/internal/hub	POST /admin/api/security/mfa/webauthn/register/finish	s.requireCtl(s.adminWebAuthnRegisterFinish))	webauthn.go:adminWebAuthnRegisterFinish	426be070af8e99d8	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/security/reauth	s.requireCtl(s.adminSecurityReauth))	security_settings.go:adminSecurityReauth	a8b38690a1afc34f	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/servers/resources	s.requireCtl(s.adminServerResources))	admin_server_resources.go:adminServerResources	5643048fa8ab19bf	no verified counterpart
-HTTP	go-hub/internal/hub	POST /admin/api/settings	s.requireCtl(s.adminSettings))	server.go:adminSettings	d5720715252b79b9	related: settings write
+HTTP	go-hub/internal/hub	POST /admin/api/settings	s.requireCtl(s.adminSettings))	server.go:adminSettings	47dd80aa4cc5fd11	related: settings write
 HTTP	go-hub/internal/hub	POST /admin/api/settings/rollback	s.requireCtl(s.adminSettingsRollback))	server.go:adminSettingsRollback	bbb6cb24e1575cf2	related: settings rollback
 HTTP	go-hub/internal/hub	POST /admin/api/telemetry/event	s.requireCtl(s.adminTelemetry))	telemetry.go:adminTelemetry	7fcf4ed19d94f83e	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/api/update	s.requireCtl(s.adminTriggerUpdate))	server.go:adminTriggerUpdate	1953005019395c5b	partial: legacy launcher
@@ -348,7 +348,7 @@ HTTP	go-hub/internal/hub	PUT /admin/api/machine-display	s.requireCtl(s.adminMach
 HTTP	go-hub/internal/hub	PUT /admin/api/proxy-route	s.requireCtl(s.adminProxyRoute))	admin_proxy_route.go:adminProxyRoute	a77636c5a827f0d9	related: proxy route
 HTTP	go-hub/internal/hub	PUT /admin/api/security/preset	s.requireCtl(s.adminSecurityPreset))	security_settings.go:adminSecurityPreset	c4a3f10da7e1042e	no verified counterpart
 HTTP	go-hub/internal/hub	PUT /admin/api/security/profile	s.requireCtl(s.adminSecurityProfile))	security_settings.go:adminSecurityProfile	5319c61f57628b03	related: security policy
-HTTP	go-hub/internal/hub	PUT /admin/api/settings	s.requireCtl(s.adminSettings))	server.go:adminSettings	d5720715252b79b9	related: settings write
+HTTP	go-hub/internal/hub	PUT /admin/api/settings	s.requireCtl(s.adminSettings))	server.go:adminSettings	47dd80aa4cc5fd11	related: settings write
 HTTP	go-hub/internal/hub	PUT /admin/api/telemetry	s.requireCtl(s.adminTelemetry))	telemetry.go:adminTelemetry	7fcf4ed19d94f83e	no verified counterpart
 HTTP	go-hub/internal/hub	PUT /admin/api/telemetry/event	s.requireCtl(s.adminTelemetry))	telemetry.go:adminTelemetry	7fcf4ed19d94f83e	no verified counterpart
 HTTP	go-hub/internal/hub	PUT /admin/api/virtual-mcps/	s.requireCtl(s.adminVirtualMCPEndpoint))	virtual_mcp.go:adminVirtualMCPEndpoint	bce550870cea3c2f	no verified counterpart

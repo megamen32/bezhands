@@ -66,7 +66,7 @@ it("matches the friendly display name and keeps the result count aligned", async
   await userEvent.type(screen.getByPlaceholderText("Фильтр серверов"), "Сервер 100");
 
   expect(await screen.findAllByRole("button", { name: /Сервер 100/ })).toHaveLength(3);
-  expect(screen.getByText("3 узлов")).toBeTruthy();
+  expect(screen.getByText("Узлов: 3")).toBeTruthy();
 });
 
 it("includes stale nodes in unavailable, while stale remains its own filter", async () => {
@@ -81,11 +81,11 @@ it("includes stale nodes in unavailable, while stale remains its own filter", as
   await userEvent.selectOptions(statusFilter, "offline");
 
   expect(await screen.findAllByRole("button", { name: /Сервер 100/ })).toHaveLength(2);
-  expect(screen.getByText("2 узлов")).toBeTruthy();
+  expect(screen.getByText("Узлов: 2")).toBeTruthy();
 
   await userEvent.selectOptions(statusFilter, "stale");
   expect(await screen.findAllByRole("button", { name: /Сервер 100/ })).toHaveLength(1);
-  expect(screen.getByText("1 узлов")).toBeTruthy();
+  expect(screen.getByText("Узлов: 1")).toBeTruthy();
 });
 
 it("shows a missing last response as never answered instead of the Unix epoch", async () => {
@@ -161,7 +161,7 @@ it("polls an admitted resource job by its existing id and renders measured value
 
   await userEvent.click(await screen.findByRole("button", { name: /host-a/ }));
 
-  expect(await screen.findByText(/12,5 % · 8 ядер/)).toBeInTheDocument();
+  expect(await screen.findByText(/12,5 % · ядер: 8/)).toBeInTheDocument();
   expect(screen.getByText(/10 ГиБ из 16 ГиБ/)).toBeInTheDocument();
   expect(screen.getByText(/40 ГиБ из 100 ГиБ/)).toBeInTheDocument();
   await waitFor(() => expect(fetchMock.mock.calls.filter(([input]) => input === "/admin/api/servers/resources")).toHaveLength(1));

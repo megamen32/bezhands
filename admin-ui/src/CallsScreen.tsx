@@ -1,3 +1,4 @@
+import { locale, number, t, type MessageKey } from "./i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ErrorNotice, PageHeader } from "./ui/Primitives";
@@ -6,26 +7,27 @@ import { answerText, callerOf, callsQuery, callStates, filterFromHash, noFilter,
 import "./ActivityScreen.css";
 import "./CallsScreen.css";
 
-const problems: Record<string, string> = {
-  offline: "не на связи, её команды сейчас не видны",
-  no_answer: "не ответила вовремя, попробуйте ещё раз",
-  needs_update: "работает на прежней версии и команды ещё не записывает",
-  journal_off: "журнал выключен",
+const problems: Partial<Record<string, MessageKey>> = {
+  offline: "callLog.offline",
+  no_answer: "callLog.no-answer",
+  needs_update: "callLog.needs-update",
+  journal_off: "callLog.journal-off",
 };
 
-const dateLabel = (value: number) => new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(value);
+const dateLabel = (value: number) => new Intl.DateTimeFormat(locale(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(value);
+const decimal = (value: number) => number(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 function durationLabel(ms?: number): string {
   if (ms === undefined) return "";
-  if (ms < 1000) return ms + " мс";
-  return ms < 60000 ? (ms / 1000).toFixed(1) + " с" : (ms / 60000).toFixed(1) + " мин";
+  if (ms < 1000) return t("units.ms", { value: ms });
+  return ms < 60000 ? t("units.seconds", { value: decimal(ms / 1000) }) : t("units.minutes", { value: decimal(ms / 60000) });
 }
 function sizeLabel(bytes?: number): string {
   if (bytes === undefined) return "";
-  if (bytes < 1024) return bytes + " Б";
-  if (bytes < 1 << 20) return Math.round(bytes / 1024) + " КБ";
-  return bytes < 1 << 30 ? (bytes / (1 << 20)).toFixed(1) + " МБ" : (bytes / (1 << 30)).toFixed(1) + " ГБ";
+  if (bytes < 1024) return t("units.bytes", { value: bytes });
+  if (bytes < 1 << 20) return t("units.kib", { value: Math.round(bytes / 1024) });
+  return bytes < 1 << 30 ? t("units.mib", { value: decimal(bytes / (1 << 20)) }) : t("units.gib", { value: decimal(bytes / (1 << 30)) });
 }
-const chatOf = (call: Call) => call.session ? "чат " + call.session.slice(0, 8) : "";
+const chatOf = (call: Call) => call.session ? t("callLog.chat", { id: call.session.slice(0, 8) }) : "";
 
 function CallDetail({ call, onFilter, onClose }: { call: Call; onFilter: (next: Partial<CallsFilter>) => void; onClose: () => void }) {
   const [full, setFull] = useState<{ id: string; value: unknown } | null>(null);
@@ -35,29 +37,29 @@ function CallDetail({ call, onFilter, onClose }: { call: Call; onFilter: (next: 
     setError(null);
     fetch("/admin/api/calls?" + new URLSearchParams({ id: call.id, machine: call.machine }), { credentials: "same-origin", signal: controller.signal })
       .then((response) => response.json() as Promise<CallsPage>)
-      .then((page) => { if (page.calls?.[0]) setFull({ id: call.id, value: page.calls[0].arguments }); else setError("Полный запрос сейчас недоступен"); })
-      .catch((caught: Error) => { if (caught.name !== "AbortError") setError("Полный запрос сейчас недоступен"); });
+      .then((page) => { if (page.calls?.[0]) setFull({ id: call.id, value: page.calls[0].arguments }); else setError(t("callLog.full-unavailable")); })
+      .catch((caught: Error) => { if (caught.name !== "AbortError") setError(t("callLog.full-unavailable")); });
     return () => controller.abort();
   }, [call.id, call.machine]);
   const args = (full?.id === call.id ? full.value : call.arguments) as Record<string, unknown> | undefined;
   const command = call.tool === "shell_exec" && typeof args?.cmd === "string" ? args.cmd : JSON.stringify(args ?? {}, null, 2);
-  return <aside className="card activity-detail" aria-label="Подробности команды">
-    <div className="activity-detail-top"><span className={"activity-pill " + outcomeClass(call)}>{callStates[call.state] ?? call.state}</span><button className="text-button" type="button" onClick={onClose}>Закрыть</button></div>
-    <h2>{call.tool === "shell_exec" ? "Команда" : call.tool}</h2>
+  return <aside className="card activity-detail" aria-label={t("callLog.details")}>
+    <div className="activity-detail-top"><span className={"activity-pill " + outcomeClass(call)}>{callStates[call.state] ?? call.state}</span><button className="text-button" type="button" onClick={onClose}>{t("nav.close")}</button></div>
+    <h2>{call.tool === "shell_exec" ? t("callLog.command") : call.tool}</h2>
     <pre className="calls-command">{command}</pre>
     {call.answer === "kept" && <CallAnswer id={call.id} failed={call.state === "failed"} />}
-    <button className="button secondary" type="button" onClick={() => { void navigator.clipboard?.writeText(command); }}>Копировать команду</button>
+    <button className="button secondary" type="button" onClick={() => { void navigator.clipboard?.writeText(command); }}>{t("callLog.copy-command")}</button>
     {error && <p role="alert" className="muted-help">{error}</p>}
-    {!!call.shortened_bytes && <p className="muted-help">Запрос был длиннее: {sizeLabel(call.shortened_bytes)} не сохранено.</p>}
+    {!!call.shortened_bytes && <p className="muted-help">{t("callLog.shortened", { size: sizeLabel(call.shortened_bytes) })}</p>}
     <dl className="activity-facts">
-      <div><dt>Кто</dt><dd>{call.connection ? <a href={"#clients?client=" + encodeURIComponent(call.connection)} title="Открыть подключение">{callerOf(call)}</a> : callerOf(call)} {call.connection && <button className="text-button" type="button" onClick={() => onFilter({ connection: call.connection })}>Только его команды</button>}</dd></div>
-      {call.session && <div><dt>Чат (со слов клиента)</dt><dd>{call.session} <button className="text-button" type="button" onClick={() => onFilter({ session: call.session })}>Только этот чат</button></dd></div>}
-      <div><dt>Где</dt><dd>{call.machine_title || call.machine}{call.target.startsWith("mcp:") ? ", MCP " + call.target.split(":").at(-1) : ""}</dd></div>
-      <div><dt>Когда</dt><dd>{dateLabel(call.at)}</dd></div>
-      {call.duration_ms !== undefined && <div><dt>Длительность</dt><dd>{durationLabel(call.duration_ms)}</dd></div>}
-      {call.exit_code !== undefined && <div><dt>Код завершения</dt><dd>{call.exit_code}</dd></div>}
-      {call.error && <div><dt>Ошибка</dt><dd>{call.error}</dd></div>}
-      {call.answer_bytes !== undefined && <div><dt>Размер ответа</dt><dd>{sizeLabel(call.answer_bytes)}{call.answer === "deleted" ? ", текст уже удалён по сроку" : ""}</dd></div>}
+      <div><dt>{t("operations.actor")}</dt><dd>{call.connection ? <a href={"#clients?client=" + encodeURIComponent(call.connection)} title={t("callLog.open-connection")}>{callerOf(call)}</a> : callerOf(call)} {call.connection && <button className="text-button" type="button" onClick={() => onFilter({ connection: call.connection })}>{t("callLog.only-connection")}</button>}</dd></div>
+      {call.session && <div><dt>{t("callLog.reported-chat")}</dt><dd>{call.session} <button className="text-button" type="button" onClick={() => onFilter({ session: call.session })}>{t("callLog.only-chat")}</button></dd></div>}
+      <div><dt>{t("callLog.where")}</dt><dd>{call.machine_title || call.machine}{call.target.startsWith("mcp:") ? t("callLog.mcp-target", { name: call.target.split(":").at(-1) ?? "" }) : ""}</dd></div>
+      <div><dt>{t("operations.when")}</dt><dd>{dateLabel(call.at)}</dd></div>
+      {call.duration_ms !== undefined && <div><dt>{t("callLog.duration")}</dt><dd>{durationLabel(call.duration_ms)}</dd></div>}
+      {call.exit_code !== undefined && <div><dt>{t("callLog.exit-code")}</dt><dd>{call.exit_code}</dd></div>}
+      {call.error && <div><dt>{t("format.error")}</dt><dd>{call.error}</dd></div>}
+      {call.answer_bytes !== undefined && <div><dt>{t("callLog.answer-size")}</dt><dd>{call.answer === "deleted" ? t("callLog.answer-expired", { size: sizeLabel(call.answer_bytes) }) : sizeLabel(call.answer_bytes)}</dd></div>}
     </dl>
   </aside>;
 }
@@ -68,11 +70,11 @@ function CallAnswer({ id, failed }: { id: string; failed: boolean }) {
   useEffect(() => {
     const controller = new AbortController();
     setText(null);
-    getTaskReceipt(id, controller.signal).then((receipt) => setText(answerText(receipt) || "Пустой ответ"))
-      .catch((caught: Error) => { if (caught.name !== "AbortError") setText("Ответ сейчас недоступен"); });
+    getTaskReceipt(id, controller.signal).then((receipt) => setText(answerText(receipt) || t("callLog.answer-empty")))
+      .catch((caught: Error) => { if (caught.name !== "AbortError") setText(t("callLog.answer-unavailable")); });
     return () => controller.abort();
   }, [id]);
-  return <section aria-label="Ответ машины"><h3>{failed ? "Почему не вышло" : "Ответ"}</h3><pre className="calls-command">{text ?? "Читаю…"}</pre></section>;
+  return <section aria-label={t("callLog.machine-answer")}><h3>{failed ? t("callLog.why-failed") : t("callLog.answer")}</h3><pre className="calls-command">{text ?? t("callLog.reading")}</pre></section>;
 }
 
 export default function CallsScreen() {
@@ -100,7 +102,7 @@ export default function CallsScreen() {
         return from ? known.map((entry) => answered.find((next) => next.machine === entry.machine) ?? entry) : answered;
       });
     } catch (caught) {
-      if (current === generation.current && (caught as Error).name !== "AbortError") setError(caught instanceof Error ? caught.message : "Не удалось прочитать журнал");
+      if (current === generation.current && (caught as Error).name !== "AbortError") setError(caught instanceof Error ? caught.message : t("callLog.log-unavailable"));
     } finally { if (current === generation.current) setLoading(false); }
   }, [filter]);
   useEffect(() => {
@@ -120,25 +122,25 @@ export default function CallsScreen() {
   const titleOf = (name: string) => machines.find((entry) => entry.machine === name)?.title || name;
   const filtered = JSON.stringify(filter) !== JSON.stringify(noFilter);
   return <div className="page-shell activity-page">
-    <PageHeader title="Команды" description="Что запускал каждый агент, на какой машине и чем это кончилось."
-      actions={<button className="button secondary" type="button" onClick={() => void load("")} disabled={loading}>{loading ? "Читаю…" : "Обновить"}</button>} />
+    <PageHeader title={t("nav.commands")} description={t("callLog.description")}
+      actions={<button className="button secondary" type="button" onClick={() => void load("")} disabled={loading}>{loading ? t("callLog.reading") : t("operations.refresh")}</button>} />
     <div className="activity-controls card">
       <form className="activity-search" onSubmit={(event: FormEvent) => { event.preventDefault(); change({ q: search.trim() }); }}>
-        <input aria-label="Поиск по командам" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Часть команды или аргументов" />
-        <button className="button primary" type="submit">Найти</button>
-        {filtered && <button className="button secondary" type="button" onClick={() => { setSearch(""); change(noFilter); }}>Сбросить</button>}
+        <input aria-label={t("callLog.search")} value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("callLog.search-hint")} />
+        <button className="button primary" type="submit">{t("audit.find")}</button>
+        {filtered && <button className="button secondary" type="button" onClick={() => { setSearch(""); change(noFilter); }}>{t("audit.reset")}</button>}
       </form>
       <div className="activity-control-line">
-        <label>Машина <select value={filter.machine} onChange={(event) => change({ machine: event.target.value })}>
-          <option value="">Все</option>
+        <label>{t("callLog.machine")} <select value={filter.machine} onChange={(event) => change({ machine: event.target.value })}>
+          <option value="">{t("callLog.all")}</option>
           {[...new Set([...machines.map((entry) => entry.machine), filter.machine])].filter(Boolean).map((name) => <option key={name} value={name}>{titleOf(name)}</option>)}
         </select></label>
-        <label className="activity-live"><input type="checkbox" checked={filter.failed} onChange={(event) => change({ failed: event.target.checked })} /> Только ошибки</label>
+        <label className="activity-live"><input type="checkbox" checked={filter.failed} onChange={(event) => change({ failed: event.target.checked })} /> {t("callLog.failed-only")}</label>
       </div>
-      {(filter.connection || filter.session) && <p className="muted-help">{filter.session ? "Показан один чат." : <>Показаны команды одного подключения{shownName && <>: <strong>{shownName}</strong></>}. <a href={"#clients?client=" + encodeURIComponent(filter.connection)}>Открыть подключение</a></>} «Сбросить» вернёт все.</p>}
+      {(filter.connection || filter.session) && <p className="muted-help">{filter.session ? t("callLog.one-chat") : <>{shownName ? t("callLog.named-connection", { name: shownName }) : t("callLog.one-connection")} <a href={"#clients?client=" + encodeURIComponent(filter.connection)}>{t("callLog.open-connection")}</a></>} {t("callLog.reset-filters")}</p>}
     </div>
     <ErrorNotice message={error} />
-    {silent.map((entry) => <p className="calls-silent" role="status" key={entry.machine}><strong>{entry.title || entry.machine}</strong>: {problems[entry.problem || "journal_off"] ?? "журнал не прочитан"}</p>)}
+    {silent.map((entry) => <p className="calls-silent" role="status" key={entry.machine}><strong>{entry.title || entry.machine}</strong>: {t(problems[entry.problem || "journal_off"] ?? "callLog.unread")}</p>)}
     <div className={selected ? "activity-content has-detail" : "activity-content"}>
       <section className="card activity-visual">
         <div className="calls-rows">
@@ -147,12 +149,12 @@ export default function CallsScreen() {
             <span className="calls-main"><code>{call.tool === "shell_exec" ? call.request : call.tool + " " + call.request}</code>
               <small>{[callerOf(call), call.machine_title || call.machine, chatOf(call)].filter(Boolean).join(" · ")}</small></span>
             <span className="calls-side"><time>{dateLabel(call.at)}</time>
-              <small>{[call.state === "completed" ? "" : callStates[call.state] ?? call.state, call.exit_code ? "код " + call.exit_code : "", durationLabel(call.duration_ms)].filter(Boolean).join(" · ")}</small></span>
+              <small>{[call.state === "completed" ? "" : callStates[call.state] ?? call.state, call.exit_code ? t("callLog.exit-code-short", { code: call.exit_code }) : "", durationLabel(call.duration_ms)].filter(Boolean).join(" · ")}</small></span>
           </button>)}
-          {!calls.length && !error && <div className="activity-empty">{loading ? "Спрашиваю машины…" : "Записанных команд по этому фильтру нет."}</div>}
+          {!calls.length && !error && <div className="activity-empty">{loading ? t("callLog.querying-machines") : t("callLog.empty")}</div>}
         </div>
-        <div className="activity-footer"><span>{kept.map((entry) => (entry.title || entry.machine) + ": " + sizeLabel(entry.bytes ?? 0) + " из " + sizeLabel(entry.limit_bytes) + (entry.lost ? ", пропущено записей: " + entry.lost : "")).join(" · ")}</span>
-          {cursor && <button className="button secondary" type="button" disabled={loading} onClick={() => void load(cursor)}>Показать раньше</button>}</div>
+        <div className="activity-footer"><span>{kept.map((entry) => t(entry.lost ? "callLog.machine-retained-lost" : "callLog.machine-retained", { machine: entry.title || entry.machine, used: sizeLabel(entry.bytes ?? 0), limit: sizeLabel(entry.limit_bytes), lost: entry.lost ?? 0 })).join(" · ")}</span>
+          {cursor && <button className="button secondary" type="button" disabled={loading} onClick={() => void load(cursor)}>{t("callLog.older")}</button>}</div>
       </section>
       {selected && <CallDetail call={selected} onFilter={change} onClose={() => setSelected(null)} />}
     </div>

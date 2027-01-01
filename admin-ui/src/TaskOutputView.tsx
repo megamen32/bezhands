@@ -1,3 +1,4 @@
+import { CopyError, t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, getTaskReceipt, postTaskOutput } from "./api";
 import { assertOutputSuccess, decodeOutputChunk, decodeOutputPage, outputPageContext, outputPendingTask, parseOutputSnapshot, type OutputSnapshot, type TaskOutputInput, type TaskOutputStream } from "./taskOutput";
@@ -6,9 +7,9 @@ import { ErrorNotice } from "./ui/Primitives";
 const chunkBytes = 32 * 1024, downloadLimit = 64 * 1024 * 1024;
 class PendingRead extends Error {
   taskId: string;
-  constructor(taskId: string) { super("Чтение ещё выполняется. Сохранена ссылка на исходную задачу чтения."); this.taskId = taskId; }
+  constructor(taskId: string) { super(t("taskOutput.pending")); this.taskId = taskId; }
 }
-const aborted = () => new DOMException("Чтение отменено", "AbortError");
+const aborted = () => new DOMException(t("taskOutput.canceled"), "AbortError");
 function pause(signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     if (signal.aborted) { reject(aborted()); return; }
@@ -19,7 +20,7 @@ function pause(signal: AbortSignal) {
   });
 }
 class UnknownBegin extends Error {
-  constructor() { super("Ответ на открытие снимка потерян. Не отправляем новый запрос автоматически; проверьте историю задачи чтения."); }
+  constructor() { super(t("taskOutput.unknown-begin")); }
 }
 type PendingOperation = { key: string; id: string };
 type ReadAction = (signal: AbortSignal) => Promise<void>;
@@ -27,7 +28,7 @@ async function verifyDigest(bytes: Uint8Array<ArrayBuffer>, expected: string | n
   if (!expected) return;
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const actual = [...digest].map(value => value.toString(16).padStart(2, "0")).join("");
-  if (actual !== expected) throw new Error("Контрольная сумма вывода не совпала. Данные не показаны и не скачаны.");
+  if (actual !== expected) throw new Error(t("taskOutput.checksum"));
 }
 export default function TaskOutputView({ taskId, stream }: { taskId: string; stream: TaskOutputStream }) {
   const [snapshot, setSnapshot] = useState<OutputSnapshot | null>(null);
@@ -84,14 +85,14 @@ export default function TaskOutputView({ taskId, stream }: { taskId: string; str
     try { await action(controller.signal); retryAction.current = null; }
     catch (failure) {
       if (!controller.signal.aborted) {
-        setError(failure instanceof Error ? failure.message : "Не удалось прочитать вывод.");
+        setError(failure instanceof CopyError ? t(failure.key) : failure instanceof Error ? failure.message : t("taskOutput.read-failed"));
         if (failure instanceof PendingRead) setPending(failure.taskId);
         else {
           retryAction.current = null;
           if (failure instanceof UnknownBegin) setUnknownBegin(true);
           const current = currentSnapshot.current;
           if (current?.expiresAt !== undefined && current.expiresAt <= Date.now()) {
-            clearSnapshot(); setError("Срок снимка истёк. Откройте вывод заново.");
+            clearSnapshot(); setError(t("taskOutput.snapshot-expired"));
           }
         }
       }
@@ -101,7 +102,7 @@ export default function TaskOutputView({ taskId, stream }: { taskId: string; str
     const value = await operation({ stream, action: "download_chunk", transfer_id: current.transferId, offset: next, max_bytes: maxBytes }, signal);
     const chunk = decodeOutputChunk(value, current, next, maxBytes);
     await verifyDigest(chunk.bytes, chunk.sha256);
-    if (chunk.nextOffset !== Math.min(next + maxBytes, current.size)) throw new Error("Получена неполная часть файла.");
+    if (chunk.nextOffset !== Math.min(next + maxBytes, current.size)) throw new Error(t("taskOutput.partial-file"));
     return chunk;
   };
   const part = (current: OutputSnapshot, next: number): ReadAction => {
@@ -145,7 +146,7 @@ export default function TaskOutputView({ taskId, stream }: { taskId: string; str
         }
         if (signal.aborted) return;
         const blob = new Blob(chunks, { type: "application/octet-stream" });
-        if (blob.size !== current.size) throw new Error("Размер скачанного вывода не совпал.");
+        if (blob.size !== current.size) throw new Error(t("taskOutput.download-size"));
         await verifyDigest(new Uint8Array(await blob.arrayBuffer()), current.sha256);
         const url = URL.createObjectURL(blob), anchor = document.createElement("a");
         anchor.href = url; anchor.download = taskId + "." + stream + ".txt"; anchor.click();
@@ -155,22 +156,22 @@ export default function TaskOutputView({ taskId, stream }: { taskId: string; str
       await release(current, signal);
     });
   };
-  return <section className="task-output-file" aria-label={"Полный вывод " + stream}>
-    {!snapshot && <button className="button secondary" type="button" disabled={busy || !!pending || unknownBegin} onClick={() => void open()}>Открыть полный {stream}</button>}
+  return <section className="task-output-file" aria-label={t("taskOutput.full", { stream })}>
+    {!snapshot && <button className="button secondary" type="button" disabled={busy || !!pending || unknownBegin} onClick={() => void open()}>{t("taskOutput.open-full", { stream })}</button>}
     {snapshot && <>
-      <h4>{stream}: файл исполнителя · {snapshot.size.toLocaleString("ru-RU")} байт</h4>
-      <pre className="raw-native-box job-full-result">{text || (snapshot.size === 0 ? "Файл пуст." : "Читаем часть файла…")}</pre>
+      <h4>{t("taskOutput.file", { stream, size: snapshot.size })}</h4>
+      <pre className="raw-native-box job-full-result">{text || (snapshot.size === 0 ? t("taskOutput.empty") : t("taskOutput.reading-page"))}</pre>
       <div className="task-receipt-pages">
-        <button className="text-button" type="button" disabled={busy || !!pending || offset === 0} onClick={() => void run(part(snapshot, Math.max(0, offset - chunkBytes)))}>Предыдущая часть {stream}</button>
-        <span>Байты {offset}–{Math.min(offset + chunkBytes, snapshot.size)} из {snapshot.size}</span>
-        <button className="text-button" type="button" disabled={busy || !!pending || offset + chunkBytes >= snapshot.size} onClick={() => void run(part(snapshot, offset + chunkBytes))}>Следующая часть {stream}</button>
+        <button className="text-button" type="button" disabled={busy || !!pending || offset === 0} onClick={() => void run(part(snapshot, Math.max(0, offset - chunkBytes)))}>{t("taskOutput.previous", { stream })}</button>
+        <span>{t("taskOutput.range", { start: offset, end: Math.min(offset + chunkBytes, snapshot.size), total: snapshot.size })}</span>
+        <button className="text-button" type="button" disabled={busy || !!pending || offset + chunkBytes >= snapshot.size} onClick={() => void run(part(snapshot, offset + chunkBytes))}>{t("taskOutput.next", { stream })}</button>
       </div>
-      {snapshot.size <= downloadLimit ? <button className="button secondary" type="button" disabled={busy || !!pending} onClick={() => void download()}>Скачать полный {stream}</button> : <p className="muted-help">Этот файл доступен здесь постранично. Скачивание в браузере поддерживается до 64 МиБ.</p>}
-      <button className="text-button" type="button" disabled={busy || !!pending} onClick={() => void run(signal => release(snapshot, signal))}>Закрыть снимок {stream}</button>
+      {snapshot.size <= downloadLimit ? <button className="button secondary" type="button" disabled={busy || !!pending} onClick={() => void download()}>{t("taskOutput.download", { stream })}</button> : <p className="muted-help">{t("taskOutput.too-large", { limit: downloadLimit / (1024 ** 2) })}</p>}
+      <button className="text-button" type="button" disabled={busy || !!pending} onClick={() => void run(signal => release(snapshot, signal))}>{t("taskOutput.close", { stream })}</button>
     </>}
-    {busy && <p role="status">{downloaded === null ? "Читаем вывод…" : "Скачано " + downloaded.toLocaleString("ru-RU") + " байт"}</p>}
+    {busy && <p role="status">{downloaded === null ? t("taskOutput.reading") : t("taskOutput.downloaded", { size: downloaded })}</p>}
     <ErrorNotice message={error} />
-    {pending && <><button className="button secondary" type="button" disabled={busy} onClick={() => { if (retryAction.current) void run(retryAction.current, true); }}>Проверить исходное чтение {stream}</button>
-      <a href={"#jobs?task_id=" + encodeURIComponent(pending)}>Открыть исходную задачу чтения</a></>}
+    {pending && <><button className="button secondary" type="button" disabled={busy} onClick={() => { if (retryAction.current) void run(retryAction.current, true); }}>{t("taskOutput.check-read", { stream })}</button>
+      <a href={"#jobs?task_id=" + encodeURIComponent(pending)}>{t("taskOutput.original-task")}</a></>}
   </section>;
 }

@@ -42,6 +42,7 @@ picker remembers an explicit choice in a non-authentication cookie scoped to
 `/admin`. Missing Russian copy falls back to English; CI rejects missing
 translations before release.
 
-`i18n-legacy.txt` lists the remaining files with inline UI copy. Remove the
-entry when you translate a file. CI compares the actual strings with the target
-branch: even in a listed file, new or duplicated inline copy is rejected.
+From the repository root, `node admin-ui/check-i18n.mjs` checks dictionary
+coverage, matching interpolation fields and the entire panel source for
+inline UI copy. The Admin panel language workflow also walks every panel
+route in Chromium in both languages against an isolated BezHands node.

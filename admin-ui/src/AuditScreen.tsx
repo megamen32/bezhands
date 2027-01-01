@@ -1,4 +1,6 @@
+import { t } from "./i18n";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatTimestamp, timestampTitle } from "./ui/format";
 import { ErrorNotice, PageHeader, StatusBadge } from "./ui/Primitives";
 
 type AuditEvent = { time?: string; name?: string; fields?: Record<string, unknown> };
@@ -32,7 +34,7 @@ export default function AuditScreen() {
       if (appliedQuery.trim()) params.set("q", appliedQuery.trim());
       if (security) params.set("security", "1");
       const response = await fetch(`/admin/api/audit?${params}`, { credentials: "same-origin", signal, headers: { Accept: "application/json" } });
-      if (!response.ok) throw new Error(`Hub вернул HTTP ${response.status}`);
+      if (!response.ok) throw new Error(t("api.http-status", { status: response.status }));
       const data = await response.json() as AuditResponse;
       if (signal?.aborted || generation !== requestGeneration.current) return;
       let next = Array.isArray(data.events) ? data.events : [];
@@ -44,7 +46,7 @@ export default function AuditScreen() {
         if (appliedQuery.trim()) latestParams.set("q", appliedQuery.trim());
         if (security) latestParams.set("security", "1");
         const latestResponse = await fetch(`/admin/api/audit?${latestParams}`, { credentials: "same-origin", signal, headers: { Accept: "application/json" } });
-        if (!latestResponse.ok) throw new Error(`Hub вернул HTTP ${latestResponse.status}`);
+        if (!latestResponse.ok) throw new Error(t("api.http-status", { status: latestResponse.status }));
         const latestData = await latestResponse.json() as AuditResponse;
         if (signal?.aborted || generation !== requestGeneration.current) return;
         if (Array.isArray(latestData.events)) next = latestData.events;
@@ -54,7 +56,7 @@ export default function AuditScreen() {
       setOlderOffset(latestOffset > 0 ? latestOffset : null);
     } catch (caught) {
       if (!signal?.aborted && generation === requestGeneration.current && (caught as DOMException).name !== "AbortError") {
-        setError(caught instanceof Error ? caught.message : "Не удалось загрузить журнал");
+        setError(caught instanceof Error ? caught.message : t("audit.load-failed"));
       }
     } finally {
       if (!signal?.aborted && generation === requestGeneration.current) setLoading(false);
@@ -85,13 +87,13 @@ export default function AuditScreen() {
       if (appliedQuery.trim()) params.set("q", appliedQuery.trim());
       if (security) params.set("security", "1");
       const response = await fetch(`/admin/api/audit?${params}`, { credentials: "same-origin", headers: { Accept: "application/json" } });
-      if (!response.ok) throw new Error(`Hub вернул HTTP ${response.status}`);
+      if (!response.ok) throw new Error(t("api.http-status", { status: response.status }));
       const data = await response.json() as AuditResponse;
       if (generation !== requestGeneration.current) return;
       setEvents((current) => [...current, ...(Array.isArray(data.events) ? data.events : [])]);
       setOlderOffset(offset > 0 ? offset : null);
     } catch (caught) {
-      if (generation === requestGeneration.current) setError(caught instanceof Error ? caught.message : "Не удалось загрузить журнал");
+      if (generation === requestGeneration.current) setError(caught instanceof Error ? caught.message : t("audit.load-failed"));
     } finally {
       if (generation === requestGeneration.current) setLoading(false);
     }
@@ -123,31 +125,31 @@ export default function AuditScreen() {
   }), [filteredEvents, security]);
 
   return <div className="page-shell">
-    <PageHeader title="Журнал" description="События доступа, политик и операций без сырого шума интерфейса." actions={<StatusBadge state={error ? "error" : "ready"}>{loading ? "Загрузка…" : `${filteredEvents.length} / ${events.length}${total > events.length ? ` из ${total} всего` : ""}`}</StatusBadge>} />
+    <PageHeader title={t("audit.heading")} description={t("audit.description")} actions={<StatusBadge state={error ? "error" : "ready"}>{loading ? t("secrets.loading") : total > events.length ? t("audit.shown-with-total", { shown: filteredEvents.length, loaded: events.length, total }) : t("audit.shown", { shown: filteredEvents.length, loaded: events.length })}</StatusBadge>} />
     <form className="audit-toolbar card" onSubmit={submit}>
-      <label><span>Поиск</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="событие, actor, target…" /></label>
-      <button className="button primary" type="submit">Найти</button>
-      <button className="button secondary" type="button" onClick={() => { const empty = { host: "", endpoint: "", server: "", consumer: "" }; setQuery(""); setAppliedQuery(""); setSecurity(false); setDimensions(empty); setAppliedDimensions(empty); }}>Сбросить</button>
-      <label style={{ gridColumn: "1 / -1", display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" style={{ width: "auto" }} checked={security} onChange={(event) => setSecurity(event.target.checked)} />Только входы и секреты</label>
+      <label><span>{t("console.search")}</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("audit.search-placeholder")} /></label>
+      <button className="button primary" type="submit">{t("audit.find")}</button>
+      <button className="button secondary" type="button" onClick={() => { const empty = { host: "", endpoint: "", server: "", consumer: "" }; setQuery(""); setAppliedQuery(""); setSecurity(false); setDimensions(empty); setAppliedDimensions(empty); }}>{t("audit.reset")}</button>
+      <label style={{ gridColumn: "1 / -1", display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" style={{ width: "auto" }} checked={security} onChange={(event) => setSecurity(event.target.checked)} />{t("audit.only-security")}</label>
       <details className="audit-dimension-filters" open style={{ gridColumn: "1 / -1" }}>
-        <summary>Фильтры по полям · все заполненные условия обязательны</summary>
+        <summary>{t("audit.field-filters")}</summary>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 10, marginTop: 10 }}>
-          <label><span>Хост MCP</span><input value={dimensions.host} onChange={(event) => setDimensions((current) => ({ ...current, host: event.target.value }))} placeholder="Например, mcp.example" /></label>
-          <label><span>Endpoint</span><input value={dimensions.endpoint} onChange={(event) => setDimensions((current) => ({ ...current, endpoint: event.target.value }))} placeholder="Путь запроса или MCP tool" /></label>
-          <label><span>Сервер</span><input value={dimensions.server} onChange={(event) => setDimensions((current) => ({ ...current, server: event.target.value }))} placeholder="target / server_id / agent_id" /></label>
-          <label><span>Потребитель</span><input value={dimensions.consumer} onChange={(event) => setDimensions((current) => ({ ...current, consumer: event.target.value }))} placeholder="client_id / actor / subject" /></label>
+          <label><span>{t("audit.mcp-host")}</span><input value={dimensions.host} onChange={(event) => setDimensions((current) => ({ ...current, host: event.target.value }))} placeholder={t("audit.mcp-host-example")} /></label>
+          <label><span>{t("audit.endpoint")}</span><input value={dimensions.endpoint} onChange={(event) => setDimensions((current) => ({ ...current, endpoint: event.target.value }))} placeholder={t("audit.endpoint-placeholder")} /></label>
+          <label><span>{t("audit.server")}</span><input value={dimensions.server} onChange={(event) => setDimensions((current) => ({ ...current, server: event.target.value }))} placeholder={t("audit.target-example")} /></label>
+          <label><span>{t("audit.consumer")}</span><input value={dimensions.consumer} onChange={(event) => setDimensions((current) => ({ ...current, consumer: event.target.value }))} placeholder={t("audit.actor-example")} /></label>
         </div>
       </details>
     </form>
-    <p className="muted-help audit-scope-note">Поиск текста проверяется по всей удерживаемой истории Hub. Фильтры по полям применяются к загруженным событиям ({events.length}); для более ранних совпадений используйте кнопку загрузки ниже.</p>
+    <p className="muted-help audit-scope-note">{t("audit.filter-scope", { count: events.length })}</p>
     <ErrorNotice message={error} />
     <section className="card audit-native-list">
-      {filteredEvents.length === 0 && !loading ? <div className="compact-empty"><strong>Событий нет</strong><span>По текущему фильтру ничего не найдено.</span></div> : filteredEvents.map((event, index) => <article className="audit-native-row" key={`${event.time}-${event.name}-${index}`}>
-        <div className="audit-native-head"><span className="job-state">{event.name || "event"}</span><time>{event.time || "—"}</time></div>
+      {filteredEvents.length === 0 && !loading ? <div className="compact-empty"><strong>{t("audit.empty")}</strong><span>{t("audit.empty-description")}</span></div> : filteredEvents.map((event, index) => <article className="audit-native-row" key={`${event.time}-${event.name}-${index}`}>
+        <div className="audit-native-head"><span className="job-state">{event.name || t("audit.event")}</span><time title={timestampTitle(event.time)}>{formatTimestamp(event.time)}</time></div>
         <div className="audit-native-fields">{shownFields[index].map(([key, value]) => <div key={key}><span>{key}</span><strong>{displayField(value)}</strong></div>)}</div>
-        {Object.keys(event.fields ?? {}).length > shownFields[index].length && <details className="audit-event-details"><summary>Подробности события {event.name || "event"}</summary><dl className="meta-grid">{Object.entries(event.fields ?? {}).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{displayField(value)}</dd></div>)}</dl></details>}
+        {Object.keys(event.fields ?? {}).length > shownFields[index].length && <details className="audit-event-details"><summary>{t("audit.event-details", { event: event.name || t("audit.event") })}</summary><dl className="meta-grid">{Object.entries(event.fields ?? {}).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{displayField(value)}</dd></div>)}</dl></details>}
       </article>)}
     </section>
-    {olderOffset !== null && <div className="load-more-row"><button className="button secondary" type="button" disabled={loading} onClick={() => void loadOlder()}>{loading ? "Загрузка…" : "Показать более ранние записи"}</button></div>}
+    {olderOffset !== null && <div className="load-more-row"><button className="button secondary" type="button" disabled={loading} onClick={() => void loadOlder()}>{loading ? t("secrets.loading") : t("audit.older")}</button></div>}
   </div>;
 }

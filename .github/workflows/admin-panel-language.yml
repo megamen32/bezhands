@@ -26,7 +26,6 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -36,14 +35,9 @@ jobs:
       - name: Install admin UI dependencies
         working-directory: admin-ui
         run: npm ci --no-audit --no-fund
-      - name: Enforce dictionary parity and legacy copy ratchet
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          node admin-ui/check-i18n.mjs "$BASE"
+      - name: Enforce bilingual dictionaries and reject inline copy
+        run: node admin-ui/check-i18n.mjs
       - name: Prove that new component copy and missing translations are rejected
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           file=admin-ui/src/LanguagePicker.tsx
           dictionary=go-hub/internal/hub/panelcopy/ru.json
@@ -52,7 +46,7 @@ jobs:
           trap 'cp "$RUNNER_TEMP/language-picker.original" "$file"; cp "$RUNNER_TEMP/ru.original" "$dictionary"' EXIT
           printf '\nexport const copyGuardProbe = <p>Deliberately untranslated text.</p>;\n' >> "$file"
           sed -i '/^  "language.label":/d' "$dictionary"
-          if node admin-ui/check-i18n.mjs "$BASE" > "$RUNNER_TEMP/panel-copy-check" 2>&1; then
+          if node admin-ui/check-i18n.mjs > "$RUNNER_TEMP/panel-copy-check" 2>&1; then
             echo "Invalid translations were accepted" >&2
             exit 1
           fi

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useState, type FormEvent } from "react";
 import V2Dialog from "./V2Dialog";
 import type { SecretItem, VaultFields } from "./vault";
@@ -5,7 +6,7 @@ import type { SecretItem, VaultFields } from "./vault";
 export type SecretFormMode = { kind: "add" } | { kind: "update" | "replace"; item: SecretItem };
 type Audience = "shared" | "sets" | "decoy";
 
-const titles = { add: "Новый секрет", update: "Имя и доступ", replace: "Новое значение" };
+const titles = { add: "secretForm.new", update: "secretForm.name-and-access", replace: "secretForm.replace-value" } as const;
 
 export default function SecretForm({ mode, sets, busy, error, onClose, onSubmit }: {
   mode: SecretFormMode; sets: Record<string, string>; busy: boolean; error: string; onClose: () => void; onSubmit: (action: string, fields: VaultFields) => void;
@@ -27,24 +28,24 @@ export default function SecretForm({ mode, sets, busy, error, onClose, onSubmit 
     });
   }
 
-  return <V2Dialog title={item && !describes ? `${titles[mode.kind]}: ${item.name || item.label}` : titles[mode.kind]} busy={busy} onClose={onClose}>
+  return <V2Dialog title={item && !describes ? `${t(titles[mode.kind])}: ${item.name || item.label}` : t(titles[mode.kind])} busy={busy} onClose={onClose}>
     <form className="v2-form" autoComplete="off" onSubmit={submit}>
       {error && <p className="v2-error" role="alert">{error}</p>}
-      {describes && <label>Имя<input name="name" required defaultValue={item?.name} placeholder="Например, github-token" /></label>}
-      {mode.kind !== "update" && <label>Значение<input name="value" type={visible ? "text" : "password"} autoComplete="new-password" spellCheck={false} required /></label>}
-      {mode.kind !== "update" && <label className="v2-check"><input type="checkbox" checked={visible} onChange={(event) => setVisible(event.target.checked)} />Показывать, что ввожу</label>}
-      {mode.kind === "replace" && <p className="v2-muted">Прежнее значение удалится. Агенты возьмут новое по тому же имени, а прежняя ссылка на секрет перестанет работать.</p>}
+      {describes && <label>{t("secretForm.name")}<input name="name" required defaultValue={item?.name} placeholder={t("secretForm.name-example")} /></label>}
+      {mode.kind !== "update" && <label>{t("secretForm.value")}<input name="value" type={visible ? "text" : "password"} autoComplete="new-password" spellCheck={false} required /></label>}
+      {mode.kind !== "update" && <label className="v2-check"><input type="checkbox" checked={visible} onChange={(event) => setVisible(event.target.checked)} />{t("secretForm.show-input")}</label>}
+      {mode.kind === "replace" && <p className="v2-muted">{t("secretForm.replace-warning")}</p>}
       {describes && <>
-        <label>Сайт или приложение<input name="scope" defaultValue={item?.scope?.join(", ")} placeholder="Необязательно, несколько через запятую" /></label>
-        <label>Аккаунт<input name="account" defaultValue={item?.account} placeholder="Необязательно, логин или почта" /></label>
-        <fieldset><legend>Кому доступен</legend>
-          {choice("shared", "Всем подключениям, которым разрешены секреты", "Обычный выбор.")}
-          {Object.keys(sets).length > 0 && choice("sets", "Только выбранным наборам", "Его получат подключения, которым выдан такой набор.")}
+        <label>{t("secretForm.site-or-app")}<input name="scope" defaultValue={item?.scope?.join(", ")} placeholder={t("secretForm.scope-hint")} /></label>
+        <label>{t("secretForm.account")}<input name="account" defaultValue={item?.account} placeholder={t("secretForm.account-hint")} /></label>
+        <fieldset><legend>{t("secretForm.audience")}</legend>
+          {choice("shared", t("secretForm.shared"), t("secretForm.shared-hint"))}
+          {Object.keys(sets).length > 0 && choice("sets", t("secretForm.selected-sets"), t("secretForm.sets-hint"))}
           {audience === "sets" && <div className="v2-choice-list">{Object.entries(sets).map(([id, name]) => <label className="v2-check" key={id}><input type="checkbox" checked={chosen.includes(id)} onChange={() => setChosen((ids) => ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id])} />{name}</label>)}</div>}
-          {mode.kind === "add" && <details><summary>Сделать приманкой</summary>{choice("decoy", "Приманка", "Выдуманный пароль, который выглядит как настоящий. Если его кто-то прочитает, в журнале появится запись.")}</details>}
+          {mode.kind === "add" && <details><summary>{t("secretForm.make-decoy")}</summary>{choice("decoy", t("secretForm.decoy"), t("secretForm.decoy-hint"))}</details>}
         </fieldset>
       </>}
-      <div className="v2-dialog-actions"><button className="v2-button" type="button" disabled={busy} onClick={onClose}>Отмена</button><button className="v2-button v2-primary" disabled={busy || describes && audience === "sets" && !chosen.length}>{busy ? "Сохраняю…" : "Сохранить"}</button></div>
+      <div className="v2-dialog-actions"><button className="v2-button" type="button" disabled={busy} onClick={onClose}>{t("secretForm.cancel")}</button><button className="v2-button v2-primary" disabled={busy || describes && audience === "sets" && !chosen.length}>{busy ? t("secretForm.saving") : t("secretForm.save")}</button></div>
     </form>
   </V2Dialog>;
 }

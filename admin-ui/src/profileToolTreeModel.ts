@@ -34,7 +34,7 @@ export function sourceMachineId(source: ToolSource, knownMachines: readonly stri
   return /^mcp:shell:([^:]+):[^:]+$/.exec(source.target)?.[1];
 }
 
-export function groupToolSources(sources: readonly ToolSource[]): ToolMachineGroup[] {
+export function groupToolSources(sources: readonly ToolSource[], otherLabel: string): ToolMachineGroup[] {
   const knownMachines = [...new Set(sources.flatMap((source) => {
     const direct = source.machineId || /^(?:shell|file|control):(.+)$/.exec(source.target)?.[1];
     return direct ? [direct] : [];
@@ -43,7 +43,7 @@ export function groupToolSources(sources: readonly ToolSource[]): ToolMachineGro
   for (const source of sources) {
     const machineId = sourceMachineId(source, knownMachines);
     const id = machineId ? `machine:${machineId}` : source.target === "hub" ? "hub" : "other";
-    const name = machineId ? source.machineName || machineId : id === "hub" ? "BezHands" : "Другие источники";
+    const name = machineId ? source.machineName || machineId : id === "hub" ? "BezHands" : otherLabel;
     const group = groups.get(id);
     if (group) {
       group.sources.push(source);
@@ -55,7 +55,7 @@ export function groupToolSources(sources: readonly ToolSource[]): ToolMachineGro
 
 /** The full group, never the filtered or paginated view, is the mutation scope. */
 export function machineSources(sources: readonly ToolSource[], machineId: string): ToolSource[] {
-  return groupToolSources(sources).find((group) => group.machineId === machineId)?.sources ?? [];
+  return groupToolSources(sources, "").find((group) => group.machineId === machineId)?.sources ?? [];
 }
 
 /** Aggregate only the current catalog. This does not grant future machine MCPs. */

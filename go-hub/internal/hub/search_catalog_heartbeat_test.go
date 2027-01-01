@@ -28,8 +28,20 @@ func TestHeartbeatGenerationRefreshAndCachedColdSearch(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatal("unchanged generation refetched despite valid persisted cache")
 	}
+	// Broad search can also match hub settings. Check the exact catalog of
+	// the child whose generation changed, without counting unrelated rows.
+	resultsFromChild := func(result map[string]any) []string {
+		var names []string
+		for _, raw := range outputRows(result["results"]) {
+			row := mapValue(raw)
+			if firstString(row, "target") == child.AgentID {
+				names = append(names, firstString(row, "name"))
+			}
+		}
+		return names
+	}
 	result := s.searchToolsForRequest(r, map[string]any{"query": "old_tool"})
-	if len(outputRows(result["results"])) != 1 {
+	if names := resultsFromChild(result); len(names) != 1 || names[0] != "old_tool" {
 		t.Fatalf("cold restored catalog unavailable: %v", result)
 	}
 	setGeneration("generation-2")
@@ -47,7 +59,7 @@ func TestHeartbeatGenerationRefreshAndCachedColdSearch(t *testing.T) {
 	}
 	cache.refreshParent(s, "shell:peer")
 	result = s.searchToolsForRequest(r, map[string]any{"query": "browser_tabs"})
-	if len(outputRows(result["results"])) != 1 || calls.Load() != 1 {
+	if names := resultsFromChild(result); len(names) != 1 || names[0] != "browser_tabs" || calls.Load() != 1 {
 		t.Fatalf("changed heartbeat did not refresh exactly once: calls=%d result=%v", calls.Load(), result)
 	}
 	result = s.searchToolsForRequest(r, map[string]any{"query": "old_tool"})

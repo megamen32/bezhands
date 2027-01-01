@@ -24,7 +24,7 @@ it("shows the command itself, who ran it and which machine did not answer", asyn
   expect(within(row).getByText(/Codex · alpha · чат chat-one/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /make test/ })).toHaveTextContent("код 2");
   expect(screen.getByText(/не на связи/)).toHaveTextContent("gamma");
-  expect(screen.getByText(/1.0 МБ из 250.0 МБ/)).toBeInTheDocument();
+  expect(screen.getByText(/1,0 МБ из 250,0 МБ/)).toBeInTheDocument();
 });
 
 it("opens the full request and narrows the list to one connection", async () => {
@@ -79,7 +79,8 @@ it("opens the journal of one connection from its address and resets to the whole
   window.history.replaceState(null, "", "#calls?connection=c1");
   const request = serve();
   render(<CallsScreen />);
-  expect(await screen.findByText("Codex", { selector: "strong" })).toBeInTheDocument();
+  const connectionLink = await screen.findByRole("link", { name: "Открыть подключение" });
+  await waitFor(() => expect(connectionLink.parentElement).toHaveTextContent("Показаны команды одного подключения: Codex."));
   expect(String(request.mock.calls[0][0])).toContain("connection=c1");
   expect(screen.getByRole("link", { name: "Открыть подключение" })).toHaveAttribute("href", "#clients?client=c1");
   await userEvent.click(screen.getByRole("button", { name: "Сбросить" }));

@@ -1,15 +1,16 @@
+import { t } from "./i18n";
 import { useEffect, useState } from "react";
 import { getMachinesOverview } from "./api";
 import { parseMachineOverview, type Machine, type MachineMcp } from "./machineData";
 
 type Slots = Record<string, Record<string, string>>;
 const slots = [
-  { key: "browser_use", name: "Браузер", providers: ["bezbrowser"] },
-  { key: "computer_use", name: "Управление экраном", providers: ["agent-desktop", "agent-device"] },
-  { key: "secrets", name: "Секреты", providers: ["builtin", "edge-autofill", "windows-credential-manager", "windows-hello"] },
-  { key: "memory", name: "Память", providers: ["GrepMesh"] },
-  { key: "publish", name: "Публикация ссылок", providers: ["bezhook", "cloudflared", "ngrok"] },
-];
+  { key: "browser_use", labelKey: "provider.browser", providers: ["bezbrowser"] },
+  { key: "computer_use", labelKey: "provider.screen-control", providers: ["agent-desktop", "agent-device"] },
+  { key: "secrets", labelKey: "nav.secrets", providers: ["builtin", "edge-autofill", "windows-credential-manager", "windows-hello"] },
+  { key: "memory", labelKey: "provider.memory", providers: ["GrepMesh"] },
+  { key: "publish", labelKey: "provider.publishing", providers: ["bezhook", "cloudflared", "ngrok"] },
+] as const;
 
 export default function CapabilityPreferences({ value, onChange, disabled }: { value: unknown; onChange: (value: Slots) => void; disabled: boolean }) {
   const [scope, setScope] = useState("defaults");
@@ -25,22 +26,23 @@ export default function CapabilityPreferences({ value, onChange, disabled }: { v
   const group = settings[scope] || {};
   const update = (key: string, choice: string) => onChange({ ...settings, [scope]: { ...group, [key]: choice } });
   const status = (ref: string) => {
-    if (ref === "builtin") return "Встроено в хаб";
+    if (ref === "builtin") return t("provider.builtin");
     const matches = registered.filter(item => item.ref === ref && (scope === "defaults" || item.parentId === scope));
-    if (!matches.length) return "На машинах не найдена";
-    if (matches.some(item => item.registered && item.status === "online")) return "Подключена и на связи";
-    return matches.some(item => item.registered) ? "Подключена, но сейчас не на связи" : "Настроена, но ещё не подключалась";
+    if (!matches.length) return t("provider.not-found");
+    if (matches.some(item => item.registered && item.status === "online")) return t("provider.online");
+    return matches.some(item => item.registered) ? t("provider.offline") : t("provider.not-connected");
   };
-  return <section className="card auth-card"><h2>Чем пользуются агенты</h2>
-    <p className="v2-muted">Какую программу агент возьмёт, когда ему понадобится браузер, экран, пароль или память. Прав это не добавляет: их задают в <a href="#clients">подключениях</a>.</p>
-    <label>Для каких машин <select value={scope} onChange={event => setScope(event.target.value)}><option value="defaults">Для всех</option>{machines.filter(machine => machine.primaryTarget).map(machine => <option key={machine.id} value={machine.primaryTarget}>{machine.name}</option>)}</select></label>
-    {inventoryError && <p>Список машин сейчас не прочитан, можно менять только общий выбор.</p>}
+  return <section className="card auth-card"><h2>{t("provider.heading")}</h2>
+    <p className="v2-muted">{t("provider.description")} <a href="#clients">{t("provider.access-link")}</a></p>
+    <label>{t("provider.scope")} <select value={scope} onChange={event => setScope(event.target.value)}><option value="defaults">{t("provider.all")}</option>{machines.filter(machine => machine.primaryTarget).map(machine => <option key={machine.id} value={machine.primaryTarget}>{machine.name}</option>)}</select></label>
+    {inventoryError && <p>{t("provider.inventory-error")}</p>}
     {slots.map(slot => {
       const current = group[slot.key] || (scope === "defaults" ? ({ browser_use: "bezbrowser", computer_use: "agent-desktop", secrets: "builtin", memory: "disabled", publish: "bezhook" } as Record<string, string>)[slot.key] : "inherit");
+      const label = t(slot.labelKey);
       const choices = [...slot.providers, ...(slot.key === "memory" && ![...slot.providers, "disabled", "inherit"].includes(current) ? [current] : [])];
-      return <div className="client-row" key={slot.key}><strong>{slot.name}</strong><label><span className="v2-visually-hidden">{slot.name}: программа</span><select aria-label={`${slot.name}: программа`} value={current} disabled={disabled} onChange={event => update(slot.key, event.target.value)}>
-        {scope !== "defaults" && <option value="inherit">Как у всех</option>}<option value="disabled">Выключено</option>{choices.map(choice => <option key={choice} value={choice}>{choice}</option>)}
-      </select></label>{slot.key === "memory" && <label>Другой MCP для памяти <input aria-label="Другой MCP для памяти" disabled={disabled} placeholder="Имя MCP" onBlur={event => { if (event.target.value.trim()) update(slot.key, event.target.value.trim()); }} /></label>}<span>{current === "disabled" ? "Выключено" : current === "inherit" ? "Выбор берётся из общего" : status(current)}</span></div>;
+      return <div className="client-row" key={slot.key}><strong>{label}</strong><label><span className="v2-visually-hidden">{t("provider.choice-label", { slot: label })}</span><select aria-label={t("provider.choice-label", { slot: label })} value={current} disabled={disabled} onChange={event => update(slot.key, event.target.value)}>
+        {scope !== "defaults" && <option value="inherit">{t("provider.inherit")}</option>}<option value="disabled">{t("provider.disabled")}</option>{choices.map(choice => <option key={choice} value={choice}>{choice}</option>)}
+      </select></label>{slot.key === "memory" && <label>{t("provider.other-memory")} <input aria-label={t("provider.other-memory")} disabled={disabled} placeholder={t("provider.mcp-name")} onBlur={event => { if (event.target.value.trim()) update(slot.key, event.target.value.trim()); }} /></label>}<span>{current === "disabled" ? t("provider.disabled") : current === "inherit" ? t("provider.from-default") : status(current)}</span></div>;
     })}
   </section>;
 }

@@ -3,6 +3,11 @@ import ru from "../../go-hub/internal/hub/panelcopy/ru.json";
 
 export type Language = "en" | "ru";
 export type MessageKey = keyof typeof en;
+// Pure models can identify a failure without choosing the display language.
+export class CopyError extends Error {
+  constructor(readonly key: MessageKey) { super(key); }
+}
+
 type Values = Readonly<Record<string, string | number>>;
 const dictionaries: Record<Language, Partial<Record<MessageKey, string>>> = { en, ru };
 
@@ -52,6 +57,11 @@ const listeners = new Set<() => void>();
 export function getLanguage(): Language { return current; }
 export function locale(): string { return languageTag(current); }
 export function t(key: MessageKey, values?: Values): string { return translate(current, key, values); }
+// Settings and status catalogs use identifiers supplied by the server. Keep
+// unfamiliar identifiers or server-provided descriptions when versions differ.
+export function copyOr(key: string, fallback: string): string {
+  return Object.hasOwn(en, key) ? t(key as MessageKey) : fallback;
+}
 export function number(value: number, options?: Intl.NumberFormatOptions): string { return formatNumber(value, current, options); }
 
 export function subscribeLanguage(listener: () => void): () => void {
