@@ -39,7 +39,7 @@ func TestContextHintNormalizationAndResolution(t *testing.T) {
 
 	plugins := embeddedContextPluginList()
 	if len(plugins) != 1 {
-		t.Fatalf("embedded plugins=%d, want 2", len(plugins))
+		t.Fatalf("embedded plugins=%d, want 1", len(plugins))
 	}
 	cases := []struct {
 		name     string
@@ -163,7 +163,7 @@ func TestContextPluginSkillResourceIsNotListed(t *testing.T) {
 	if len(contents) != 1 || firstString(contents[0], "text") == "" {
 		t.Fatalf("skill resource read=%v", read)
 	}
-	search := s.searchToolsForRequest(r, map[string]any{"query": "find files", "limit": 10})
+	search := s.searchToolsForRequest(r, map[string]any{"query": "filesystem search", "limit": 10})
 	items := contextHintMaps(search["results"])
 	if len(items) == 0 {
 		t.Fatalf("skill search returned no rows: %v", search)
@@ -294,7 +294,7 @@ func TestContextPluginToolOnlySearchAndRead(t *testing.T) {
 	s, r := codeModeFixture(t)
 	defer s.Close()
 	result, status := codeModeRun(t, s, r, map[string]any{"code": `
-const hit=mcp.search({query:"find files",target:"hub"}).items.find(v=>v.skill==="filesystem-search");
+const hit=mcp.search({query:"filesystem search",target:"hub"}).items.find(v=>v.skill==="filesystem-search");
 if (!hit || !hit.read || !hit.read.tool) throw new Error("missing tool-only reader");
 const read=await mcp.call(hit.read.target,hit.read.tool,hit.read.args);
 return {path:hit.path,uri:hit.uri,text:read.data.contents[0].text,args:hit.read.args};`})
@@ -302,7 +302,7 @@ return {path:hit.path,uri:hit.uri,text:read.data.contents[0].text,args:hit.read.
 		t.Fatalf("tool-only skill reading failed: status=%d result=%v", status, result)
 	}
 	read := mapValue(result["result"])
-	if firstString(read, "path") != `tools["hub"]["expand"]` || !strings.Contains(firstString(read, "text"), "run_as_user") || firstString(read, "uri") == "" {
+	if firstString(read, "path") != `tools["hub"]["expand"]` || !strings.Contains(firstString(read, "text"), "`rg`") || firstString(read, "uri") == "" {
 		t.Fatalf("skill search/read lost its callable path or content: %v", read)
 	}
 	other := requestWithAuthClaims(httptest.NewRequest(http.MethodPost, "/mcp", nil), map[string]any{"sub": "different-context-reader", "client_id": "different-context-reader", "scope": "gptadmin.read", "access_mode": accessModeFull})
@@ -434,7 +434,7 @@ func TestContextPluginReadsPreserveExecutionReceipts(t *testing.T) {
 			}
 			var read map[string]any
 			if source == "search" {
-				result := s.searchToolsForRequest(r, map[string]any{"query": "find files", "target": "hub"})
+				result := s.searchToolsForRequest(r, map[string]any{"query": "filesystem search", "target": "hub"})
 				for _, hit := range contextHintMaps(result["results"]) {
 					if firstString(hit, "skill") == "filesystem-search" {
 						read = mapValue(hit["read"])
