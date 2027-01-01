@@ -96,3 +96,5 @@ The results above used local image
 The runner records image identity, compiler, source commit, binary hashes and
 JSON results. It uses disposable local-only credentials and exits nonzero on
 failed calls. Do not run this as a production load test.
+
+<!-- Temporary documentation-only CI witness; not for merge. -->
