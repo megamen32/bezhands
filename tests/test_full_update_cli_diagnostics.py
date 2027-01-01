@@ -49,6 +49,7 @@ def test_missing_launcher_still_fails_with_sanitized_diagnostic(tmp_path):
     system.alias = system.cli.with_name('gptadmin')
     system.cli.parent.mkdir(parents=True)
     system.check = tmp_path / 'last-check.json'
+    system.current = tmp_path / 'current'
     system.check.with_name('self-update-last-private.log').write_bytes(
         manager_line(cli_warnings=['/usr/local/bin: Full CLI refresh could not be completed', PRIVATE]))
     with pytest.raises(AssertionError) as failed:
