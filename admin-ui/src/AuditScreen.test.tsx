@@ -1,7 +1,10 @@
-import { afterEach, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, it, expect, vi } from "vitest";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import AuditScreen from "./AuditScreen";
+import { setLanguage } from "./i18n";
+
+beforeEach(() => setLanguage("ru"));
 
 afterEach(() => {
   cleanup();
@@ -27,7 +30,7 @@ const events = [
 ];
 
 function newestLocalTime() {
-  return new Date(events[0].time).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return new Date(events[0].time).toLocaleString("ru-RU", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
 function mockAudit() {
@@ -44,7 +47,7 @@ it("shows the newest audit records first and requests the full recent window", a
 
   const first = (await screen.findAllByRole("article"))[0];
   expect(within(first).getByText("cloudos_auth_denied")).toBeInTheDocument();
-  expect(within(first).getByText(new RegExp(newestLocalTime()))).toHaveAttribute("title", events[0].time);
+  expect(within(first).getByText(newestLocalTime(), { exact: true })).toHaveAttribute("title", events[0].time);
   expect(fetchMock).toHaveBeenCalledWith("/admin/api/audit?limit=500&offset=0", expect.anything());
 });
 
@@ -85,7 +88,7 @@ it("requests the newest window when the journal contains more than 500 records",
   const rows = await screen.findAllByRole("article");
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(fetchMock).toHaveBeenNthCalledWith(2, "/admin/api/audit?limit=500&offset=201", expect.anything());
-  expect(within(rows[0]).getByText(new RegExp(newestLocalTime()))).toHaveAttribute("title", events[0].time);
+  expect(within(rows[0]).getByText(newestLocalTime(), { exact: true })).toHaveAttribute("title", events[0].time);
   expect(screen.getByText("3 / 3 из 701 всего")).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole("button", { name: "Показать более ранние записи" }));
