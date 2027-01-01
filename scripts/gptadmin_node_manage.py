@@ -1107,6 +1107,20 @@ def refresh_installed_helpers(verified_root, destination=None):
     helpers stay root owned and not group/other writable.
     """
     destination = Path(destination) if destination is not None else HELPER_INSTALL_DIR
+    created = False
+    try:
+        destination.mkdir(parents=True, mode=0o755)
+        created = True
+    except FileExistsError:
+        pass
+    directory = destination.lstat()
+    if not stat.S_ISDIR(directory.st_mode) or (os.geteuid() == 0 and directory.st_uid != 0):
+        raise PreflightError('installed Full updater helper directory is not protected')
+    if created and directory.st_mode & 0o022:
+        destination.chmod(0o755)
+        directory = destination.lstat()
+    if directory.st_mode & 0o022:
+        raise PreflightError('installed Full updater helper directory is not protected')
     for name in ('gptadmin_node_manage.py', 'gptadmin_node_probe.py',
                  'gptadmin_node_autoupdate.py', 'gptadmin_dns_sweb.py'):
         source = Path(verified_root) / 'scripts' / name
