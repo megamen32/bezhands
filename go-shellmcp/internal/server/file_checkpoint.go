@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/user"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -172,16 +171,7 @@ func (s *Server) fileCheckpointRoot() string {
 	if v := strings.TrimSpace(os.Getenv("GPTADMIN_FILE_CHECKPOINT_ROOT")); v != "" {
 		return v
 	}
-	home := strings.TrimSpace(s.cfg.DefaultHome)
-	if home == "" {
-		if u, err := user.Current(); err == nil {
-			home = u.HomeDir
-		}
-	}
-	if home == "" {
-		home = "/var/lib/gptadmin"
-	}
-	return filepath.Join(home, s.copiesHome(), "file-checkpoints")
+	return filepath.Join(s.copiesHome(), "file-checkpoints")
 }
 
 func (s *Server) checkpointCreate(paths []string, name string, ttlDays *int, kind string, allowMissing bool) (checkpointManifest, error) {

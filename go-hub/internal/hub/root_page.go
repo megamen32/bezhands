@@ -15,6 +15,8 @@ import (
 	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/go-webauthn/webauthn/protocol"
 	webauthnlib "github.com/go-webauthn/webauthn/webauthn"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/connectionrights"
 )
 
 //go:embed rootpage
@@ -31,6 +33,10 @@ const (
 	// caller away from root, files and child servers included. Without it an
 	// asking mode would only look like protection.
 	rootDoorMeta = "root_door"
+	// rootThroughService is its value where the client has no root of its own:
+	// a service of the machine gives it for a permit that this Hub signs.
+	rootThroughService = 2
+	rootPermitTTL      = 2 * time.Minute
 	// rootRunsAsMeta is the user the client itself runs as, and
 	// rootChildrenMeta names its child servers that have root of their own.
 	rootRunsAsMeta   = "runs_as"
@@ -150,15 +156,19 @@ type rootMachineView struct {
 	Mode   rootMode `json:"mode"`
 	CanAsk bool     `json:"can_ask"`
 	Why    string   `json:"why,omitempty"`
+	// Closed: without a choice of the owner agents have no root here at all.
+	Closed bool `json:"closed,omitempty"`
 	// Open names child servers that give root to whoever may call them.
 	Open string `json:"open,omitempty"`
 }
 
 // rootCanAsk tells whether an asking mode would really protect a machine.
 func rootCanAsk(meta map[string]any) (bool, string) {
-	switch ordinary := firstString(meta, "default_user"); {
-	case firstString(meta, "os") == "windows":
-		return false, "На Windows команды всегда идут с полными правами."
+	switch ordinary, runsAs := firstString(meta, "default_user"), firstString(meta, rootRunsAsMeta); {
+	case runsAs != "" && runsAs != "root" && intFromAny(meta[rootDoorMeta]) < rootThroughService:
+		return false, "BezHands здесь стоит без прав администратора, агентам их взять негде. Чтобы агент мог просить root, поставь на этой машине службу root, как написано в docs/ROOT_FROM_PHONE.md."
+	case intFromAny(meta[rootDoorMeta]) < 1 && firstString(meta, "os") == "windows" && runsAs == "root":
+		return false, "Клиент не может закрыть от пользователей папку со своими ключами, причина в его журнале. Пока режим спрашивает, команды там идут только от root."
 	case intFromAny(meta[rootDoorMeta]) < 1:
 		return false, "Клиент на машине ещё не умеет спрашивать."
 	case ordinary == "" || ordinary == "root" || ordinary == "0":
@@ -181,7 +191,7 @@ func (s *Server) rootMachines(state rootState) []rootMachineView {
 		if mode == "" {
 			mode = rootModeOpen
 		}
-		out = append(out, rootMachineView{Name: name, Mode: mode, CanAsk: can, Why: why, Open: firstString(agent.Meta, rootChildrenMeta)})
+		out = append(out, rootMachineView{Name: name, Mode: mode, CanAsk: can, Why: why, Closed: intFromAny(agent.Meta[rootDoorMeta]) >= rootThroughService, Open: firstString(agent.Meta, rootChildrenMeta)})
 	}
 	slices.SortFunc(out, func(a, b rootMachineView) int { return strings.Compare(a.Name, b.Name) })
 	return out
@@ -316,6 +326,8 @@ func (s *Server) rootDecisionFinish(w http.ResponseWriter, r *http.Request) {
 	if signed.Decision.Op == "login" {
 		expires := time.Now().Add(rootViewerTTL)
 		http.SetCookie(w, &http.Cookie{Name: rootViewerCookie, Value: s.signAdminProof(rootViewerProof, expires), Path: rootPagePath, MaxAge: int(rootViewerTTL.Seconds()), HttpOnly: true, Secure: isSecureRequest(r) || strings.HasPrefix(s.origin(r), "https://"), SameSite: http.SameSiteStrictMode})
+		s.startAdminSession(w, r)
+		s.authAudit("admin_login_ok", r, map[string]any{"auth_kind": "passkey"})
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
@@ -483,4 +495,17 @@ func (s *Server) validPasskeyAssertion(r *http.Request, session webauthnlib.Sess
 	defer s.credentialWrite.Unlock()
 	credential, err := wa.ValidateLogin(s.webAuthnUser(), session, parsed)
 	return err == nil && credential.Flags.UserVerified && !credential.Authenticator.CloneWarning && s.recordAssertion(*credential) == nil
+}
+
+// addRootPermit signs the owner's answer for a machine whose client has no
+// root. Without an answer there is nothing to sign: such a machine is closed
+// until the owner chooses a mode for it.
+func (s *Server) addRootPermit(payload map[string]any, job *shellJob) {
+	agent := s.agents["shell:"+job.Server]
+	if !job.RootAllowed || agent == nil || intFromAny(agent.Meta[rootDoorMeta]) < rootThroughService {
+		return
+	}
+	if signer, err := connectionrights.SigningKey(s.cfg.OAuthClientSecret); err == nil {
+		payload[connectionrights.RootField] = connectionrights.SignRoot(signer, job.Server, job.ID, s.now().Add(rootPermitTTL))
+	}
 }

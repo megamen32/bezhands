@@ -35,6 +35,10 @@ def test_cli_inventory_distinguishes_optional_tail_from_required_arguments():
         _mcp_extract_tail_options(parsed)
         assert (parsed.command, parsed.args, parsed.url) == expected
 
+    parsed = parser.parse_args(['mcp', 'add', 'fixture', '--status', '--', 'python3', '-u', 'x.py'])
+    _mcp_extract_tail_options(parsed)
+    assert (parsed.command, parsed.args, parsed.status) == ('python3', ['-u', 'x.py'], True)
+
     probe = argparse.ArgumentParser()
     probe.add_argument('items', nargs='+')
     probe.add_argument('--tail', required=True, nargs=argparse.REMAINDER)

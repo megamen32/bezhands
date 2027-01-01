@@ -5000,8 +5000,6 @@ def _mcp_extract_tail_options(args):
     # argparse.REMAINDER preserves the conventional command separator.  It is
     # syntax, not the executable; accepting it keeps `mcp add NAME -- npx ...`
     # consistent with the documented examples and mcp-add helper.
-    if tail and tail[0] == '--':
-        tail.pop(0)
     if not tail:
         return
     cleaned = []
@@ -5021,6 +5019,11 @@ def _mcp_extract_tail_options(args):
     }
     while i < len(tail):
         item = tail[i]
+        # REMAINDER may place the conventional separator after recognized
+        # options. Drop it only until the executable has been collected.
+        if item == '--' and not cleaned:
+            i += 1
+            continue
         if item in known_value_opts and i + 1 < len(tail):
             setattr(args, known_value_opts[item], tail[i + 1])
             i += 2
@@ -10597,7 +10600,10 @@ def cmd_uninstall(args):
     for name, path in [(svc_cloudflared_name(), UNIT_PATH_CLOUDFLARED),
                        (svc_frpc_name(), UNIT_PATH_FRPC),
                        (svc_shellmcp_name(), UNIT_PATH_SHELLMCP),
+                       (svc_grepmesh_name(), UNIT_PATH_GREPMESH),
                        (svc_hub_name(), UNIT_PATH_HUB)]:
+        if not path.exists():   # never installed here (a user installation has no cloudflared or shellmcp): nothing to stop
+            continue
         stopped = svc_disable_stop(name, path)
         if stopped is False:
             failures.append(f'не удалось остановить service {name}')

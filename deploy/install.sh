@@ -463,7 +463,8 @@ fi
 # An interactive setup has just ended with its one next step; keep it the last line.
 [ -n "${_told_next_step:-}" ] && exit 0
 cat <<EOF
-\n✅ BezHands CLI установлен: $CLI_PATH
+
+✅ BezHands CLI установлен: $CLI_PATH
 Режим установки: $INSTALL_MODE
 Настройка ролей: bezhands setup --help
 Пакет: ${_verified_package_url:-$PKG_ALL_URL}

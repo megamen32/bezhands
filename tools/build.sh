@@ -774,13 +774,13 @@ emit_release_bundle() {
     if [[ "$goos" == linux || "$goos" == darwin ]]; then
       build_unix_node "$goos" "$goarch" "$tmp/bin/gptadmin-node"
       if [[ "$platform" == ubuntu && "$goarch" == amd64 ]]; then
-        python3 -B - "$tmp" <<'PY'
+        python3 -B - "$tmp" "$goarch" <<'PY'
 from pathlib import Path
 import shutil, sys, tempfile
 from tools.build_node import ordered_tools
 
 with tempfile.TemporaryDirectory() as stage:
-    for name, source in ordered_tools(Path(stage)).items():
+    for name, source in ordered_tools(Path(stage), sys.argv[2]).items():
         shutil.copy2(source, Path(sys.argv[1]) / name)
 PY
       fi

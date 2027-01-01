@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import secrets
 import ssl
 import subprocess
 import sys
@@ -94,7 +95,9 @@ class Systemd:
         env = self.config / self.name / 'gptadmin.env'
         env.parent.mkdir(mode=0o700, parents=True)
         env.touch(0o600)
-        env.write_text('GPTADMIN_AUTH_MODE=writer\n')
+        # With a password for the panel, as every real one has: a Hub answers unknown
+        # addresses otherwise then.
+        env.write_text(f'GPTADMIN_AUTH_MODE=writer\nADMIN_PASSWORD={secrets.token_hex(16)}\n')
         manager = unpacked / 'scripts/gptadmin_node_manage.py'
         # The installed versions root must not inherit a group-writable runner umask.
         run('python3', manager, 'install', '--package', package, '--name', self.name, '--yes',

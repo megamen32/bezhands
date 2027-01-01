@@ -17,3 +17,6 @@ func killProcessGroup(cmd *exec.Cmd) {
 	}
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 }
+
+// asOrdinary is for Windows. Here sudo changes the user, see buildCommand.
+func asOrdinary(*exec.Cmd, Request) (string, error) { return "", nil }
