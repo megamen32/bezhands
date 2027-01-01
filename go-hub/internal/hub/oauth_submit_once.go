@@ -110,20 +110,24 @@ func (s *Server) takeOAuthCode(code string) (oauthCode, bool, func(connected boo
 }
 
 func writeOAuthAlreadyConfirmed(w http.ResponseWriter, r *http.Request) {
+	loc := requestBrowserLanguage(r)
 	if !wantsHTML(r) {
 		writeOAuthJSON(w, oauthDiagnosticAuthorize, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": "this authorization request has already been confirmed"})
 		return
 	}
 	setOAuthConsentHeaders(w)
-	_, _ = fmt.Fprint(w, `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Подключение подтверждено</title><style>body{font-family:system-ui,sans-serif;background:#070a12;color:#e5eefc;display:grid;place-items:center;min-height:100vh;margin:0}.card{max-width:560px;padding:28px;border:1px solid #1e293b;border-radius:24px;background:#0f1623}</style></head><body><main class="card"><h1>Подключение уже подтверждено</h1><p>Повторно нажимать не нужно. Вернитесь в приложение. Если инструментов там нет, начните подключение заново из него.</p></main></body></html>`)
+	loc.setHeaders(w)
+	_, _ = fmt.Fprint(w, `<!doctype html><html lang="`+string(loc)+`"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>`+loc.text("Connection approved", "Подключение подтверждено")+`</title><style>body{font-family:system-ui,sans-serif;background:#070a12;color:#e5eefc;display:grid;place-items:center;min-height:100vh;margin:0}.card{max-width:560px;padding:28px;border:1px solid #1e293b;border-radius:24px;background:#0f1623}</style></head><body><main class="card"><h1>`+loc.text("Connection already approved", "Подключение уже подтверждено")+`</h1><p>`+loc.text("There’s no need to approve again. Return to the application. If the tools aren’t available there, restart the connection from the application.", "Повторно нажимать не нужно. Вернитесь в приложение. Если инструментов там нет, начните подключение заново из него.")+`</p></main></body></html>`)
 }
 
 // oauthSubmitOnce turns the button off after the first press. The form has left
 // by then. Coming back through browser history makes the button work again.
-const oauthSubmitOnce = `<script>
+func oauthSubmitOnce(loc browserLanguage) string {
+	return `<script>
 (() => {
  const form = document.querySelector('form'), button = form.querySelector('button[type=submit]'), label = button.textContent;
- form.addEventListener('submit', () => { button.disabled = true; button.textContent = 'Подключаю…'; });
+ form.addEventListener('submit', () => { button.disabled = true; button.textContent = '` + loc.text("Connecting…", "Подключаю…") + `'; });
  window.addEventListener('pageshow', () => { button.disabled = false; button.textContent = label; });
 })();
 </script>`
+}

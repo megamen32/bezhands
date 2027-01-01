@@ -83,57 +83,58 @@ func (s *Server) snapshotOAuthConsent(clientID string) *oauthConsentSnapshot {
 }
 
 func (s *Server) oauthConsentAccess(r *http.Request, form url.Values, scope string, snapshot *oauthConsentSnapshot) (string, string) {
+	loc := requestBrowserLanguage(r)
 	if snapshot == nil {
-		return "Назначенный доступ не удалось проверить.", ""
+		return loc.text("The assigned permissions could not be verified.", "Назначенный доступ не удалось проверить."), ""
 	}
 	client := snapshot.client
 	profile, bound := snapshot.profiles[client.ProfileID]
 	owner := s.authenticatedAdminCookie(r)
 	if client.Revoked {
-		return "Подключение отозвано.", ""
+		return loc.text("This connection has been revoked.", "Подключение отозвано."), ""
 	}
 	if !owner && (client.ProfileID != "" || client.Delegate != nil || !ordinaryConnectionRole(client.Role)) {
-		return "Подключение сохраняет назначенные права. Войдите, чтобы увидеть их. Действуют правила сервера и машин.", ""
+		return loc.text("This connection keeps its assigned permissions. Sign in to view them. Hub and machine rules still apply.", "Подключение сохраняет назначенные права. Войдите, чтобы увидеть их. Действуют правила сервера и машин."), ""
 	}
 	policy := requestWithAuthClaims(r, map[string]any{"scope": scope})
-	where := "Профиль не назначен. Действуют правила сервера и машин."
+	where := loc.text("No profile is assigned. Hub and machine rules still apply.", "Профиль не назначен. Действуют правила сервера и машин.")
 	if bound {
 		policy = requestWithAccessProfile(policy, profile)
-		where = "Где действует: " + html.EscapeString(profile.Name) + ". Машины, инструменты и файловые правила профиля продолжают действовать."
+		where = loc.text("Applies to: ", "Где действует: ") + html.EscapeString(profile.Name) + loc.text(". The profile’s machine, tool, and file rules still apply.", ". Машины, инструменты и файловые правила профиля продолжают действовать.")
 	} else if client.ProfileID != "" {
-		return "Назначенный профиль доступа не удалось проверить.", ""
+		return loc.text("The assigned access profile could not be verified.", "Назначенный профиль доступа не удалось проверить."), ""
 	}
 	mode := requestAccessMode(policy)
-	effect := "Может запускать команды и изменять разрешённые файлы."
+	effect := loc.text("Can run commands and edit permitted files.", "Может запускать команды и изменять разрешённые файлы.")
 	if client.Onboarded && bound {
-		commandEffect := "Не может запускать команды."
+		commandEffect := loc.text("Cannot run commands.", "Не может запускать команды.")
 		if mode == accessModeFull && containsString(profile.AllowedTools, "shell_exec") && !filesystemACLActive(profile) {
-			commandEffect = "Может запускать команды."
+			commandEffect = loc.text("Can run commands.", "Может запускать команды.")
 		}
-		fileEffect := "Без прямого доступа к файлам."
+		fileEffect := loc.text("No direct access to files.", "Без прямого доступа к файлам.")
 		if containsString(profile.AllowedTools, "file_editor") {
-			fileEffect = "Может читать разрешённые файлы."
+			fileEffect = loc.text("Can read permitted files.", "Может читать разрешённые файлы.")
 			if mode == accessModeFull && (profile.WriteRoots != nil || (!filesystemACLActive(profile) && len(profile.ToolRules) == 0)) {
-				fileEffect = "Может читать и изменять разрешённые файлы."
+				fileEffect = loc.text("Can read and edit permitted files.", "Может читать и изменять разрешённые файлы.")
 			}
 		}
 		effect = commandEffect + " " + fileEffect
 	} else if mode == accessModeReadonly {
-		effect = "Может читать разрешённые данные. Не может запускать команды или изменять файлы."
+		effect = loc.text("Can read permitted data. Cannot run commands or edit files.", "Может читать разрешённые данные. Не может запускать команды или изменять файлы.")
 	} else if bound {
-		effect = "Может использовать только команды и действия с файлами из назначенного профиля."
+		effect = loc.text("Can only use the commands and file actions permitted by the assigned profile.", "Может использовать только команды и действия с файлами из назначенного профиля.")
 	}
-	management := "Не может управлять доступом."
+	management := loc.text("Cannot manage access.", "Не может управлять доступом.")
 	if client.Delegate != nil {
-		management = "Может видеть и отзывать другие обычные подключения."
+		management = loc.text("Can view and revoke other standard connections.", "Может видеть и отзывать другие обычные подключения.")
 		p := snapshot.profiles[client.Delegate.ProfileID]
 		if client.Delegate.allowsOwner(p) {
-			management += " " + oauthOwnerDelegationSummary
+			management += " " + browserOwnerDelegationSummary(loc)
 		} else if p.Version == client.Delegate.ProfileVersion && oauthOwnerDelegableProfile(p) {
-			management += " Может применять одобренный владельцем профиль и выдавать новые подключения в рамках этой редакции."
+			management += loc.text(" Can apply the owner-approved profile and issue new connections within that profile revision.", " Может применять одобренный владельцем профиль и выдавать новые подключения в рамках этой редакции.")
 		}
 	} else if mode == accessModeFull && (client.Role == "admin" || client.Role == "owner") && profileAllowsTool(policy, "access_clients") && profileAllowsTarget(policy, "hub") {
-		management = "Сохраняет управление доступом, включая доступ к сохранённым учётным данным там, где это разрешено."
+		management = loc.text("Keeps the ability to manage access, including access to stored credentials where permitted.", "Сохраняет управление доступом, включая доступ к сохранённым учётным данным там, где это разрешено.")
 	}
 	summary := effect + " " + management + "<br>" + where
 	if s.cfg.AdminPassword == "" || !oauthOnboardingPKCE(form) || !slices.Contains(client.RedirectURIs, form.Get("redirect_uri")) {
@@ -141,26 +142,26 @@ func (s *Server) oauthConsentAccess(r *http.Request, form url.Values, scope stri
 	}
 	if !owner {
 		loginQuery := url.Values{"next": {"/oauth/authorize?" + form.Encode()}}
-		return summary, `<p><a href="/admin/login?` + html.EscapeString(loginQuery.Encode()) + `">Войти, чтобы выбрать права</a></p>`
+		return summary, `<p><a href="/admin/login?` + html.EscapeString(loginQuery.Encode()) + `">` + loc.text("Sign in to choose permissions", "Войти, чтобы выбрать права") + `</a></p>`
 	}
 	// Without the write scope the screen offers reading only; the summary
 	// keeps the wording of the scopes the application asked for.
 	_ = mode
 	var options, descriptions strings.Builder
-	options.WriteString(`<option value="">— выберите —</option>`)
+	options.WriteString(`<option value="">` + loc.text("— select —", "— выберите —") + `</option>`)
 	if scopeCanExec(scope) {
-		fmt.Fprintf(&options, `<option value="%s" data-fleet="true">Полный доступ владельца</option>`, oauthReconnectOwner)
-		descriptions.WriteString(`<div class="first-profile-desc" data-profile="` + oauthReconnectOwner + `" hidden>` + oauthCurrentRights(oauthClientMetadata{Role: "owner"}, nil, snapshot.agents) + `</div>`)
+		fmt.Fprintf(&options, `<option value="%s" data-fleet="true">`+loc.text("Full owner access", "Полный доступ владельца")+`</option>`, oauthReconnectOwner)
+		descriptions.WriteString(`<div class="first-profile-desc" data-profile="` + oauthReconnectOwner + `" hidden>` + oauthCurrentRights(loc, oauthClientMetadata{Role: "owner"}, nil, snapshot.agents) + `</div>`)
 	}
 	for _, id := range sortedOAuthKeys(snapshot.profiles) {
 		p := snapshot.profiles[id]
 		if p.Version > 0 && (p.AccessMode != accessModeFull || scopeCanExec(scope)) {
 			fmt.Fprintf(&options, `<option value="%s" data-fleet="%t">%s</option>`, html.EscapeString(id), p.ApprovedFleet, html.EscapeString(p.Name))
-			descriptions.WriteString(`<div class="first-profile-desc" data-profile="` + html.EscapeString(id) + `" hidden>` + oauthCurrentRights(oauthClientMetadata{Role: "client", ProfileID: id, Onboarded: true}, snapshot.profiles, snapshot.agents) + `</div>`)
+			descriptions.WriteString(`<div class="first-profile-desc" data-profile="` + html.EscapeString(id) + `" hidden>` + oauthCurrentRights(loc, oauthClientMetadata{Role: "client", ProfileID: id, Onboarded: true}, snapshot.profiles, snapshot.agents) + `</div>`)
 		}
 	}
-	return summary, `<h2>Что сделать</h2><fieldset><label class="choice"><input type="radio" name="first_choice" value="default" checked> Оставить как есть</label><label class="choice"><input type="radio" name="first_choice" value="profile"> Взять готовый профиль ` + oauthProfileHint(scope) + `</label><div class="sub" id="first-profile" hidden><label>Профиль <select class="profile-select" name="existing_profile" disabled>` + options.String() + `</select></label>` + descriptions.String() +
-		`<label id="existing-fleet" hidden><input type="checkbox" name="existing_fleet_ack" disabled> Подтверждаю доступ к новым одобренным машинам флота</label></div><label class="choice"><input type="radio" name="first_choice" value="custom"> Настроить вручную</label><input type="checkbox" name="customize_access" id="customize" hidden><div class="sub" id="rights-wrap" hidden>` +
+	return summary, `<h2>` + loc.text("What would you like to do?", "Что сделать") + `</h2><fieldset><label class="choice"><input type="radio" name="first_choice" value="default" checked> ` + loc.text("Keep the current permissions", "Оставить как есть") + `</label><label class="choice"><input type="radio" name="first_choice" value="profile"> ` + loc.text("Use an existing profile", "Взять готовый профиль") + ` ` + oauthProfileHint(loc, scope) + `</label><div class="sub" id="first-profile" hidden><label>` + loc.text("Profile", "Профиль") + ` <select class="profile-select" name="existing_profile" disabled>` + options.String() + `</select></label>` + descriptions.String() +
+		`<label id="existing-fleet" hidden><input type="checkbox" name="existing_fleet_ack" disabled> ` + loc.text("I confirm access to newly approved machines in the fleet", "Подтверждаю доступ к новым одобренным машинам флота") + `</label></div><label class="choice"><input type="radio" name="first_choice" value="custom"> ` + loc.text("Set permissions manually", "Настроить вручную") + `</label><input type="checkbox" name="customize_access" id="customize" hidden><div class="sub" id="rights-wrap" hidden>` +
 		s.renderOAuthRightsTree(r, form, scope, snapshot.agents, snapshot.profiles) + `</div></fieldset>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
@@ -180,8 +181,8 @@ document.addEventListener('DOMContentLoaded', () => {
    const effect = document.getElementById('access-effect'); if (effect) effect.hidden = mode !== 'default';
    const bottom = document.getElementById('rights-effect');
    if (!bottom) return;
-   if (mode === 'default') bottom.textContent = 'Итог: ' + (effect ? effect.textContent.trim() : 'текущие права нового подключения');
-   if (mode === 'profile') { const desc = block.querySelector('.first-profile-desc:not([hidden])'); bottom.textContent = 'Итог: ' + (desc ? desc.textContent.trim() : 'выберите профиль'); }
+   if (mode === 'default') bottom.textContent = '` + loc.text("Summary:", "Итог:") + ` ' + (effect ? effect.textContent.trim() : '` + loc.text("current permissions for the new connection", "текущие права нового подключения") + `');
+   if (mode === 'profile') { const desc = block.querySelector('.first-profile-desc:not([hidden])'); bottom.textContent = '` + loc.text("Summary:", "Итог:") + ` ' + (desc ? desc.textContent.trim() : '` + loc.text("select a profile", "выберите профиль") + `'); }
    document.getElementById('rights-tree').dispatchEvent(new Event('input'));
  };
  document.querySelector('form').addEventListener('change', show);

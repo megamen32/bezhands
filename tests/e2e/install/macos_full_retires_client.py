@@ -308,11 +308,12 @@ def scenario(binary, case, baseline=None):
             cleanup.callback(run, 'launchctl', 'bootout', f'{DOMAIN}/{FULL}')
         status = run(sys.executable, cli, 'status', '--json', env=env, check=True)
         assert json.loads(status.stdout)['role'] == 'full', status.stdout
-        setup = run(sys.executable, cli, 'setup', '--role', 'client', env=env)
-        assert setup.returncode and 'уже установлен BezHands full' in setup.stderr + setup.stdout, setup
+        refusal = 'BezHands full (hub and client) is already installed on this Mac.'
+        setup = run(sys.executable, cli, 'setup', '--role', 'client', env=dict(env, LC_ALL='C'))
+        assert setup.returncode and refusal in setup.stderr + setup.stdout, setup
         installer = str(Path(cli).parent / 'deploy/install.sh')
-        boot = run('bash', installer, env=dict(env, GPTADMIN_INSTALL_ROLE='client'))
-        assert boot.returncode and 'уже установлен BezHands full' in boot.stderr, boot
+        boot = run('bash', installer, env=dict(env, LC_ALL='C', GPTADMIN_INSTALL_ROLE='client'))
+        assert boot.returncode and refusal in boot.stderr, boot
         assert foreign_plist.read_bytes() == foreign_before and not loaded(DEPENDENT)
         assert loaded(GREP) and config.read_text() == 'fixture'
         run('launchctl', 'kickstart', '-k', f'{DOMAIN}/{GREP}', check=True)

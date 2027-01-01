@@ -1,7 +1,14 @@
 'use strict';
 const main = document.querySelector('#main');
 const errorLine = document.querySelector('#error');
-const MODES = { open: 'Не спрашивать', window: 'Спрашивать, потом окно', every: 'Спрашивать каждый раз' };
+const language = document.documentElement.lang;
+const copy = (english, russian) => language === 'ru' ? russian : english;
+const machineReasons = new Map([
+  ['На Windows команды всегда идут с полными правами.', 'On Windows, commands always run with full privileges.'],
+  ['Клиент на машине ещё не умеет спрашивать.', 'The client on this machine does not support approval prompts yet.'],
+  ['У клиента нет обычного пользователя, все команды идут от root.', 'The client has no regular user account. All commands run as root.'],
+]);
+const MODES = { open: copy("Don’t ask", 'Не спрашивать'), window: copy("Ask, then allow for a time", 'Спрашивать, потом окно'), every: copy("Ask every time", 'Спрашивать каждый раз') };
 let shown = '';
 let busy = false;
 let reads = 0;
@@ -49,12 +56,13 @@ async function addFirstPasskey() {
 }
 
 function explain(error) {
-  if (error.name === 'NotAllowedError') return 'Подтверждение отменено, ничего не изменилось.';
-  if (error instanceof TypeError) return 'Нет связи с сервером. Попробуй ещё раз.';
-  if (error.status === 409) return 'На этот запрос уже ответили, или он закрыт.';
-  if (error.status === 403) return 'Ключ не подтвердил это решение. Попробуй ещё раз.';
-  if (error.status === 401) return 'Нужно войти заново.';
-  return `Не получилось: ${error.message}`;
+  if (error.name === 'NotAllowedError') return copy("Confirmation canceled. Nothing changed.", 'Подтверждение отменено, ничего не изменилось.');
+  if (error instanceof TypeError) return copy("Could not reach the hub. Try again.", 'Нет связи с сервером. Попробуй ещё раз.');
+  if (error.message === 'BezHands обновляется, ответь через минуту') return copy('BezHands is updating. Try again in a minute.', error.message);
+  if (error.status === 409) return copy("This request has already been answered or closed.", 'На этот запрос уже ответили, или он закрыт.');
+  if (error.status === 403) return copy("The passkey did not confirm the decision. Try again.", 'Ключ не подтвердил это решение. Попробуй ещё раз.');
+  if (error.status === 401) return copy("Sign in again.", 'Нужно войти заново.');
+  return copy(`Could not complete the request: ${error.message}`, `Не получилось: ${error.message}`);
 }
 
 function fail(text) { errorLine.textContent = text; errorLine.hidden = !text; }
@@ -82,40 +90,48 @@ const plain = (text) => text.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\u
 
 function left(until) {
   const minutes = Math.max(1, Math.round((new Date(until) - Date.now()) / 60000));
-  return minutes < 60 ? `ещё ${minutes} мин` : `ещё ${Math.floor(minutes / 60)} ч ${minutes % 60} мин`;
+  return minutes < 60 ? copy(`${minutes} min remaining`, `ещё ${minutes} мин`) : copy(`${Math.floor(minutes / 60)} hr ${minutes % 60} min remaining`, `ещё ${Math.floor(minutes / 60)} ч ${minutes % 60} мин`);
+}
+
+// Only translate server-generated presentation labels; never translate the
+// command, filenames, account names, or other user data.
+function commandForDisplay(command) {
+  return command === 'Команду нельзя показать: хранилище секретов не отвечает.'
+    ? copy('Cannot display the command: the secret store is unavailable.', command)
+    : command;
 }
 
 function requestCard(request) {
   const allow = (answer) => () => confirm({ op: 'allow', request: request.id, digest: request.digest, answer });
   const actions = el('div', { className: 'actions' });
-  if (request.session) actions.append(button('До конца сессии', 'только этот чат, не дольше суток', 'main', allow('session')));
-  if (request.all) actions.append(button('На 6 часов всем', 'любой агент на этой машине', '', allow('all')));
-  actions.append(button(request.all ? 'Только эту команду' : 'Разрешить', '', request.session ? '' : 'main', allow('once')));
-  actions.append(button('Отказать', '', 'no', () => send('deny', { request: request.id })));
-  const time = new Date(request.created_at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
+  if (request.session) actions.append(button(copy("Until this session ends", 'До конца сессии'), copy("this chat only, for up to 24 hours", 'только этот чат, не дольше суток'), 'main', allow('session')));
+  if (request.all) actions.append(button(copy("Allow everyone for 6 hours", 'На 6 часов всем'), copy("any agent on this machine", 'любой агент на этой машине'), '', allow('all')));
+  actions.append(button(request.all ? copy("This command only", 'Только эту команду') : copy("Allow", 'Разрешить'), '', request.session ? '' : 'main', allow('once')));
+  actions.append(button(copy("Deny", 'Отказать'), '', 'no', () => send('deny', { request: request.id })));
+  const time = new Date(request.created_at).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' });
   return el('article', { className: 'card' },
     el('h3', { textContent: request.machine }),
-    el('p', { className: 'quiet', textContent: `${request.agent} просит ${request.user}, ${time}` }),
-    el('pre', { textContent: plain(request.command) }),
-    request.bytes > 8192 ? el('p', { className: 'quiet', textContent: `Показано начало. Вся команда: ${Math.ceil(request.bytes / 1024)} КБ.` }) : null,
-    request.all && !request.session ? el('p', { className: 'quiet', textContent: 'Этот агент не называет свой чат, поэтому разрешить до конца сессии нельзя.' }) : null,
+    el('p', { className: 'quiet', textContent: copy(`${request.agent} requested access as ${request.user} at ${time}`, `${request.agent} просит ${request.user}, ${time}`) }),
+    el('pre', { textContent: plain(commandForDisplay(request.command)) }),
+    request.bytes > 8192 ? el('p', { className: 'quiet', textContent: copy(`Only the beginning is shown. Full command: ${Math.ceil(request.bytes / 1024)} KiB.`, `Показано начало. Вся команда: ${Math.ceil(request.bytes / 1024)} КБ.`) }) : null,
+    request.all && !request.session ? el('p', { className: 'quiet', textContent: copy("This agent did not identify its chat, so you cannot grant access for the session.", 'Этот агент не называет свой чат, поэтому разрешить до конца сессии нельзя.') }) : null,
     actions);
 }
 
 function grantRow(grant) {
-  const who = grant.scope === 'all' ? 'все агенты' : `${grant.agent}, один чат`;
+  const who = grant.scope === 'all' ? copy("all agents", 'все агенты') : copy(`${grant.agent}, one chat`, `${grant.agent}, один чат`);
   return el('div', { className: 'row' },
     el('div', {}, el('strong', { textContent: grant.machine }), el('div', { className: 'quiet', textContent: `${who}, ${left(grant.expires_at)}` })),
-    button('Закрыть', '', '', () => send('close', { grant: grant.id })));
+    button(copy("Revoke", 'Закрыть'), '', '', () => send('close', { grant: grant.id })));
 }
 
 function machineRow(machine) {
-  const choice = el('select', { ariaLabel: `Режим для ${machine.name}` });
+  const choice = el('select', { ariaLabel: copy(`Approval mode for ${machine.name}`, `Режим для ${machine.name}`) });
   for (const [value, label] of Object.entries(MODES)) choice.append(el('option', { value, textContent: label, selected: value === machine.mode }));
   choice.onchange = () => act(() => confirm({ op: 'mode', machine: machine.name, mode: choice.value }));
   return el('div', { className: 'row' }, el('strong', { textContent: machine.name }), choice,
-    machine.mode === 'window' ? button('Открыть всем на 6 часов', '', '', () => confirm({ op: 'open', machine: machine.name })) : null,
-    machine.open ? el('p', { className: 'quiet', textContent: `Через эти серверы root доступен без разрешения: ${machine.open}` }) : null);
+    machine.mode === 'window' ? button(copy("Allow everyone for 6 hours", 'Открыть всем на 6 часов'), '', '', () => confirm({ op: 'open', machine: machine.name })) : null,
+    machine.open ? el('p', { className: 'quiet', textContent: copy(`These servers allow root without approval: ${machine.open}`, `Через эти серверы root доступен без разрешения: ${machine.open}`) }) : null);
 }
 
 function machinesSection(machines) {
@@ -123,25 +139,28 @@ function machinesSection(machines) {
   const reasons = Map.groupBy ? Map.groupBy(machines.filter((m) => !ready.includes(m)), (m) => m.why) : new Map();
   if (!Map.groupBy) for (const m of machines) if (!ready.includes(m)) reasons.set(m.why, [...(reasons.get(m.why) || []), m]);
   const card = el('div', { className: 'card' }, ...ready.map(machineRow));
-  for (const [why, list] of reasons) card.append(el('p', { className: 'quiet', textContent: `${list.map((m) => m.name).join(', ')}: не спрашивает. ${why}` }));
-  return section('Машины', card);
+  for (const [why, list] of reasons) {
+    const reason = language === 'ru' ? why : (machineReasons.get(why) || '');
+    card.append(el('p', { className: 'quiet', textContent: copy(`${list.map((m) => m.name).join(', ')}: no approval prompts. ${reason}`, `${list.map((m) => m.name).join(', ')}: не спрашивает. ${reason}`) }));
+  }
+  return section(copy("Machines", 'Машины'), card);
 }
 
 async function notifications(key) {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
     const phone = /iPhone|iPad/.test(navigator.userAgent);
-    return section('Уведомления', el('p', { className: 'quiet', textContent: phone ? 'Нажми «Поделиться», потом «На экран Домой», и открой BezHands с иконки: уведомления включаются там.' : 'Этот браузер не умеет присылать уведомления.' }));
+    return section(copy("Notifications", 'Уведомления'), el('p', { className: 'quiet', textContent: phone ? copy("Tap Share, then Add to Home Screen. Open BezHands from that icon to enable notifications.", 'Нажми «Поделиться», потом «На экран Домой», и открой BezHands с иконки: уведомления включаются там.') : copy("This browser does not support notifications.", 'Этот браузер не умеет присылать уведомления.') }));
   }
   const registration = await navigator.serviceWorker.register('worker.js');
   const present = await registration.pushManager.getSubscription();
   if (present && Notification.permission === 'granted') {
-    return section('Уведомления', el('div', { className: 'card row' }, el('div', { textContent: 'Приходят на это устройство.' }), button('Выключить', '', '', async () => {
+    return section(copy("Notifications", 'Уведомления'), el('div', { className: 'card row' }, el('div', { textContent: copy("Notifications are enabled on this device.", 'Приходят на это устройство.') }), button(copy("Turn off", 'Выключить'), '', '', async () => {
       await send('device', { remove: true, subscription: present.toJSON() });
       await present.unsubscribe();
     })));
   }
-  return section('Уведомления', button('Включить на этом устройстве', '', 'main', async () => {
-    if (await Notification.requestPermission() !== 'granted') throw new Error('уведомления запрещены в настройках устройства');
+  return section(copy("Notifications", 'Уведомления'), button(copy("Enable on this device", 'Включить на этом устройстве'), '', 'main', async () => {
+    if (await Notification.requestPermission() !== 'granted') throw new Error(copy("notifications are blocked in your device settings", 'уведомления запрещены в настройках устройства'));
     await navigator.serviceWorker.ready;
     const subscription = present || await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decode(key) });
     await send('device', { subscription: subscription.toJSON() });
@@ -151,11 +170,11 @@ async function notifications(key) {
 async function draw(state) {
   const parts = [];
   if (!state.passkey) {
-    parts.push(section('Сначала добавь ключ входа', el('p', { textContent: 'Root подтверждается лицом или отпечатком на этом устройстве. Пароль для этого не подходит: его знают агенты.' }), button('Добавить ключ', '', 'main', addFirstPasskey)));
+    parts.push(section(copy("Add a passkey first", 'Сначала добавь ключ входа'), el('p', { textContent: copy("Use face or fingerprint recognition on this device to approve root access. The administrator password cannot be used because agents know it.", 'Root подтверждается лицом или отпечатком на этом устройстве. Пароль для этого не подходит: его знают агенты.') }), button(copy("Add a passkey", 'Добавить ключ'), '', 'main', addFirstPasskey)));
   }
   const waiting = state.requests.map(requestCard);
-  parts.push(section(waiting.length ? 'Ждут ответа' : 'Запросов нет', ...(waiting.length ? waiting : [el('p', { className: 'quiet', textContent: 'Когда агенту понадобится root, запрос появится здесь.' })])));
-  if (state.grants.length) parts.push(section('Открыто сейчас', el('div', { className: 'card' }, ...state.grants.map(grantRow))));
+  parts.push(section(waiting.length ? copy("Waiting for approval", 'Ждут ответа') : copy("No requests", 'Запросов нет'), ...(waiting.length ? waiting : [el('p', { className: 'quiet', textContent: copy("When an agent needs root access, its request will appear here.", 'Когда агенту понадобится root, запрос появится здесь.') })])));
+  if (state.grants.length) parts.push(section(copy("Active permissions", 'Открыто сейчас'), el('div', { className: 'card' }, ...state.grants.map(grantRow))));
   if (state.passkey) {
     parts.push(await notifications(state.push_key));
     parts.push(machinesSection(state.machines));
@@ -164,8 +183,8 @@ async function draw(state) {
 }
 
 function signIn(passkey) {
-  const byPassword = el('a', { className: passkey ? '' : 'button', href: '/admin/login?next=%2Fadmin%2Froot%2F', textContent: 'Войти паролем админки' });
-  return [section('Вход', ...(passkey ? [el('p', {}, button('Войти лицом или отпечатком', '', 'main', () => confirm({ op: 'login' })))] : [el('p', { textContent: 'Ключа входа ещё нет. Войди паролем и добавь его.' })]), byPassword)];
+  const byPassword = el('a', { className: passkey ? '' : 'button', href: '/admin/login?next=%2Fadmin%2Froot%2F', textContent: copy("Sign in with the administrator password", 'Войти паролем админки') });
+  return [section(copy("Sign in", 'Вход'), ...(passkey ? [el('p', {}, button(copy("Sign in with face or fingerprint recognition", 'Войти лицом или отпечатком'), '', 'main', () => confirm({ op: 'login' })))] : [el('p', { textContent: copy("No passkey has been set up. Sign in with the password to add one.", 'Ключа входа ещё нет. Войди паролем и добавь его.') })]), byPassword)];
 }
 
 async function refresh() {

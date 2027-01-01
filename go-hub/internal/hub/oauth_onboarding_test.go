@@ -19,6 +19,7 @@ func TestOAuthOnboardingOwnerControl(t *testing.T) {
 	request := func(method, path, body, requestOrigin string, cookie *http.Cookie) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, origin+path, strings.NewReader(body))
+		r.Header.Set("Accept-Language", "ru")
 		if path == "/register" {
 			r.Header.Set("Content-Type", "application/json")
 		} else {

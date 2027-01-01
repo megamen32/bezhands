@@ -158,7 +158,18 @@ def test_the_old_client_comes_back_when_the_new_one_fails(machine, monkeypatch) 
 
 
 @pytest.mark.parametrize("ends", [True, False])
-def test_the_move_waits_for_an_update_of_the_old_client(machine, monkeypatch, capsys, ends: bool) -> None:
+@pytest.mark.parametrize("locale, message, other, timeout", [
+    ("en_US.UTF-8", "Waiting for the previous client to finish updating.",
+     "Ожидаем, пока прежний клиент завершит обновление.", "The previous client is still updating."),
+    ("ru_RU.UTF-8", "Ожидаем, пока прежний клиент завершит обновление.",
+     "Waiting for the previous client to finish updating.", "Прежний клиент ещё обновляется."),
+])
+def test_the_move_waits_for_an_update_of_the_old_client(machine, monkeypatch, capsys, ends: bool,
+                                                        locale, message, other, timeout) -> None:
+    # The CLI picks the locale at process startup; set the same message selector
+    # here instead of inheriting the test runner's locale after importing cli.
+    monkeypatch.setattr(cli, "_installer_copy", cli.partial(
+        cli._pick_installer_copy, cli._installer_language(None, None, locale)))
     update = os.open(machine.config, os.O_RDONLY)
     fcntl.flock(update, fcntl.LOCK_EX)
     clock = iter(range(0, 10000, 50))
@@ -175,4 +186,8 @@ def test_the_move_waits_for_an_update_of_the_old_client(machine, monkeypatch, ca
     finally:
         os.close(update)
     assert machine.calls == ([("user", "disable")] if ends else []), "the old client was not touched"
-    assert capsys.readouterr().out.count("обновляется, жду") == 1
+    captured = capsys.readouterr()
+    assert captured.out.count(message) == 1
+    assert other not in captured.out
+    if not ends:
+        assert timeout in captured.err

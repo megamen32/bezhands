@@ -1,9 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Read the locale name rather than requiring the locale to be installed.
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+  [rR][uU]|[rR][uU][_.@-]*) _install_language=ru ;;
+  *) _install_language=en ;;
+esac
+message(){ if [ "$_install_language" = ru ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+say(){ message "$1" "$2"; printf '\n'; }
+problem(){ say "ERROR: $1" "Ошибка: $2" >&2; }
+err(){ problem "$1" "$2"; exit 1; }
 # Validate explicit requests before reading the layout or replacing the CLI.
 case "${GPTADMIN_INSTALL_ACTION:-}" in
   ""|update|setup|reinstall) ;;
-  *) echo "ERROR: unknown GPTADMIN_INSTALL_ACTION (use update, setup or reinstall)" >&2; exit 2 ;;
+  *) problem "Unknown GPTADMIN_INSTALL_ACTION (use update, setup or reinstall)" "Неизвестное значение GPTADMIN_INSTALL_ACTION: укажите update, setup или reinstall"; exit 2 ;;
 esac
 
 # GitHub is the canonical bootstrap and binary source.
@@ -16,7 +25,7 @@ case "${GPTADMIN_INSTALL_ROLE:-}" in
   full) export GPTADMIN_INSTALL_ROLE=node ;;
   client) export GPTADMIN_INSTALL_ROLE=executor ;;
   ""|node|executor) ;;
-  *) echo "ERROR: GPTADMIN_INSTALL_ROLE must be full or client" >&2; exit 2 ;;
+  *) problem "GPTADMIN_INSTALL_ROLE must be full or client" "В GPTADMIN_INSTALL_ROLE укажите full или client"; exit 2 ;;
 esac
 
 _os="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -32,14 +41,13 @@ case "$_arch" in
   *) GPTADMIN_ARCH="$_arch" ;;
 esac
 
-err(){ echo "ERROR: $*" >&2; exit 1; }
 have(){ command -v "$1" >/dev/null 2>&1; }
 
 # A native Full may install/update/join as Full. Reject only a separate
 # client before any downloads or CLI replacement. A sudo invocation checks
 # the invoking user's home for the native Full marker.
 _mac_native_full=0
-_mac_full_client_error(){ err "На этом Mac уже установлен BezHands full (хаб и клиент). Отдельный клиент не нужен; проверь bezhands status."; }
+_mac_full_client_error(){ err "BezHands full (hub and client) is already installed on this Mac. You do not need a separate client. Run bezhands status to check." "На этом Mac уже установлен BezHands full (хаб и клиент). Отдельный клиент не нужен. Для проверки выполните bezhands status."; }
 if [ "$_os" = darwin ]; then
   _full_home="${GPTADMIN_USER_HOME:-$HOME}"
   if [ -z "${GPTADMIN_USER_HOME:-}" ] && [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
@@ -64,7 +72,7 @@ download_file(){
     echo "  URL: $url"
     curl -fL --retry 5 "$url" -o "$dest" || return $?
     if [ -f "$dest" ]; then
-      awk -v bytes="$(wc -c <"$dest")" -v path="$dest" 'BEGIN{printf "  Готово: %.1f MiB -> %s\n", bytes / 1048576, path}'
+      awk -v done_label="$(message Downloaded Скачано)" -v bytes="$(wc -c <"$dest")" -v path="$dest" 'BEGIN{printf "  %s: %.1f MiB -> %s\n", done_label, bytes / 1048576, path}'
     fi
   fi
 }
@@ -115,7 +123,7 @@ if [ -f "$ENV_FILE" ] || [ -x "$INSTALL_DIR/bin/gptadmin-node" ] || [ -x "$INSTA
   EXISTING_INSTALL=1
 fi
 
-have curl || err "curl required"
+have curl || err "curl required" "Для установки нужен curl"
 
 # The moving GitHub Latest may be a historical Node-only release. Keep every
 # bootstrap layout on the same numeric selector before reading a matrix.
@@ -134,10 +142,10 @@ resolve_default_full_release() {
   for _p in linux darwin; do
     for _a in amd64 arm64; do _required="$_required bezhands-full-$_p-$_a.tar.gz bezhands-full-$_p-$_a.tar.gz.sha256"; done
   done
-  _feed="$(curl -fsSL --retry 5 --max-time 45 "$_repo/releases.atom")" || err "release feed unavailable: $_repo/releases.atom"
-  case "$_feed" in *'<!doctype'*|*'<!DOCTYPE'*|*'<!entity'*|*'<!ENTITY'*) err "invalid release feed" ;; esac
+  _feed="$(curl -fsSL --retry 5 --max-time 45 "$_repo/releases.atom")" || err "release feed unavailable: $_repo/releases.atom" "Лента выпусков недоступна: $_repo/releases.atom"
+  case "$_feed" in *'<!doctype'*|*'<!DOCTYPE'*|*'<!entity'*|*'<!ENTITY'*) err "invalid release feed" "Некорректная лента выпусков" ;; esac
   _versions="$(printf '%s\n' "$_feed" | grep -o 'tag:github\.com,[0-9]*:Repository/[0-9]*/v[1-9][0-9]*' | sed 's#.*/v##' | sort -rn | uniq)"
-  [ -n "$_versions" ] || err "no published full release was found"
+  [ -n "$_versions" ] || err "no published full release was found" "Не найден опубликованный выпуск full"
   _newest=${_versions%%$'\n'*}
   _order=$_versions
   if [ "$_installed" -gt 0 ] 2>/dev/null; then
@@ -152,15 +160,15 @@ resolve_default_full_release() {
     for _name in $_required; do
       grep -qF "/releases/download/$_tag/$_name\"" <<<"$_page" || continue 2
     done
-    download_file "$_repo/releases/download/v$_version/bezhands-release-matrix.json" "$TMP_DIR/matrix.json" || err "download failed: release matrix v$_version"
+    download_file "$_repo/releases/download/v$_version/bezhands-release-matrix.json" "$TMP_DIR/matrix.json" || err "download failed: release matrix v$_version" "Не удалось скачать список пакетов выпуска v$_version"
     RELEASES_URL="$_repo/releases/download/v$_version"
     _resolved_full_version="$_version"
     if [ -n "${1:-}" ] && [ "$_newest" -gt "$_version" ]; then
-      echo "Ставлю v$_version: версии обновляются по одной. Затем повторите команду, последняя версия v$_newest."
+      say "Installing v$_version. Upgrades advance one release at a time. Run this command again afterward; the latest release is v$_newest." "Устанавливается v$_version. Обновления идут по одному выпуску. Затем повторите команду: последний выпуск — v$_newest."
     fi
     return 0
   done
-  err "no published full release was found"
+  err "no published full release was found" "Не найден опубликованный выпуск full"
 }
 
 # matrix_entry FILE NAME prints "<sha256> <size>" of the one artifact NAME of a
@@ -178,10 +186,10 @@ matrix_entry(){
 # supported guarded upgrade instead.
 if [ ! -f "$ENV_FILE" ] && [ -x "${GPTADMIN_NODE_BIN:-/opt/gptadmin-node/current/bin/gptadmin-node}" ]; then
   if [ -e "$CONFIG_DIR" ] || [ -e "$INSTALL_DIR" ] || [ -e "$CLI_PATH" ]; then
-    err "mixed layout: split BezHands and a managed Full on one host; coordinated upgrade required"
+    err "This machine has both a split BezHands installation and a managed full installation. They must be upgraded together." "На этой машине есть и раздельная установка BezHands, и управляемая установка full. Их нужно обновлять согласованно."
   fi
-  [ "$(id -u)" -eq 0 ] || err "managed Full upgrade requires root"
-  have python3 || err "python3 required"
+  [ "$(id -u)" -eq 0 ] || err "Upgrading a managed full installation requires root." "Для обновления управляемой установки full нужны права root."
+  have python3 || err "python3 required" "Для установки нужен python3"
   TMP_DIR="$(mktemp -d)"
   trap 'if [ -z "${_keep_tmp:-}" ]; then rm -rf "$TMP_DIR"; fi' EXIT
   _node_machine="$(uname -m)"
@@ -204,7 +212,7 @@ PY
 )"
     resolve_default_full_release "$_installed_build"
   else
-    download_file "$RELEASES_URL/bezhands-release-matrix.json" "$TMP_DIR/matrix.json" || err "download failed: $RELEASES_URL/bezhands-release-matrix.json"
+    download_file "$RELEASES_URL/bezhands-release-matrix.json" "$TMP_DIR/matrix.json" || err "download failed: $RELEASES_URL/bezhands-release-matrix.json" "Не удалось скачать $RELEASES_URL/bezhands-release-matrix.json"
   fi
   _node_pkg_select="$(python3 - "$TMP_DIR/matrix.json" "$_node_arch" "$_resolved_full_version" <<'PY'
 import json, pathlib, sys
@@ -227,20 +235,20 @@ if not isinstance(digest, str) or len(digest) != 64:
     sys.exit(f'release matrix sha256 for {name} is missing')
 print(name + ' ' + digest.lower())
 PY
-)" || err "release matrix lists no usable node_artifacts entry (need file + sha256 for linux/$_node_arch)"
+)" || err "release matrix lists no usable node_artifacts entry (need file + sha256 for linux/$_node_arch)" "В списке пакетов нет подходящей записи node_artifacts: нужны file и sha256 для linux/$_node_arch"
   _node_pkg_name=${_node_pkg_select%% *}
   _matrix_sum=${_node_pkg_select#* }
   PKG=${GPTADMIN_NODE_PACKAGE_URL:-$RELEASES_URL/$_node_pkg_name}
   _node_pkg_file="$TMP_DIR/${PKG##*/}"
-  download_file "$PKG" "$_node_pkg_file" || err "download failed: $PKG"
-  download_file "$PKG.sha256" "$_node_pkg_file.sha256" || err "download failed: $PKG.sha256"
+  download_file "$PKG" "$_node_pkg_file" || err "download failed: $PKG" "Не удалось скачать $PKG"
+  download_file "$PKG.sha256" "$_node_pkg_file.sha256" || err "download failed: $PKG.sha256" "Не удалось скачать $PKG.sha256"
   _expected_sum=""
   read -r _expected_sum _rest < "$_node_pkg_file.sha256" || true
   _actual_sum="$(sha256sum "$_node_pkg_file")"
   _actual_sum=${_actual_sum%% *}
-  [ "$_matrix_sum" = "$_expected_sum" ] || err "sha256 mismatch: release matrix sha256 for $_node_pkg_name differs from its sidecar (matrix $_matrix_sum, sidecar $_expected_sum)"
-  [ "$_matrix_sum" = "$_actual_sum" ] || err "sha256 mismatch for $PKG (matrix $_matrix_sum, got $_actual_sum)"
-  [ "$_expected_sum" = "$_actual_sum" ] || err "sha256 mismatch for $PKG (expected $_expected_sum, got $_actual_sum)"
+  [ "$_matrix_sum" = "$_expected_sum" ] || err "sha256 mismatch: release matrix sha256 for $_node_pkg_name differs from its sidecar (matrix $_matrix_sum, sidecar $_expected_sum)" "Не совпадает SHA-256 пакета $_node_pkg_name: в списке пакетов $_matrix_sum, в файле SHA-256 $_expected_sum"
+  [ "$_matrix_sum" = "$_actual_sum" ] || err "sha256 mismatch for $PKG (matrix $_matrix_sum, got $_actual_sum)" "Не совпадает SHA-256 пакета $PKG: в списке пакетов $_matrix_sum, получено $_actual_sum"
+  [ "$_expected_sum" = "$_actual_sum" ] || err "sha256 mismatch for $PKG (expected $_expected_sum, got $_actual_sum)" "Не совпадает SHA-256 пакета $PKG: ожидалось $_expected_sum, получено $_actual_sum"
   tar -tzf "$_node_pkg_file" > "$TMP_DIR/node-members.txt"
   python3 - "$TMP_DIR/node-members.txt" <<'PY'
 import sys
@@ -302,10 +310,10 @@ if [ "$EXISTING_INSTALL" = "1" ] && [ -z "$_action" ]; then
   _action="update"
   if tty_usable && [ "$_silent" = 0 ]; then
     echo
-    echo "Найдена существующая установка BezHands: $ENV_FILE"
-    echo "  1) Обновить существующую установку in-place (по умолчанию)"
-    echo "  2) Запустить полный setup заново"
-    printf "Ваш выбор [1]: " > /dev/tty
+    say "Existing BezHands installation found: $ENV_FILE" "Найдена существующая установка BezHands: $ENV_FILE"
+    say "  1) Update the existing installation (default)" "  1) Обновить существующую установку (по умолчанию)"
+    say "  2) Run setup again from the beginning" "  2) Запустить настройку заново"
+    message "Your choice [1]: " "Ваш выбор [1]: " > /dev/tty
     read -r _choice < /dev/tty || _choice=""
     case "${_choice:-1}" in
       2|setup|Setup|SETUP) _action="setup" ;;
@@ -327,23 +335,23 @@ if [ -z "$_role" ] && [ "$EXISTING_INSTALL" = "1" ] && [ -f "$ENV_FILE" ]; then
 fi
 if [ -z "$_role" ]; then
   if [ "$_silent" = 1 ]; then
-    echo "ERROR: неинтерактивная установка требует роль: GPTADMIN_INSTALL_ROLE=full или GPTADMIN_INSTALL_ROLE=client" >&2
+    problem "For unattended installation, set GPTADMIN_INSTALL_ROLE=full or GPTADMIN_INSTALL_ROLE=client." "Для установки без вопросов задайте GPTADMIN_INSTALL_ROLE=full или GPTADMIN_INSTALL_ROLE=client."
     exit 2
   fi
   if ! tty_usable; then
-    echo "ERROR: нет терминала для вопроса. Укажите роль: GPTADMIN_INSTALL_ROLE=full (Server и исполнитель на этой машине) или GPTADMIN_INSTALL_ROLE=client (исполнитель при существующем Server)" >&2
+    problem "No terminal is available. Set GPTADMIN_INSTALL_ROLE=full (hub and client) or GPTADMIN_INSTALL_ROLE=client (connect to an existing hub)." "Терминала нет. Задайте GPTADMIN_INSTALL_ROLE=full (хаб и клиент) или GPTADMIN_INSTALL_ROLE=client (подключение к существующему хабу)."
     exit 2
   fi
   echo
-  echo "Что установить?"
-  echo "  1) Full   — Server и исполнитель на этой машине"
-  echo "  2) Client — исполнитель при существующем Server"
-  printf "Ваш выбор (1 или 2, Enter — отмена): " > /dev/tty
+  say "What would you like to install?" "Что установить?"
+  say "  1) full   — hub and client on this machine" "  1) full   — хаб и клиент на этой машине"
+  say "  2) client — connects to an existing hub" "  2) клиент — подключается к существующему хабу"
+  message "Your choice (1 or 2, Enter to cancel): " "Ваш выбор (1 или 2, Enter — отмена): " > /dev/tty
   read -r _choice < /dev/tty || _choice=""
   case "$_choice" in
     1|full|Full|FULL) _role=node ;;
     2|client|Client|CLIENT) _role=executor ;;
-    *) echo "Ничего не изменено."; exit 2 ;;
+    *) say "No changes were made." "Ничего не изменено."; exit 2 ;;
   esac
   export GPTADMIN_INSTALL_ROLE="$_role"
 fi
@@ -359,21 +367,21 @@ if [ "$_native_cli" = 0 ]; then
   fi
   _pkg_name=${_pkg##*/}
   if [ "${_pkg%/*}" != "$RELEASES_URL" ] || [ ! -f "$TMP_DIR/matrix.json" ]; then
-    download_file "$(file_url "${_pkg%/*}/bezhands-release-matrix.json")" "$TMP_DIR/matrix.json" || err "download failed: release matrix next to $_pkg_name"
+    download_file "$(file_url "${_pkg%/*}/bezhands-release-matrix.json")" "$TMP_DIR/matrix.json" || err "download failed: release matrix next to $_pkg_name" "Не удалось скачать список пакетов рядом с $_pkg_name"
   fi
   _entry="$(matrix_entry "$TMP_DIR/matrix.json" "$_pkg_name")" || _entry=""
   _expected_sum=${_entry%% *}
   _expected_size=${_entry#* }
-  [ "${#_expected_sum}" = 64 ] && [ -n "$_expected_size" ] || err "release matrix has no verified entry for $_pkg_name"
-  download_file "$(file_url "$_pkg")" "$TMP_DIR/$_pkg_name" || err "download failed: $_pkg"
+  [ "${#_expected_sum}" = 64 ] && [ -n "$_expected_size" ] || err "release matrix has no verified entry for $_pkg_name" "В списке пакетов нет проверенной записи для $_pkg_name"
+  download_file "$(file_url "$_pkg")" "$TMP_DIR/$_pkg_name" || err "download failed: $_pkg" "Не удалось скачать $_pkg"
   _actual_sum="$(sha256sum "$TMP_DIR/$_pkg_name")"
   _actual_sum=${_actual_sum%% *}
-  [ "$_expected_sum" = "$_actual_sum" ] || err "sha256 mismatch for $_pkg (expected $_expected_sum, got $_actual_sum)"
-  [ "$_expected_size" = "$(wc -c <"$TMP_DIR/$_pkg_name")" ] || err "size mismatch for $_pkg (expected $_expected_size)"
+  [ "$_expected_sum" = "$_actual_sum" ] || err "sha256 mismatch for $_pkg (expected $_expected_sum, got $_actual_sum)" "Не совпадает SHA-256 пакета $_pkg: ожидалось $_expected_sum, получено $_actual_sum"
+  [ "$_expected_size" = "$(wc -c <"$TMP_DIR/$_pkg_name")" ] || err "size mismatch for $_pkg (expected $_expected_size)" "Не совпадает размер пакета $_pkg: ожидалось $_expected_size байт"
   mv "$TMP_DIR/matrix.json" "$TMP_DIR/bezhands-release-matrix.json"
   tar -xzOf "$TMP_DIR/$_pkg_name" ./bin/bezhands > "$TMP_DIR/bezhands" 2>/dev/null || tar -xzOf "$TMP_DIR/$_pkg_name" bin/bezhands > "$TMP_DIR/bezhands" 2>/dev/null \
-    || err "$_pkg_name carries no native bezhands: this release predates the native installer, install the current release"
-  [ "$(head -c 4 "$TMP_DIR/bezhands")" = "$(printf '\177ELF')" ] || err "$_pkg_name has no native bezhands for $GPTADMIN_PLATFORM/$GPTADMIN_ARCH"
+    || err "$_pkg_name carries no native bezhands: this release predates the native installer, install the current release" "В $_pkg_name нет нативной программы bezhands: этот выпуск вышел до появления нативного установщика. Установите текущий выпуск."
+  [ "$(head -c 4 "$TMP_DIR/bezhands")" = "$(printf '\177ELF')" ] || err "$_pkg_name has no native bezhands for $GPTADMIN_PLATFORM/$GPTADMIN_ARCH" "В $_pkg_name нет нативной программы bezhands для $GPTADMIN_PLATFORM/$GPTADMIN_ARCH"
   # Rename over an existing symlink, never overwrite its version-slot target.
   _cli_tmp="$(mktemp "${CLI_PATH}.new.XXXXXX")"
   cat "$TMP_DIR/bezhands" > "$_cli_tmp" && chmod 0755 "$_cli_tmp"
@@ -396,13 +404,13 @@ case "$_action" in
   setup)
     _args=(--$INSTALL_MODE setup --role "$_role")
     if [ "$_silent" = 1 ] || ! tty_usable; then
-      if [ "$_silent" = 0 ]; then echo "Терминала нет — ставлю без вопросов (как GPTADMIN_INSTALL_SILENT=1)."; fi
+      if [ "$_silent" = 0 ]; then say "No terminal is available. Installing without prompts, as with GPTADMIN_INSTALL_SILENT=1." "Терминала нет — установка без вопросов, как с GPTADMIN_INSTALL_SILENT=1."; fi
       _args+=(--silent)
     else
       _interactive=1
     fi
     ;;
-  *) err "unknown GPTADMIN_INSTALL_ACTION=$_action (use update or setup)" ;;
+  *) err "unknown GPTADMIN_INSTALL_ACTION=$_action (use update or setup)" "Неизвестное значение GPTADMIN_INSTALL_ACTION=$_action: укажите update или setup" ;;
 esac
 if [ "$_native_cli" = 1 ]; then
   # A mirror or an explicit package is handed on as is; the native CLI verifies the digest itself.
@@ -422,7 +430,7 @@ if [ "$_os" = linux ] && [ -z "$_custom_cli" ]; then
   exit $?
 fi
 
-have python3 || err "python3 required"
+have python3 || err "python3 required" "Для установки нужен python3"
 
 resolve_packages() {
 if [ "$RELEASES_URL" = "$_default_releases_url" ] && { [ -z "${PKG_ALL_URL:-}" ] || [ -z "${PKG_SHELLMCP_URL:-}" ]; }; then
@@ -453,9 +461,9 @@ fi
 
 # 1) CLI
 if [ -n "$CLI_URL" ] && download_file "$CLI_URL" "$TMP_DIR/gptadmin.py"; then
-  echo "[1/2] Downloaded Python CLI"
+  say "[1/2] Downloaded Python CLI" "[1/2] Интерфейс командной строки на Python скачан"
 else
-  echo "[1/2] Loading CLI from verified package"
+  say "[1/2] Loading CLI from verified package" "[1/2] Загружается интерфейс командной строки из проверенного пакета"
   [ -n "${PKG_ALL_URL:-}" ] || resolve_packages
   download_file "$PKG_ALL_URL" "$TMP_DIR/pkg.tar.gz"
   _bootstrap_matrix="${PKG_ALL_URL%/*}/bezhands-release-matrix.json"
@@ -471,7 +479,7 @@ if matrix.get('schema') != 'gptadmin.release-matrix/v2' or not isinstance(matrix
 name = pathlib.PurePosixPath(urllib.parse.urlsplit(sys.argv[2]).path).name
 sys.exit(0 if any(x.get('file') == name for x in matrix.get('artifacts', [])) else 1)
 PY
-    [ "$_matrix_status" -ne 2 ] || err "Invalid bootstrap release digest manifest"
+    [ "$_matrix_status" -ne 2 ] || err "Invalid bootstrap release digest manifest" "Некорректный список контрольных сумм выпуска"
     if [ "$_matrix_status" -ne 0 ]; then
       download_file "$_bootstrap_matrix" "$TMP_DIR/bootstrap-matrix.json"
     fi
@@ -531,10 +539,10 @@ if [ -z "$ACTION" ] && [ "$EXISTING_INSTALL" = "1" ]; then
   ACTION="update"
   if tty_usable && [ -z "${GPTADMIN_INSTALL_SILENT:-}" ] && { [ "${GPTADMIN_INSTALL_ROLE:-}" != executor ] || [ -z "${GPTADMIN_SETUP_HUB_URL:-}" ]; }; then
     echo
-    echo "Найдена существующая установка BezHands: $ENV_FILE"
-    echo "  1) Обновить существующую установку in-place (по умолчанию)"
-    echo "  2) Запустить полный setup заново"
-    printf "Ваш выбор [1]: " > /dev/tty
+    say "Existing BezHands installation found: $ENV_FILE" "Найдена существующая установка BezHands: $ENV_FILE"
+    say "  1) Update the existing installation (default)" "  1) Обновить существующую установку (по умолчанию)"
+    say "  2) Run setup again from the beginning" "  2) Запустить настройку заново"
+    message "Your choice [1]: " "Ваш выбор [1]: " > /dev/tty
     read -r _choice < /dev/tty || _choice=""
     case "${_choice:-1}" in
       2|setup|Setup|SETUP) ACTION="setup" ;;
@@ -549,10 +557,10 @@ fi
 if [ "$ACTION" = "update" ] || [ "$ACTION" = "reinstall" ]; then
   _update_args=(update --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL")
   if [ "$ACTION" = "reinstall" ]; then _update_args+=(--force); fi
-  "$CLI_PATH" "${_update_args[@]}" || err "$ACTION failed"
+  "$CLI_PATH" "${_update_args[@]}" || err "$ACTION failed" "Не удалось выполнить $ACTION"
 elif [ "$ACTION" = "setup" ]; then
   if ! tty_usable && [ -z "${GPTADMIN_INSTALL_SILENT:-}" ]; then
-    echo "Терминала нет — ставлю без вопросов (как GPTADMIN_INSTALL_SILENT=1)."
+    say "No terminal is available. Installing without prompts, as with GPTADMIN_INSTALL_SILENT=1." "Терминала нет — установка без вопросов, как с GPTADMIN_INSTALL_SILENT=1."
   fi
   if [ "${GPTADMIN_INSTALL_SILENT:-0}" = "1" ] || [ "${GPTADMIN_INSTALL_SILENT:-}" = "true" ] || { [ "${GPTADMIN_INSTALL_ROLE:-}" = executor ] && [ -n "${GPTADMIN_SETUP_HUB_URL:-}" ]; } || ! tty_usable; then
     _setup_tunnel="${GPTADMIN_SETUP_TUNNEL:-frp}"
@@ -566,28 +574,27 @@ elif [ "$ACTION" = "setup" ]; then
     case "${GPTADMIN_SETUP_GREPMESH:-1}" in
       0|false|FALSE|no|NO|off|OFF) _setup_args+=(--no-grepmesh) ;;
     esac
-    "$CLI_PATH" "${_setup_args[@]}" || err "setup failed"
+    "$CLI_PATH" "${_setup_args[@]}" || err "setup failed" "Не удалось выполнить настройку"
   elif [ -t 0 ]; then
-    "$CLI_PATH" setup --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL" || err "setup failed"
+    "$CLI_PATH" setup --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL" || err "setup failed" "Не удалось выполнить настройку"
   else
-    "$CLI_PATH" setup --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL" < /dev/tty || err "setup failed"
+    "$CLI_PATH" setup --$INSTALL_MODE --pkg-all "$PKG_ALL_URL" --pkg-hub "$PKG_HUB_URL" --pkg-shellmcp "$PKG_SHELLMCP_URL" < /dev/tty || err "setup failed" "Не удалось выполнить настройку"
   fi
 else
-  err "unknown GPTADMIN_INSTALL_ACTION=$ACTION (use update or setup)"
+  err "unknown GPTADMIN_INSTALL_ACTION=$ACTION (use update or setup)" "Неизвестное значение GPTADMIN_INSTALL_ACTION=$ACTION: укажите update или setup"
 fi
 
-cat <<EOF
-\n✅ BezHands CLI установлен: $CLI_PATH
-Режим установки: $INSTALL_MODE
-Настройка ролей: bezhands setup --help
-Пакет: ${_verified_package_url:-$PKG_ALL_URL}
-Использование (примеры):
-  bezhands update           # обновить установку
-  bezhands status
-  bezhands tokens           # проверить статус AdminPassword/OAuth без секретов
-  bezhands server status    # проверить Server
-  bezhands client status    # проверить Client
-  bezhands port 4555        # сменить порт Server
-  bezhands uninstall        # удалить программу
-
-EOF
+printf '\n'
+say "BezHands CLI installed: $CLI_PATH" "Интерфейс командной строки BezHands установлен: $CLI_PATH"
+say "Installation mode: $INSTALL_MODE" "Режим установки: $INSTALL_MODE"
+say "Role setup: bezhands setup --help" "Настройка ролей: bezhands setup --help"
+say "Package: ${_verified_package_url:-$PKG_ALL_URL}" "Пакет: ${_verified_package_url:-$PKG_ALL_URL}"
+say "Example commands:" "Примеры команд:"
+say "  bezhands update           # update the installation" "  bezhands update           # обновить установку"
+echo "  bezhands status"
+say "  bezhands tokens           # check AdminPassword/OAuth status without showing secrets" "  bezhands tokens           # проверить состояние AdminPassword/OAuth, не показывая секреты"
+say "  bezhands server status    # check the hub" "  bezhands server status    # проверить хаб"
+say "  bezhands client status    # check the client" "  bezhands client status    # проверить клиент"
+say "  bezhands port 4555        # change the hub port" "  bezhands port 4555        # сменить порт хаба"
+say "  bezhands uninstall        # uninstall BezHands" "  bezhands uninstall        # удалить BezHands"
+printf '\n'

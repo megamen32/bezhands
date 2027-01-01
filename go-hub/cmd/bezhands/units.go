@@ -161,7 +161,7 @@ func waitHubHealth(port string, timeout time.Duration) error {
 
 // ensureLinger keeps user units alive without an open session; it reports,
 // never fails, the installation.
-func (l layout) ensureLinger(stdout io.Writer) {
+func (l layout) ensureLinger(stdout io.Writer, lang installLanguage) {
 	user := l.lingerUser()
 	if user == "" {
 		return
@@ -177,10 +177,10 @@ func (l layout) ensureLinger(stdout io.Writer) {
 		}
 	}
 	if read() == "yes" {
-		fmt.Fprintf(stdout, "Службы BezHands работают и без открытой сессии (linger включён для %s).\n", user)
+		fmt.Fprintf(stdout, lang.text("BezHands services can run without an open session (linger is enabled for %s).\n", "Службы BezHands работают и без открытой сессии (linger включён для %s).\n"), user)
 		return
 	}
-	fmt.Fprintf(stdout, "Без открытой сессии (ssh, терминал) службы пользователя останавливаются. Чтобы работали всегда: sudo loginctl enable-linger %s\n", user)
+	fmt.Fprintf(stdout, lang.text("User services stop when you sign out. To keep them running, use: sudo loginctl enable-linger %s\n", "Без открытой сессии (ssh, терминал) службы пользователя останавливаются. Чтобы работали всегда: sudo loginctl enable-linger %s\n"), user)
 }
 
 func (l layout) lingerUser() string {

@@ -32,9 +32,13 @@ func oauthDiagnosticClass(endpoint oauthDiagnosticEndpoint, fields map[string]an
 // Only fixed endpoint, status and allowlisted error class enter this diagnostic.
 // Preserve the existing wire response; never pass a request or raw error to the log.
 func writeOAuthJSON(w http.ResponseWriter, endpoint oauthDiagnosticEndpoint, status int, fields map[string]any) {
+	logOAuthResponse(endpoint, status, fields)
+	writeJSON(w, status, fields)
+}
+
+func logOAuthResponse(endpoint oauthDiagnosticEndpoint, status int, fields map[string]any) {
 	if status >= http.StatusBadRequest {
 		name, category := oauthDiagnosticClass(endpoint, fields)
 		log.Printf("oauth_response endpoint=%s status=%d error=%s", name, status, category)
 	}
-	writeJSON(w, status, fields)
 }

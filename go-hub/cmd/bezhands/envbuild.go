@@ -110,38 +110,39 @@ func defaultUser(out map[string]string) {
 
 // printNextSteps tells the user what was installed and how to go on.
 func printNextSteps(l layout, env map[string]string, o *setupOptions, stdout io.Writer) {
+	lang := o.language
 	state := l.unitActive(roleUnit(o.role))
-	fmt.Fprintf(stdout, "\n✅ BezHands %s установлен: %s (%s)\n  программа: %s  настройки: %s\n", roleName(o.role), state, roleUnit(o.role), l.home, l.configDir)
+	fmt.Fprintf(stdout, lang.text("\nBezHands %s installed: %s (%s)\n  program: %s  configuration: %s\n", "\nBezHands %s установлен: %s (%s)\n  программа: %s  настройки: %s\n"), lang.role(o.role), state, roleUnit(o.role), l.home, l.configDir)
 	if o.role == "node" {
 		address := env["HUB_URL"]
 		if o.publicURL != "" {
-			fmt.Fprintf(stdout, "  Server: %s — ваш адрес; локально http://127.0.0.1:%s\n", address, env["HUB_PORT"])
+			fmt.Fprintf(stdout, lang.text("  Hub: %s — public address; local address: http://127.0.0.1:%s\n", "  Хаб: %s — публичный адрес; локальный адрес: http://127.0.0.1:%s\n"), address, env["HUB_PORT"])
 		} else {
-			fmt.Fprintf(stdout, "  Server: %s — доступен только с этой машины (без выхода в Интернет)\n", address)
+			fmt.Fprintf(stdout, lang.text("  Hub: %s — available only from this machine\n", "  Хаб: %s — доступен только с этой машины\n"), address)
 		}
-		fmt.Fprintln(stdout, "  Пароль администратора и секреты: bezhands tokens (файл настроек доступен только владельцу)")
+		fmt.Fprintln(stdout, lang.text("  Administrator password and secrets: bezhands tokens (only the owner can read the configuration file)", "  Пароль администратора и секреты: bezhands tokens (файл настроек доступен только владельцу)"))
 	} else {
-		fmt.Fprintf(stdout, "  Server: %s\n", env["HUB_URL"])
+		fmt.Fprintf(stdout, lang.text("  Hub: %s\n", "  Хаб: %s\n"), env["HUB_URL"])
 		if o.installLink != "" {
-			fmt.Fprintln(stdout, "  Устройство заранее одобрено владельцем Server: подключение установится само.")
+			fmt.Fprintln(stdout, lang.text("  The hub owner has already approved this device. It will connect automatically.", "  Устройство уже одобрено владельцем хаба и подключится автоматически."))
 		} else {
-			fmt.Fprintln(stdout, "  Запрос на подключение отправлен: на Server появится это устройство (имя и отпечаток ниже). Владелец одобряет его — и всё подключено.")
+			fmt.Fprintln(stdout, lang.text("  Access requested. The device name and fingerprint below will appear on the hub for the owner to approve.", "  Запрос на подключение отправлен. Имя и отпечаток устройства указаны ниже. Владелец одобрит их в хабе."))
 		}
 		if identity := readIdentity(l.identityFile(env)); identity.Fingerprint != "" {
-			fmt.Fprintf(stdout, "  Это устройство: %s  отпечаток %s\n", identity.Name, identity.Fingerprint)
+			fmt.Fprintf(stdout, lang.text("  This device: %s  fingerprint %s\n", "  Это устройство: %s  отпечаток %s\n"), identity.Name, identity.Fingerprint)
 		}
 	}
 	if l.scope == "user" {
-		l.ensureLinger(stdout)
+		l.ensureLinger(stdout, lang)
 	}
-	fmt.Fprintf(stdout, "\nДальше:\n  bezhands status      # состояние\n  bezhands update      # обновить до следующей версии\n%s", pathHint(l))
+	fmt.Fprintf(stdout, lang.text("\nNext steps:\n  bezhands status      # check status\n  bezhands update      # update to the next release\n%s", "\nДальше:\n  bezhands status      # состояние\n  bezhands update      # обновить до следующего выпуска\n%s"), pathHint(l, lang))
 }
 
-func pathHint(l layout) string {
+func pathHint(l layout, lang installLanguage) string {
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		if dir == filepath.Dir(l.cliPath) {
 			return ""
 		}
 	}
-	return fmt.Sprintf("  Добавьте команду в PATH: export PATH=\"%s:$PATH\"\n", filepath.Dir(l.cliPath))
+	return fmt.Sprintf(lang.text("  Add BezHands to PATH: export PATH=\"%s:$PATH\"\n", "  Добавьте команду в PATH: export PATH=\"%s:$PATH\"\n"), filepath.Dir(l.cliPath))
 }

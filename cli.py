@@ -32,7 +32,7 @@ import urllib.request
 import urllib.error
 import xml.etree.ElementTree as ET
 import pwd
-from functools import lru_cache, wraps
+from functools import lru_cache, partial, wraps
 from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePosixPath
 # Bootstrap and `bezhands full` stay on stock Python. Optional feature
@@ -49,6 +49,22 @@ except Exception:
 # ===== Platform =====
 IS_MACOS = sys.platform == 'darwin'
 IS_WINDOWS = sys.platform == 'win32'
+
+# Unix locale precedence follows the message category. It works even when an
+# image has not generated the named locale.
+def _installer_language(lc_all, lc_messages, lang):
+    name = lc_all or lc_messages or lang
+    base = re.split(r'[_.@-]', name, maxsplit=1)[0].lower()
+    return 'ru' if base == 'ru' else 'en'
+
+
+def _pick_installer_copy(language, english, russian):
+    return russian if language == 'ru' else english
+
+
+_installer_copy = partial(_pick_installer_copy, _installer_language(
+    os.environ.get('LC_ALL'), os.environ.get('LC_MESSAGES'), os.environ.get('LANG', ''),
+))
 
 # ===== ANSI Colors =====
 _IS_TTY = sys.stderr.isatty() if hasattr(sys, 'stderr') else False
@@ -324,7 +340,7 @@ def need_root():
     if IS_USER_INSTALL:
         return
     if os.geteuid() != 0:
-        die('run as root (sudo), or use --user / GPTADMIN_INSTALL_MODE=user')
+        die(_installer_copy('run as root (sudo), or use --user / GPTADMIN_INSTALL_MODE=user', 'Запустите от имени root (sudo) или укажите --user либо GPTADMIN_INSTALL_MODE=user'))
 
 def have(cmd: str) -> bool:
     return shutil.which(cmd) is not None
@@ -625,7 +641,7 @@ HTTPS_RE = re.compile(r'^https://[A-Za-z0-9._\-]+(:\d+)?(/.*)?$')
 
 def ensure_https(url: str):
     if not HTTPS_RE.match(url or ''):
-        die('Нужен корректный HTTPS URL (например, https://gptadmin.example.com)')
+        die(_installer_copy('Enter a valid HTTPS URL (for example, https://gptadmin.example.com)', 'Укажите корректный HTTPS-адрес (например, https://gptadmin.example.com)'))
 
 # download & extract
 
@@ -661,7 +677,7 @@ def download(url: str, dest: Path):
             raise subprocess.CalledProcessError(1, ['local-copy', str(local)])
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(local, dest)
-        print(f'  Локальный файл: {local}', flush=True)
+        print(_installer_copy(f'  Local file: {local}', f'  Локальный файл: {local}'), flush=True)
     else:
         quiet = os.environ.get('GPTADMIN_DOWNLOAD_QUIET', '').strip().lower() in {'1', 'true', 'yes', 'on'}
         if quiet:
@@ -675,7 +691,7 @@ def download(url: str, dest: Path):
     except OSError:
         size = 0
     if size:
-        print(f'  Готово: {size / (1024 * 1024):.1f} MiB -> {dest}', flush=True)
+        print(_installer_copy(f'  Downloaded: {size / (1024 * 1024):.1f} MiB -> {dest}', f'  Скачано: {size / (1024 * 1024):.1f} МиБ → {dest}'), flush=True)
 
 def extract_tgz(tgz_path: Path, target_dir: Path):
     with tarfile.open(tgz_path, 'r:gz') as tar:
@@ -2518,23 +2534,23 @@ def ask(prompt: str, default: str = '') -> str:
 def configure_shellmcp_transport(env: dict, install_hub: bool, install_shellmcp: bool):
     if not install_shellmcp or not env.get('HUB_URL'):
         return
-    print('\nКак ShellMCP будет подключаться к хабу?')
-    print('  1) long-polling / polling — рекомендуется, работает за NAT/firewall')
-    print('  2) webhook — только если хаб может напрямую достучаться до ShellMCP')
-    print('  3) websocket — experimental')
+    print(_installer_copy('\nHow should the client connect to the hub?', '\nКак клиент должен подключаться к хабу?'))
+    print(_installer_copy('  1) Long polling (recommended; works behind NAT and firewalls)', '  1) Длительный опрос (рекомендуется; работает за NAT и межсетевыми экранами)'))
+    print(_installer_copy('  2) Webhook (only if the hub can reach the client directly)', '  2) Вебхук (только если хаб может напрямую подключаться к клиенту)'))
+    print(_installer_copy('  3) WebSocket (experimental)', '  3) WebSocket (экспериментальный режим)'))
     default_transport = env.get('SHELLMCP_TRANSPORT', 'polling')
     default_choice = {'polling': '1', 'webhook': '2', 'websocket': '3'}.get(default_transport, '1')
-    ch = ask('Ваш выбор', default_choice)
+    ch = ask(_installer_copy('Your choice', 'Ваш выбор'), default_choice)
     hub = env['HUB_URL'].rstrip('/')
     if ch == '2':
         env['SHELLMCP_TRANSPORT'] = 'webhook'
         env['SHELLMCP_QUEUE'] = '0'
-        heartbeat = ask('Включить heartbeat? Обычно не нужен: webhook уже обновляет active (y/N)', 'n')
+        heartbeat = ask(_installer_copy('Enable heartbeat? Usually unnecessary: webhook already updates the active status (y/N)', 'Включить сигнал активности? Обычно он не нужен: вебхук уже обновляет состояние (y/N)'), 'n')
         env['SHELLMCP_HEARTBEAT'] = '1' if heartbeat.lower() in {'y', 'yes', 'д', 'да'} else '0'
         env['HB_INTERVAL_S'] = '3600'
         env.pop('QUEUE_URL', None)
         shellmcp_url_default = env.get('SHELLMCP_URL') or f"http://{first_ip()}:{env.get('SHELLMCP_PORT', '25900')}"
-        env['SHELLMCP_URL'] = ask('Введите SHELLMCP_URL, доступный хабу', shellmcp_url_default)
+        env['SHELLMCP_URL'] = ask(_installer_copy('Enter the SHELLMCP_URL reachable from the hub', 'Введите SHELLMCP_URL, доступный хабу'), shellmcp_url_default)
     elif ch == '3':
         env['SHELLMCP_TRANSPORT'] = 'websocket'
         env['SHELLMCP_QUEUE'] = '0'
@@ -2560,7 +2576,7 @@ def configure_shellmcp_transport_noninteractive(env: dict, transport: str | None
         transport = 'polling'
     hub = (env.get('HUB_URL') or '').rstrip('/')
     if not hub:
-        die('HUB_URL is required for non-interactive ShellMCP transport setup')
+        die(_installer_copy('HUB_URL is required for non-interactive ShellMCP transport setup', 'Для настройки подключения клиента без вопросов укажите HUB_URL'))
     if transport == 'webhook':
         env['SHELLMCP_TRANSPORT'] = 'webhook'
         env['SHELLMCP_QUEUE'] = '0'
@@ -2585,7 +2601,7 @@ def configure_shellmcp_transport_noninteractive(env: dict, transport: str | None
         env['SHELLMCP_URL'] = ''
         env.setdefault('SHELLMCP_BIND', '127.0.0.1')
     else:
-        die('unknown ShellMCP transport. Use: polling, webhook, websocket')
+        die(_installer_copy('unknown ShellMCP transport. Use: polling, webhook, websocket', 'Неизвестный способ подключения клиента. Выберите polling, webhook или websocket.'))
 
 
 def shellmcp_identity_dir_default() -> str:
@@ -2841,7 +2857,7 @@ def maybe_autoapprove_local_shellmcp(env: dict, install_hub: bool, install_shell
         return
     flag = os.environ.get('GPTADMIN_AUTO_APPROVE_LOCAL_SHELLMCP', env.get('GPTADMIN_AUTO_APPROVE_LOCAL_SHELLMCP', '1')).strip().lower()
     if flag in {'0', 'false', 'no', 'off'}:
-        print('Local ShellMCP auto-approve skipped: GPTADMIN_AUTO_APPROVE_LOCAL_SHELLMCP=0')
+        print(_installer_copy('Skipped automatic approval of the local client: GPTADMIN_AUTO_APPROVE_LOCAL_SHELLMCP=0', 'Автоматическое одобрение локального клиента пропущено: GPTADMIN_AUTO_APPROVE_LOCAL_SHELLMCP=0'))
         return
 
     fresh_after = time.time() - 0.25
@@ -2895,7 +2911,7 @@ def maybe_autoapprove_local_shellmcp(env: dict, install_hub: bool, install_shell
                 and str(server.get('status') or '') == 'online'
             )
         ) and float(server.get('last_seen') or 0) >= fresh_after for server in last_servers):
-            print('Local ShellMCP already approved and freshly online.')
+            print(_installer_copy('The local client was already approved and has just connected.', 'Локальный клиент уже одобрен и только что подключился.'))
             return
         time.sleep(0.5)
 
@@ -2939,14 +2955,14 @@ def selected_install_role(args, env):
     requested = getattr(args, 'role', None) or os.environ.get('GPTADMIN_INSTALL_ROLE', '')
     requested = {'full': 'node', 'client': 'executor'}.get(requested, requested)
     if requested and requested not in ('node', 'executor'):
-        die('GPTADMIN_INSTALL_ROLE must be full or client')
+        die(_installer_copy('GPTADMIN_INSTALL_ROLE must be full or client', 'В GPTADMIN_INSTALL_ROLE укажите full или client'))
     saved = env.get('GPTADMIN_INSTALL_ROLE', '')
     if saved and requested and saved != requested:
-        die('Changing an installed role requires an explicit migration')
+        die(_installer_copy('Changing an installed role requires an explicit migration', 'Для смены роли установленного BezHands нужна явная миграция'))
     if not saved and requested and ('INSTALL_HUB' in env or 'INSTALL_SHELLMCP' in env):
         if not (requested == 'executor' and env.get('INSTALL_HUB') == 'false'
                 and env.get('INSTALL_SHELLMCP') == 'true'):
-            die('Existing component installation requires an explicit migration')
+            die(_installer_copy('Existing component installation requires an explicit migration', 'Для существующей раздельной установки нужна явная миграция'))
     role = requested or saved
     hub = bool(getattr(args, 'hub', False))
     shell = bool(getattr(args, 'shellmcp', False))
@@ -2954,10 +2970,10 @@ def selected_install_role(args, env):
     no_shell = bool(getattr(args, 'no_shellmcp', False))
     if getattr(args, 'legacy_split', False):
         if role or any((hub, shell, no_hub, no_shell)):
-            die('--legacy-split cannot be combined with a role or component flag')
+            die(_installer_copy('--legacy-split cannot be combined with a role or component flag', 'С --legacy-split нельзя указывать роль или флаги компонентов'))
         return 'legacy-split'
     if (role == 'node' and (shell or no_hub)) or (role == 'executor' and (hub or no_shell)):
-        die('The selected component flags conflict with the installed or requested role')
+        die(_installer_copy('The selected component flags conflict with the installed or requested role', 'Выбранные флаги компонентов не соответствуют установленной или запрошенной роли'))
     if role:
         return role
     if 'INSTALL_HUB' in env or 'INSTALL_SHELLMCP' in env:
@@ -2971,7 +2987,7 @@ def _reject_new_executor_admin_password(args, env):
     password = getattr(args, 'admin_password', None) or os.environ.get('GPTADMIN_MCP_RELAY_ENROLLMENT_PASSWORD')
     existing_install = bool(env.get('GPTADMIN_INSTALL_ROLE') or 'INSTALL_HUB' in env or 'INSTALL_SHELLMCP' in env)
     if password and not existing_install:
-        die('Admin password enrollment is not supported for a new executor. Approve the device fingerprint on the managing Hub, or pass a one-time scoped device grant via --mcp-relay-token.')
+        die(_installer_copy('Admin password enrollment is not supported for a new executor. Approve the device fingerprint on the managing Hub, or pass a one-time scoped device grant via --mcp-relay-token.', 'Новый клиент нельзя зарегистрировать с паролем администратора. Одобрите отпечаток устройства на управляющем хабе или передайте одноразовый ключ с ограниченными правами через --mcp-relay-token.'))
 
 
 SLOT_PROVIDERS = {'browser_use': 'bezbrowser', 'computer_use': 'agent-desktop', 'secrets': 'builtin'}
@@ -2988,7 +3004,7 @@ def _slot_choices(saved, requested, fresh):
         if slot == 'secrets':
             allowed.update(('edge-autofill', 'windows-credential-manager', 'windows-hello'))
         if choice not in allowed:
-            die(f'Invalid {key}; expected one of {sorted(allowed)}')
+            die(_installer_copy(f'Invalid {key}; expected one of {sorted(allowed)}', f'Недопустимое значение {key}. Допустимые значения: {sorted(allowed)}'))
         choices[key] = choice
     return choices
 
@@ -2999,7 +3015,7 @@ def _setup_slot_choices(args, env, fresh, silent):
         key = 'GPTADMIN_SLOT_' + slot.upper()
         value = getattr(args, slot, None) or os.environ.get(key)
         if fresh and not silent and not value:
-            answer = ask(f'Use {provider} for {slot}? No permissions are granted', 'y')
+            answer = ask(_installer_copy(f'Use {provider} for {slot}? No permissions are granted', f'Использовать {provider} для {slot}? Эта настройка не выдаёт разрешений'), 'y')
             value = 'inherit' if answer.lower() in ('y', 'yes', 'да') else 'disabled'
         requested[slot] = value
     return _slot_choices(env, requested, fresh)
@@ -3019,7 +3035,10 @@ def _prepare_browser(prefix, stage_only):
         if stage_only:
             command.extend(['--service', 'none'])
         result = json.loads(subprocess.run(command, cwd=source, check=True, capture_output=True, text=True).stdout)
-        print(f"browser_use: permission required — load the extension yourself from {result['extensionPath']}")
+        print(_installer_copy(
+            f"browser_use: permission required — load the extension yourself from {result['extensionPath']}",
+            f"browser_use: нужны разрешения. Загрузите расширение вручную из {result['extensionPath']}",
+        ))
         return result['child']
 
 
@@ -3029,10 +3048,10 @@ def _configure_slot_children(env, stage_only, fresh, explicit):
     if not any(env.get('GPTADMIN_SLOT_' + slot) not in (None, 'disabled') for slot in ('BROWSER_USE', 'COMPUTER_USE')):
         return
     if not IS_USER_INSTALL or os.geteuid() == 0:
-        print('Desktop companions unavailable: require an unprivileged user installation.')
+        print(_installer_copy('Desktop companions require a per-user installation without root privileges.', 'Для компонентов рабочего стола нужна пользовательская установка без прав root.'))
         return
     if MCP_SUPERVISOR_CONFIG.exists() or Path(env['SHELLMCP_MCP_CONFIG']) != MCP_SUPERVISOR_CONFIG:
-        print('Existing MCP registry preserved. Use the authorized MCP manager to add missing providers.')
+        print(_installer_copy('The existing MCP registry was kept. Use the authorized MCP manager to add missing providers.', 'Существующий реестр MCP сохранён. Чтобы добавить недостающие компоненты, воспользуйтесь менеджером MCP с нужными правами.'))
         return
     if MCP_CONFIG_FILE.exists():
         try:
@@ -3040,7 +3059,7 @@ def _configure_slot_children(env, stage_only, fresh, explicit):
             if not isinstance(previous, dict) or not isinstance(previous.get('mcpServers', {}), dict):
                 raise ValueError('invalid MCP registry')
         except (OSError, ValueError):
-            print_warn('Existing MCP registry could not be read; it was not changed.')
+            print_warn(_installer_copy('Could not read the existing MCP registry. It was not changed.', 'Не удалось прочитать реестр MCP. Он не изменён.'))
             return
     cfg = _mcp_config()
     servers = cfg['mcpServers']
@@ -3050,7 +3069,7 @@ def _configure_slot_children(env, stage_only, fresh, explicit):
             continue
         provider = SLOT_PROVIDERS[slot]
         if provider in servers:
-            print(f'{slot}: existing provider registration preserved.')
+            print(_installer_copy(f'{slot}: existing provider registration preserved.', f'{slot}: регистрация компонента сохранена.'))
             continue
         prefix = INSTALL_DIR / 'providers' / provider
         try:
@@ -3060,13 +3079,19 @@ def _configure_slot_children(env, stage_only, fresh, explicit):
                 cmd = [str(BIN_DIR / 'computer-use-adapter'), 'prepare', '--prefix', str(prefix)]
                 result = json.loads(subprocess.run(cmd, check=True, capture_output=True, text=True).stdout)
                 child = {'command': result['command'], 'args': result['args'], 'transport': 'stdio'}
-                print('computer_use: prepared; verify permissions in the user desktop session.')
+                print(_installer_copy('computer_use: prepared; verify permissions in the user desktop session.', 'computer_use: компонент подготовлен. Проверьте разрешения в сеансе пользователя.'))
                 if IS_MACOS:
-                    print('macOS: the user must grant Accessibility and Screen Recording in System Settings; setup does not grant or request access.')
+                    print(_installer_copy(
+                        'macOS: the user must grant Accessibility and Screen Recording in System Settings; setup does not grant or request access.',
+                        'macOS: выдайте разрешения в системных настройках — «Универсальный доступ» и «Запись экрана». Установщик не запрашивает и не выдаёт эти разрешения.',
+                    ))
             if not Path(child['command']).is_absolute() or not Path(child['command']).is_file():
                 raise ValueError('Provider command unavailable')
         except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-            print_warn(f'{slot} unavailable ({type(exc).__name__}); check prerequisites and register the provider with the MCP manager.')
+            print_warn(_installer_copy(
+                f'{slot} unavailable ({type(exc).__name__}); check prerequisites and register the provider with the MCP manager.',
+                f'{slot}: компонент недоступен ({type(exc).__name__}). Проверьте системные требования и зарегистрируйте компонент через менеджер MCP.',
+            ))
             continue
         servers[provider] = dict(child, enabled=True, agent_id=provider, gptadmin_builtin=True)
         _mcp_save(cfg)
@@ -3121,9 +3146,9 @@ def ensure_user_linger() -> bool:
                 break
         enabled = read_linger() == 'yes'
         if enabled:
-            print(f'Службы BezHands работают и без открытой сессии (linger включён для {user}).')
+            print(_installer_copy(f'BezHands services can run without an open session (linger is enabled for {user}).', f'Службы BezHands работают и без открытой сессии (linger включён для {user}).'))
         else:
-            print(f'Без открытой сессии (ssh, терминал) службы пользователя останавливаются. Чтобы работали всегда: sudo loginctl enable-linger {user}')
+            print(_installer_copy(f'User services stop when you sign out. To keep them running, use: sudo loginctl enable-linger {user}', f'Без открытой сессии службы пользователя останавливаются. Чтобы они продолжали работать, выполните: sudo loginctl enable-linger {user}'))
         return enabled
     except Exception:
         return False
@@ -3230,9 +3255,12 @@ class _MovedClient:
                     return fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     if time.monotonic() > deadline:
-                        die('Прежний клиент всё ещё обновляется, ничего не изменено. Повтори команду через несколько минут.')
+                        die(_installer_copy(
+                            'The previous client is still updating. No changes were made. Try again in a few minutes.',
+                            'Прежний клиент ещё обновляется. Ничего не изменилось. Повторите команду через несколько минут.',
+                        ))
                     if not told:
-                        print('Прежний клиент сейчас обновляется, жду.', flush=True)
+                        print(_installer_copy('Waiting for the previous client to finish updating.', 'Ожидаем, пока прежний клиент завершит обновление.'), flush=True)
                         told = True
                     time.sleep(1)
         finally:
@@ -3264,7 +3292,7 @@ class _MovedClient:
         if self.done:
             return
         if self.stopped:
-            print('Возвращаю прежний клиент: новый не запустился.', file=sys.stderr)
+            print(_installer_copy('Restoring the previous client because the new one did not start.', 'Новый клиент не запустился. Восстанавливаем прежний.'), file=sys.stderr)
             svc_autoupdate_disable_stop()
             for name, path in installed_units():
                 svc_disable_stop(name, path)
@@ -3272,7 +3300,10 @@ class _MovedClient:
         for path in (*self.written, ENV_FILE):
             path.unlink(missing_ok=True)
         if self.stopped and not self.service('enable'):
-            print(f'Прежний клиент не запустился сам: войди как {self.account.pw_name} и выполни bezhands --user enable', file=sys.stderr)
+            print(_installer_copy(
+                f'The previous client did not restart automatically. Sign in as {self.account.pw_name} and run bezhands --user enable.',
+                f'Прежний клиент не запустился автоматически. Войдите как {self.account.pw_name} и выполните bezhands --user enable.',
+            ), file=sys.stderr)
 
 
 def _user_client_to_move(args, silent):
@@ -3289,11 +3320,14 @@ def _user_client_to_move(args, silent):
     settings = client.settings()
     asked = getattr(args, 'hub_url', None)
     if asked and asked.rstrip('/') != settings['HUB_URL'].rstrip('/'):
-        die(f"The client of {name} belongs to {settings['HUB_URL']}. Remove it first or leave out the server address.")
-    print(f"У {name} уже работает клиент без root. Он станет системным: то же имя машины, тот же сервер {settings['HUB_URL']}.")
-    print('Обычные команды агентов и дочерние серверы останутся с правами этого пользователя.')
-    if not silent and ask('Продолжить? (Y/n)', 'y').lower() not in ('y', 'yes', 'д', 'да'):
-        die('Ничего не изменено.')
+        die(_installer_copy(
+            f"The client for {name} is connected to {settings['HUB_URL']}. Remove it first or omit the hub address.",
+            f"Клиент пользователя {name} подключён к {settings['HUB_URL']}. Сначала удалите клиент или не указывайте адрес хаба.",
+        ))
+    print(_installer_copy(f"{name} already runs a client without root. It will become a system installation with the same machine name and hub: {settings['HUB_URL']}.", f"У {name} уже работает клиент без root. Он станет системным: имя машины и хаб {settings['HUB_URL']} останутся прежними."))
+    print(_installer_copy('Regular agent commands and child servers will still run with this user’s permissions.', 'Обычные команды агентов и дочерние серверы сохранят права этого пользователя.'))
+    if not silent and ask(_installer_copy('Continue? (Y/n)', 'Продолжить? (Y/n)'), 'y').lower() not in ('y', 'yes', 'д', 'да'):
+        die(_installer_copy('No changes were made.', 'Ничего не изменено.'))
     args.hub_url = settings['HUB_URL']
     args.shell_transport = settings.get('SHELLMCP_TRANSPORT')
     return client
@@ -3303,25 +3337,25 @@ def setup_interactive(args):
     need_root()
     for c in REQUIRED_CMDS:
         if not have(c):
-            die(f'required: {c}')
+            die(_installer_copy(f'required: {c}', f'Для установки требуется {c}'))
 
     silent = bool(getattr(args, 'silent', False) or getattr(args, 'yes', False))
-    print('=== BezHands setup ===')
-    print(f'Install mode: {INSTALL_SCOPE}  install_dir={INSTALL_DIR}  config_dir={ETC_DIR}')
+    print(_installer_copy('=== BezHands setup ===', '=== Настройка BezHands ==='))
+    print(_installer_copy(f'Install mode: {INSTALL_SCOPE}  install_dir={INSTALL_DIR}  config_dir={ETC_DIR}', f'Режим установки: {INSTALL_SCOPE}. Каталог установки: {INSTALL_DIR}. Каталог настроек: {ETC_DIR}'))
     env = env_read()
     fresh_desktop = not env and not ENV_FILE.exists()
     reader_enabled = env.get('FRP_READER') == '1' and env.get('FRP_ENABLE') == 'true'
     role = selected_install_role(args, env)
     _refuse_standalone_client_on_mac_full(role in ('executor', 'legacy-split'))
     if args.stage_only and (not fresh_desktop or not IS_USER_INSTALL or os.geteuid() == 0 or role not in ('node', 'executor') or BIN_DIR.exists()):
-        die('--stage-only requires a fresh unprivileged user installation')
+        die(_installer_copy('--stage-only requires a fresh unprivileged user installation', 'Для --stage-only нужна новая пользовательская установка без прав root'))
     moved = _user_client_to_move(args, silent) if role == 'executor' and fresh_desktop else None
     if moved:
         silent = True
         env.update(moved.settings())
         moved.copy()
     if role == 'legacy-split':
-        print('Migration layout: legacy split Hub + ShellMCP is enabled explicitly.')
+        print(_installer_copy('Migration layout: legacy split Hub + ShellMCP is enabled explicitly.', 'Выбран режим миграции: хаб и ShellMCP установлены раздельно.'))
         install_hub = True
         install_shellmcp = True
     elif role:
@@ -3337,21 +3371,21 @@ def setup_interactive(args):
             if 'INSTALL_HUB' in env or 'INSTALL_SHELLMCP' in env:
                 wants_hub = env.get('INSTALL_HUB', 'false') == 'true'
                 wants_shell = env.get('INSTALL_SHELLMCP', 'false') == 'true'
-                print('Сохранённая legacy-конфигурация обновляется прежним способом. Для новой установки используйте Full или Client.')
+                print(_installer_copy('Updating the saved legacy configuration as before. For a new installation, use full or client.', 'Сохранённая конфигурация обновляется прежним способом. Для новой установки выберите full или клиент.'))
             else:
                 wants_hub = True
                 wants_shell = False
         install_hub = wants_hub and not no_hub
         install_shellmcp = wants_shell and not no_shell
         if not install_hub and not install_shellmcp:
-            die('nothing to install: --no-hub and --no-shellmcp selected')
-        print(f'Non-interactive install: hub={install_hub} shellmcp={install_shellmcp}')
+            die(_installer_copy('Nothing to install: both --no-hub and --no-shellmcp were selected.', 'Устанавливать нечего: указаны и --no-hub, и --no-shellmcp.'))
+        print(_installer_copy(f'Unattended installation: install hub={install_hub}, install client={install_shellmcp}', f'Установка без вопросов: хаб — {install_hub}, клиент — {install_shellmcp}'))
     else:
-        print('Что устанавливать?')
-        print('  1) Full (Server + Client)')
-        print('  2) Client (под управлением существующего Server)')
-        print('  Для миграции старой схемы используйте --legacy-split.')
-        ch = ask('Ваш выбор', '1')
+        print(_installer_copy('What would you like to install?', 'Что установить?'))
+        print(_installer_copy('  1) full (hub and client)', '  1) full (хаб и клиент)'))
+        print(_installer_copy('  2) client (connect to an existing hub)', '  2) клиент (подключение к существующему хабу)'))
+        print(_installer_copy('  To migrate a split installation, use --legacy-split.', '  Для переноса раздельной установки используйте --legacy-split.'))
+        ch = ask(_installer_copy('Your choice', 'Ваш выбор'), '1')
         install_hub = ch == '1'
         install_shellmcp = ch == '2'
 
@@ -3416,17 +3450,17 @@ def setup_interactive(args):
         if silent:
             mode = (getattr(args, 'tunnel', None) or 'frp').strip().lower()
         else:
-            print('\nДоступ к хабу из Интернета:')
+            print(_installer_copy('\nAccessing the hub from the internet:', '\nДоступ к хабу из интернета:'))
             if IS_MACOS:
-                print('  1) Авто-туннель через наш FRP — рекомендуется, по умолчанию')
-                print('  2) Cloudflare Quick Tunnel (*.trycloudflare.com) — без домена/port-forward, но иногда нестабилен и может отдавать 530')
-                print('  3) У меня есть свой домен + HTTPS. Я настрою reverse-proxy на 127.0.0.1:%s' % env['HUB_PORT'])
-                mode = ask('Ваш выбор', '1')
+                print(_installer_copy('  1) Automatic tunnel through our FRP relay (recommended, default)', '  1) Автоматический туннель через наш ретранслятор FRP (рекомендуется, по умолчанию)'))
+                print(_installer_copy('  2) Cloudflare Quick Tunnel (*.trycloudflare.com) — no domain or port forwarding needed; may return HTTP 530', '  2) Cloudflare Quick Tunnel (*.trycloudflare.com) — без домена и проброса портов; возможна ошибка HTTP 530'))
+                print(_installer_copy('  3) I have a domain and HTTPS. I’ll set up a reverse proxy to 127.0.0.1:%s', '  3) У меня есть домен и HTTPS. Я настрою обратный прокси на 127.0.0.1:%s') % env['HUB_PORT'])
+                mode = ask(_installer_copy('Your choice', 'Ваш выбор'), '1')
             else:
-                print('  1) Авто-туннель через наш FRP (без вашего домена). Быстрый старт.')
-                print('  2) У меня есть свой домен + HTTPS. Я настрою reverse-proxy (nginx/caddy/traefik)')
-                print('     на 127.0.0.1:%s (его можно позже сменить: bezhands port <port>)' % env['HUB_PORT'])
-                mode = ask('Ваш выбор', '1')
+                print(_installer_copy('  1) Quick setup with an automatic tunnel through our FRP relay. No domain required.', '  1) Быстрая настройка автоматического туннеля через наш ретранслятор FRP. Свой домен не нужен.'))
+                print(_installer_copy('  2) I have a domain and HTTPS. I’ll set up a reverse proxy (nginx, Caddy, or Traefik)', '  2) У меня есть домен и HTTPS. Я настрою обратный прокси (nginx, Caddy или Traefik)'))
+                print(_installer_copy('     to 127.0.0.1:%s (change the port later with: bezhands port <port>)', '     на 127.0.0.1:%s (позже порт можно сменить: bezhands port <port>)') % env['HUB_PORT'])
+                mode = ask(_installer_copy('Your choice', 'Ваш выбор'), '1')
         if mode in {'1', 'frp', 'auto'}:
             _select_reader_relay(env)
             env['TUNNEL_MODE'] = 'frp'
@@ -3443,7 +3477,7 @@ def setup_interactive(args):
             if install_shellmcp:
                 env['HUB_URL'] = f"http://127.0.0.1:{env.get('HUB_PORT', '9001')}"
         elif (IS_MACOS and mode == '2') or mode == 'cloudflare':
-            print('WARNING: Cloudflare Quick Tunnel без аккаунта удобен для тестов, но может быть нестабилен и иногда отдавать HTTP 530.', file=sys.stderr)
+            print(_installer_copy('Warning: Cloudflare Quick Tunnel without an account is useful for testing, but can be unreliable and may return HTTP 530.', 'Предупреждение: Cloudflare Quick Tunnel без учётной записи удобен для тестов, но может работать нестабильно и отвечать ошибкой HTTP 530.'), file=sys.stderr)
             env['TUNNEL_MODE'] = 'cloudflare'
             env['CLOUDFLARE_TUNNEL_ENABLE'] = 'true'
             env['FRP_ENABLE'] = 'false'
@@ -3452,7 +3486,7 @@ def setup_interactive(args):
             if install_shellmcp:
                 env['HUB_URL'] = f"http://127.0.0.1:{env.get('HUB_PORT', '9001')}"
         elif mode in {'2', '3', 'manual'}:
-            url = getattr(args, 'hub_url', None) if silent else ask('Введите публичный HTTPS URL хаба (например, https://gptadmin.example.com)')
+            url = getattr(args, 'hub_url', None) if silent else ask(_installer_copy('Enter the public HTTPS address of the hub (for example, https://gptadmin.example.com)', 'Введите публичный HTTPS-адрес хаба (например, https://gptadmin.example.com)'))
             ensure_https(url)
             env['TUNNEL_MODE'] = 'manual'
             env['FRP_ENABLE'] = 'false'
@@ -3466,11 +3500,11 @@ def setup_interactive(args):
             env.pop('HUB_PUBLIC_URL', None)
             env['HUB_URL'] = f"http://127.0.0.1:{env.get('HUB_PORT', '9001')}"
         else:
-            die('unknown tunnel mode. Use: frp, manual, cloudflare, none')
+            die(_installer_copy('Unknown tunnel mode. Choose frp, manual, cloudflare, or none.', 'Неизвестный режим туннеля. Выберите frp, manual, cloudflare или none.'))
     else:
-        print('\nУстановка только ShellMCP agent.')
+        print(_installer_copy('\nInstalling the BezHands client only.', '\nУстанавливается только клиент BezHands.'))
         _reject_new_executor_admin_password(args, env)
-        url = getattr(args, 'hub_url', None) if silent else ask('Введите HUB_URL (публичный HTTPS адрес вашего хаба, например, https://gptadmin.example.com)')
+        url = getattr(args, 'hub_url', None) if silent else ask(_installer_copy('Enter HUB_URL, the public HTTPS address of your hub (for example, https://gptadmin.example.com)', 'Введите HUB_URL — публичный HTTPS-адрес вашего хаба (например, https://gptadmin.example.com)'))
         ensure_https(url)
         env['FRP_ENABLE'] = 'false'
         env['HUB_URL'] = url
@@ -3480,11 +3514,11 @@ def setup_interactive(args):
             _remove_known_legacy_standalone_token(_known_standalone_admin_credentials(env))
             _prepare_standalone_credentials(env, enrollment_token=relay_token)
         elif enrollment_password:
-            print('Legacy update: using the existing administrator enrollment path. New executors must use device approval or --mcp-relay-token.')
+            print(_installer_copy('Legacy update: keeping the existing administrator enrollment method. New clients require device approval or --mcp-relay-token.', 'При обновлении сохраняется прежний способ регистрации через администратора. Для новых клиентов нужно одобрение устройства или --mcp-relay-token.'))
             _remove_known_legacy_standalone_token(_known_standalone_admin_credentials(env, enrollment_password))
             _prepare_standalone_credentials(env, admin_password=enrollment_password)
         elif not silent:
-            enrollment_token = ask('Введите одноразовый scoped credential устройства/relay для enrollment (Enter — настроить позже)')
+            enrollment_token = ask(_installer_copy('Enter a one-time device or relay credential with limited permissions (Enter to set it up later)', 'Введите одноразовый ключ устройства или ретранслятора с ограниченными правами (Enter — настроить позже)'))
             if enrollment_token:
                 _remove_known_legacy_standalone_token(_known_standalone_admin_credentials(env))
                 _prepare_standalone_credentials(env, enrollment_token=enrollment_token)
@@ -3519,11 +3553,11 @@ def setup_interactive(args):
         else:
             default_choice = 'y'
         print()
-        print(c_bold('  Автообновление'))
-        ch = ask('Включить автообновление (проверка каждые 6ч, systemd timer / launchd)?', default_choice)
+        print(c_bold(_installer_copy('  Automatic updates', '  Автообновление')))
+        ch = ask(_installer_copy('Enable automatic updates (checks every 6 hours through systemd or launchd)?', 'Включить автообновление с проверкой каждые 6 часов через systemd или launchd?'), default_choice)
         if ch.lower() in ('n', 'no', 'нет'):
             env['GPTADMIN_AUTO_UPDATE'] = 'false'
-            print(f'  {c_dim("Автообновление выключено. Включить потом:")} {c_green("bezhands auto-update enable")}')
+            print(c_dim(_installer_copy('  Automatic updates are off. To enable them later:', '  Автообновление выключено. Чтобы включить его позже:')) + ' ' + c_green('bezhands auto-update enable'))
         else:
             env['GPTADMIN_AUTO_UPDATE'] = 'true'
     else:
@@ -3558,19 +3592,19 @@ def setup_interactive(args):
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
         if install_hub and install_shellmcp:
-            print('\n[Загрузка] общий пакет...')
+            print(_installer_copy('\nDownloading the bundled package…', '\nСкачивается общий пакет…'))
             pkg = tdp / 'all.tgz'
             try:
                 download(pkg_all, pkg)
             except subprocess.CalledProcessError:
                 if pkg_all == PKG_ALL_URL_DEFAULT:
                     raise
-                print('  Platform package unavailable, using full package...')
+                print(_installer_copy('  Platform package unavailable, using full package...', '  Пакет для этой платформы недоступен. Скачивается общий пакет…'))
                 download(PKG_ALL_URL_DEFAULT, pkg)
             install_component_from_pkg(pkg, 'hub')
             install_component_from_pkg(pkg, 'shellmcp')
         elif install_hub:
-            print('\n[Загрузка] gptadmin_hub...')
+            print(_installer_copy('\nDownloading the hub package…', '\nСкачивается пакет хаба…'))
             pkg = tdp / 'hub.tgz'
             try:
                 download(pkg_hub, pkg)
@@ -3579,11 +3613,11 @@ def setup_interactive(args):
             except subprocess.CalledProcessError:
                 if role:
                     raise
-                print('  Нет компонентного архива, беру общий...')
+                print(_installer_copy('  Component package unavailable. Downloading the bundled package…', '  Отдельный пакет недоступен. Скачивается общий пакет…'))
                 download(pkg_all, pkg)
             install_component_from_pkg(pkg, 'node' if role == 'node' else 'hub')
         else:
-            print('\n[Загрузка] ShellMCP agent...')
+            print(_installer_copy('\nDownloading the client package…', '\nСкачивается пакет клиента…'))
             pkg = tdp / 'shellmcp.tgz'
             try:
                 download(pkg_shellmcp, pkg)
@@ -3592,7 +3626,7 @@ def setup_interactive(args):
             except subprocess.CalledProcessError:
                 if role:
                     raise
-                print('  Нет компонентного архива, беру общий...')
+                print(_installer_copy('  Component package unavailable. Downloading the bundled package…', '  Отдельный пакет недоступен. Скачивается общий пакет…'))
                 download(pkg_all, pkg)
             install_component_from_pkg(pkg, 'shellmcp')
 
@@ -3600,7 +3634,7 @@ def setup_interactive(args):
         _configure_slot_children(env, args.stage_only, fresh_slots,
                                  any(getattr(args, slot, None) for slot in ('browser_use', 'computer_use')))
     if args.stage_only:
-        print('Staged installation only; services have not been started.')
+        print(_installer_copy('Staged installation only; services have not been started.', 'Установка подготовлена. Службы не запущены.'))
         return {'status': 'staged', 'hub': install_hub, 'shellmcp': install_shellmcp}
     write_hub_unit(install_hub, install_shellmcp)
     write_shellmcp_unit(install_hub, install_shellmcp)
@@ -3665,7 +3699,7 @@ def setup_interactive(args):
     maybe_autoapprove_local_shellmcp(env, install_hub, install_shellmcp)
     if role == 'node' or (install_hub and install_shellmcp):
         verified = _require_real_local_shell_exec(env_read(), timeout_s=90)
-        print(f"Local runtime execution verified: {verified['target']}")
+        print(_installer_copy(f"Local runtime execution verified: {verified['target']}", f"Работа локального исполнителя проверена: {verified['target']}"))
     if new_reader:
         try:
             svc_frpc_enable_start_all(env)
@@ -3679,21 +3713,21 @@ def setup_interactive(args):
     auto_configure_ai_mcp_clients(env_read(), install_hub)
 
     env = env_read()
-    print('\n=== Готово ===')
+    print(_installer_copy('\n=== Setup complete ===', '\n=== Настройка завершена ==='))
     if install_hub:
-        print(f"Hub URL: {env.get('HUB_PUBLIC_URL', '—')}")
-        print('Подключение: AdminPassword/OAuth (existing legacy bearer remains valid until explicitly rotated or removed)')
+        print(_installer_copy(f"Hub URL: {env.get('HUB_PUBLIC_URL', '—')}", f"Адрес хаба: {env.get('HUB_PUBLIC_URL', '—')}"))
+        print(_installer_copy('Connection: AdminPassword/OAuth. Existing legacy bearer credentials stay valid until explicitly rotated or removed.', 'Подключение: AdminPassword/OAuth. Прежние bearer-токены действуют, пока их явно не заменят или не удалят.'))
     if install_shellmcp and not install_hub:
-        print(f"HUB_URL для ShellMCP: {env.get('HUB_URL', '—')}")
+        print(_installer_copy(f"Hub URL for the client: {env.get('HUB_URL', '—')}", f"Адрес хаба для клиента: {env.get('HUB_URL', '—')}"))
     if install_shellmcp:
-        print('ShellMCP agent установлен.')
+        print(_installer_copy('BezHands client installed.', 'Клиент BezHands установлен.'))
         if not install_hub:
             identity = _normalize_local_shell_identity(_load_local_shellmcp_identity(env_read(), timeout_s=30))
-            fingerprint = identity.get('fingerprint') or identity.get('server_id') or 'созданный fingerprint'
+            fingerprint = identity.get('fingerprint') or identity.get('server_id') or _installer_copy('the generated fingerprint', 'созданный отпечаток устройства')
             if moved:
-                print('Машина уже одобрена на сервере. Прежний клиент выключен, его файлы остались в домашней папке.')
+                print(_installer_copy('The hub has already approved this machine. The old client has been stopped; its files are still in the home directory.', 'Хаб уже одобрил эту машину. Прежний клиент остановлен, его файлы остались в домашней папке.'))
             else:
-                print(f'Следующий шаг: approve device {fingerprint} on {env.get("HUB_URL", "указанном Hub")}.')
+                print(_installer_copy(f"Next step: approve device {fingerprint} on {env.get('HUB_URL') or 'the configured hub'}.", f"Следующий шаг: одобрите устройство {fingerprint} на хабе {env.get('HUB_URL') or 'из настроек'}."))
 
     installed = [n for n, p in [
         ('gptadmin-hub' if not IS_MACOS else SVC_HUB_LABEL, UNIT_PATH_HUB),
@@ -3704,7 +3738,7 @@ def setup_interactive(args):
         ('gptadmin-cloudflared' if not IS_MACOS else SVC_CLOUDFLARED_LABEL,
          UNIT_PATH_CLOUDFLARED if env.get('TUNNEL_MODE') == 'cloudflare' or env.get('CLOUDFLARE_TUNNEL_ENABLE', 'false') == 'true' else None)
     ] if p and Path(p).exists()]
-    print("Сервисы: " + ", ".join(installed))
+    print(_installer_copy("Services: ", "Службы: ") + ", ".join(installed))
     indicator = INSTALL_DIR / 'setup' / 'gptadmin-status'
     if IS_USER_INSTALL and sys.platform == 'linux' and indicator.is_file() and role in ('node', 'executor'):
         url = f"http://127.0.0.1:{env.get('HUB_PORT', '9001')}" if role == 'node' else env.get('HUB_URL', '')
@@ -3713,20 +3747,20 @@ def setup_interactive(args):
         print('BezHands: bezhands --user indicator show | hide | status')
         desktop = os.environ.get('DBUS_SESSION_BUS_ADDRESS') and (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))
         if fresh_desktop and not silent and desktop and sys.stdin.isatty():
-            choice = input('Show BezHands in the notification area? [Y/n] ').strip().lower()
+            choice = input(_installer_copy('Show BezHands in the notification area? [Y/n] ', 'Показывать BezHands в области уведомлений? [Y/n] ')).strip().lower()
             if choice in ('', 'y', 'yes'):
                 run_indicator('show')
     if IS_USER_INSTALL and str(CLI_PATH.parent) not in os.environ.get('PATH', '').split(os.pathsep):
-        print(f'Добавьте CLI в PATH: export PATH="{CLI_PATH.parent}:$PATH"')
+        print(_installer_copy(f'Add the BezHands CLI to PATH: export PATH="{CLI_PATH.parent}:$PATH"', f'Добавьте команду bezhands в PATH: export PATH="{CLI_PATH.parent}:$PATH"'))
 
     if install_hub:
         public = env.get('HUB_PUBLIC_URL', '')
         if public:
             print('ChatGPT MCP / Claude: ' + _join_url(public, '/mcp'))
-            print('ChatGPT Custom GPT → импорт действия: ' + _join_url(public, '/actions/openapi.yaml'))
-            print('Завершите OAuth-подключение через страницу Hub.')
+            print(_installer_copy('ChatGPT Custom GPT → import action: ', 'ChatGPT Custom GPT → импорт действия: ') + _join_url(public, '/actions/openapi.yaml'))
+            print(_installer_copy('Complete the OAuth connection through the hub page.', 'Завершите подключение OAuth на странице хаба.'))
         else:
-            print('Для подключения облачного клиента настройте публичный HTTPS-адрес. Проверка: bezhands urls')
+            print(_installer_copy('To connect a cloud client, configure a public HTTPS address. To check it, run bezhands urls.', 'Чтобы подключить облачный клиент, настройте публичный HTTPS-адрес. Для проверки выполните bezhands urls.'))
     if getattr(args, 'json', False):
         return {'status': 'installed', 'services': installed, 'hub': install_hub, 'shellmcp': install_shellmcp,
                 'hub_url': _machine_url(env.get('HUB_PUBLIC_URL') or env.get('HUB_URL')),
@@ -5415,7 +5449,7 @@ def maybe_import_and_install_mcp_from_desktop_clients():
     do_it = default in {'1', 'true', 'yes', 'on'}
     if not do_it:
         try:
-            do_it = ask('Найдены MCP servers в Claude. Импортировать и запустить через BezHands shellmcp?', 'y').lower().startswith('y')
+            do_it = ask(_installer_copy('Found MCP servers in Claude. Import them and run them through the BezHands client?', 'В Claude найдены серверы MCP. Импортировать и запустить их через клиент BezHands?'), 'y').lower() in ('y', 'yes', 'д', 'да')
         except Exception:
             do_it = False
     if not do_it:
@@ -5425,17 +5459,17 @@ def maybe_import_and_install_mcp_from_desktop_clients():
             import_args = argparse.Namespace(format=fmt, user=None, path=str(path), force=True)
             cmd_mcp_import(import_args)
         except Exception as e:
-            print(f'WARN: не удалось импортировать MCP из {fmt}: {e}', file=sys.stderr)
+            print(_installer_copy(f'Warning: could not import MCP servers from {fmt}: {e}', f'Предупреждение: не удалось импортировать серверы MCP из {fmt}: {e}'), file=sys.stderr)
     cfg = _mcp_config()
     if not (cfg.get('mcpServers') or {}):
-        print('MCP import did not add any servers; skip MCP service install')
+        print(_installer_copy('No MCP servers were imported. Skipping service installation.', 'Серверы MCP не импортированы. Установка служб пропущена.'))
         return
     try:
         backend = 'launchd' if IS_MACOS else ('windows-task' if IS_WINDOWS else 'systemd')
         install_args = argparse.Namespace(name=None, backend=backend)
         cmd_mcp_install(install_args)
     except Exception as e:
-        print(f'WARN: не удалось установить MCP services: {e}', file=sys.stderr)
+        print(_installer_copy(f'Warning: could not install MCP services: {e}', f'Предупреждение: не удалось установить службы MCP: {e}'), file=sys.stderr)
 
 
 def installed_units(*, starting=False):
@@ -6112,7 +6146,7 @@ _MAC_ROOT_CLIENT_RETIRE = (
     "! launchctl print system/com.gptadmin.shellmcp >/dev/null 2>&1; } && "
     "{ [ ! -e \"$p\" ] || { mv -n \"$p\" \"$p.disabled\" && [ ! -e \"$p\" ]; }; }'"
 )
-_MAC_FULL_SETUP_MESSAGE = 'На этом Mac уже установлен BezHands full (хаб и клиент). Отдельный клиент не нужен; проверь bezhands status.'
+_MAC_FULL_SETUP_MESSAGE = _installer_copy('BezHands full (hub and client) is already installed on this Mac. You do not need a separate client. Run bezhands status to check.', 'На этом Mac уже установлен BezHands full (хаб и клиент). Отдельный клиент не нужен. Для проверки выполните bezhands status.')
 
 
 def _mac_full_installation():
@@ -8648,7 +8682,7 @@ def cmd_update(args):
             except subprocess.CalledProcessError:
                 if pkg_all == PKG_ALL_URL_DEFAULT:
                     raise
-                print('  Platform package unavailable, using full package...')
+                print(_installer_copy('  Platform package unavailable, using full package...', '  Пакет для этой платформы недоступен. Скачивается общий пакет…'))
                 download_release(PKG_ALL_URL_DEFAULT, pkg)
             components = (hub_component_for_role(role), 'shellmcp')
         elif install_hub:
@@ -10463,15 +10497,15 @@ def auto_configure_ai_mcp_clients(env: dict, install_hub: bool) -> None:
         return
     flag = os.environ.get('GPTADMIN_AUTO_CONFIGURE_AI_MCP', env.get('GPTADMIN_AUTO_CONFIGURE_AI_MCP', '1')).strip().lower()
     if flag in {'0', 'false', 'no', 'off'}:
-        print('AI MCP clients auto-config skipped: GPTADMIN_AUTO_CONFIGURE_AI_MCP=0')
+        print(_installer_copy('Skipped automatic configuration of MCP clients: GPTADMIN_AUTO_CONFIGURE_AI_MCP=0', 'Автоматическая настройка клиентов MCP пропущена: GPTADMIN_AUTO_CONFIGURE_AI_MCP=0'))
         return
     try:
         results = configure_ai_mcp_clients(env, rotate=False)
         url = results.pop('_url')
-        print('AI MCP clients auto-config: ' + ', '.join(f'{k}={v}' for k, v in results.items()))
-        print(f'Hub URL: {url.removesuffix("/mcp")}')
+        print(_installer_copy('Automatic configuration of MCP clients: ', 'Автоматическая настройка клиентов MCP: ') + ', '.join(f'{k}={v}' for k, v in results.items()))
+        print(_installer_copy(f'Hub URL: {url.removesuffix("/mcp")}', f'Адрес хаба: {url.removesuffix("/mcp")}'))
     except Exception as e:
-        print(f'WARNING: AI MCP clients auto-config failed: {e}', file=sys.stderr)
+        print(_installer_copy(f'Warning: could not configure MCP clients automatically: {e}', f'Предупреждение: не удалось автоматически настроить клиенты MCP: {e}'), file=sys.stderr)
 
 # ===== Uninstall =====
 
@@ -10662,9 +10696,9 @@ def maybe_update_hint(args):
 
     # Print hint to stderr.
     print(
-        f'\nℹ {c_yellow("Доступно обновление")}: build {installed_v} → {remote_v}.',
-        f'  {c_dim("Обновить:")}          {c_green("bezhands update")}',
-        f'  {c_dim("Включить авто:")}     {c_green("bezhands auto-update enable")}',
+        f'\nℹ {c_yellow(_installer_copy("Update available", "Доступно обновление"))}: build {installed_v} → {remote_v}.',
+        f'  {c_dim(_installer_copy("Update:", "Обновить:"))}          {c_green("bezhands update")}',
+        f'  {c_dim(_installer_copy("Enable automatic updates:", "Включить автообновление:"))}     {c_green("bezhands auto-update enable")}',
         sep='\n', file=sys.stderr,
     )
 
@@ -11344,14 +11378,14 @@ def _run_install_command(args):
         except BlockingIOError:
             supervised_update = args.func is cmd_update and args.auto
             if args.func is not cmd_tunnel_disable and not supervised_update:
-                die('Installation busy: another installation change is in progress. Retry when it finishes.')
-            print('Waiting for the current installation change to finish.', file=sys.stderr)
+                die(_installer_copy('Installation busy: another installation change is in progress. Retry when it finishes.', 'Установка уже изменяется другой командой. Повторите попытку, когда она завершится.'))
+            print(_installer_copy('Waiting for the current installation change to finish.', 'Ожидание завершения текущего изменения установки.'), file=sys.stderr)
             fcntl.flock(fd, fcntl.LOCK_EX)
         # Uninstall can retire the directory while we wait. Never apply the
         # old operator request to a new installation at the same path.
         args._installation_identity = os.fstat(fd)
         if not _installation_matches(args._installation_identity):
-            die('Installation changed while waiting. Check the current installation and retry.')
+            die(_installer_copy('Installation changed while waiting. Check the current installation and retry.', 'Установка изменилась во время ожидания. Проверьте текущее состояние и повторите попытку.'))
         if server_update:
             return _run_server_update(args, INSTALL_DIR / 'update_state.json')
         if schedule is not None:
@@ -11591,7 +11625,7 @@ def _main(argv, receipt=None):
                 raise SystemExit(2)
             super().error(message)
 
-    ap = CLIParser(prog='bezhands', description='BezHands: Full (Server + Client)')
+    ap = CLIParser(prog='bezhands', description=_installer_copy('BezHands: full (hub and client)', 'BezHands: full (хаб и клиент)'))
     ap.add_argument('--json', action='store_true', help='Non-interactive JSON: exit 0 success, 1 failure, 2 usage; put before MCP command tails')
     ap.add_argument('--user', action='store_true', help='Use per-user install paths/services (default when not root)')
     ap.add_argument('--system', action='store_true', help='Use system install paths/services (default when root)')
@@ -11620,38 +11654,38 @@ def _main(argv, receipt=None):
     ap_backup_restore.add_argument('archive')
     ap_backup_restore.add_argument('target')
     ap_backup_restore.set_defaults(func=cmd_backup)
-    ap_setup = sub.add_parser('setup', help='Установка и настройка')
-    ap_setup.add_argument('--stage-only', action='store_true', help='Prepare a fresh user installation without activating services')
+    ap_setup = sub.add_parser('setup', help=_installer_copy('Install and configure BezHands', 'Установка и настройка BezHands'))
+    ap_setup.add_argument('--stage-only', action='store_true', help=_installer_copy('Prepare a fresh user installation without activating services', 'Подготовить новую пользовательскую установку, не запуская службы'))
     for slot, provider in SLOT_PROVIDERS.items():
         option = slot.replace('_', '-')
         group = ap_setup.add_mutually_exclusive_group()
         group.add_argument('--' + option, dest=slot, nargs='?', const=provider,
-                           help=f'Prefer {provider} or inherit global {slot} choice')
+                           help=_installer_copy(f'Prefer {provider} or inherit global {slot} choice', f'Выбрать {provider} или использовать общую настройку {slot}'))
         group.add_argument('--no-' + option, dest=slot, action='store_const', const='disabled',
-                           help=f'Keep {slot} disabled across upgrades')
+                           help=_installer_copy(f'Keep {slot} disabled across upgrades', f'Не включать {slot} при обновлениях'))
     ap_setup.add_argument('--pkg-all')
     ap_setup.add_argument('--pkg-hub')
     ap_setup.add_argument('--pkg-shellmcp')
-    ap_setup.add_argument('--silent', '--yes', dest='silent', action='store_true', help='Non-interactive install; defaults to Full with FRP')
-    ap_setup.add_argument('--role', choices=('full', 'client', 'node', 'executor'), metavar='{full,client}', help='Install Full (Server + Client) or a managed Client')
-    ap_setup.add_argument('--hub', action='store_true', help='Install hub component in non-interactive mode')
-    ap_setup.add_argument('--shellmcp', '--shell', dest='shellmcp', action='store_true', help='Install ShellMCP/rootd component in non-interactive mode')
-    ap_setup.add_argument('--no-hub', action='store_true', help='Do not install hub component')
-    ap_setup.add_argument('--no-shellmcp', '--no-shell', dest='no_shellmcp', action='store_true', help='Do not install ShellMCP/rootd component')
-    ap_setup.add_argument('--grepmesh', dest='grepmesh', action='store_true', help='Enable bundled GrepMesh companion (default with ShellMCP)')
-    ap_setup.add_argument('--no-grepmesh', dest='no_grepmesh', action='store_true', help='Opt out of bundled GrepMesh companion')
-    ap_setup.add_argument('--tunnel', choices=['frp', 'manual', 'cloudflare', 'none'], help='Public hub tunnel mode; --silent defaults to frp')
-    ap_setup.add_argument('--hub-url', help='Existing public hub URL for manual tunnel or shell-only install')
-    ap_setup.add_argument('--admin-password', help='Deprecated for new executors. Approve the device fingerprint or use --mcp-relay-token.')
-    ap_setup.add_argument('--mcp-relay-token', help='One-time scoped device grant for executor enrollment')
-    ap_setup.add_argument('--legacy-split', action='store_true', help='Explicit migration layout with separate Server and Client')
-    ap_setup.add_argument('--hub-port', help='Local hub port; default 9001')
-    ap_setup.add_argument('--shell-transport', choices=['polling', 'webhook', 'websocket'], default='polling', help='Internal hub↔ShellMCP transport; default polling')
-    ap_setup.add_argument('--shell-heartbeat', action='store_true', help='Enable optional ShellMCP heartbeat (disabled by default)')
-    ap_setup.add_argument('--security-mode', choices=['normal', 'maximum', 'custom'], default=None, help='Process security profile; normal is frictionless by default')
-    ap_setup.add_argument('--pair', help='Reserved one-time pairing token for BezHands Cloud installs')
-    ap_setup.add_argument('--user', action='store_true', help='Use per-user install paths/services')
-    ap_setup.add_argument('--system', action='store_true', help='Use system install paths/services')
+    ap_setup.add_argument('--silent', '--yes', dest='silent', action='store_true', help=_installer_copy('Install without prompts; defaults to full with an FRP tunnel', 'Установить без вопросов; по умолчанию full с туннелем FRP'))
+    ap_setup.add_argument('--role', choices=('full', 'client', 'node', 'executor'), metavar='{full,client}', help=_installer_copy('Install full (hub and client) or a managed client', 'Установить full (хаб и клиент) или клиент под управлением хаба'))
+    ap_setup.add_argument('--hub', action='store_true', help=_installer_copy('Install hub component in non-interactive mode', 'Установить хаб без вопросов'))
+    ap_setup.add_argument('--shellmcp', '--shell', dest='shellmcp', action='store_true', help=_installer_copy('Install the ShellMCP/rootd client without prompts', 'Установить клиент ShellMCP/rootd без вопросов'))
+    ap_setup.add_argument('--no-hub', action='store_true', help=_installer_copy('Do not install hub component', 'Не устанавливать хаб'))
+    ap_setup.add_argument('--no-shellmcp', '--no-shell', dest='no_shellmcp', action='store_true', help=_installer_copy('Do not install the ShellMCP/rootd client', 'Не устанавливать клиент ShellMCP/rootd'))
+    ap_setup.add_argument('--grepmesh', dest='grepmesh', action='store_true', help=_installer_copy('Enable bundled GrepMesh companion (default with ShellMCP)', 'Включить комплектный GrepMesh (по умолчанию с ShellMCP)'))
+    ap_setup.add_argument('--no-grepmesh', dest='no_grepmesh', action='store_true', help=_installer_copy('Opt out of bundled GrepMesh companion', 'Не включать комплектный GrepMesh'))
+    ap_setup.add_argument('--tunnel', choices=['frp', 'manual', 'cloudflare', 'none'], help=_installer_copy('Public hub tunnel mode; --silent defaults to frp', 'Режим публичного туннеля хаба; с --silent по умолчанию frp'))
+    ap_setup.add_argument('--hub-url', help=_installer_copy('Public hub URL for manual tunnel setup or a client-only installation', 'Публичный адрес хаба для ручной настройки туннеля или установки только клиента'))
+    ap_setup.add_argument('--admin-password', help=_installer_copy('Not for new clients. Approve the device fingerprint or use --mcp-relay-token.', 'Не для новых клиентов. Одобрите отпечаток устройства или укажите --mcp-relay-token.'))
+    ap_setup.add_argument('--mcp-relay-token', help=_installer_copy('One-time scoped device grant for client enrollment', 'Одноразовый ключ с ограниченными правами для регистрации клиента'))
+    ap_setup.add_argument('--legacy-split', action='store_true', help=_installer_copy('Explicit migration layout with separate hub and client', 'Режим миграции с раздельной установкой хаба и клиента'))
+    ap_setup.add_argument('--hub-port', help=_installer_copy('Local hub port; default 9001', 'Локальный порт хаба; по умолчанию 9001'))
+    ap_setup.add_argument('--shell-transport', choices=['polling', 'webhook', 'websocket'], default='polling', help=_installer_copy('Internal hub↔ShellMCP transport; default polling', 'Способ связи хаба с ShellMCP; по умолчанию polling'))
+    ap_setup.add_argument('--shell-heartbeat', action='store_true', help=_installer_copy('Enable optional ShellMCP heartbeat (disabled by default)', 'Включить сигнал активности ShellMCP (по умолчанию отключён)'))
+    ap_setup.add_argument('--security-mode', choices=['normal', 'maximum', 'custom'], default=None, help=_installer_copy('Process security profile; normal is frictionless by default', 'Профиль безопасности процессов; normal по умолчанию не требует дополнительных действий'))
+    ap_setup.add_argument('--pair', help=_installer_copy('Reserved one-time pairing token for BezHands Cloud installs', 'Зарезервированный одноразовый ключ сопряжения для установок BezHands Cloud'))
+    ap_setup.add_argument('--user', action='store_true', help=_installer_copy('Use per-user install paths/services', 'Использовать каталоги и службы текущего пользователя'))
+    ap_setup.add_argument('--system', action='store_true', help=_installer_copy('Use system install paths/services', 'Использовать системные каталоги и службы'))
     ap_setup.set_defaults(func=setup_interactive)
 
     ap_update = sub.add_parser('update', help='Обновить установленную версию')
@@ -11664,9 +11698,9 @@ def _main(argv, receipt=None):
     ap_update.add_argument('--no-hub', action='store_true', help='Do not update hub component')
     ap_update.add_argument('--no-shellmcp', action='store_true', help='Do not update ShellMCP component')
     ap_update.add_argument('--grepmesh', dest='grepmesh', action='store_true', help='Enable bundled GrepMesh companion')
-    ap_update.add_argument('--no-grepmesh', dest='no_grepmesh', action='store_true', help='Opt out of bundled GrepMesh companion')
-    ap_update.add_argument('--user', action='store_true', help='Use per-user install paths/services')
-    ap_update.add_argument('--system', action='store_true', help='Use system install paths/services')
+    ap_update.add_argument('--no-grepmesh', dest='no_grepmesh', action='store_true', help=_installer_copy('Opt out of bundled GrepMesh companion', 'Не включать комплектный GrepMesh'))
+    ap_update.add_argument('--user', action='store_true', help=_installer_copy('Use per-user install paths/services', 'Использовать каталоги и службы текущего пользователя'))
+    ap_update.add_argument('--system', action='store_true', help=_installer_copy('Use system install paths/services', 'Использовать системные каталоги и службы'))
     ap_update.add_argument('--auto', action='store_true', help='Run from the automatic updater; obey GPTADMIN_AUTO_UPDATE')
     ap_update.add_argument('--trigger', choices=('timer', 'server'), help=argparse.SUPPRESS)
     ap_update.set_defaults(func=cmd_update)
@@ -11701,8 +11735,8 @@ def _main(argv, receipt=None):
     ap_autoupdate = sub.add_parser('auto-update', aliases=['autoupdate'], help='Управление автообновлением BezHands')
     ap_autoupdate.add_argument('action', nargs='?', choices=['status', 'enable', 'disable', 'run'], default='status')
     ap_autoupdate.add_argument('--force', action='store_true', help='For run: reinstall even when already current')
-    ap_autoupdate.add_argument('--user', action='store_true', help='Use per-user install paths/services')
-    ap_autoupdate.add_argument('--system', action='store_true', help='Use system install paths/services')
+    ap_autoupdate.add_argument('--user', action='store_true', help=_installer_copy('Use per-user install paths/services', 'Использовать каталоги и службы текущего пользователя'))
+    ap_autoupdate.add_argument('--system', action='store_true', help=_installer_copy('Use system install paths/services', 'Использовать системные каталоги и службы'))
     ap_autoupdate.set_defaults(func=cmd_autoupdate)
 
     ap_config = sub.add_parser('config', help='Настроить транспорт Client')
@@ -11711,7 +11745,7 @@ def _main(argv, receipt=None):
     ap_conf.add_argument('--transport', choices=['polling', 'webhook', 'websocket'])
     ap_conf.add_argument('--hub-url')
     ap_conf.add_argument('--shellmcp-url', '--shell-url', dest='shellmcp_url', help='URL ShellMCP agent для webhook режима')
-    ap_conf.add_argument('--heartbeat', action='store_true', help='Enable optional ShellMCP heartbeat (disabled by default)')
+    ap_conf.add_argument('--heartbeat', action='store_true', help=_installer_copy('Enable optional ShellMCP heartbeat (disabled by default)', 'Включить сигнал активности ShellMCP (по умолчанию отключён)'))
     ap_conf.set_defaults(func=cmd_config_shellmcp)
 
     ap_urls = sub.add_parser('urls', help='Показать текущие публичные URL Server, MCP и Actions')

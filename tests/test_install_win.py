@@ -1,4 +1,9 @@
+import shutil
+import subprocess
+
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -153,3 +158,27 @@ def test_windows_isolated_install_requires_package_and_defaults_repair_off() -> 
     assert "[string]::IsNullOrWhiteSpace($PackageUrl)" in source
     assert "if (-not $InstallerArguments.ContainsKey('DisableSelfRepair')) { $DisableSelfRepair = $true }" in source
     assert "build 1156 or newer" in source
+
+
+@pytest.mark.parametrize(
+    ("culture", "expected", "other"),
+    [
+        ("en-US", "Isolated install requires -System", "Изолированная установка"),
+        ("ru-RU", "Изолированная установка требует -System", "Isolated install requires"),
+    ],
+)
+def test_windows_installer_preflight_uses_ui_culture(culture, expected, other):
+    powershell = shutil.which("pwsh")
+    if not powershell:
+        pytest.skip("PowerShell is not available")
+    installer = ROOT / "deploy/install_win.ps1"
+    result = subprocess.run(
+        [powershell, "-NoProfile", "-NonInteractive", "-Command",
+         f"[Globalization.CultureInfo]::CurrentUICulture = '{culture}'; "
+         f"try {{ & '{installer}' -Isolated -User }} "
+         "catch { [Console]::WriteLine($_.Exception.Message); exit 2 }"],
+        encoding="utf-8", capture_output=True, timeout=30,
+    )
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert expected in result.stdout
+    assert other not in result.stdout + result.stderr

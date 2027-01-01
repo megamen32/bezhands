@@ -6,7 +6,8 @@ $installer = (Resolve-Path -LiteralPath $Installer).Path
 $tokens = $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($installer, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw $errors[0] }
-$functions = @('Get-WindowsPackageArch', 'Get-WindowsReleaseText', 'Get-FullReleaseFiles', 'Get-WindowsReleaseCandidates', 'Resolve-WindowsReleasePackage', 'Assert-WindowsPackage')
+$installerLanguage = 'en'
+$functions = @('Get-InstallerMessage', 'Get-WindowsPackageArch', 'Get-WindowsReleaseText', 'Get-FullReleaseFiles', 'Get-WindowsReleaseCandidates', 'Resolve-WindowsReleasePackage', 'Assert-WindowsPackage')
 foreach ($name in $functions) {
     $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     if (-not $fn) { throw "Missing installer function $name." }
