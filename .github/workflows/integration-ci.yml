@@ -1,7 +1,7 @@
 name: Standing integration CI
 on:
   push:
-    branches: [integration]
+    branches: [work/bezhands-connect-standing-integration-20270101-preview]
 
 # The dispatcher owns this ref. BezHands uses check mode; it never promotes it.
 # Project-owned full check, as documented at agent-herder d9cc856cd15cb905b42fcb23c0e24bbd99bd7305.
