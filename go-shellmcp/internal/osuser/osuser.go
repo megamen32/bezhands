@@ -6,48 +6,28 @@ package osuser
 
 import (
 	"errors"
-	"fmt"
-	"os/user"
 	"runtime"
-	"strconv"
 )
 
 // ErrUnsupported means that this system cannot change the user of one thread.
 var ErrUnsupported = errors.New("this system cannot run a single step as another user")
 
-// Account is a resolved user. The groups are those a login would have.
+var errNotOrdinary = errors.New("a step as another user needs an ordinary user")
+
+// Account is a resolved user. The groups are those a login would have. Windows
+// has a sign-in session in place of the numbers.
 type Account struct {
 	UID, GID uint32
 	Groups   []uint32
-}
-
-func Lookup(name string) (Account, error) {
-	found, err := user.Lookup(name)
-	if err != nil {
-		return Account{}, fmt.Errorf("lookup %q: %w", name, err)
-	}
-	names, err := found.GroupIds()
-	if err != nil {
-		return Account{}, fmt.Errorf("groups of %q: %w", name, err)
-	}
-	ids := make([]uint32, 0, len(names)+2)
-	for _, text := range append([]string{found.Uid, found.Gid}, names...) {
-		id, err := strconv.ParseUint(text, 10, 32)
-		if err != nil {
-			return Account{}, fmt.Errorf("id %q of %q: %w", text, name, err)
-		}
-		ids = append(ids, uint32(id))
-	}
-	return Account{UID: ids[0], GID: ids[1], Groups: ids[2:]}, nil
+	Session  uint32
+	Name     string
+	Home     string
 }
 
 // Do runs step as account and waits for it. The step must not start programs:
 // they would inherit the real user of this process. A goroutine that the step
 // starts runs as this process, not as account.
 func Do(account Account, step func()) error {
-	if account.UID == 0 {
-		return errors.New("a step as another user needs an ordinary user")
-	}
 	return onThread(func() (bool, error) {
 		restore, err := become(account)
 		if err != nil {

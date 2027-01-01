@@ -3330,6 +3330,10 @@ def update_turn(origin: str, token: str, action: str, manifest: dict | None = No
     """Hubs that vote update one after another: the running Hub asks the others."""
     target = {key: (manifest or {}).get(key) for key in ('build_version', 'git_commit')}
     try:
+        # REMOVE_AFTER(1280): a Hub of 1279 does not know the question and answers 401 to it.
+        status, version = http_json('GET', origin + '/version', timeout=HTTP_CALL_TIMEOUT_SECS)
+        if status == 200 and (parse_build_version((version or {}).get('build_version')) or 1280) < 1280:
+            return
         status, payload = http_json('POST', origin + UPDATE_TURN_ENDPOINT, token=token,
                                     body={'action': action, **({'target': target} if manifest else {})}, timeout=20)
     except (OSError, HTTPException) as error:
@@ -3338,7 +3342,7 @@ def update_turn(origin: str, token: str, action: str, manifest: dict | None = No
         raise RuntimeFailure(UPDATE_TURN_REFUSED + 'сервер не ответил') from None
     if status == 409:
         raise RuntimeFailure(UPDATE_TURN_REFUSED + str((payload or {}).get('detail') or 'без причины'))
-    if status != 404 and not 200 <= status < 300:  # A Hub of 1279 or older has no such question.
+    if not 200 <= status < 300:
         raise RuntimeFailure(f'{UPDATE_TURN_REFUSED}HTTP {status}')
 
 

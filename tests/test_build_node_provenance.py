@@ -115,3 +115,14 @@ def test_native_probe_verifies_embedded_document(tmp_path, monkeypatch):
     assert receipt["instructions_verified"] is True
     with pytest.raises(RuntimeError, match="Custom GPT instructions"):
         build_node.probe_node_binary(binary, commit="a" * 40, version=1234, instructions=b"wrong")
+
+
+def test_each_linux_arch_builds_the_pinned_mesh_tools_for_its_own_target():
+    assert build_node.ordered_target('amd64') == ('x86_64-unknown-linux-musl', {})
+    # ring and blake3 compile C for aarch64; rustup ships no linker for it.
+    assert build_node.ordered_target('arm64') == ('aarch64-unknown-linux-musl', {
+        'CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER': 'aarch64-linux-gnu-gcc',
+        'CC_aarch64_unknown_linux_musl': 'aarch64-linux-gnu-gcc',
+        'AR_aarch64_unknown_linux_musl': 'aarch64-linux-gnu-ar'})
+    with pytest.raises(KeyError):
+        build_node.ordered_target('riscv64')

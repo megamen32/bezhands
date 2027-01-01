@@ -54,6 +54,13 @@ func (m *memberTroubles) note(target, kind, reason string, mark uint64, now time
 	return begun
 }
 
+func (m *memberTroubles) lasts(target, kind string, now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, known := m.rows[[2]string{target, kind}]
+	return known && row.Last.Sub(row.Since) >= memberTroubleShown && now.Sub(row.Last) <= memberTroubleFresh
+}
+
 func (m *memberTroubles) clear(target, kind string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -114,7 +121,7 @@ next:
 func (m *memberTroubles) text(target string, now time.Time) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, kind := range []string{troubleQueue, troubleRights} {
+	for _, kind := range []string{troubleQueue, troubleRights, troubleSigning} {
 		row, known := m.rows[[2]string{target, kind}]
 		if known && row.Last.Sub(row.Since) >= memberTroubleShown && now.Sub(row.Last) <= memberTroubleFresh {
 			return fmt.Sprintf("for %d min: %s", int(now.Sub(row.Since).Minutes()), row.Reason)
@@ -124,6 +131,25 @@ func (m *memberTroubles) text(target string, now time.Time) string {
 		return row.Reason
 	}
 	return ""
+}
+
+// A machine asks for commands every few seconds. One refusal can be a change of
+// coordinator; a machine refused for longer would only pile commands up and run
+// them all at once later.
+const (
+	queueRefusedAfter = 10 * time.Second
+	queueRefusedFresh = 30 * time.Second
+)
+
+// queueRefusedNow says why this machine is not given its commands at present.
+func (m *memberTroubles) queueRefusedNow(target string, now time.Time) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, known := m.rows[[2]string{target, troubleQueue}]
+	if !known || row.Last.Sub(row.Since) < queueRefusedAfter || now.Sub(row.Last) > queueRefusedFresh {
+		return ""
+	}
+	return row.Reason
 }
 
 // noteMemberRights follows one heartbeat: a client may lag for a moment, but

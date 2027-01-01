@@ -12,6 +12,7 @@ import time
 import unittest
 import urllib.error
 from types import SimpleNamespace
+import contextlib
 from contextlib import ExitStack
 from unittest.mock import patch
 from node_update_fixture import release_fixture, staged_update_package
@@ -1805,6 +1806,24 @@ class TestNativeReconcileCompletedManager(unittest.TestCase):
         self.assertEqual(ends_with(hold={'reason':'unproven'},retry={'reason':'busy'}),'unproven')
         # Another run holds the lock and will write the result itself.
         self.assertIsNone(ends_with(BlockingIOError()))
+
+    def test_a_release_without_its_files_yet_is_no_failure(self):
+        def run(path,code):
+            error=urllib.error.HTTPError('https://github.com/'+update.REPOSITORY+path,code,'Not Found',None,None)
+            with tempfile.TemporaryDirectory() as d, patch.object(update,'STATE',Path(d)), patch.object(sys,'argv',['updater']), \
+                 patch.object(update,'update',side_effect=error), contextlib.redirect_stderr(io.StringIO()):
+                failed=False
+                try:
+                    update.main()
+                except urllib.error.HTTPError:
+                    failed=True
+                return failed,json.loads((Path(d)/'last-check.json').read_text())['problem']
+        failed,problem=run('/releases/download/v1280/bezhands-release-matrix.json',404)
+        self.assertFalse(failed)
+        self.assertIn('ещё не раздаются',problem)
+        # A missing feed, or a file that is refused, is a failure as before.
+        self.assertEqual(run('/releases.atom',404),(True,'HTTP Error 404: Not Found'))
+        self.assertTrue(run('/releases/download/v1280/bezhands-release-matrix.json',500)[0])
 
     def test_a_rollback_to_1279_gets_its_timer_back(self):
         with tempfile.TemporaryDirectory() as d:

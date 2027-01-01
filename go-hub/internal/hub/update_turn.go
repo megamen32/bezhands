@@ -24,8 +24,10 @@ const (
 	// A voter that is off, or behind the others, for so long holds nobody back.
 	updateAbsentAfter = 24 * time.Hour
 	updateTurnTimeout = 5 * time.Second
-	updateTurnLook    = 15 * time.Second
-	updateTurnPassed  = "уже пропустил вперёд другой сервер"
+	// How often a Hub looks at the others: until it is back, and from then on.
+	updateTurnLook   = 15 * time.Second
+	updateTurnCount  = 5 * time.Minute
+	updateTurnPassed = "уже пропустил вперёд другой сервер"
 )
 
 type updateRelease struct {
@@ -56,6 +58,9 @@ type updateTurnAnswer struct {
 	Behind    bool          `json:"behind,omitempty"`
 	Running   updateRelease `json:"running"`
 	Absent    []string      `json:"absent,omitempty"`
+	// Former is a voter of 1279: it is there, asks nobody before its own update
+	// and cannot answer. REMOVE_AFTER(1280).
+	Former bool `json:"-"`
 }
 
 type updateTurns struct {
@@ -116,6 +121,9 @@ func (t *updateTurns) finish() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.finished = true
+	if !t.back { // The turn ends all the same: the others are told on arrival.
+		t.own, t.granted = time.Time{}, false
+	}
 	return t.back
 }
 
@@ -207,6 +215,8 @@ func updateTurnRefusal(self string, group orderedElectorate, leads bool, target 
 		answer, answered := answers[id]
 		switch {
 		case id == self:
+		case answer.Former:
+			agreed++
 		case (!answered || answer.Behind) && missed(id):
 		case !answered:
 			return name(id) + " не отвечает"
@@ -255,6 +265,15 @@ func ownDisplayName() string {
 	return name[:min(64, len(name))]
 }
 
+// beforeUpdateTurns reports whether a voter that left the question unanswered
+// runs 1279 and is well. A newer one that hangs or is off does not count as one.
+// REMOVE_AFTER(1280).
+func (o *orderedControl) beforeUpdateTurns(ctx context.Context, id string) bool {
+	raw, err := o.sendMesh(ctx, id, "ordered-admission-v1")
+	var other orderedObservation
+	return err == nil && json.Unmarshal(raw, &other) == nil && other.Node == id && !other.Turns
+}
+
 // askUpdateTurn sends one question to every other voter at once.
 func (o *orderedControl) askUpdateTurn(ctx context.Context, ids []string, ask updateTurnAsk) map[string]updateTurnAnswer {
 	ctx, cancel := context.WithTimeout(ctx, updateTurnTimeout)
@@ -271,7 +290,10 @@ func (o *orderedControl) askUpdateTurn(ctx context.Context, ids []string, ask up
 			raw, err := o.sendMesh(ctx, id, map[string]any{updateTurnKey: ask})
 			var answer updateTurnAnswer
 			if err != nil || json.Unmarshal(raw, &answer) != nil || answer.Node != id || answer.Challenge != ask.Challenge {
-				return
+				if !o.beforeUpdateTurns(ctx, id) {
+					return
+				}
+				answer = updateTurnAnswer{Former: true}
 			}
 			o.turns.named(id, answer.Name)
 			mu.Lock()
@@ -406,9 +428,7 @@ func (s *Server) followsCoordinator(ctx context.Context, group orderedElectorate
 
 // followUpdateTurns keeps count of who is there and not behind, and tells the
 // others once when this Hub is back. That ends the promise they gave before.
-func (s *Server) followUpdateTurns(ctx context.Context, every time.Duration) {
-	ticker := time.NewTicker(every)
-	defer ticker.Stop()
+func (s *Server) followUpdateTurns(ctx context.Context) {
 	o := s.ordered
 	o.turns.mu.Lock()
 	o.turns.started = time.Now()
@@ -426,9 +446,18 @@ func (s *Server) followUpdateTurns(ctx context.Context, every time.Duration) {
 			return
 		case <-s.taskRuntimeStop:
 			return
-		case <-ticker.C:
+		case <-time.After(o.nextUpdateLook()):
 		}
 	}
+}
+
+// nextUpdateLook is short only while the others wait for this Hub. The count of
+// who is off runs for a day, and a turn asks everybody again before it is taken.
+func (o *orderedControl) nextUpdateLook() time.Duration {
+	if o.turns.isBack() {
+		return min(updateTurnCount, o.absentAfter()/5)
+	}
+	return updateTurnLook
 }
 
 // updateTurnHTTP is what the installer asks right before it stops this Hub, and

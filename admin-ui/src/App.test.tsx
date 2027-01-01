@@ -170,11 +170,11 @@ describe("Profiles / Instructions", () => {
     expect(screen.getByRole("link", { name: "Настройки" })).toHaveClass("active");
     expect(screen.getByRole("link", { name: "Настройки" })).toHaveAttribute("href", "#capabilities");
     const primary = within(screen.getByRole("navigation", { name: "Основная навигация" }));
-    expect(primary.getAllByRole("link")).toHaveLength(6);
+    expect(primary.getAllByRole("link")).toHaveLength(7);
     for (const [name, target] of [
       ["Обзор", "#overview"], ["Подключения", "#clients"], ["Профили", "#profiles"],
       ["Секреты", "#secrets"],
-      ["Машины и MCP", "#agents"], ["Журнал", "#calls"],
+      ["Машины и MCP", "#agents"], ["Журнал", "#calls"], ["Разрешения root", "/admin/root/"],
     ]) {
       expect(primary.getByRole("link", { name })).toHaveAttribute("href", target);
     }
