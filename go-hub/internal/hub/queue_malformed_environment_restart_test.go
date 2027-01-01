@@ -160,8 +160,8 @@ func TestDurableShellQueueIsolatesMalformedStoredEnvironmentAcrossRestart(t *tes
 		time.Sleep(40 * time.Millisecond)
 	}
 	bad := mapValue(receipts[1]["error"])
-	if bad["code"] != "invalid_queue_environment" || bad["executed"] != false {
-		t.Fatal("missing explicit safe failure receipt")
+	if bad["code"] != "queue_invalid_env" || bad["executed"] != false {
+		t.Fatalf("missing explicit safe failure receipt: expected_category=%t not_executed=%t", bad["code"] == "queue_invalid_env", bad["executed"] == false)
 	}
 	contents, err := os.ReadFile(filepath.Join(dir, "effects"))
 	if err != nil {
@@ -171,8 +171,10 @@ func TestDurableShellQueueIsolatesMalformedStoredEnvironmentAcrossRestart(t *tes
 		t.Fatal("healthy commands must execute once each; malformed command must not execute")
 	}
 	logs := logger.String()
-	if strings.Contains(logs, fixtureValue) || !strings.Contains(logs, "invalid_queue_environment") || !strings.Contains(logs, ids[1]) {
-		t.Fatal("missing safe structured operator incident or protected input leaked")
+	// The public per-task receipt identifies the rejected job; the operator
+	// log intentionally reports only the rejection category, not job inputs.
+	if strings.Contains(logs, fixtureValue) || !strings.Contains(logs, "queue_invalid_env") {
+		t.Fatal("missing safe rejection category or protected input leaked")
 	}
 	shut()
 	stopped = true
