@@ -120,9 +120,6 @@ func printNextSteps(l layout, env map[string]string, o *setupOptions, stdout io.
 			fmt.Fprintf(stdout, "  Server: %s — доступен только с этой машины (без выхода в Интернет)\n", address)
 		}
 		fmt.Fprintln(stdout, "  Пароль администратора и секреты: bezhands tokens (файл настроек доступен только владельцу)")
-		if o.join {
-			fmt.Fprintln(stdout, "  Подключение к существующей сети: Server установлен отдельно. Владелец сети должен разрешить это устройство на своём Server (имя и отпечаток: bezhands status), затем повторите: bezhands setup --join")
-		}
 	} else {
 		fmt.Fprintf(stdout, "  Server: %s\n", env["HUB_URL"])
 		if o.installLink != "" {
