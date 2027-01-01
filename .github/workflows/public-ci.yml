@@ -714,6 +714,14 @@ jobs:
         # No call may run twice, and a new one must work as soon as some Hub leads,
         # also after all three were killed at once.
         sudo unshare -n python3 -B tests/e2e/node/floating_mesh.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+    - name: Refuse floating MCP with different OAuth secrets on eligible leaders
+      if: matrix.suite == 'restart-upgrade'
+      timeout-minutes: 4
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'sudo rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        sudo unshare -n python3 -B tests/e2e/node/floating_mesh.py "$fixture/bin/gptadmin-node" "$fixture/bin" --different-keys
     - name: Gate publication on a Hub that hangs as a whole
       if: matrix.suite == 'restart-upgrade'
       timeout-minutes: 5
@@ -823,6 +831,14 @@ jobs:
         tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture" bin/gptadmin-node bin/shellmcp
         python3 tests/e2e/node/peer_run.py "$fixture/bin/gptadmin-node"
         python3 tests/e2e/node/access_tree_run.py "$fixture/bin/gptadmin-node" "$fixture/bin/shellmcp"
+    - name: Verify a provisioned entry watcher runs without an enable switch
+      if: matrix.suite == 'ordered'
+      timeout-minutes: 4
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'sudo rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        sudo unshare -n python3 -B tests/e2e/node/entry_watch_defaults.py "$fixture/bin/gptadmin-node" "$fixture/bin"
     - name: Verify the accepted Node package is unchanged
       run: |
         python3 tools/ci_node_acceptance.py unchanged --archive "$NODE_ARCHIVE" --source "$GITHUB_SHA" \

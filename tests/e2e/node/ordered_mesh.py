@@ -21,6 +21,9 @@ import time
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
+
+LEAF_IP = '192.0.2.6'
+
 def run(*args, **kw):
     return sp.run(args, check=True, capture_output=True, **kw).stdout
 
@@ -48,7 +51,7 @@ def stop(proc):
         proc.wait()
 
 
-def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False, member_urls=(), standby=False):
+def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False, member_urls=(), standby=False, entry=False):
     try:
         assert os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino
     except PermissionError:
@@ -64,7 +67,8 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
     run("ip","addr","add","192.0.2.1/24","dev","lan")
     run("ip","link","set","lan","up")
     namespaces = []
-    for i in range((3 if third_member else 2) + standby):
+    member_count = (3 if third_member else 2) + standby
+    for i in range(member_count + entry):
         keeper = sp.Popen(["unshare","-n","sleep","infinity"])
         stack.callback(stop, keeper)
         path = f"/proc/{keeper.pid}/ns/net"
@@ -76,7 +80,8 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         run("ip","link","set",host,"master","lan")
         run("ip","link","set",host,"up")
         run(*ns,"ip","link","set","lo","up")
-        run(*ns,"ip","addr","add",f"192.0.2.{i+2}/24","dev","peer")
+        address = LEAF_IP if i == member_count else f"192.0.2.{i+2}"
+        run(*ns,"ip","addr","add",f"{address}/24","dev","peer")
         run(*ns,"ip","link","set","peer","up")
         namespaces.append((ns,path))
     @contextmanager
@@ -108,7 +113,6 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
     domain = keygen(root/"domain.key")
     # A third member is the fleet shape: the writer, a loopback-only member no
     # ingress can route to, and the reader that owns the public ingress.
-    entry = os.environ.get('GPTADMIN_QA_LEAF_ENTRY') == '1'
     names = "abc" if third_member else "ab"
     priorities = (0, 2, 1) if third_member else (0, 1)
     nodes = []
@@ -154,7 +158,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         leaf = root/'leaf'
         leaf.mkdir(mode=0o700)
         edge = dict(name='edge', node_id=keygen(leaf/'node.key'), roles=['leaf'], priority=3,
-                    addrs_hint=['192.0.2.1:4103'])
+                    addrs_hint=[f'{LEAF_IP}:4103'])
         (root/'draft').write_text(json.dumps(dict(draft, nodes=[nodes[0], edge])))
         (leaf/'signed').write_bytes(run(signer,'sign',root/'draft','--key',root/'domain.key'))
         draft.update(serial=2, nodes=nodes+[edge]+spare)
