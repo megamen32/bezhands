@@ -1,60 +1,40 @@
-name: Managed peer focused units
+name: Focused archived Node task receipt regression
+run-name: ${{ inputs.operation_key }}
 on:
   workflow_dispatch:
+    inputs:
+      operation_key:
+        type: string
+        required: true
 permissions:
   contents: read
-concurrency:
-  group: managed-peer-focused-${{ github.ref }}
-  cancel-in-progress: false
 jobs:
   focused:
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
-          go-version: 1.27.2
-          cache: false
-      - name: Selected pure units within finite native limits
-        shell: bash
+          persist-credentials: false
+      - name: Install and verify bubblewrap
         run: |
-          set -euo pipefail
-          area="$RUNNER_TEMP/gptadmin-focused"
-          disk="$RUNNER_TEMP/gptadmin-focused.ext4"
-          # Existing public cloud envelope: finite 14GiB disk. Server100's
-          # independent 512MiB temp profile is unchanged, never bypassed.
-          truncate -s 14G "$disk"
-          mkfs.ext4 -q -m 0 "$disk"
-          mkdir -p "$area"
-          sudo mount -o loop "$disk" "$area"
-          trap 'sudo umount "$area"; rm -f "$disk"' EXIT
-          sudo chown "$(id -u):$(id -g)" "$area"
-          mkdir -p "$area/cache" "$area/modules" "$area/tmp"
-          go_binary="$(command -v go)"
-          sudo systemd-run --quiet --pipe --wait --collect --uid="$(id -u)" \
-            --property=CPUQuota=100% --property=MemoryHigh=512M --property=MemoryMax=1G \
-            --property=MemorySwapMax=0 --property=TasksMax=128 --property=IOWeight=10 \
-            --property="WorkingDirectory=$GITHUB_WORKSPACE/go-hub" \
-            /usr/bin/env GOMAXPROCS=1 GOMEMLIMIT=384MiB GOTOOLCHAIN=local CGO_ENABLED=0 \
-            GOCACHE="$area/cache" GOMODCACHE="$area/modules" GOTMPDIR="$area/tmp" TMPDIR="$area/tmp" \
-            /usr/bin/timeout --signal=TERM --kill-after=5s 150s \
-            /bin/bash -c 'set -euo pipefail
-              cd "$2/go-hub"
-              "$1" test -json -p 1 -parallel 1 -count=1 -mod=readonly -timeout=35s \
-                -run "^(TestManagedNode|TestConnection|TestChildScope|TestTaskControlsPrune|TestTaskReadSnapshotWhileWriterHeld|TestShellQueueEnvelope|TestTaskDispatchRequeuesFailedCommit)" ./internal/hub | tee "$3/selected-hub.jsonl"
-              cd "$2/go-shellmcp"
-              "$1" test -json -p 1 -parallel 1 -count=1 -mod=readonly -timeout=20s \
-                -run "^(TestAgentMemoryREST|TestScoped)" ./internal/mcpclient | tee "$3/selected-memory.jsonl"
-              "$1" test -json -p 1 -parallel 1 -count=1 -mod=readonly -timeout=20s \
-                -run "^(TestQueueResponse)" ./internal/hub | tee "$3/selected-queue-reader.jsonl"
-            ' -- "$go_binary" "$GITHUB_WORKSPACE" "$area"
-          python3 - "$area/selected-hub.jsonl" "$area/selected-memory.jsonl" "$area/selected-queue-reader.jsonl" <<'PY'
-          import json,sys
-          events=[json.loads(line) for path in sys.argv[1:] for line in open(path) if line.startswith('{')]
-          passes=[e['Test'] for e in events if e.get('Action')=='pass' and e.get('Test')]
-          assert sum(e.get('Action')=='pass' and not e.get('Test') for e in events)==3
-          for expected in ['TestManagedNodeConnectionPath','TestManagedNodeConnectionRefusesLegacyAndBusyPeers','TestManagedNodeConnectionRefusesForeignProfileAndSecondHop','TestManagedNodeConnectionPreservesOwnerSessionAndNoContent','TestManagedNodeLocalExecuteMethodAndHeaders','TestConnectionOwnerRejectsOtherWideAndUnboundProfiles','TestConnectionOwnerParentShellCannotBypassPrivateRef','TestConnectionOwnerLegacyAndDisabledSemantics','TestConnectionProbeReturnsLegacyVerdictWithoutSession','TestConnectionProbeDoesNotForwardToBusyPeer','TestConnectionProbeKeepsOwnerAndRoutingFences','TestShellQueueEnvelopeLegacyRefusesBeforeLease','TestShellQueueEnvelopeEncodingFailureBeforeLease','TestShellQueueEnvelopeBounds','TestTaskDispatchRequeuesFailedCommit','TestQueueResponseReadsLargeEnvelope','TestQueueResponseRejectsOverflowAndReadFailure','TestQueueResponseClosesOriginalBody','TestTaskControlsPruneUsesCoveringDoneIndex','TestTaskControlsPrunePreservesActiveRecentAndBoundaryRecords','TestTaskReadSnapshotWhileWriterHeld','TestAgentMemoryRESTPreservesScopeAndCallerArgs','TestAgentMemoryRESTBoundsListsAndAuditWithoutFallback','TestAgentMemoryRESTRefusesRedirectAndNoSecretErrors','TestAgentMemoryRESTSchemaAndFailureAreTruthful','TestAgentMemoryRESTGenericBackendErrorRemainsError','TestScopedHTTPNamespaceSupportsBoundedMultiServerStartup','TestScopedHTTPBusyRefusesBeforePartitionAndPayload']:
-              assert expected in passes, expected
-          print(json.dumps({'selected_passes':len(passes),'runtime_acceptance':False}))
-          PY
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -iname '*microsoft*' -delete 2>/dev/null || true
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y bubblewrap
+          bwrap --unshare-user --unshare-net --uid 0 --gid 0 --cap-drop ALL --ro-bind / / --dev /dev python3 -c 'import socket; socket.socket().bind(("127.0.0.1", 18443))'
+      - name: Read through unchanged 1280-dev.2 into published 1279
+        run: |
+          archive=bezhands-full-linux-amd64.tar.gz
+          fixture=$(mktemp -d "$RUNNER_TEMP/receipt-red.XXXXXX")
+          fetch() {
+            local tag=$1 sha=$2
+            mkdir "$fixture/$tag"
+            curl --fail --silent --show-error --location --retry 2 --max-time 60 \
+              "https://github.com/megamen32/bezhands/releases/download/$tag/$archive" -o "$fixture/$tag/$archive"
+            (cd "$fixture/$tag" && printf '%s  %s\n' "$sha" "$archive" | sha256sum --check)
+            tar -xzf "$fixture/$tag/$archive" -C "$fixture/$tag" bin/gptadmin-node
+          }
+          candidate=v1280-dev.2-43611aef2f98
+          fetch "$candidate" fdcf2b577560621ddb822249aca34e86df3704c1a242b165606b6983408d77f1
+          fetch v1279 c4ccc75ad748f5b1012e24f0089300b5394e098f88c65a7279ad06388355ed7e
+          python3 -B tests/e2e/node/peer_run.py "$fixture/$candidate/bin/gptadmin-node" --protocol mcp --task-owner "$fixture/v1279/bin/gptadmin-node"
