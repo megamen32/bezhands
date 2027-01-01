@@ -928,7 +928,7 @@ it("offers the token issue action up front and explains how to use the result", 
 
   // the form explains the granted scopes and the paste target
   expect(screen.getByText("gptadmin.read gptadmin.inspect")).toBeInTheDocument();
-  expect(screen.getByText("Добавьте этот заголовок в поле headers нужного сервера в файле mcp.json:")).toBeInTheDocument();
+  expect(screen.getByText("gptadmin.read gptadmin.inspect").parentElement).toHaveTextContent("Добавьте этот заголовок в поле headers нужного сервера в файле mcp.json:");
 
   await userEvent.selectOptions(screen.getByDisplayValue("Только чтение"), "full");
   expect(screen.getByText("gptadmin.read gptadmin.exec")).toBeInTheDocument();

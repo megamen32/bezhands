@@ -79,7 +79,8 @@ it("opens the journal of one connection from its address and resets to the whole
   window.history.replaceState(null, "", "#calls?connection=c1");
   const request = serve();
   render(<CallsScreen />);
-  expect(await screen.findByText("Показаны команды одного подключения: Codex.")).toBeInTheDocument();
+  const connectionLink = await screen.findByRole("link", { name: "Открыть подключение" });
+  await waitFor(() => expect(connectionLink.parentElement).toHaveTextContent("Показаны команды одного подключения: Codex."));
   expect(String(request.mock.calls[0][0])).toContain("connection=c1");
   expect(screen.getByRole("link", { name: "Открыть подключение" })).toHaveAttribute("href", "#clients?client=c1");
   await userEvent.click(screen.getByRole("button", { name: "Сбросить" }));

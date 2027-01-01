@@ -1,6 +1,6 @@
 import { t } from "./i18n";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { formatTimestamp } from "./ui/format";
+import { formatTimestamp, timestampTitle } from "./ui/format";
 import { ErrorNotice, PageHeader, StatusBadge } from "./ui/Primitives";
 
 type AuditEvent = { time?: string; name?: string; fields?: Record<string, unknown> };
@@ -145,7 +145,7 @@ export default function AuditScreen() {
     <ErrorNotice message={error} />
     <section className="card audit-native-list">
       {filteredEvents.length === 0 && !loading ? <div className="compact-empty"><strong>{t("audit.empty")}</strong><span>{t("audit.empty-description")}</span></div> : filteredEvents.map((event, index) => <article className="audit-native-row" key={`${event.time}-${event.name}-${index}`}>
-        <div className="audit-native-head"><span className="job-state">{event.name || t("audit.event")}</span><time>{formatTimestamp(event.time)}</time></div>
+        <div className="audit-native-head"><span className="job-state">{event.name || t("audit.event")}</span><time title={timestampTitle(event.time)}>{formatTimestamp(event.time)}</time></div>
         <div className="audit-native-fields">{shownFields[index].map(([key, value]) => <div key={key}><span>{key}</span><strong>{displayField(value)}</strong></div>)}</div>
         {Object.keys(event.fields ?? {}).length > shownFields[index].length && <details className="audit-event-details"><summary>{t("audit.event-details", { event: event.name || t("audit.event") })}</summary><dl className="meta-grid">{Object.entries(event.fields ?? {}).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{displayField(value)}</dd></div>)}</dl></details>}
       </article>)}
