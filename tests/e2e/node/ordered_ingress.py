@@ -40,6 +40,8 @@ http {{
   {render('map.conf.in')}
   log_format route '$upstream_addr $uri $status';
   access_log {root}/writer.log route;
+  log_format probe '$arg_ordered_probe $upstream_addr $status';
+  access_log {root}/writer-probes.log probe if=$arg_ordered_probe;
   server {{
     listen 192.0.2.3:4447;
     {render('server.conf.in')}
