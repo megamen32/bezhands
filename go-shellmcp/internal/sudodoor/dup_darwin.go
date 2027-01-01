@@ -2,4 +2,5 @@ package sudodoor
 
 import "golang.org/x/sys/unix"
 
-func dup(from, to int) error { return unix.Dup2(from, to) }
+// Dup makes to another name of from.
+func Dup(from, to int) error { return unix.Dup2(from, to) }

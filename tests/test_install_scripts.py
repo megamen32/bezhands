@@ -107,6 +107,7 @@ def test_install_without_tty_falls_back_to_silent_setup(tmp_path, silent_env):
     out = result.stdout + result.stderr
     assert result.returncode == 0, out
     assert '--silent' in (tmp_path / 'args').read_text().splitlines()
+    assert r'\n✅' not in out
     if silent_env:
         assert 'Терминала нет' not in out
     else:

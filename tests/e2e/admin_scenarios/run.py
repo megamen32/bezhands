@@ -213,6 +213,38 @@ def from_phone(page, _site, _mcp):
         no_sideways_scroll(page)
 
 
+SEND = """async ([target, count]) => {
+  const send = (context) => fetch('/mcp-relay/call', {method: 'POST', headers: {'Content-Type': 'application/json', ...context && {'X-GPTAdmin-Context': context}},
+    body: JSON.stringify({target, tool: 'shell_exec', background: true, arguments: {cmd: 'true', timeout: 600}})});
+  const first = await send(), {context} = first.status === 428 ? await first.json() : {};
+  for (let i = first.ok ? 1 : 0; i < count; i++) if (!(await send(context)).ok) throw new Error('not queued');
+}"""
+
+
+@scenario(14, "Отменить команды, которые ждут выключенную машину")
+def cancel_waiting(page, _site, _mcp):
+    page.evaluate(SEND, ["shell:old-laptop", 3])
+    waiting = machine(page, "old-laptop").get_by_role("region", name="Команды в очереди")
+    expect(waiting).to_contain_text("Ждут машину: 3 команды")
+    page.evaluate(SEND, ["shell:old-laptop", 1])  # sent after the owner saw the number
+    waiting.get_by_role("button", name="Отменить все не начатые").click()
+    page.get_by_role("dialog", name="Отменить: 3 команды?").get_by_role("button", name="Отменить команды").click()
+    expect(waiting).to_contain_text("Отменено: 3 команды. Они не выполнялись.")
+    expect(waiting).to_contain_text("Ждут машину: 1 команда.")
+
+
+@scenario(15, "Найти разрешения root и вернуться")
+def root_and_back(page, _site, _mcp):
+    for viewport in (DESKTOP, PHONE):
+        page.set_viewport_size(viewport)
+        for name, heading in (("Разрешения root", "Запросов нет"), ("Обзор", "Обзор")):
+            if viewport == PHONE:
+                page.get_by_role("button", name="Открыть меню").click()
+            page.get_by_role("link", name=name, exact=True).click()
+            expect(page.get_by_role("heading", name=heading, exact=True).first).to_be_visible()
+            no_sideways_scroll(page)
+
+
 def no_sideways_scroll(page):
     extra = page.evaluate("Math.max(document.documentElement.scrollWidth, ...[...document.querySelectorAll('main')].map((m) => m.scrollWidth)) - innerWidth")
     assert extra <= 0, f"{page.url} is {extra} px wider than the screen"

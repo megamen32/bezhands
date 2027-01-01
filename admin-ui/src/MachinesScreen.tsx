@@ -8,6 +8,7 @@ import { formatTimestamp } from "./ui/format";
 import { groupPhysicalMachines } from "./physicalMachines";
 import MachineSummary from "./MachineSummary";
 import RecentCalls from "./RecentCalls";
+import WaitingCommands from "./WaitingCommands";
 import McpTools from "./McpTools";
 import "./MachinesScreen.css";
 
@@ -178,6 +179,7 @@ export default function MachinesScreen() {
           <div className="v2-machine-section-heading"><h2 id="machine-running-title">Сейчас выполняется</h2><a href={`#jobs?${canonical ? "machine_id" : "server_id"}=${encodeURIComponent(selected)}`} className="v2-text-button">Все задачи</a></div>
           {canonical ? <TaskList key={selected + ":" + revision} compact initialFilters={{ machine_id: selected, bucket: "active" }} /> : (running && running.length > 0 ? <>{running.map((job) => <article key={job.id} className="v2-machine-job"><span className="v2-machine-job-mark" aria-hidden="true">⌘</span><div className="v2-machine-job-copy"><strong>{job.tool}</strong><span>Клиент: нет данных · Длительность: нет данных</span>{job.createdAt !== undefined && <span>Создано {formatTimestamp(job.createdAt)}</span>}</div><a className="v2-text-button" href={`#jobs?server_id=${encodeURIComponent(selected)}&job_id=${encodeURIComponent(job.id)}`} aria-label={`Открыть задачу ${job.tool}`}>Открыть</a></article>)}<p className="v2-machine-running-note">Остановка: нет данных</p></> : <div className="v2-machine-no-jobs">нет данных{running !== null && <span>В доступном снимке нет выполняющихся задач.</span>}</div>)}
         </section>
+        {canonical && machine.primaryTarget && <WaitingCommands key={machine.primaryTarget + ":" + revision} target={machine.primaryTarget} machine={machine.name} />}
         {canonical && <RecentCalls key={selected} filter={{ machine: (machine.primaryTarget ?? selected).replace(/^shell:/, "") }} all="Все команды на этой машине" />}
         <section className="v2-machine-mcps" aria-labelledby="machine-mcps-title">
           <div className="v2-machine-section-heading"><h2 id="machine-mcps-title">MCP на этой машине{mcps.length > 0 || scopedInventory?.data?.complete ? ` · ${mcps.length}` : ""}</h2><label className="v2-search"><span className="v2-visually-hidden">Поиск MCP и инструментов</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Поиск MCP" /></label></div>

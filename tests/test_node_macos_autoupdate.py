@@ -177,6 +177,13 @@ class MacNodeUpdaterTests(unittest.TestCase):
                             updater.main()
                 self.assertEqual(json.loads((root / 'last-check.json').read_text())['problem'], 'no release')
 
+    def test_a_release_without_its_files_yet_is_named_so(self):
+        missing = urllib.error.HTTPError('https://github.com/megamen32/bezhands/releases/download/v1280/a', 404, 'Not Found', None, None)
+        with tempfile.TemporaryDirectory() as temp, patch.object(updater, 'ROOT', Path(temp)), \
+             patch.object(updater, 'update', side_effect=missing), patch.object(updater, 'full_unloaded', return_value=False):
+            updater.main()
+            self.assertIn('ещё не раздаются', json.loads((Path(temp) / 'last-check.json').read_text())['problem'])
+
     def test_large_release_window_is_read_in_bounded_pages(self):
         # Local read/selection logic only. A 100-release response exceeds the
         # wire budget, while each 20-release page remains below that budget.

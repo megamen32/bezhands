@@ -7,6 +7,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"slices"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/authority/originalenvelope"
 )
@@ -93,4 +96,29 @@ func VerifyOffer(key ed25519.PublicKey, machine, job, signature string) bool {
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(signature)
 	return err == nil && len(raw) == ed25519.SignatureSize && len(key) == ed25519.PublicKeySize && machine != "" && job != "" &&
 		ed25519.Verify(key, offerBytes(machine, job), raw)
+}
+
+const rootLabel = "bezhands-root/1\x00"
+
+// RootField carries a root permit beside a queued command.
+const RootField = "root_permit"
+
+// SignRoot is the owner's answer for one job on one machine, for a machine
+// whose root service trusts only this signature and not its own client.
+func SignRoot(key ed25519.PrivateKey, machine, job string, until time.Time) string {
+	if len(key) != ed25519.PrivateKeySize || machine == "" || job == "" {
+		return ""
+	}
+	end := strconv.FormatInt(until.Unix(), 10)
+	return end + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(rootLabel+machine+"\x00"+job+"\x00"+end)))
+}
+
+// VerifyRoot returns when the permit ends.
+func VerifyRoot(key ed25519.PublicKey, machine, job, permit string) (time.Time, bool) {
+	end, signature, _ := strings.Cut(permit, ".")
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(signature)
+	seconds, bad := strconv.ParseInt(end, 10, 64)
+	ok := err == nil && bad == nil && len(raw) == ed25519.SignatureSize && len(key) == ed25519.PublicKeySize && machine != "" && job != "" &&
+		ed25519.Verify(key, []byte(rootLabel+machine+"\x00"+job+"\x00"+end), raw)
+	return time.Unix(seconds, 0), ok
 }

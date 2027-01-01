@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/osuser"
 )
 
 func TestFileTransferPrivilegedUploadInheritsParentOwnership(t *testing.T) {
-	if !processIsPrivileged() {
+	if !osuser.Privileged() {
 		t.Skip("requires an isolated privileged filesystem test")
 	}
 	s, dir := transferTestServer(t)

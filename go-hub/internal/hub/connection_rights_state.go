@@ -347,6 +347,7 @@ func (s *Server) nodeConnectionRightsHTTP(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusConflict, map[string]any{"detail": "writer required"})
 		return
 	}
+	s.noteSigner(member.Name, r.URL.Query().Get("signer"))
 	if known, revision := r.URL.Query().Get("known"), s.settledConnectionRights(); !standby && known != "" && known == revision {
 		writeJSON(w, http.StatusOK, connectionRightsBundle{Schema: 1, Revision: revision, Unchanged: true})
 		return
@@ -409,7 +410,7 @@ func (s *Server) settledConnectionRights() string {
 // access gate, and a request already holds the shared one.
 func (s *Server) pullConnectionRights(client *http.Client, writer string, sync bool) {
 	known, _ := s.connectionRights.current()
-	query := "?known=" + url.QueryEscape(known.Revision)
+	query := "?known=" + url.QueryEscape(known.Revision) + s.signerQuery()
 	var reported map[string]standbySignIn
 	if s.localStandby() {
 		var report string

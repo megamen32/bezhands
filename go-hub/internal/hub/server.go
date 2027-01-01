@@ -457,6 +457,7 @@ var hubSettingRegistry = []hubSettingDefinition{
 	{Key: childCallWaitSetting, Type: "integer", Category: "jobs", Title: "Сколько ждать ответа дочернего MCP", Description: "Сколько секунд вызов дочернего сервера по его прямому адресу ждёт окончательный ответ, прежде чем вернуть номер задачи. Ответ приходит целиком и клиенту с потоком, и клиенту без потока. Машина сама прерывает вызов дочернего сервера через EXEC_TIMEOUT, по умолчанию 300 секунд.", Default: 330, Minimum: intPtr(1), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 19},
 	{Key: "orphan_shell_job_min_age_seconds", Type: "integer", Category: "jobs", Title: "Когда потерянная команда считается сорвавшейся", Description: "Если машина перестала сообщать о команде, хаб отметит её ошибкой не раньше этого срока и не раньше её собственного срока плюс 5 минут.", Default: 900, Minimum: intPtr(300), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 20},
 	{Key: "audit_max_events", Type: "integer", Category: "audit", Title: "Audit events в памяти", Description: "Максимальное число последних audit events, удерживаемых Hub в памяти.", Default: 500, Minimum: intPtr(100), Maximum: intPtr(50000), Unit: "events", RestartRequired: false, Advanced: true, Order: 10},
+	{Key: "audit_history_max_mb", Type: "integer", Category: "audit", Title: "Размер старого аудита на диске", Description: "Файл аудита больше 32 MB сжимается в фоне. Сжатые части сверх этого размера удаляются, начиная со старых.", Default: 500, Minimum: intPtr(10), Maximum: intPtr(1 << 20), Unit: "MB", RestartRequired: false, Advanced: true, Order: 11},
 	{Key: "audit_security_events", Type: "integer", Category: "audit", Title: "События безопасности в журнале", Description: "Сколько последних входов, открытий секретов и изменений защиты просматривает журнал. Сам файл не обрезается.", Default: 5000, Minimum: intPtr(100), Maximum: intPtr(20000), Unit: "events", RestartRequired: false, Advanced: true, Order: 12},
 	{Key: "vault_outbox_max_events", Type: "integer", Category: "audit", Title: "Secret audit backlog", Description: "Максимум ожидающих операций аудита секретов; при заполнении новые операции не выдаются исполнителю до освобождения места.", Default: 10000, Minimum: intPtr(1), Maximum: intPtr(100000), Unit: "events", RestartRequired: false, Advanced: true, Order: 11},
 	{Key: "shell_queue_long_poll_seconds", Type: "integer", Category: "transport", Title: "Ожидание команды на машине", Description: "Сколько секунд клиент держит один запрос за следующей командой. Переменная MCP_RELAY_POLL_MAX_TIMEOUT остаётся верхней границей.", Default: 55, Minimum: intPtr(5), Maximum: intPtr(120), Unit: "seconds", RestartRequired: false, Order: 10},
@@ -465,8 +466,8 @@ var hubSettingRegistry = []hubSettingDefinition{
 	{Key: "file_transfer_expiry_seconds", Type: "integer", Category: "transport", Title: "Срок передачи файла", Description: "Сколько действует начатая передача.", Default: transferlimits.DefaultExpirySeconds, Minimum: intPtr(transferlimits.MinExpirySeconds), Maximum: intPtr(transferlimits.MaxExpirySeconds), Unit: "seconds", RestartRequired: false, Order: 70},
 	{Key: "shell_queue_retry_seconds", Type: "integer", Category: "transport", Title: "Повтор после потери связи", Description: "Через сколько секунд клиент снова обращается к хабу после ошибки.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(300), Unit: "seconds", RestartRequired: false, Order: 20},
 	{Key: connectionRightsTTLSetting, Type: "integer", Category: "agent_lifecycle", Title: "Отозванный доступ без связи с ведущим", Description: "Сколько часов узел, отрезанный от ведущего, ещё может принимать отозванное за это время подключение. При связи отзыв доходит примерно за минуту. Для OAuth не дольше срока токена (12 часов); для постоянных токенов срок проверяет исполнитель узла. Задаётся на каждом узле, который может стать ведущим.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 30},
-	{Key: "shell_spool_retention_hours", Type: "integer", Category: "storage", Title: "Хранение spool/output", Description: "Срок ответов до 64 KB. Более длинный ответ хранится меньше: 1 MB 18 часов при сроке 72 часа, 50 MB 2,5 часа, но не меньше часа. Отметка о выполненной команде остаётся на весь срок.", Default: 72, Minimum: intPtr(1), Maximum: intPtr(2160), Unit: "hours", RestartRequired: false, Order: 10},
-	{Key: "shell_storage_max_mb", Type: "integer", Category: "storage", Title: "Максимум ShellMCP storage", Description: "Общий лимит spool/outbox/audit/backups. 0 = автоматически min(5% filesystem, 500 MB). Пятая часть всегда остаётся резервным копиям файлов, две пятых истории команд. Журнал вызовов считается отдельно.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(10240), Unit: "MB", RestartRequired: false, Advanced: true, Order: 20},
+	{Key: "shell_spool_retention_hours", Type: "integer", Category: "storage", Title: "Хранение spool/output", Description: "Срок ответов и вывода команд до 64 KB. Более длинный ответ хранится меньше: 1 MB 18 часов при сроке 72 часа, 50 MB 2,5 часа, но не меньше часа. Отметка о выполненной команде остаётся на весь срок.", Default: 72, Minimum: intPtr(1), Maximum: intPtr(2160), Unit: "hours", RestartRequired: false, Order: 10},
+	{Key: "shell_storage_max_mb", Type: "integer", Category: "storage", Title: "Максимум ShellMCP storage", Description: "Общий лимит spool/outbox/audit/backups. 0 = автоматически min(5% filesystem, 500 MB). Пятая часть всегда остаётся резервным копиям файлов, две пятых истории команд. Аудит выполнения сжимается и занимает не больше пятой части. Журнал вызовов считается отдельно.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(10240), Unit: "MB", RestartRequired: false, Advanced: true, Order: 20},
 	{Key: "call_journal_enabled", Type: "boolean", Category: "storage", Title: "Журнал вызовов", Description: "Каждая машина хранит у себя, что её просили выполнить: команду или аргументы, кто, когда и чем кончилось. Выключение не удаляет уже записанное. Переменная SHELLMCP_CALL_JOURNAL на машине важнее.", Default: true, RestartRequired: false, Order: 21},
 	{Key: "call_journal_max_mb", Type: "integer", Category: "storage", Title: "Размер журнала вызовов на машине", Description: "Сжатые файлы сверх этого размера удаляются, начиная со старых. 0 = автоматически 250 MB, на маленьком диске 2,5% его объёма. Своя папка и размер для одной машины: SHELLMCP_CALL_JOURNAL_DIR и SHELLMCP_CALL_JOURNAL_MAX_MB.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(1 << 20), Unit: "MB", RestartRequired: false, Order: 22},
 	{Key: "shell_outbox_backoff_base_seconds", Type: "integer", Category: "transport", Title: "Outbox backoff base", Description: "Базовая задержка экспоненциального retry отправки результатов ShellMCP.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(600), Unit: "seconds", RestartRequired: false, Advanced: true, Order: 30},
@@ -587,7 +588,8 @@ type shellJob struct {
 	ApprovalActor             string               `json:"-"`
 	ApprovalProfileID         string               `json:"-"`
 	FilesystemACL             *filesystemACLPolicy `json:"filesystem_acl,omitempty"`
-	releasedAt                float64              // when the owner allowed it, zero without a question
+	WaitLimit                 float64              `json:"wait_limit,omitempty"`  // seconds in the queue, 0: request_ttl_seconds
+	ReleasedAt                float64              `json:"released_at,omitempty"` // when the owner allowed it, zero without a question
 	rootStored                bool                 // it waits for the owner in a file of its own
 	RootAllowed               bool                 `json:"root_allowed,omitempty"` // the owner was asked and stands behind root here
 	rootOnce                  bool                 // they answered for this very command, so a closed permission does not matter
@@ -2035,6 +2037,7 @@ func (s *Server) ServeWithReader(ctx context.Context, listener net.Listener, sta
 	}
 	log.Printf("gptadmin go hub listening addr=%s config_dir=%s public_dir=%s", s.cfg.Addr, s.cfg.ConfigDir, s.cfg.PublicDir)
 	go s.registryCleanupLoop()
+	go s.auditRotationLoop()
 	s.loadConnectionRights()
 	s.startMembershipLoops()
 	defer s.stopMembershipLoops()
@@ -2240,6 +2243,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/admin/api/update", s.requireCtl(s.adminTriggerUpdate))
 	mux.HandleFunc("/admin/api/jobs", s.requireCtl(s.adminJobs))
 	mux.HandleFunc("/admin/api/tasks/", s.requireCtl(s.adminTaskReceipt))
+	mux.HandleFunc("/admin/api/waiting", s.requireCtl(s.adminWaitingCommands))
 	mux.HandleFunc("/admin/api/mcp/tool", s.requireCtl(s.adminMCPTool))
 	mux.HandleFunc("/admin/api/calls", s.requireCtl(s.adminCalls))
 	mux.HandleFunc("/admin/api/audit", s.requireCtl(s.adminAudit))
@@ -3654,7 +3658,6 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get(selfEnrollTokenHeader) != "" {
 			s.touchShellPollLocked(name, r)
 		}
-		local := s.localExecutors["shell:"+name] != nil && tokenMatches(r, s.localExecutorTokens["shell:"+name])
 		allowed := s.executorOwnsQueueCredentialLocked(r, name)
 		credentialClass := durableProbeNoCredential
 		if !allowed {
@@ -3670,20 +3673,8 @@ func (s *Server) queue(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "unauthorized"})
 			return
 		}
-		if origin != "" && local {
-			// The writer answers for its own queue. Its silence must not stop this
-			// Hub's executor from taking work that is already queued here.
-			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-			defer cancel()
-			answer := httptest.NewRecorder()
-			s.proxyMemberRequest(answer, r.WithContext(ctx), origin, true)
-			if answer.Code < http.StatusInternalServerError {
-				maps.Copy(w.Header(), answer.Header())
-				w.WriteHeader(answer.Code)
-				_, _ = w.Write(answer.Body.Bytes())
-				return
-			}
-		}
+		// The writer's refusal reaches the executor with the poll itself. It must
+		// not stop the executor from taking work that is already queued here.
 		writeJSON(w, http.StatusOK, map[string]any{"durable_accept": 1})
 		return
 	}
@@ -4380,6 +4371,19 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 			} else if stopped && job.Status == taskAwaitingRoot {
 				writeJSON(w, http.StatusConflict, map[string]any{"detail": "root waits for the owner"})
 				return
+			}
+		}
+		if job.Status == "queued" {
+			// The machine took the offer in time, but may have been away since,
+			// or was updated with it. It starts only after this answer.
+			if job.overdue() {
+				change := s.beginTaskMutationLocked(job.ID)
+				s.expireRequestLocked(job.ID)
+				if err := change.commit(); err != nil {
+					writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "task state unavailable; retry"})
+					return
+				}
+				s.cond.Broadcast()
 			}
 		}
 		if job.Status == "queued" {
@@ -7166,6 +7170,9 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 		job.Cwd = firstString(args, "cwd")
 		job.Timeout = intFromAny(args["timeout"])
 		job.Env = mapValue(args["env"])
+		if !background && job.Timeout > 0 {
+			job.WaitLimit = float64(max(job.Timeout, minCommandWait))
+		}
 	}
 	if len(requestKeys) > 0 {
 		job.RequestKey = requestKeys[0]
@@ -7206,6 +7213,10 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	if refusal := s.restartRefusalLocked(server); refusal != nil && binding.admissionSelector == "" {
 		s.mu.Unlock()
 		return refusal
+	}
+	if reason := s.memberTroubles.queueRefusedNow("shell:"+server, s.now()); reason != "" && s.localExecutors["shell:"+server] == nil {
+		s.mu.Unlock()
+		return unavailableExecutorQueue("not executed and not queued: " + reason)
 	}
 	attach := r != nil && r.Context().Value(adminMCPAttachKey{}) != nil
 	if attach {
@@ -8754,6 +8765,7 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminLogout(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: adminSessionCookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: isSecureRequest(r) || strings.HasPrefix(s.origin(r), "https://"), SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: rootViewerCookie, Path: rootPagePath, MaxAge: -1, HttpOnly: true, Secure: isSecureRequest(r) || strings.HasPrefix(s.origin(r), "https://"), SameSite: http.SameSiteStrictMode})
 	http.Redirect(w, r, "/admin/login", http.StatusFound)
 }
 
@@ -12266,6 +12278,9 @@ func (s *Server) detailedShellTask(j *shellJob) map[string]any {
 	}
 	if j.Status == taskAwaitingRoot {
 		out["statusMessage"] = rootWaitMessage
+	}
+	if text := firstString(mapValue(j.Error), "message"); text != "" && j.Status == "cancelled" {
+		out["statusMessage"] = text
 	}
 	out["launcher"] = launcherSummary(j.Caller)
 	out["executor_node"] = j.Server
