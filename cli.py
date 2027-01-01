@@ -3312,6 +3312,7 @@ def setup_interactive(args):
     fresh_desktop = not env and not ENV_FILE.exists()
     reader_enabled = env.get('FRP_READER') == '1' and env.get('FRP_ENABLE') == 'true'
     role = selected_install_role(args, env)
+    _refuse_standalone_client_on_mac_full(role in ('executor', 'legacy-split'))
     if args.stage_only and (not fresh_desktop or not IS_USER_INSTALL or os.geteuid() == 0 or role not in ('node', 'executor') or BIN_DIR.exists()):
         die('--stage-only requires a fresh unprivileged user installation')
     moved = _user_client_to_move(args, silent) if role == 'executor' and fresh_desktop else None
@@ -3353,6 +3354,9 @@ def setup_interactive(args):
         ch = ask('Ваш выбор', '1')
         install_hub = ch == '1'
         install_shellmcp = ch == '2'
+
+    # Covers the chosen interactive or legacy component configuration too.
+    _refuse_standalone_client_on_mac_full(install_shellmcp)
 
     if role in ('node', 'executor'):
         fresh_slots = fresh_desktop and not any((BIN_DIR / name).exists() for name in ('gptadmin-node', 'shellmcp', 'gptadmin_hub'))
@@ -6098,7 +6102,75 @@ def _probe_hub_status(url: str, timeout: float = 4.0) -> tuple[str, int, str]:
     except (OSError, ValueError, urllib.error.URLError):
         return 'unreachable', round((time.monotonic() - started) * 1000), ''
 
+_MAC_FULL_LABEL = 'com.gptadmin.node'
+_MAC_ROOT_CLIENT = 'com.gptadmin.shellmcp'
+_MAC_ROOT_CLIENT_RETIRE = (
+    "sudo sh -c 'p=/Library/LaunchDaemons/com.gptadmin.shellmcp.plist; "
+    "launchctl disable system/com.gptadmin.shellmcp && "
+    "{ launchctl bootout system/com.gptadmin.shellmcp || "
+    "! launchctl print system/com.gptadmin.shellmcp >/dev/null 2>&1; } && "
+    "{ [ ! -e \"$p\" ] || { mv -n \"$p\" \"$p.disabled\" && [ ! -e \"$p\" ]; }; }'"
+)
+_MAC_FULL_SETUP_MESSAGE = 'На этом Mac уже установлен BezHands full (хаб и клиент). Отдельный клиент не нужен; проверь bezhands status.'
+
+
+def _mac_full_installation():
+    if not IS_MACOS:
+        return None
+    root = USER_HOME / 'Library/Application Support/GPTAdmin/Node'
+    plist = USER_HOME / 'Library/LaunchAgents' / f'{_MAC_FULL_LABEL}.plist'
+    return root if plist.is_file() and (root / 'node.env.json').is_file() else None
+
+
+def _refuse_standalone_client_on_mac_full(standalone):
+    if standalone and _mac_full_installation() is not None:
+        die(_MAC_FULL_SETUP_MESSAGE)
+
+
+def _mac_full_status(root):
+    # This package uses the user LaunchAgent even when status is invoked via sudo.
+    uid = os.environ.get('SUDO_UID') or str(os.getuid())
+    loaded = any(run(['/bin/launchctl', 'print', f'{domain}/{uid}/{_MAC_FULL_LABEL}'],
+                     check=False, capture=True, timeout=3).returncode == 0
+                 for domain in ('gui', 'user'))
+    root_client = (
+        Path(f'/Library/LaunchDaemons/{_MAC_ROOT_CLIENT}.plist').is_file()
+        or run(['/bin/launchctl', 'print', f'system/{_MAC_ROOT_CLIENT}'],
+               check=False, capture=True, timeout=3).returncode == 0
+    )
+    try:
+        values = json.loads((root / 'node.env.json').read_text())
+        origin = _machine_url(values.get('PUBLIC_ORIGIN')) if isinstance(values, dict) else None
+    except (OSError, ValueError):
+        origin = None
+    health = None
+    ok = False
+    if loaded and origin:
+        state, latency, detail = _probe_hub_status(origin)
+        health = {'state': state, 'latency_ms': latency, 'detail': detail}
+        ok = state == 'reachable'
+    result = {'installed': True, 'role': 'full', 'ok': ok, 'hub_url': origin,
+              'hub_health': health,
+              'services': [{'name': _MAC_FULL_LABEL, 'status': 'ok' if ok else 'error'}]}
+    if not ok:
+        result['error'] = 'unhealthy'
+    if root_client:
+        result['legacy_root_client'] = {'status': 'manual_retirement_required', 'command': _MAC_ROOT_CLIENT_RETIRE}
+    return result
+
+
 def cmd_status(args):
+    full = _mac_full_installation()
+    if full is not None:
+        status = _mac_full_status(full)
+        if getattr(args, 'json', False):
+            return status
+        print_header('BezHands Status')
+        print('  BezHands full (хаб и клиент): ' + ('работает' if status['ok'] else 'не отвечает'))
+        if 'legacy_root_client' in status:
+            print_warn('Отдельный клиент установлен через root LaunchDaemon. Отключить и убрать из автозапуска:')
+            print('  ' + status['legacy_root_client']['command'])
+        return
     units = installed_units()
     if getattr(args, 'json', False):
         env = env_read()
@@ -10968,64 +11040,6 @@ def cmd_oauth_registration_status(args):
     print(json.dumps(public))
 
 
-def _mesh_command_peer(members, target, peer):
-    """The mesh identity for target, or the reason there is none."""
-    remote = [m for m in members if not m.get('local')]
-    if peer:
-        return (peer, None) if any(m.get('node_id') == peer for m in remote) else (None, 'узла с таким идентификатором нет в подписанном списке')
-    found = [m['node_id'] for m in remote if m.get('name') in (target, target.removeprefix('shell:'))]
-    if len(found) == 1:
-        return found[0], None
-    known = ', '.join(f"{m.get('name') or '?'}={m.get('node_id')}" for m in remote) or 'других узлов нет'
-    return None, f'узел не найден по имени, укажи --peer. В подписанном списке: {known}'
-
-
-def _mesh_command_routes(current, action, target, peer=None):
-    """The whole route setting after one change; no target disables every route."""
-    kept = {key: value for key, value in current.items() if target and key != target}
-    return {**kept, target: peer} if action == 'enable' else kept
-
-
-def _mesh_command_line(route):
-    path = route.get('path') or {}
-    where = {'direct': 'напрямую', 'relay': 'через релей'}.get(path.get('kind'), 'соединения пока нет')
-    state = 'meshd недоступен, идёт запасной путь' if route.get('down') else where
-    return (f"{route['target']}: {state}; доставлено {route.get('delivered', 0)}, запасным путём {route.get('fallback', 0)}, "
-            f"без ответа {route.get('unanswered', 0)}")
-
-
-def cmd_mesh_commands(args):
-    client = _mcp_unified_client(resolve_executor=False)
-    if client is None:
-        die('Команды через meshd настраиваются на установленном Full')
-    api = '/admin/api/mesh-commands'
-    status = client.request('GET', api)
-    if args.action != 'status':
-        target = args.target if not args.target or args.target.startswith('shell:') else 'shell:' + args.target
-        if args.action == 'enable':
-            if not target:
-                die('Укажи машину, например: bezhands mesh-commands enable home-pc')
-            if status.get('available') is not True:
-                die('На этом узле нет meshd, поэтому команды остаются на HTTPS')
-            peer, problem = _mesh_command_peer(status.get('members') or [], target, args.peer)
-            if problem:
-                die(problem)
-            # The client dies here when the peer cannot be reached: nothing changed yet.
-            client.request('POST', api, {'probe': peer})
-        else:
-            peer = None
-        current = {route['target']: route['node_id'] for route in status.get('routes') or []}
-        client.request('POST', '/admin/api/settings',
-                       {'settings': {'mesh_command_routes': _mesh_command_routes(current, args.action, target, peer)}})
-        status = client.request('GET', api)
-    routes = status.get('routes') or []
-    if getattr(args, 'json', False):
-        return {'available': status.get('available') is True, 'routes': routes}
-    print('\n'.join(map(_mesh_command_line, routes)) or 'Команды идут по прежнему маршруту, через meshd ничего не включено.')
-    if args.action == 'enable':
-        print(f'Вернуть как было: bezhands mesh-commands disable {target.removeprefix("shell:")}')
-
-
 def _set_server_install_defaults(env, directory, scope):
     # Services have no guaranteed working directory or installer environment.
     if not env.get('GPTADMIN_ROOT'):
@@ -11239,6 +11253,9 @@ def _run_server_update(args, path):
 
 
 def _run_install_command(args):
+    if args.func is setup_interactive and _mac_full_installation() is not None:
+        role = selected_install_role(args, env_read())
+        _refuse_standalone_client_on_mac_full(role in ('executor', 'legacy-split'))
     # Lock this installation's directory, not the replaceable env file.
     # The update's snapshot, rollback and service restarts must share one lock.
     import fcntl
@@ -11472,7 +11489,7 @@ def _main(argv, receipt=None):
             receipt['command'] = 'node'
             if node_args and node_args[0] in ('install', 'status', 'update', 'join', 'grant', 'autoupdate', 'uninstall',
                                               'client-access', 'instruction-set', 'shellmcp', 'proxy-route', 'site-upgrade',
-                                              'ui-publish', 'socket-prepare', 'rollback'):
+                                              'ui-publish', 'socket-prepare', 'rollback', 'api'):
                 receipt['command'] += ' ' + node_args[0]
         if node_args[:2] == ['join', '--activate-user']:
             manager = _node_manager(Path(sys.argv[0]))
@@ -11692,11 +11709,6 @@ def _main(argv, receipt=None):
     ap_auth_diag.add_argument('--token', help='JWT для локальной диагностики; значение не выводится')
     ap_auth_diag.add_argument('--offline', action='store_true', help='Не запрашивать public OAuth metadata')
     ap_auth_diag.set_defaults(func=cmd_auth_diagnose)
-    mesh_commands = sub.add_parser('mesh-commands', help='Команды другой машине через meshd с возвратом на HTTPS')
-    mesh_commands.add_argument('action', choices=['status', 'enable', 'disable'])
-    mesh_commands.add_argument('target', nargs='?', help='Имя машины; disable без имени выключает все')
-    mesh_commands.add_argument('--peer', help='Mesh-идентификатор узла, если имя в подписанном списке другое')
-    mesh_commands.set_defaults(func=cmd_mesh_commands)
     connect = sub.add_parser('connect', help='Подключить сохранённый сервис через MCP stdio')
     connect.add_argument('target', metavar='machine/service')
     connect.add_argument('--json', action='store_true', help='JSON status on stderr; stdout carries MCP only')

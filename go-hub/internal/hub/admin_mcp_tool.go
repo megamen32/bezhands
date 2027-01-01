@@ -65,6 +65,14 @@ func (s *Server) adminMCPTool(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"detail": "access profile denies this target"})
 		return
 	}
+	if target == "hub" {
+		if req.Method == "tools/call" && req.Name == desktopScreenTool {
+			s.adminDesktopScreen(w, r, req.Arguments, req.Context)
+		} else {
+			s.adminHubTool(w, r, req.Method, req.Name, req.Arguments)
+		}
+		return
+	}
 	s.mu.Lock()
 	agent, ok := s.exposedAgentByIDLocked(target)
 	s.mu.Unlock()
@@ -106,6 +114,24 @@ func (s *Server) adminMCPTool(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusBadGateway
 		}
 		writeJSON(w, status, map[string]any{"detail": firstString(errBody, "message"), "error": errBody})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"result": result})
+}
+
+// adminHubTool lists and calls the Hub's own tools for the panel exactly as an
+// MCP client does: the caller's profile and access mode authorize every call.
+func (s *Server) adminHubTool(w http.ResponseWriter, r *http.Request, method, name string, args map[string]any) {
+	if method == "tools/list" {
+		writeJSON(w, http.StatusOK, map[string]any{"result": map[string]any{"tools": filterCatalogTools(r, "hub", s.hubToolsForRequest(r))}})
+		return
+	}
+	result, status := s.executeMCPTool(r, "hub", name, args, false, s.cfg.DefaultTimeout, "")
+	if status != http.StatusOK || firstString(result, "status") == "failed" {
+		if status == http.StatusOK {
+			status = http.StatusBadRequest
+		}
+		writeJSON(w, status, map[string]any{"detail": firstString(result, "error", "detail"), "result": result})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": result})

@@ -51,8 +51,13 @@ class NodeAcceptanceSplit(unittest.TestCase):
             self.assertFalse(gates[0].get('continue-on-error'))
 
     def test_initial_runner_wave_and_fast_tier_unchanged(self):
-        initial = {name: job for name,job in self.jobs.items() if not job.get('needs')}
-        self.assertEqual(set(initial), {'go-unit-tests','node-artifact','failover-e2e',
+        # The classifier is skipped on full runs; a job depending solely on
+        # that skipped classifier still belongs to the initial runner wave.
+        python = self.jobs['public-python']
+        self.assertIn("needs.changes.result == 'skipped'", python['if'])
+        initial = {name: job for name,job in self.jobs.items()
+                   if name != 'changes' and job.get('needs') in (None, 'changes')}
+        self.assertEqual(set(initial), {'go-unit-tests','node-artifact',
             'candidate-client-contract','macos-release-packages','public-python','release-platform-critical'})
         def expanded(job):
             matrix=job.get('strategy',{}).get('matrix',{})
@@ -60,11 +65,12 @@ class NodeAcceptanceSplit(unittest.TestCase):
             limit=job.get('strategy',{}).get('max-parallel',count)
             if isinstance(limit,str): limit=int(re.search(r'\|\| (\d+) \}\}',limit).group(1))
             return min(count,limit)
-        self.assertEqual(sum(expanded(job) for job in initial.values()),16)
+        self.assertEqual(sum(expanded(job) for job in initial.values()),13)
         self.assertEqual(self.jobs['node-runtime-acceptance']['if'],self.jobs['node-artifact']['if'])
         self.assertEqual(self.jobs['desktop-installers']['if'],self.jobs['node-artifact']['if'])
         script=self.jobs['ci-gate']['steps'][0]['run']
         results={name:{'result':'success'} for name in self.jobs['ci-gate']['needs']}
+        results['changes']={'result':'skipped'}
         def admitted(payload):
             return subprocess.run(['bash','-c',script],env=dict(os.environ,FULL_TIER='true',RESULTS=json.dumps(payload)),capture_output=True,timeout=5).returncode==0
         self.assertTrue(admitted(results))

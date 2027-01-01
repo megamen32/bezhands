@@ -16,7 +16,7 @@ import (
 	"github.com/megamen32/gptadmin/bezhook/publisher"
 )
 
-var subcommands = map[string]func([]string) int{"mcp": runMCP, "list": runList, "stop": runStop}
+var subcommands = map[string]func([]string) int{"tls": runTLS, "mcp": runMCP, "list": runList, "stop": runStop}
 
 func findBin(name string) (string, string) { return bezhook.FindBin(name, bezhook.ExtraBinDirs()) }
 

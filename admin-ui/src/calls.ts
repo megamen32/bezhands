@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 export type Call = {
   id: string; at: number; machine: string; machine_title?: string; target: string; tool: string; state: string; request: string;
   arguments?: unknown; shortened_bytes?: number; connection?: string; connection_name?: string; connection_app?: string; client?: string;
@@ -8,9 +9,9 @@ export type CallsPage = { calls?: Call[]; next_cursor?: string; machines?: CallM
 export type CallsFilter = { q: string; machine: string; failed: boolean; connection: string; session: string };
 
 export const noFilter: CallsFilter = { q: "", machine: "", failed: false, connection: "", session: "" };
-export const callStates: Record<string, string> = { completed: "Готово", failed: "Ошибка", running: "Выполняется", unknown: "Конец не записан" };
+export const callStates: Record<string, string> = { get completed() { return t("calls.done"); }, get failed() { return t("calls.error"); }, get running() { return t("calls.running"); }, get unknown() { return t("calls.no-completion-recorded"); } };
 /** A call without a connection comes from this panel or from the hub itself. */
-export const callerOf = (call: Call) => call.connection_name || call.client || "Эта панель или хаб";
+export const callerOf = (call: Call) => call.connection_name || call.client || t("calls.this-panel-or-the-hub");
 export const outcomeClass = (call: Call) => call.state === "failed" ? "error" : call.state === "completed" ? "ok" : "running";
 
 /** One wording for the Hub request and for the address of the page, so any view of the journal can be linked. */
@@ -34,7 +35,7 @@ export async function readCalls(filter: Partial<CallsFilter>, options: { cursor?
   if (options.cursor) params.set("cursor", options.cursor);
   const response = await fetch("/admin/api/calls?" + params, { credentials: "same-origin", signal: options.signal });
   const page = await response.json().catch(() => ({})) as CallsPage;
-  if (!response.ok) throw new Error(page.detail || "Хаб вернул HTTP " + response.status);
+  if (!response.ok) throw new Error(page.detail || t("calls.hub-returned-http") + response.status);
   return page;
 }
 

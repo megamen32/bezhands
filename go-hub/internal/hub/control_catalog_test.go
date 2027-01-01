@@ -14,7 +14,6 @@ func TestControlCatalogDescribesActualWritersAndCurrentValues(t *testing.T) {
 	s.mu.Lock()
 	s.settings.Values["fleet_auto_update_enabled"] = false
 	s.settings.Values["shell_queue_retry_seconds"] = 17
-	s.failover = FailoverConfig{Enabled: true, CheckIntervalSec: 9, Nodes: []FailoverNode{{ServerID: "node-44", Enabled: true}}}
 	s.webhookRoutes["route-a"] = WebhookRoute{ID: "route-a", Token: "DO_NOT_LEAK_TOKEN", Action: WebhookAction{Kind: "mcp", Target: "hub", Tool: "status"}}
 	s.agents["shell:catalog-host"] = &Agent{AgentID: "shell:catalog-host", Meta: map[string]any{"mcp_agents": []any{map[string]any{"ref": "agentherder", "enabled": true}}}}
 	s.mu.Unlock()
@@ -28,7 +27,7 @@ func TestControlCatalogDescribesActualWritersAndCurrentValues(t *testing.T) {
 	for _, item := range sections {
 		byID[firstString(item, "id")] = item
 	}
-	for _, id := range []string{"hub-shellmcp", "node-shellmcp", "webhooks", "failover", "network-proxy"} {
+	for _, id := range []string{"hub-shellmcp", "node-shellmcp", "webhooks", "network-proxy"} {
 		if byID[id] == nil {
 			t.Errorf("missing section %q", id)
 		}
@@ -44,9 +43,6 @@ func TestControlCatalogDescribesActualWritersAndCurrentValues(t *testing.T) {
 	}
 	if !strings.Contains(string(mustJSON(t, byID["node-shellmcp"]["writer"])), "mcp_manage") || !strings.Contains(firstString(byID["node-shellmcp"], "notes"), "AgentHerder") {
 		t.Fatalf("child lifecycle not discoverable: %#v", byID["node-shellmcp"])
-	}
-	if !strings.Contains(firstString(byID["failover"], "writer"), "/admin/api/failover") {
-		t.Fatalf("failover writer inaccurately represented: %#v", byID["failover"])
 	}
 	webhookJSON := string(mustJSON(t, byID["webhooks"]))
 	if strings.Contains(webhookJSON, "DO_NOT_LEAK_TOKEN") {
@@ -67,8 +63,8 @@ func TestControlCatalogSectionAndToolAreReadOnlyAndRedactSecrets(t *testing.T) {
 	if firstString(tool, "name") != "control_catalog" || mapValue(tool["annotations"])["readOnlyHint"] != true {
 		t.Fatalf("bad tool definition: %#v", tool)
 	}
-	got := s.controlCatalog(httptest.NewRequest("POST", "/mcp", nil), "control:catalog-host", "failover")
-	if firstString(mapValue(got["section"]), "id") != "failover" {
+	got := s.controlCatalog(httptest.NewRequest("POST", "/mcp", nil), "control:catalog-host", "webhooks")
+	if firstString(mapValue(got["section"]), "id") != "webhooks" {
 		t.Fatalf("section selection failed: %#v", got)
 	}
 	bad := s.controlCatalog(httptest.NewRequest("POST", "/mcp", nil), "control:catalog-host", "not-real")
@@ -92,7 +88,6 @@ func TestControlCatalogRestrictedProfileDoesNotExposeHubOrOtherOwnerValues(t *te
 	t.Cleanup(func() { s.Close() })
 	s.mu.Lock()
 	s.webhookRoutes["private-route"] = WebhookRoute{ID: "private-route", Token: "PRIVATE_ROUTE_TOKEN"}
-	s.failover = FailoverConfig{Enabled: true, Nodes: []FailoverNode{{ServerID: "global-node", Enabled: true}}}
 	s.agents["shell:node-a"] = &Agent{AgentID: "shell:node-a", Meta: map[string]any{"mcp_agents": []any{
 		map[string]any{"ref": "owned", "enabled": true},
 		map[string]any{"ref": "another-owner", "owner_profile_id": "profile-b", "enabled": true},
@@ -113,7 +108,7 @@ func TestControlCatalogRestrictedProfileDoesNotExposeHubOrOtherOwnerValues(t *te
 	if operations := byID["operations"]["operations"].([]OperationDefinition); len(operations) != 0 {
 		t.Fatalf("restricted remote target saw local operations: %#v", operations)
 	}
-	for _, id := range []string{"hub-shellmcp", "webhooks", "failover", "network-proxy"} {
+	for _, id := range []string{"hub-shellmcp", "webhooks", "network-proxy"} {
 		section := byID[id]
 		if section == nil {
 			t.Fatalf("missing metadata section %q", id)
@@ -126,7 +121,7 @@ func TestControlCatalogRestrictedProfileDoesNotExposeHubOrOtherOwnerValues(t *te
 			t.Errorf("restricted caller marked %s readable: %#v", id, access)
 		}
 	}
-	for _, id := range []string{"hub-shellmcp", "webhooks", "failover"} {
+	for _, id := range []string{"hub-shellmcp", "webhooks"} {
 		if byID[id]["writable"] != false {
 			t.Errorf("restricted caller marked %s writable: %#v", id, byID[id])
 		}

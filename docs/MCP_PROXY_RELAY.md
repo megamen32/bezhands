@@ -44,7 +44,7 @@ Every registered MCP server gets a slug, visible in `/admin` and in `GET /mcp-re
 | OpenAPI Action schema, JSON | `https://hub.example.com/server/{slug}/actions/openapi.json` |
 | OpenAPI Action tool call | `POST https://hub.example.com/server/{slug}/actions/tools/{tool_name}` |
 
-The legacy `/agent/{slug}/...` route is kept as a compatibility alias, but new clients should use `/server/{slug}/...`.
+The canonical MCP route is `/server/{slug}/...`; the former `/agent/` alias is removed in release 1280.
 
 ## Example: expose only OpenMemory to a Custom GPT
 

@@ -9,6 +9,14 @@ import (
 
 type personalRootKey struct{}
 
+const ownerPersonalProfileID = "owner-superuser"
+
+func personalRootAllowsOwner(root AccessProfile, owner string) bool {
+	// Full owner access covers the installation owner's children, not
+	// children belonging to a different profile.
+	return root.ID != "" && (root.ID == owner || (owner == ownerPersonalProfileID && oauthUnrestrictedOwnerProfile(root)))
+}
+
 func personalProfile(r *http.Request) (AccessProfile, bool) {
 	if p, ok := AccessProfileFromRequest(r); ok || r == nil {
 		return p, ok
@@ -25,7 +33,7 @@ func (s *Server) personalChildRequest(r *http.Request, child Agent) *http.Reques
 		return r
 	}
 	p, _ := r.Context().Value(personalRootKey{}).(AccessProfile)
-	if p.ID != firstString(child.Meta, "owner_profile_id") || intFromAny(child.Meta["connection_scopes_version"]) < 1 || firstString(child.Meta, "connection_instance") == "" || child.Transport != "streamable-http" {
+	if !personalRootAllowsOwner(p, firstString(child.Meta, "owner_profile_id")) || intFromAny(child.Meta["connection_scopes_version"]) < 1 || firstString(child.Meta, "connection_instance") == "" || child.Transport != "streamable-http" {
 		return r
 	}
 	sess, err := s.modernConnection(child, connectionPrincipal(r))
@@ -75,13 +83,18 @@ func agentOwnerProfileAllowed(r *http.Request, agent Agent) bool {
 		return true
 	}
 	profile, verified := personalProfile(r)
-	if !verified || profile.ID != owner || connectionPrincipal(r) == "" {
+	if !verified || connectionPrincipal(r) == "" {
 		return false
 	}
 	if enabled, specified := agent.Meta["enabled"]; specified && !truthyAny(enabled) {
 		return false
 	}
-	return true
+	if profile.ID == owner {
+		return true
+	}
+	root, _ := r.Context().Value(personalRootKey{}).(AccessProfile)
+	return strings.HasPrefix(agent.AgentID, "mcp:") && requestAccessMode(r) == accessModeFull &&
+		profile.ID == root.ID && profile.Version == root.Version && personalRootAllowsOwner(root, owner)
 }
 
 // The parent ShellMCP facade is a separate route to the same child. Resolve

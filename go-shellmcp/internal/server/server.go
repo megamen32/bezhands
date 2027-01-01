@@ -297,6 +297,7 @@ func normalizeTraceID(value string) string {
 }
 
 type Server struct {
+	screen           desktopScreen
 	nativeRights     *authority.V06RightsStore
 	connectionAccess *connectionAccess
 	displayHostname  string
@@ -557,6 +558,7 @@ func New(cfg Config) *Server {
 	server.openRootDoor()
 	server.openConnectionAccess()
 	server.openCallJournal()
+	server.screen.journal = server.recordScreenSession
 	if server.hub != nil {
 		server.hub.CallJournal = server.calls != nil
 		server.hub.OriginalCommandReady = server.OriginalCommandReady
@@ -576,6 +578,7 @@ func New(cfg Config) *Server {
 // Close releases server resources and active child MCP protocol sessions.
 // Safe to call multiple times and idempotent w.r.t. nil resources.
 func (s *Server) Close() error {
+	s.screen.close()
 	s.closeBinaryTransfers()
 	var closeErr error
 	s.healthMu.Lock()
@@ -1384,7 +1387,7 @@ func (s *Server) refreshMCPHealth(ctx context.Context) {
 		} else {
 			protocol["tools_count"] = len(tools)
 			for _, tool := range tools {
-				if (agent.Ref == "bezbrowser" && tool["name"] == "browser_status") || (agent.Ref == "agent-desktop" && tool["name"] == "desktop_status") {
+				if (agent.Ref == "bezbrowser" && tool["name"] == "browser_status") || (desktopProvider(agent.Ref) && tool["name"] == screenStatusTool) || (agent.Ref == "agent-device" && tool["name"] == "devices") {
 					protocol["slot_probe"] = tool["name"]
 				}
 			}

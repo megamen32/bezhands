@@ -45,11 +45,6 @@ type authSnapshotState struct {
 	ClientAccessPresent bool   `json:"client_access_present,omitempty"`
 	ClientAccessDigest  string `json:"client_access_digest,omitempty"`
 	ToolSwitchDigest    string `json:"tool_switch_digest,omitempty"`
-	// ControlSource is the id under which this network's rights are announced,
-	// whichever node leads. Only voters keep it.
-	ControlSource string `json:"control_source,omitempty"`
-	// TakenOver: this node leads by rights it received and has changed none yet.
-	TakenOver bool `json:"taken_over,omitempty"`
 }
 
 func (s *Server) authContinuityEnabled() bool {

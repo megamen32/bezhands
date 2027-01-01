@@ -1,3 +1,5 @@
+import { locale, t } from "./i18n";
+import LanguagePicker, { usePanelLanguage } from "./LanguagePicker";
 import { logicalConnections, shortId } from "./connections";
 import { formatTimestamp } from "./ui/format";
 import JobsScreen from "./JobsScreen";
@@ -16,7 +18,6 @@ import GrepMeshBrowserEnrollment from "./GrepMeshBrowserEnrollment";
 import BootstrapLinks from "./BootstrapLinks";
 import McpManageScreen from "./McpManageScreen";
 import ProxyRouteScreen from "./ProxyRouteScreen";
-import FailoverScreen from "./FailoverScreen";
 import SecurityScreen from "./SecurityScreen";
 import SecretsScreen from "./SecretsScreen";
 import CapabilityPreferences from "./CapabilityPreferences";
@@ -72,7 +73,7 @@ import NavigationIcon from "./NavigationIcon";
 import "./styles.css";
 import "./AdminV2.css";
 
-type View = "secrets" | "system" | "agents-legacy" | "client-tools" | "consent" | "overview" | "activity" | "calls" | "requests" | "console" | "audit" | "raw" | "tools" | "resources" | "agents" | "jobs" | "mcpmanage" | "failover" | "proxyroute" | "security" | "operations" | "instructions" | "profiles" | "clients" | "bootstrap" | "webhooks" | "auth" | "capabilities";
+type View = "secrets" | "system" | "agents-legacy" | "client-tools" | "consent" | "overview" | "activity" | "calls" | "requests" | "console" | "audit" | "raw" | "tools" | "resources" | "agents" | "jobs" | "mcpmanage" | "proxyroute" | "security" | "operations" | "instructions" | "profiles" | "clients" | "bootstrap" | "webhooks" | "auth" | "capabilities";
 type LoadState = "loading" | "ready" | "empty" | "error" | "stale";
 
 type NavigationSection = {
@@ -86,55 +87,54 @@ type NavigationSection = {
 type ContextLink = { id: View; label: string; rare?: true };
 
 const primaryNavigation: NavigationSection[] = [
-  { id: "overview", label: "Обзор", target: "overview", views: ["overview"] },
-  { id: "connections", label: "Подключения", target: "clients", views: ["clients"] },
-  { id: "profiles", label: "Профили", target: "profiles", views: ["profiles"] },
-  { id: "secrets", label: "Секреты", target: "secrets", views: ["secrets"] },
-  { id: "infrastructure", label: "Машины и MCP", target: "agents", views: ["agents"] },
-  { id: "activity", label: "Журнал", target: "calls", views: ["calls", "activity", "requests", "console", "jobs", "tools", "audit", "operations", "raw"] },
+  { id: "overview", get label() { return t("nav.overview"); }, target: "overview", views: ["overview"] },
+  { id: "connections", get label() { return t("nav.connections"); }, target: "clients", views: ["clients"] },
+  { id: "profiles", get label() { return t("nav.profiles"); }, target: "profiles", views: ["profiles"] },
+  { id: "secrets", get label() { return t("nav.secrets"); }, target: "secrets", views: ["secrets"] },
+  { id: "infrastructure", get label() { return t("nav.machines-and-mcp"); }, target: "agents", views: ["agents"] },
+  { id: "activity", get label() { return t("nav.activity"); }, target: "calls", views: ["calls", "activity", "requests", "console", "jobs", "tools", "audit", "operations", "raw"] },
 ];
 
 const contextualNavigation: Partial<Record<string, ContextLink[]>> = {
   activity: [
-    { id: "calls", label: "Команды" },
-    { id: "activity", label: "Таймлайн" },
-    { id: "jobs", label: "Задачи" },
-    { id: "operations", label: "Изменения доступа" },
-    { id: "requests", label: "Запросы", rare: true },
-    { id: "audit", label: "События безопасности", rare: true },
-    { id: "console", label: "Логи приложения", rare: true },
-    { id: "tools", label: "Ручной запуск", rare: true },
-    { id: "raw", label: "Технические данные", rare: true },
+    { id: "calls", get label() { return t("nav.commands"); } },
+    { id: "activity", get label() { return t("nav.timeline"); } },
+    { id: "jobs", get label() { return t("nav.tasks"); } },
+    { id: "operations", get label() { return t("nav.access-changes"); } },
+    { id: "requests", get label() { return t("nav.requests"); }, rare: true },
+    { id: "audit", get label() { return t("nav.security-events"); }, rare: true },
+    { id: "console", get label() { return t("nav.application-logs"); }, rare: true },
+    { id: "tools", get label() { return t("nav.run-a-command"); }, rare: true },
+    { id: "raw", get label() { return t("nav.technical-data"); }, rare: true },
   ],
   settings: [
-    { id: "capabilities", label: "Системные настройки" },
-    { id: "instructions", label: "Инструкции" },
-    { id: "webhooks", label: "Автоматизация" },
-    { id: "bootstrap", label: "Внешние агенты" },
-    { id: "security", label: "Безопасность" },
-    { id: "system", label: "Версии и обновление" },
-    { id: "client-tools", label: "Токены и доступ", rare: true },
-    { id: "auth", label: "Подключение", rare: true },
-    { id: "agents-legacy", label: "Серверы: диагностика", rare: true },
-    { id: "mcpmanage", label: "Сервисы MCP", rare: true },
-    { id: "resources", label: "Ресурсы MCP", rare: true },
-    { id: "failover", label: "Резервирование", rare: true },
-    { id: "proxyroute", label: "Маршрут через прокси", rare: true },
+    { id: "capabilities", get label() { return t("nav.system-settings"); } },
+    { id: "instructions", get label() { return t("nav.instructions"); } },
+    { id: "webhooks", get label() { return t("nav.automation"); } },
+    { id: "bootstrap", get label() { return t("nav.external-agents"); } },
+    { id: "security", get label() { return t("nav.security"); } },
+    { id: "system", get label() { return t("nav.versions-and-updates"); } },
+    { id: "client-tools", get label() { return t("nav.tokens-and-access"); }, rare: true },
+    { id: "auth", get label() { return t("nav.connection"); }, rare: true },
+    { id: "agents-legacy", get label() { return t("nav.server-diagnostics"); }, rare: true },
+    { id: "mcpmanage", get label() { return t("nav.mcp-services"); }, rare: true },
+    { id: "resources", get label() { return t("nav.mcp-resources"); }, rare: true },
+    { id: "proxyroute", get label() { return t("nav.proxy-route"); }, rare: true },
   ],
 };
 
 const settingsSection: NavigationSection = {
   id: "settings",
-  label: "Настройки",
+  get label() { return t("nav.settings"); },
   target: "capabilities",
-  views: ["capabilities", "security", "instructions", "webhooks", "bootstrap", "client-tools", "auth", "agents-legacy", "mcpmanage", "resources", "failover", "proxyroute", "system"],
+  views: ["capabilities", "security", "instructions", "webhooks", "bootstrap", "client-tools", "auth", "agents-legacy", "mcpmanage", "resources", "proxyroute", "system"],
 };
 
 
 const allViews: readonly View[] = [
   "overview", "system", "agents", "agents-legacy", "activity", "calls", "requests", "console", "jobs", "operations", "mcpmanage", "tools", "resources", "proxyroute",
   "instructions", "profiles", "clients", "client-tools", "consent", "bootstrap", "webhooks", "auth", "capabilities",
-  "failover", "security", "audit", "raw", "secrets",
+  "security", "audit", "raw", "secrets",
 ];
 
 function viewFromHash(): View {
@@ -144,7 +144,7 @@ function viewFromHash(): View {
 }
 
 function formatBytes(bytes: number): string {
-  return `${bytes.toLocaleString("ru-RU")} / 16 384 байт`;
+  return `${bytes.toLocaleString(locale())} / 16 384 байт`;
 }
 
 function formatUpdated(value: string | null | undefined): string {
@@ -152,7 +152,7 @@ function formatUpdated(value: string | null | undefined): string {
   if (!value) return "Нет данных";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Некорректная дата";
-  return new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short" }).format(date);
+  return new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
 function stateLabel(state: LoadState): string {
@@ -639,7 +639,7 @@ function ClientsScreen({ token, setToken }: { token: TokenResponse | null; setTo
             <div className="client-identity"><strong>{client.label}</strong><span>{clientKindLabel(client.token_kind)} · {clientStatusLabel(client.status)}</span><small className="connection-id" title={client.id}>ID: {shortId(client.id)}</small></div>
             <button className="text-button" type="button" onClick={() => selectClient(client)} aria-label={`Выбрать ${client.client_id}`}>{selectedClientId === client.id ? "Выбрано" : "Выбрать"}</button>
             <dl><div><dt>Роль</dt><dd>{client.role === "owner" ? "Владелец" : client.role === "admin" ? "Администратор" : "Клиент"}</dd></div><div><dt>Профиль</dt><dd>{profileName(client.profile_id)}</dd></div><div><dt>Режим доступа</dt><dd>{accessModeLabel(client.access_mode)}</dd></div><div><dt>Истекает</dt><dd>{client.expires_at ? formatTimestamp(client.expires_at) : "не задано"}</dd></div></dl>
-            {client.credentials.length > 0 && <details className="connection-history"><summary>История OAuth: {client.credentials.length} записей</summary><p>Это обновления токена одного подключения, не отдельные пользователи. История сохранена, права здесь не назначаются.</p>{client.credentials.map((credential) => <div className="credential-history-row" key={credential.id}><code title={credential.id}>{shortId(credential.id)}</code><span>{clientStatusLabel(credential.status)}</span><time>{credential.issued_at ? new Date(credential.issued_at * 1000).toLocaleString("ru-RU") : "Дата не сохранена"}</time></div>)}</details>}
+            {client.credentials.length > 0 && <details className="connection-history"><summary>История OAuth: {client.credentials.length} записей</summary><p>Это обновления токена одного подключения, не отдельные пользователи. История сохранена, права здесь не назначаются.</p>{client.credentials.map((credential) => <div className="credential-history-row" key={credential.id}><code title={credential.id}>{shortId(credential.id)}</code><span>{clientStatusLabel(credential.status)}</span><time>{credential.issued_at ? new Date(credential.issued_at * 1000).toLocaleString(locale()) : "Дата не сохранена"}</time></div>)}</details>}
           </article>)}{!visibleClients.length && <p className="muted">Подключений с таким фильтром нет.</p>}</div></section><section className="card client-controls" aria-labelledby="client-controls-title"><h3 id="client-controls-title">Доступ и токен</h3>{selectedClient ? <><p className="selected-connection-name">{selectedClient.label} · {clientKindLabel(selectedClient.token_kind)}</p><code className="connection-full-id">{selectedClient.id}</code>{selectedClient.token_kind === "oauth" && <p className="field-help">Это регистрация подключения. Выбранная роль действует после следующего запроса, без перевыпуска его токенов.</p>}<label>Роль выбранного подключения<select aria-label="Роль выбранного подключения" value={selectedRole} onChange={(event) => setSelectedRole(event.target.value)}><option value="client">Клиент — выполнение по профилю</option><option value="admin">Администратор — управление и токены</option><option value="owner">Владелец — полное управление</option></select></label><div className="button-row"><button className="button secondary" type="button" onClick={() => void saveRole()} disabled={mutating || !canManage}>Сохранить роль</button><button className="button secondary" type="button" onClick={() => void revealToken()} disabled={mutating || !canReveal}>Показать сохранённый токен</button></div><label>Профиль для выбранного клиента<select value={selectedProfileId} onChange={(event) => setSelectedProfileId(event.target.value)}><option value="">Без профиля</option>{profiles.map((profile) => <option value={profile.id} key={profile.id}>{profile.name || profile.id}</option>)}</select></label><div className="button-row"><button className="button secondary" type="button" onClick={() => void bindProfile()} disabled={!selectedProfileId || mutating || !canBind}>Привязать профиль</button><button className="button secondary" type="button" onClick={() => void unbindProfile()} disabled={!selectedClient.profile_id || mutating || !canBind}>Снять привязку</button></div><div className="button-row"><button className="button secondary" type="button" onClick={() => void rotateToken()} disabled={!supportsManagedActions || mutating}>Ротировать токен</button><button className="button danger" type="button" onClick={() => void revokeToken()} disabled={!supportsManagedActions || mutating}>Отозвать токен</button></div>{!supportsManagedActions && <p className="field-help">OAuth сам обновляет свои токены: роль и профиль меняются здесь, без ротации. Для служебных ключей недоступны неподдерживаемые действия.</p>}</> : <p className="muted">Выберите клиента из инвентаря.</p>}</section></div>}<section className="card token-issue-card" aria-labelledby="issue-title"><div className="card-heading"><div><h3 id="issue-title">Новый клиент: выпустить токен</h3></div>{issueFormOpen && <button className="button secondary" type="button" onClick={() => setIssueFormOpen(false)}>Отмена</button>}</div>{issueFormOpen ? <><p className="muted">Регистрирует клиента и сразу выдаёт готовый Bearer-токен — без OAuth и без браузера.</p><label>Профиль нового подключения<select aria-label="Профиль нового подключения" value={issueProfileId} onChange={(event) => setIssueProfileId(event.target.value)}><option value="">Без профиля, права из токена</option>{profiles.map((profile) => <option value={profile.id} key={profile.id}>{profile.name || profile.id}</option>)}</select></label><label>Роль нового подключения<select aria-label="Роль нового подключения" value={issueRole} onChange={(event) => { setIssueRole(event.target.value); if (event.target.value !== "client") setAccessMode("full"); }}><option value="client">Клиент</option><option value="admin">Администратор</option><option value="owner">Владелец</option></select></label><p className="field-help">Роль администратора разрешает управление через ИИ и просмотр токенов. Профиль может дополнительно ограничить её; полный режим выполнения сам по себе не даёт роль администратора.</p><label>Идентификатор клиента<input ref={issueInputRef} value={clientId} onChange={(event) => setClientId(event.target.value)} /></label><label>Срок действия, дней<input type="number" min="1" max="3650" value={ttlDays} onChange={(event) => setTtlDays(event.target.value)} /></label><label>Режим доступа<select value={accessMode} onChange={(event) => setAccessMode(event.target.value as AccessMode)}><option value="readonly">Только чтение</option><option value="full">Полный доступ</option></select></label><button className="button primary" type="button" onClick={() => void issueToken()} disabled={!clientId.trim() || issuing}>{issuing ? "Выдаём…" : "Выпустить токен"}</button><p className="field-help">Выдаются scopes <code>{scopeForAccessMode(accessMode)}</code>. Скопируйте заголовок <code>Authorization: Bearer &lt;токен&gt;</code> и вставьте его в файл <code>mcp.json</code> в поле <code>headers</code> нужного сервера.</p></> : <p className="muted">Форма закрыта — токен не выпускался.</p>}{!issueFormOpen && <button className="button secondary" type="button" onClick={focusIssueForm}>Показать форму</button>}</section>
         {token && <div className="token-callout" role="alert" ref={tokenCalloutRef}><strong>Токен подключения</strong><span>Только что выпущенный токен. Значение показывается один раз, копия хранится на Hub.</span><code>{token.access_token}</code><p className="field-help">Режим доступа: <code>{accessModeLabel(shownAccessMode)}</code></p><p className="field-help">Выданы scopes: <code>{shownScope ?? "неизвестны"}</code></p><p className="field-help">{expiryIsExpected ? "Ожидаемое истечение (рассчитано из запрошенного срока)" : "Истекает"}: <code>{expirySeconds ? formatTimestamp(expirySeconds) : "неизвестно"}</code></p><p className="field-help">Адрес Hub для этого токена: <code>{hubUrl}</code></p><p className="field-help">Готовая строка для сервера в mcp.json, поле headers:</p><code>{`Authorization: Bearer ${token.access_token}`}</code><p className="field-help">Готовая конфигурация mcp.json — скопируйте целиком:</p><code>{mcpConfig}</code><div className="button-row"><button className="button primary" type="button" onClick={() => void copyToken()}>Скопировать bearer</button><button className="button secondary" type="button" onClick={() => void copyAuthorizationHeader()}>Скопировать Authorization</button><button className="button secondary" type="button" onClick={() => void copyServerConfig()}>Скопировать mcp.json</button><button className="text-button" type="button" onClick={() => setToken(null)}>Скрыть</button></div></div>}
       </div>
@@ -727,7 +727,7 @@ function webhookActionLabel(kind: WebhookRouteSummary["kind"]): string {
 function formatWebhookTime(value?: string): string {
   if (!value) return "—";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "medium" });
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale(), { dateStyle: "short", timeStyle: "medium" });
 }
 
 const emptyWebhookRoute = (): WebhookRouteDraft => ({
@@ -1354,12 +1354,13 @@ function CapabilitiesScreen() {
   <section className="card auth-card"><div className="card-heading"><div><h3>История настроек</h3></div></div>
     {settingsHistory.length === 0 ? <p className="muted">История появится после первого изменения настроек.</p> : settingsHistory.slice(0, 20).map((revision) => <div className="client-row" key={revision.revision}><div><strong>Версия {revision.revision}</strong><span>{revision.time} · {revision.actor} · {revision.source}</span></div><button className="button secondary" type="button" disabled={maintenanceBusy} onClick={() => void rollbackRevision(revision.revision)}>Вернуть эту версию</button></div>)}
   </section>
-  <section className="card auth-card"><div className="card-heading"><div><h3>История удалённых MCP</h3></div></div>{tombstones.length === 0 ? <p className="muted">Удалённых MCP пока нет.</p> : tombstones.slice(0,20).map((item) => <div className="client-row" key={`${item.agent_id}-${item.deleted_at}`}><div><strong>{item.name || item.agent_id}</strong><span>{item.agent_id} · {item.delete_reason} · удалён {new Date(item.deleted_at * 1000).toLocaleString("ru-RU")}</span></div></div>)}</section>
+  <section className="card auth-card"><div className="card-heading"><div><h3>История удалённых MCP</h3></div></div>{tombstones.length === 0 ? <p className="muted">Удалённых MCP пока нет.</p> : tombstones.slice(0,20).map((item) => <div className="client-row" key={`${item.agent_id}-${item.deleted_at}`}><div><strong>{item.name || item.agent_id}</strong><span>{item.agent_id} · {item.delete_reason} · удалён {new Date(item.deleted_at * 1000).toLocaleString(locale())}</span></div></div>)}</section>
   <section className="card auth-card"><div className="card-heading"><div><h3>Самопроверка и перезапуск без остановки</h3></div><div><button className="button secondary" type="button" disabled={maintenanceBusy} onClick={() => void refreshDiagnose()}>Проверить хаб</button> <button className="button primary" type="button" disabled={maintenanceBusy} onClick={() => void scheduleHandover()}>Перезапустить без остановки</button></div></div>{diagnoseSnapshot ? <pre style={{maxHeight:360,overflow:"auto"}}>{JSON.stringify(diagnoseSnapshot,null,2)}</pre> : <p className="muted">Проверка собирает состояние хаба, машин, задач и настроек в один отчёт.</p>}</section>
   {message && <div className="state-panel state-error card standalone-state" role="alert">{message}</div>}{loadState === "loading" ? <div className="state-panel card standalone-state" role="status"><span className="loader" aria-hidden="true" />Загружаем настройки</div> : <section className="clients-grid"><div className="card client-inventory"><div className="card-heading"><div><h3>Доступные MCP</h3></div></div><div className="client-list">{items.map((item) => <article className="client-row" key={item.id}><div><strong>{item.name}</strong><span>{item.enabled ? "Включён и виден клиентам" : "Выключен по умолчанию"}</span></div><dl><div><dt>MCP</dt><dd><code>{item.mcp_path}</code></dd></div><div><dt>Адрес для Custom GPT</dt><dd><code>{item.actions_path}</code></dd></div></dl><button className={item.enabled ? "button danger" : "button primary"} type="button" onClick={() => void toggle(item)} disabled={changing !== null}>{changing === item.id ? "Сохраняем…" : item.enabled ? "Выключить" : "Включить"}</button></article>)}</div></div><aside className="card client-controls"><h3>Перед выдачей клиенту</h3><p className="muted">Создайте access profile с нужным target и точным набором tools. Отключение MCP убирает его из discovery, но не удаляет его state.</p></aside></section>}</div></>;
 }
 
 export default function App({ consent }: { consent?: ConsentScreenProps } = {}) {
+  usePanelLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
   const [issuedToken, setIssuedToken] = useState<TokenResponse | null>(null);
   const [view, setView] = useState<View>(viewFromHash);
@@ -1389,7 +1390,7 @@ export default function App({ consent }: { consent?: ConsentScreenProps } = {}) 
     const sidebar = sidebarRef.current;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const controls = () => Array.from(sidebar?.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), summary") ?? [])
+    const controls = () => Array.from(sidebar?.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), select:not([disabled]), summary") ?? [])
       .filter((element) => !element.closest("details:not([open])") || element.tagName === "SUMMARY");
     const selected = sidebar?.querySelector<HTMLElement>('.v2-nav-link[aria-current="page"]');
     (selected ?? controls()[0])?.focus();
@@ -1432,36 +1433,37 @@ export default function App({ consent }: { consent?: ConsentScreenProps } = {}) 
   // The admin API in this source bundle does not expose a consent transaction.
   if (view === "consent") {
     if (consent) return <ConsentScreen {...consent} />;
-    return <div className="v2-consent-unavailable"><section className="v2-card"><h1>Согласие OAuth</h1><p role="status">Нет данных о запросе подключения.</p><p>Откройте подключение из приложения-клиента. Для этого экрана нужен контекст авторизации от хаба.</p><a className="v2-button v2-primary" href="#clients">К подключениям</a></section></div>;
+    return <div className="v2-consent-unavailable"><LanguagePicker /><section className="v2-card"><h1>{t("nav.oauth-consent")}</h1><p role="status">{t("nav.no-connection-request-is-available")}</p><p>{t("nav.start-the-connection-from-the")}</p><a className="v2-button v2-primary" href="#clients">{t("nav.go-to-connections")}</a></section></div>;
   }
 
   return (
     <div className="app-shell v2-shell">
-      <a className="v2-skip-link" href="#v2-main" onClick={(event) => { event.preventDefault(); document.getElementById("v2-main")?.focus(); }}>Перейти к содержимому</a>
-      <header className="v2-mobile-bar"><span className="v2-brand">BezHands</span><button ref={menuButtonRef} className="v2-icon-button" type="button" aria-label={menuOpen ? "Закрыть меню" : "Открыть меню"} aria-expanded={menuOpen} aria-controls="v2-sidebar" onClick={() => setMenuOpen((open) => !open)}>{menuOpen ? "×" : "☰"}</button></header>
-      {menuOpen && <button className="v2-menu-backdrop" type="button" aria-label="Закрыть навигацию" onClick={closeMenu} />}
-      <aside ref={sidebarRef} className={`v2-sidebar ${menuOpen ? "is-open" : ""}`} id="v2-sidebar" role={menuOpen ? "dialog" : undefined} aria-modal={menuOpen ? true : undefined} aria-label={menuOpen ? "Навигация" : undefined}>
-        <button className="v2-drawer-close v2-text-button" type="button" aria-label="Закрыть панель навигации" onClick={closeMenu}>Закрыть</button>
+      <a className="v2-skip-link" href="#v2-main" onClick={(event) => { event.preventDefault(); document.getElementById("v2-main")?.focus(); }}>{t("nav.skip-to-content")}</a>
+      <header className="v2-mobile-bar"><span className="v2-brand">BezHands</span><button ref={menuButtonRef} className="v2-icon-button" type="button" aria-label={menuOpen ? t("nav.close-menu") : t("nav.open-menu")} aria-expanded={menuOpen} aria-controls="v2-sidebar" onClick={() => setMenuOpen((open) => !open)}>{menuOpen ? "×" : "☰"}</button></header>
+      {menuOpen && <button className="v2-menu-backdrop" type="button" aria-label={t("nav.close-navigation")} onClick={closeMenu} />}
+      <aside ref={sidebarRef} className={`v2-sidebar ${menuOpen ? "is-open" : ""}`} id="v2-sidebar" role={menuOpen ? "dialog" : undefined} aria-modal={menuOpen ? true : undefined} aria-label={menuOpen ? t("nav.navigation") : undefined}>
+        <button className="v2-drawer-close v2-text-button" type="button" aria-label={t("nav.close-navigation-panel")} onClick={closeMenu}>{t("nav.close")}</button>
         <div className="v2-brand"><span className="v2-brand-mark" aria-hidden="true">B</span><span>BezHands</span></div>
-        <nav className="v2-primary-nav" aria-label="Основная навигация">
+        <nav className="v2-primary-nav" aria-label={t("nav.main-navigation")}>
           {primaryNavigation.map((item) => {
             const active = item.views.includes(view);
             return <a className={`v2-nav-link ${active ? "active" : ""}`} href={`#${item.target}`} aria-current={active ? "page" : undefined} key={item.id} onClick={(event) => { event.preventDefault(); navigate(item.target); }}><NavigationIcon name={item.id} /><span>{item.label}</span></a>;
           })}
         </nav>
         <div className="v2-sidebar-footer">
-          <a className={`v2-nav-link ${settingsSection.views.includes(view) ? "active" : ""}`} aria-current={settingsSection.views.includes(view) ? "page" : undefined} href="#capabilities" onClick={(event) => { event.preventDefault(); navigate("capabilities"); }}><NavigationIcon name="settings" />Настройки</a>
-          <details className="v2-utilities"><summary>Дополнительно</summary>
-            <a href="/cloudos/">CloudOS (дополнительно)</a><a href="/admin/logout">Выйти</a>
+          <LanguagePicker />
+          <a className={`v2-nav-link ${settingsSection.views.includes(view) ? "active" : ""}`} aria-current={settingsSection.views.includes(view) ? "page" : undefined} href="#capabilities" onClick={(event) => { event.preventDefault(); navigate("capabilities"); }}><NavigationIcon name="settings" />{t("nav.settings")}</a>
+          <details className="v2-utilities"><summary>{t("nav.extras")}</summary>
+            <a href="/cloudos/">{t("nav.cloudos-optional")}</a><a href="/admin/logout">{t("nav.sign-out")}</a>
           </details>
         </div>
       </aside>
       <main className="v2-main" id="v2-main" tabIndex={-1} inert={menuOpen}>
-        {contextLinks.length > 1 && <nav ref={contextNavRef} className="v2-context-nav" aria-label={`${activeSection?.label ?? "Раздел"}: подразделы`}>
+        {contextLinks.length > 1 && <nav ref={contextNavRef} className="v2-context-nav" aria-label={t("nav.sections", { v0: activeSection?.label ?? t("nav.section") })}>
           {contextLinks.filter((item) => !item.rare).map(contextLink)}
-          {contextLinks.some((item) => item.rare) && <details className="v2-context-more" key={view}><summary className={rareLink ? "active" : ""}>{rareLink ? `Ещё: ${rareLink.label}` : "Ещё"}</summary><div>{contextLinks.filter((item) => item.rare).map(contextLink)}</div></details>}
+          {contextLinks.some((item) => item.rare) && <details className="v2-context-more" key={view}><summary className={rareLink ? "active" : ""}>{rareLink ? t("nav.more", { v0: rareLink.label }) : t("nav.more-2")}</summary><div>{contextLinks.filter((item) => item.rare).map(contextLink)}</div></details>}
         </nav>}
-        {view === "secrets" ? <SecretsScreen /> : view === "overview" ? <OverviewV2Screen /> : view === "system" ? <OverviewScreen /> : view === "activity" ? <ActivityScreen key="timeline" mode="timeline" /> : view === "calls" ? <CallsScreen /> : view === "requests" ? <ActivityScreen key="requests" mode="requests" /> : view === "console" ? <ConsoleScreen /> : view === "audit" ? <AuditScreen /> : view === "raw" ? <RawScreen /> : view === "tools" ? <ToolsScreen /> : view === "resources" ? <ResourcesScreen /> : view === "agents" ? <MachinesScreen /> : view === "agents-legacy" ? <AgentsScreen /> : view === "jobs" ? <JobsScreen key={routeHash} /> : view === "mcpmanage" ? <McpManageScreen /> : view === "failover" ? <FailoverScreen /> : view === "proxyroute" ? <ProxyRouteScreen load={loadProxyRoute} save={saveProxyRoute} action={actOnProxyRoute} /> : view === "security" ? <SecurityScreen /> : view === "operations" ? <AccessOperations /> : view === "instructions" ? <InstructionsScreen /> : view === "profiles" ? <ProfilesScreen /> : view === "bootstrap" ? <BootstrapLinks /> : view === "clients" ? <ConnectionsScreen /> : view === "client-tools" ? <ClientsScreen token={issuedToken} setToken={setIssuedToken} /> : view === "webhooks" ? <WebhooksScreen /> : view === "capabilities" ? <CapabilitiesScreen /> : <AuthScreen token={issuedToken} />}
+        {view === "secrets" ? <SecretsScreen /> : view === "overview" ? <OverviewV2Screen /> : view === "system" ? <OverviewScreen /> : view === "activity" ? <ActivityScreen key="timeline" mode="timeline" /> : view === "calls" ? <CallsScreen /> : view === "requests" ? <ActivityScreen key="requests" mode="requests" /> : view === "console" ? <ConsoleScreen /> : view === "audit" ? <AuditScreen /> : view === "raw" ? <RawScreen /> : view === "tools" ? <ToolsScreen /> : view === "resources" ? <ResourcesScreen /> : view === "agents" ? <MachinesScreen /> : view === "agents-legacy" ? <AgentsScreen /> : view === "jobs" ? <JobsScreen key={routeHash} /> : view === "mcpmanage" ? <McpManageScreen /> : view === "proxyroute" ? <ProxyRouteScreen load={loadProxyRoute} save={saveProxyRoute} action={actOnProxyRoute} /> : view === "security" ? <SecurityScreen /> : view === "operations" ? <AccessOperations /> : view === "instructions" ? <InstructionsScreen /> : view === "profiles" ? <ProfilesScreen /> : view === "bootstrap" ? <BootstrapLinks /> : view === "clients" ? <ConnectionsScreen /> : view === "client-tools" ? <ClientsScreen token={issuedToken} setToken={setIssuedToken} /> : view === "webhooks" ? <WebhooksScreen /> : view === "capabilities" ? <CapabilitiesScreen /> : <AuthScreen token={issuedToken} />}
       </main>
     </div>
   );

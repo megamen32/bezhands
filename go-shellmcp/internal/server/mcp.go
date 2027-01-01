@@ -1180,6 +1180,11 @@ func (s *Server) mcpChildCall(ctx context.Context, args map[string]any) (map[str
 	if !childToolAllowed(agent, name) {
 		return nil, fmt.Errorf("mcp child %q tool %q is not allowed by tool_allowlist", ref, name)
 	}
+	releaseDesktop, err := s.guardDesktopChild(ref, name)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseDesktop()
 	meta, err := filesystemACLMetaForChildCall(ctx, ref, name)
 	if err != nil {
 		return nil, err

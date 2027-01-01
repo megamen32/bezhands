@@ -242,3 +242,45 @@ func TestDerivedReaderConnectionHooks(t *testing.T) {
 		t.Fatalf("forged expiry retained: %v", got)
 	}
 }
+
+func TestTLSReaderReservation(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var disk map[string]lease.Grant
+	gate := func() http.Handler {
+		return readergate.NewWithState("1MB", rand.Reader, func() time.Time { return now }, nil, disk, func(grants map[string]lease.Grant) error {
+			disk = grants
+			return nil
+		})
+	}
+	h := gate()
+	login := func(key string) map[string]any {
+		t.Helper()
+		metas := map[string]string{"reader_key": strings.Repeat(key, 32), "reader_name": "tls-demo", "reader_ttl": "1h"}
+		result := gateCall(t, h, "Login", map[string]any{"metas": metas})
+		return map[string]any{"run_id": result["content"].(map[string]any)["run_id"], "metas": metas}
+	}
+	proxy := func(op, kind string, user map[string]any, accept bool) {
+		t.Helper()
+		got := gateCall(t, h, op, map[string]any{"user": user, "proxy_name": "reader-tls-demo", "subdomain": "tls-demo", "proxy_type": kind})
+		if (got["reject"] != true) != accept {
+			t.Fatalf("%s %s: wanted accept=%t", op, kind, accept)
+		}
+	}
+	owner := login("01")
+	proxy("NewProxy", "https", owner, true)
+	proxy("NewUserConn", "https", owner, true)
+	proxy("NewUserConn", "http", owner, false)
+	proxy("NewProxy", "https", login("02"), false)
+	proxy("CloseProxy", "https", owner, true)
+
+	h = gate() // Reload the detached reservation, not the live session.
+	proxy("NewProxy", "http", login("01"), false)
+	proxy("NewProxy", "https", login("02"), false)
+	reopened := login("01")
+	proxy("NewProxy", "https", reopened, true)
+	proxy("CloseProxy", "https", owner, true) // Stale close cannot detach it.
+	proxy("NewUserConn", "https", reopened, true)
+	now = now.Add(time.Hour)
+	proxy("NewUserConn", "https", reopened, false)
+	proxy("NewProxy", "https", login("02"), true)
+}

@@ -78,6 +78,11 @@ MAX_NODE_RELEASES = 5
 HEALTH_TIMEOUT_SECS = 30.0
 DRAIN_POLL_INTERVAL_SECS = 2.0
 HTTP_CALL_TIMEOUT_SECS = 5.0
+# A generic admin route may be a slow write; a short timeout would leave its outcome unknown.
+ADMIN_API_TIMEOUT_SECS = 120.0
+ADMIN_API_BODY_LIMIT = 4 * 1024 * 1024
+# Desktop screen protocol: up to 8 MiB of base64 plus its JSON envelope.
+ADMIN_API_SCREEN_FRAME_LIMIT = 8 * 1024 * 1024 + 16 * 1024
 # Drain snapshots may wait behind durable task-store commits on a busy Hub.
 DRAIN_HTTP_TIMEOUT_SECS = 20.0
 JOIN_HTTP_TIMEOUT_SECS = 15.0
@@ -613,7 +618,7 @@ def verify_manifest_schema(manifest, expected_arch: str, *, stored: bool = False
 
 # Releases stay compatible with the previous one only, so a later Full may rely
 # on what this one migrated. Raise it with every release; a test compares it with VERSION.
-OLDEST_UPDATABLE_BUILD = 1278
+OLDEST_UPDATABLE_BUILD = 1280
 
 
 def update_path_refusal(installed, candidate: int) -> str | None:
@@ -3893,6 +3898,71 @@ def cmd_client_access(args, layout: Layout, runner: Runner) -> None:
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
 
+def admin_api_request(method: str, path: str, body: str | None) -> tuple[str, bytes | None, int]:
+    """Validate the request and choose the matching protocol's response limit."""
+    if not path.startswith('/admin/api/') or any(c.isspace() or c == '#' for c in path) or '..' in path:
+        raise UsageError('path must be an /admin/api/ route, optionally with ?query')
+    try:
+        parsed = json.loads(body) if body is not None else None
+    except ValueError as error:
+        raise UsageError(f'--body must be a JSON object: {error}') from None
+    if parsed is not None and not isinstance(parsed, dict):
+        raise UsageError('--body must be a JSON object')
+    args = parsed.get('arguments') if parsed else None
+    is_screen_frame = (
+        method == 'POST' and path.partition('?')[0] == '/admin/api/mcp/tool'
+        and isinstance(args, dict) and args.get('action') == 'frame'
+        and parsed.get('target') == 'hub' and parsed.get('method') == 'tools/call'
+        and parsed.get('name') == 'desktop_screen'
+    )
+    limit = ADMIN_API_SCREEN_FRAME_LIMIT if is_screen_frame else ADMIN_API_BODY_LIMIT
+    return path, json.dumps(parsed).encode() if parsed is not None else None, limit
+
+
+def admin_api_result(status: int, raw: bytes, limit: int) -> dict:
+    """The answer the caller reads: HTTP status plus the decoded body."""
+    if len(raw) > limit:
+        return {'status': status, 'body': None, 'incomplete': True}
+    try:
+        body = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        body = raw.decode('utf-8', 'replace')
+    return {'status': status, 'body': body}
+
+
+def cmd_api(args, layout: Layout, runner: Runner) -> None:
+    """Call one /admin/api/ route of the local Full with the owner credential; the route authorizes it again."""
+    require_root()
+    name = resolve_instance_name(args.name, layout)
+    env = read_installed_env(layout, name)
+    origin = origin_from_env(env)
+    if urllib.parse.urlsplit(origin).hostname not in ('127.0.0.1', 'localhost', '::1'):
+        raise PreflightError('local owner access requires a loopback Full listener')
+    path, data, response_limit = admin_api_request(args.method, args.path, args.body)
+    headers = {'Accept': 'application/json', 'Authorization': 'Bearer ' + read_admin_token(layout, name, env)}
+    if data is not None:
+        headers['Content-Type'] = 'application/json'
+    req = urllib.request.Request(origin + path, data=data, headers=headers, method=args.method)
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *unused):
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    try:
+        with opener.open(req, timeout=ADMIN_API_TIMEOUT_SECS) as response:
+            status, raw = response.status, response.read(response_limit + 1)
+    except urllib.error.HTTPError as error:
+        status, raw = error.code, error.read(response_limit + 1)
+        error.close()
+    result = admin_api_result(status, raw, response_limit)
+    print(json.dumps(result, ensure_ascii=False))
+    if result.get('incomplete'):
+        raise RuntimeFailure(f'Full response exceeded the {response_limit}-byte wire limit (HTTP {status})')
+    if status >= 300:  # an unfollowed redirect did not reach the route either
+        raise RuntimeFailure(f'Full answered HTTP {status}')
+
+
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
@@ -6357,6 +6427,13 @@ def build_parser() -> argparse.ArgumentParser:
     access.add_argument('--operation', help='prior operation ID for undo')
     access.add_argument('--yes', action='store_true', help='confirm this single access change')
     access.set_defaults(func=cmd_client_access)
+
+    api = sub.add_parser('api', help='call one /admin/api/ route of the local Full with the owner credential')
+    api.add_argument('method', choices=['GET', 'POST', 'PUT', 'DELETE', 'PATCH'])
+    api.add_argument('path', help='route path, optionally with ?query, e.g. /admin/api/overview?limit=1')
+    api.add_argument('--name', help='local Full instance (the only one, or pass --name)')
+    api.add_argument('--body', help='JSON object sent as the request body')
+    api.set_defaults(func=cmd_api)
 
     instructions = sub.add_parser('instruction-set', help='list sets, inspect or append to a named instruction set')
     instructions.add_argument('action', choices=['show', 'append', 'list'])

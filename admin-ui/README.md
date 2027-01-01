@@ -1,4 +1,4 @@
-# GPTAdmin Admin UI
+# BezHands admin panel
 
 Static React + TypeScript + Vite foundation for the operator console. The
 release artifact is the Vite `dist/` directory; Node is only required for
@@ -28,3 +28,20 @@ same-origin browser credentials:
 
 Authentication is delegated to the existing same-origin admin session. This
 UI does not persist credentials or tokens in browser storage.
+
+## Panel language
+
+The admin panel and its server-rendered sign-in screen share
+`go-hub/internal/hub/panelcopy/{en,ru}.json`. Add both translations and use a
+typed key with `t("section.message", { name: value })`. Translate whole phrases
+so each language can put the arguments in its own order. Leave names supplied
+by people, URLs, protocol names and server diagnostics as data.
+
+By default the panel uses the first supported browser language. The language
+picker remembers an explicit choice in a non-authentication cookie scoped to
+`/admin`. Missing Russian copy falls back to English; CI rejects missing
+translations before release.
+
+`i18n-legacy.txt` lists the remaining files with inline UI copy. Remove the
+entry when you translate a file. CI compares the actual strings with the target
+branch: even in a listed file, new or duplicated inline copy is rejected.

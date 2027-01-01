@@ -148,7 +148,7 @@ func main() {
 			return startDirect(ctx, live, executor, cfg.ConfigDir, service, os.Getenv("GPTADMIN_MESH_CORE_SOCKET"))
 		}
 	}
-	if err := node.RunWithDirect(ctx, listener, activated, cfg, executor, start); err != nil {
+	if err := node.RunWithDirect(ctx, listener, activated, cfg, executor, start, node.StartLegacyClientRetirement); err != nil {
 		log.Fatal(err)
 	}
 }

@@ -247,7 +247,6 @@ REGISTERED_READS = {
 
 LINKS = {
     'pair: owner OAuth registration status': link('oauth-registration-status', 'GET /admin/api/oauth/registration-status'),
-    'pair: commands over meshd': link('mesh-commands status;mesh-commands enable;mesh-commands disable', 'GET /admin/api/mesh-commands;POST /admin/api/mesh-commands'),
     **{'related: proxy ' + action: link(http=('GET' if action == 'status' else 'POST') + ' /proxy-control/v1/' + action, mcp='network_proxy_' + action)
        for action in ('request', 'approve', 'issue', 'open', 'status', 'revoke')},
     'related: build identity': link('version', '* /version'),
@@ -256,12 +255,12 @@ LINKS = {
     'related: connection setup': link('connect-mcp|mcp-connect;mcp connect|self-install|install-self', 'GET /connect;GET /connect.json'),
     'related: client inventory': link('tokens', '* /admin/api/clients', 'access_clients list'),
     'related: local vs connection diagnostics': link('auth-diagnose', 'GET /admin/api/connection-debug'),
-    'related: relay agents': link(http='* /mcp-relay/agents;* /mcp-relay/list_mcp_agents', mcp='discover'),
+    'related: relay agents': link(http='* /mcp-relay/agents', mcp='discover'),
     'alias: authorization': link(http='GET /authorize;GET /oauth/authorize;POST /authorize;POST /oauth/authorize'),
     'alias: token exchange': link(http='POST /token;POST /oauth/token'),
     'alias: browser tabs': link(http='POST /api/v1/cloud-os/browser/pages;POST /api/v1/cloud-os/browser/tabs'),
-    'alias: executor manifest': link(http='* /artifacts/rootd.json;* /artifacts/shellmcp.json'),
-    'alias: executor download': link(http='* /artifacts/rootd.tar.gz;* /artifacts/shellmcp.tar.gz'),
+    'alias: executor manifest': link(http='* /artifacts/shellmcp.json'),
+    'alias: executor download': link(http='* /artifacts/shellmcp.tar.gz'),
     'related: webhook list': link(http='GET /webhook-routes', mcp='webhook_routes_list'),
     'related: webhook create': link(http='POST /webhook-routes', mcp='webhook_route_create'),
     'related: webhook replace': link(http='PUT /webhook-routes/', mcp='webhook_route_replace'),

@@ -10,6 +10,8 @@ import (
 	"github.com/megamen32/gptadmin/bezhook/edge"
 )
 
+const agentDeviceProvider = "agent-device"
+
 var slotNames = [...]string{"browser_use", "computer_use", "secrets", "memory", publishSlot}
 var slotDefaults = map[string]string{"browser_use": "bezbrowser", "computer_use": "agent-desktop", "secrets": "builtin", "memory": "disabled", publishSlot: ownPublishRoute}
 var memoryProvider = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -21,7 +23,7 @@ var humanSecrets = map[string]string{
 
 func validSlot(slot, choice string) bool {
 	provider, ok := slotDefaults[slot]
-	return ok && (choice == provider || choice == "disabled" || choice == "inherit" || slot == "secrets" && humanSecrets[choice] != "" || slot == "memory" && memoryProvider.MatchString(choice) || slot == publishSlot && slices.Contains(edge.Adapters, choice))
+	return ok && (choice == provider || choice == "disabled" || choice == "inherit" || slot == "computer_use" && (choice == agentDeviceProvider || choice == "nova") || slot == "secrets" && humanSecrets[choice] != "" || slot == "memory" && memoryProvider.MatchString(choice) || slot == publishSlot && slices.Contains(edge.Adapters, choice))
 }
 
 func validateSlotSettings(value any) (any, error) {
@@ -48,7 +50,12 @@ func effectiveSlot(slot, global, machine, local string) string {
 	if local == "disabled" {
 		return "disabled"
 	}
-	for _, p := range []string{machine, local, global} {
+	choices := []string{machine, local, global}
+	// Android installation supplies a default, not an override of owner settings.
+	if slot == "computer_use" && local == agentDeviceProvider {
+		choices = []string{machine, global, local}
+	}
+	for _, p := range choices {
 		if p == "" || p == "inherit" {
 			continue
 		}
@@ -154,6 +161,9 @@ func (s *Server) preferredSlots(r *http.Request) map[string]any {
 				case "unknown", "":
 					if child.Status == "online" && child.Transport == "stdio" {
 						item["state"] = "not_probed"
+						if p == agentDeviceProvider {
+							item["provider"] = p
+						}
 						item["next"] = fmt.Sprintf(`schema({target:%q}); check listed tools before use`, target)
 					}
 				case "auth_required", "permission_required":
@@ -167,6 +177,9 @@ func (s *Server) preferredSlots(r *http.Request) map[string]any {
 					probe := "browser_status"
 					if slot == "computer_use" {
 						probe = "desktop_status"
+						if p == agentDeviceProvider {
+							probe = "devices"
+						}
 					}
 					if child.Status == "online" && intFromAny(protocol["tools_count"]) > 0 && firstString(protocol, "slot_probe") == probe && authorizeToolCall(r, target, probe) == nil {
 						item["state"] = "protocol_ready"
