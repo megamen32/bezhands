@@ -1599,7 +1599,7 @@ func TestRegistryStatePersistsAgentsAcrossRestart(t *testing.T) {
 	}
 
 	restarted := New(cfg)
-	req = httptest.NewRequest(http.MethodGet, "/mcp-relay/list_mcp_agents", nil)
+	req = httptest.NewRequest(http.MethodGet, "/mcp-relay/agents", nil)
 	req.Header.Set("Authorization", "Bearer ctl")
 	w = httptest.NewRecorder()
 	restarted.Handler().ServeHTTP(w, req)

@@ -219,7 +219,7 @@ func (s *Server) controlCatalog(r *http.Request, target, section string) map[str
 		"access_tools": allowedCatalogTools(r, "hub", "access_profiles", "access_clients"),
 		"references":   []string{"docs/NODE_PUBLIC_AUTOUPDATE.md", "docs/NODE_PEER_ROUTING.md", "docs/ACCESS_OPERATIONS.md"},
 	}
-	if (section == "" || section == "deployment") && target == "control:hub" {
+	if (section == "" || section == "deployment") && target == "control:hub" && s.requestHasAdminRole(r) && profileAllowsTarget(r, "hub") {
 		s.mu.Lock()
 		deployment["state"] = s.meshSummaryLocked()
 		s.mu.Unlock()

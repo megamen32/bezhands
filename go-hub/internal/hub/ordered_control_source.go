@@ -50,6 +50,21 @@ func (s *Server) authSource() string {
 	return s.cfg.AuthSourceID
 }
 
+func (s *Server) restoreOrderedControlSource() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.authState.Generation == 0 || s.authState.ControlSource == "" {
+		return
+	}
+	id := s.authState.ControlSource
+	s.controlSource.Store(&id)
+	if s.authState.ReadOnly {
+		s.followSourceLocked(s.authState.WriterID)
+	} else {
+		s.followSourceLocked(id)
+	}
+}
+
 func (s *Server) followSourceLocked(id string) {
 	if id == "" {
 		return
@@ -135,13 +150,8 @@ func (s *Server) takesControlSource(ctx context.Context, bundle authSnapshot, he
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// A coordinator of the previous version does not state the network's id:
-	// the one announced may be only its own, so the id recorded here stays.
-	id := held.ControlSource
-	if id == "" && s.networkSource() == "" {
-		id = bundle.WriterID
-	}
-	if id != "" {
+	// A coordinator's own identity is not the network's identity.
+	if id := held.ControlSource; id != "" {
 		s.controlSource.Store(&id)
 	}
 	s.followSourceLocked(bundle.WriterID)
