@@ -69,18 +69,25 @@ func (s *Server) meshCommandPeer(target, enrolled, legacy string) string {
 	if s.meshRouter == nil {
 		return ""
 	}
-	// Older explicit aliases keep their old semantics until migration; the
-	// receiving listener still requires the current authenticated roster.
 	roster, local, _ := s.meshCommandRoster()
-	return decideMeshCommandPeer(target, enrolled, legacy, local, roster)
+	return decideMeshCommandPeer(target, enrolled, legacy, local, roster, s.ordered == nil)
 }
 
-func decideMeshCommandPeer(target, enrolled, legacy, local string, roster verifiedRoster) string {
-	if enrolled == "" && legacy != "" {
-		return legacy
-	}
+func decideMeshCommandPeer(target, enrolled, legacy, local string, roster verifiedRoster, standalone bool) string {
 	name, shell := strings.CutPrefix(target, "shell:")
-	if !shell || name == "" || local == "" {
+	if !shell || name == "" {
+		return ""
+	}
+	// REMOVE_AFTER(1280): an explicit alias is grandfathered only in
+	// standalone mode or while the current signed roster still admits it.
+	// It cannot supply authority when an ordered roster is unavailable.
+	if enrolled == "" && legacy != "" {
+		if meshlink.PeerID(legacy) && (standalone || local != "" && legacy != local && roster.members[legacy]) {
+			return legacy
+		}
+		return ""
+	}
+	if local == "" {
 		return ""
 	}
 	if enrolled != "" {
@@ -250,7 +257,7 @@ func (s *Server) meshCommandStatus(ctx context.Context) map[string]any {
 			continue
 		}
 		legacy, _ := configured[target].(string)
-		if peer := decideMeshCommandPeer(target, pinned, legacy, local, roster); peer != "" {
+		if peer := decideMeshCommandPeer(target, pinned, legacy, local, roster, s.ordered == nil); peer != "" {
 			peers[target] = peer
 		}
 	}
