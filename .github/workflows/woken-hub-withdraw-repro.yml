@@ -1,0 +1,63 @@
+name: Focused floating Mesh resume
+on:
+  push:
+    branches: [work/bh-1280-woken-hub-withdraw-flaky-github]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  floating:
+    name: floating_mesh (${{ matrix.scenario }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: baseline-with-diagnostics
+            count: 3
+          - scenario: candidate
+            count: 10
+    env:
+      PACKAGE_SOURCE: 43611aef2f98f05904319d7a6ffcc4b2c35706d9
+      PACKAGE_RUN: '53115539048'
+      NODE_ARCHIVE: .tmp/node-packages/bezhands-full-linux-amd64.tar.gz
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gptadmin-node-linux-amd64-43611aef2f98f05904319d7a6ffcc4b2c35706d9-1
+          path: .tmp/node-packages
+          run-id: ${{ env.PACKAGE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Verify the existing release-base package
+        run: |
+          python3 tools/ci_node_acceptance.py record --archive "$NODE_ARCHIVE" \
+            --source "$PACKAGE_SOURCE" --run-id "$PACKAGE_RUN" --attempt 1 \
+            --version "$(cat VERSION)" --suite restart-upgrade --receipts "$RUNNER_TEMP/receipt"
+      - name: Install runtime dependencies
+        run: |
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -iname '*microsoft*' -delete 2>/dev/null || true
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends nginx-light iproute2 iptables socat
+      - name: Run floating_mesh consecutively, fail on the first failure
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          COUNT: ${{ matrix.count }}
+        run: |
+          test "$(git rev-parse HEAD^)" = b6a194c00f7d9e35b68bdf8e20457425bc563445
+          script=tests/e2e/node/floating_mesh.py
+          if [[ "$SCENARIO" == baseline-with-diagnostics ]]; then
+            git show f51978a21a8abcb994c2a3fa103a5791c9a78d02:"$script" > "$script"
+          fi
+          fixture="$(mktemp -d)"
+          trap 'rm -rf -- "$fixture"' EXIT
+          tar -xzf "$NODE_ARCHIVE" -C "$fixture"
+          for ((run=1; run<=COUNT; run++)); do
+            echo "floating_mesh $SCENARIO $run/$COUNT"
+            sudo timeout 5m unshare -n python3 -B "$script" "$fixture/bin/gptadmin-node" "$fixture/bin"
+            echo "PASS: floating_mesh $SCENARIO $run/$COUNT"
+          done
