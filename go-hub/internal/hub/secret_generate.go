@@ -9,6 +9,8 @@ import (
 	"math/big"
 	"sort"
 	"strings"
+
+	"github.com/megamen32/gptadmin/go-hub/internal/bitwarden"
 )
 
 // Generated passwords: secret_request({generate:true}) makes a random value
@@ -368,6 +370,9 @@ func isSyncedCurrent(r persistedSecretRequest) bool {
 func planPromoteSynced(requests map[string]persistedSecretRequest, plan promotePlan, previousName string) promotePlan {
 	out := plan.Requests
 	old := requests[plan.Current]
+	if bitwarden.ReadOnly(old.External) {
+		return promotePlan{Refusal: old.Name + " is a Bitwarden note and is only read here: change it in Bitwarden"}
+	}
 	for _, ref := range sortedRefs(requests) {
 		r := requests[ref]
 		if ref != plan.Current && r.OwnerFingerprint == sharedVault && r.ExternalOld && r.External == old.External && strings.EqualFold(r.Name, previousName) {

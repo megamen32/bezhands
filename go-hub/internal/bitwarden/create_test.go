@@ -49,3 +49,11 @@ func TestNewLoginBodyChecksItsAddress(t *testing.T) {
 		t.Errorf("%v %v %s %s", err1, err2, uri, sum)
 	}
 }
+
+func TestIsAgentsFolder(t *testing.T) {
+	for name, want := range map[string]bool{" для агентов ": true, AgentsFolder: true, "Другая": false, "": false} {
+		if isAgentsFolder(name) != want {
+			t.Errorf("isAgentsFolder(%q) = %v", name, !want)
+		}
+	}
+}
