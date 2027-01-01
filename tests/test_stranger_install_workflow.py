@@ -34,6 +34,8 @@ def test_job_runs_nightly_by_hand_and_when_its_own_files_change_in_a_pr():
     workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
     assert set(workflow['on']) == {'schedule', 'workflow_dispatch', 'pull_request'}
     assert workflow['on']['pull_request'] == {'paths': ['.github/workflows/stranger-install.yml', 'tests/e2e/install/stranger_path.py']}
+    opt_in = workflow['on']['workflow_dispatch']['inputs']['diagnose_project_relay']
+    assert opt_in['type'] == 'boolean' and opt_in['default'] == 'false'
     assert workflow['permissions'] == {'contents': 'read'}
     (job,) = workflow['jobs'].values()
     assert job['runs-on'] == 'ubuntu-24.04'
@@ -83,10 +85,10 @@ def test_the_hub_journal_is_kept_for_whoever_repairs_a_refused_step(monkeypatch)
 
 def test_site_diagnosis_tells_an_empty_answer_from_a_silent_script(monkeypatch):
     body = '#!/usr/bin/env bash\nset -euo pipefail\n'
-    answers = iter([(0, body + '\n200 from 203.0.113.7 in 0.5s'), (0, '\n200 from 203.0.113.7 in 0.5s'), (28, 'curl: (28) timed out')])
+    answers = iter([(0, body + '\n200 in 0.5s'), (0, '\n200 in 0.5s'), (28, 'curl: (28) timed out')])
     monkeypatch.setattr(scenario, 'run_text', lambda argv, timeout: next(answers))
-    assert scenario.site_answer().endswith(f'answers 200 from 203.0.113.7 in 0.5s, {len(body)} bytes, first line «#!/usr/bin/env bash»')
-    assert scenario.site_answer().endswith('answers 200 from 203.0.113.7 in 0.5s, 0 bytes, first line «»')
+    assert scenario.site_answer().endswith(f'answers 200 in 0.5s, {len(body)} bytes, first line «#!/usr/bin/env bash»')
+    assert scenario.site_answer().endswith('answers 200 in 0.5s, 0 bytes, first line «»')
     assert 'does not answer from this machine: curl exit 28' in scenario.site_answer()
 
 
@@ -135,9 +137,8 @@ def test_the_client_is_started_again_when_it_only_says_the_address_did_not_answe
 def test_install_commands_are_the_ones_the_readme_shows_and_the_path_ends_with_uninstall():
     readme = (ROOT / 'README.md').read_text()
     assert scenario.README_COMMAND in readme
-    # The README's way round "if the landing host is unavailable": a link, written here like the site command.
-    way_round = scenario.GITHUB_COMMAND.split()[2]   # curl, -s, the address
-    assert way_round in readme and scenario.GITHUB_COMMAND == f'curl -s {way_round} | bash'
+    assert '[Install options and GitHub fallback](docs/INSTALL_PATHS.md)' in readme
+    assert scenario.GITHUB_COMMAND in (ROOT / 'docs/INSTALL_PATHS.md').read_text()
     assert STEP_NAMES[0] == 'install' and STEP_NAMES[-1] == 'uninstall'
 
 
@@ -494,6 +495,9 @@ def test_disconnecting_means_the_row_goes_off_and_the_client_is_refused(monkeypa
     assert page.did == ['wait .v2-connection-row', *CLICKED, 'click button:Подтвердить отключение', 'wait .v2-connection-row.is-off']
     world.attempt = lambda tool, arguments: (0, '{"result": {"structuredContent": {"result": {"returncode": 0}}}}', '')
     with pytest.raises(scenario.StepFailure, match='still works'):
+        scenario.revoke_and_verify(world)
+    world.attempt = lambda tool, arguments: (1, '', 'HTTP request timed out')
+    with pytest.raises(scenario.StepFailure, match='revocation not proven'):
         scenario.revoke_and_verify(world)
 
 

@@ -12,7 +12,7 @@ path runs as an ordinary user without sudo.
 The report (Markdown on stdout and ``stranger-report.json`` in the work
 directory) names the step that broke and lists what a newcomer has to guess.
 
-Usage: python3 stranger_path.py [--work DIR]
+Usage: python3 stranger_path.py [--work DIR] [--diagnose-project-relay vBUILD]
 Only the standard library is imported here; Playwright is imported when the
 first browser step runs.
 """
@@ -41,10 +41,16 @@ from pathlib import Path
 
 INSPECTOR_VERSION = '2.21.0'
 INSPECTOR = ['npx', '--yes', '@modelcontextprotocol/inspector@' + INSPECTOR_VERSION, '--cli']
-README_COMMAND = 'curl -s https://became.bezrabotnyi.com/install.sh | bash'
-# The README: "If the landing host is unavailable, use the GitHub scripts for Linux/macOS".
+README_COMMAND = 'curl -fsSL https://became.bezrabotnyi.com/install.sh | bash'
+# The README links to Install Paths for the GitHub fallback.
 GITHUB_COMMAND = 'curl -s https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | bash'
-ROUTES = {'site': 'команда с сайта', 'github': 'скрипт с GitHub, потому что сайт не ответил'}
+ROUTES = {'site': 'команда с сайта', 'github': 'скрипт с GitHub, потому что сайт не ответил',
+          'blocked': 'установка не начата'}
+HTTPS_BLOCKER = (
+    'В docs/ru/TUNNELS_DOCS.md для публичного HTTPS без своего домена рекомендован FRP, '
+    'но штатный ретранслятор принадлежит проекту. Локальный режим не даёт публичный HTTPS, '
+    'а manual требует уже готовый HTTPS-адрес. Независимый маршрут не описан.'
+)
 CONNECTION = 'inspector-stranger'   # the name a person types on the consent screen
 CHILD = 'stranger-child'
 CHILD_SERVER = '''#!/usr/bin/env python3
@@ -287,8 +293,11 @@ def render_report(rows, guesses, meta):
     """Markdown for the job summary. Pure."""
     lines = [f"# Путь новичка через BezHands — {meta['date']}, {meta['platform']}", '',
              f"Последний опубликованный выпуск ({meta['release']}), {ROUTES[meta['route']]}, без своего домена, "
-             'от обычного пользователя без sudo. Каждый шаг — то, что человек читает на сайте и в продукте.', '',
-             '| Шаг | Итог | Секунды | Что увидел новичок |', '|---|---|---|---|']
+             'от обычного пользователя без sudo.', '']
+    if meta.get('relay_diagnostic'):
+        lines += ['**Диагностика через FRP проекта; не подтверждает независимый путь.**',
+                  f"Ожидался опубликованный выпуск `{meta['expected_release']}`.", '']
+    lines += ['| Шаг | Итог | Секунды | Что увидел новичок |', '|---|---|---|---|']
     for row in rows:
         lines.append(f"| {row['step']} | {MARK[row['status']]} {row['status']} | {row['seconds']} | {cell(row.get('error') or row.get('evidence'))} |")
     lines += ['', '## О чём новичку приходится догадываться', '']
@@ -477,6 +486,7 @@ class World:
         self.cli = self.origin = self.mcp_url = self.password = self.host = self.child_target = None
         self.port = 9001
         self.release = 'unknown'
+        self.expected_release = None
         self.route = 'site'   # which installer command the README showed the way to
         self.guesses = {}
         self._playwright = self._page = None
@@ -538,6 +548,13 @@ def approve_in_browser(world, url):
     confirm = page.locator('button[type="submit"]:has-text("Подтвердить и подключить")')
     try:
         confirm.wait_for(timeout=60000)
+        # Explicit application consent for this disposable installation only.
+        # Leave delegation untouched; it is not needed to exercise the client.
+        page.locator('input[name="first_choice"][value="profile"]').check()
+        page.locator('select[name="existing_profile"]').select_option(label='Полный доступ владельца')
+        fleet_ack = page.locator('input[name="existing_fleet_ack"]')
+        if fleet_ack.is_visible():
+            fleet_ack.check()
         alias = page.locator('input[name="connection_alias"]')
         if alias.count():
             alias.fill(CONNECTION)
@@ -572,7 +589,7 @@ def port_open(port):
 def site_answer():
     """What the address inside the site command answers from this machine. Effect."""
     url = re.search(r'https://\S+', README_COMMAND).group(0)
-    code, output = run_text(['curl', '-sS', '-m', '20', '-w', '\n%{http_code} from %{remote_ip} in %{time_total}s', url], timeout=40)
+    code, output = run_text(['curl', '-sS', '-m', '20', '-w', '\n%{http_code} in %{time_total}s', url], timeout=40)
     if code != 0:
         return f'{url} does not answer from this machine: curl exit {code} {output.strip()}'
     body, _, stats = output.rpartition('\n')
@@ -626,15 +643,19 @@ def install(world):
         if again := installer_failure(code, output):
             raise StepFailure(f'{away}; the GitHub script the README names for this case installed nothing too ({again}): {tail(output)}')
         world.route = 'github'
-        world.guess('install, сайт не ответил', 'Запасная команда есть только в README («If the landing host is unavailable…»); '
-                    'на странице сайта, откуда копируют команду, подсказки нет, а сама команда около двух минут молчит '
-                    'и заканчивается успехом, ничего не установив.')
+        world.guess('install, сайт не ответил', 'Запасную команду нужно искать в Install Paths по ссылке из README. '
+                    'Код выхода всего конвейера не говорит, установился ли BezHands: проверяйте последние строки и наличие команды.')
     try:
         learn_installation(world, output)
     except StepFailure as error:
         raise StepFailure(f'{away}; then {error}' if away else str(error)) from error
+    problems = []
     if away:
-        raise StepFailure(f'{away}. The README names the GitHub script for this case; the rest of this run took it', go_on=True)
+        problems.append(f'{away}. Install Paths gives a GitHub fallback; the rest of this run took it')
+    if world.expected_release and world.release != world.expected_release:
+        problems.append(f'expected published {world.expected_release}, but the installer reported {world.release}')
+    if problems:
+        raise StepFailure('; '.join(problems), go_on=True)
     if re.search(r'Hub URL: https://', output):
         world.guess('install, адрес', 'Установщик называет адрес «Hub URL», документация — «Server URL», а страницу, '
                     'куда идти (<адрес>/connect), не называет: только «Завершите OAuth-подключение через страницу Hub».')
@@ -714,7 +735,8 @@ def login_and_connect_mcp(world):
     world.host = find_host(facade(call, 'discover', {}))
     world.guess('login_and_connect_mcp', 'Один пароль назван тремя способами: «пароль администратора» на /connect, «Пароль владельца» '
                 'в окне входа и ADMIN_PASSWORD в файле настроек. Название подключения вводится на экране прав, а не в клиенте. Экран прав '
-                'спрашивает «Что сделать» и оставляет выбранным «Оставить как есть»; что даст «Полный доступ владельца» — не сказано.')
+                'спрашивает «Что сделать»: для этой одноразовой установки явно выбрали «Взять готовый профиль → Полный доступ владельца» '
+                'только для приложения, не для делегирования.')
     again = '' if attempt == 1 else f'; the public address answered the client on attempt {attempt}, before: {said}'
     return f'signed in, connection «{CONNECTION}», machine {world.host}{again}'
 
@@ -812,6 +834,10 @@ def revoke_and_verify(world):
     code, out, err = world.attempt('exec', {'code': call_code(world.host, 'shell_exec', {'cmd': 'pwd'})})
     if code == 0 or 'returncode' in out:
         raise StepFailure(f'the disconnected connection still works (exit {code}): {tail(out, 200)}')
+    if not re.search(r'(?i)\b(?:unauthorized|invalid_token|invalid_grant|revoked|(?:HTTP|status)\s*[:=]?\s*(?:401|403))\b',
+                     out + '\n' + err):
+        raise StepFailure(f'revocation not proven: the client failed without an authorization denial (exit {code}): '
+                          f'{tail(err or out, 200)}')
     world.guess('revoke_and_verify', 'Отзыв — в панели «Подключения»: строка → «Отключить подключение» → «Подтвердить отключение»; '
                 'на странице /connect об этом не сказано. Клиент об отказе узнаёт только при следующем обращении.')
     return f'client refused with exit {code}; the row is marked off'
@@ -860,25 +886,44 @@ STEPS = [
 ]
 
 
+def report_independent_route(steps, relay_diagnostic):
+    """The documented default uses project infrastructure, not an independent route."""
+    rows = [dict(step='independent_https_route', status='failed', seconds=0, evidence='', error=HTTPS_BLOCKER)]
+    if not relay_diagnostic:
+        rows.extend(dict(step=name, status='skipped', seconds=0, evidence='',
+                         error='no documented independent HTTPS route') for name, _ in steps)
+    return rows, {'Публичный HTTPS без домена': HTTPS_BLOCKER}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--work', default=os.getcwd(), help='where the installer log and the report are written')
+    parser.add_argument('--diagnose-project-relay', metavar='VBUILD',
+                        help='also exercise the documented FRP route on this published release; never counts as independent')
     args = parser.parse_args(argv)
+    if args.diagnose_project_relay and not re.fullmatch(r'v[1-9][0-9]*', args.diagnose_project_relay):
+        parser.error('--diagnose-project-relay requires a published vBUILD tag')
     work = Path(args.work)
     work.mkdir(parents=True, exist_ok=True)
-    use_stub_opener(work)
-    world = World(work)
-    try:
-        rows = run_scenario(STEPS, world)
-    finally:
-        world.close()
+    rows, guesses = report_independent_route(STEPS, bool(args.diagnose_project_relay))
     meta = {'date': datetime.datetime.now(datetime.timezone.utc).date().isoformat(), 'platform': platform.platform(),
-            'release': world.release, 'route': world.route, 'inspector': INSPECTOR_VERSION}
-    (work / 'inspector.log').write_text(exchanges_log(EXCHANGES))
-    (work / 'hub.log').write_text(public_log(journal('gptadmin-hub.service')))   # the hub's own words about a refused step
-    report = render_report(rows, world.guesses, meta)
+            'release': 'не установлен', 'route': 'blocked', 'inspector': INSPECTOR_VERSION,
+            'relay_diagnostic': bool(args.diagnose_project_relay)}
+    if args.diagnose_project_relay:
+        use_stub_opener(work)
+        world = World(work)
+        world.expected_release = args.diagnose_project_relay
+        try:
+            rows.extend(run_scenario(STEPS, world))
+        finally:
+            world.close()
+        guesses.update(world.guesses)
+        meta.update(release=world.release, expected_release=world.expected_release, route=world.route)
+        (work / 'inspector.log').write_text(exchanges_log(EXCHANGES))
+        (work / 'hub.log').write_text(public_log(journal('gptadmin-hub.service')))
+    report = render_report(rows, guesses, meta)
     (work / 'stranger-report.md').write_text(report)
-    (work / 'stranger-report.json').write_text(json.dumps({'meta': meta, 'steps': rows, 'guesses': world.guesses},
+    (work / 'stranger-report.json').write_text(json.dumps({'meta': meta, 'steps': rows, 'guesses': guesses},
                                                           ensure_ascii=False, indent=2))
     sys.stdout.write(report)
     return exit_code(rows)
