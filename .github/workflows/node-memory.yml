@@ -7,29 +7,52 @@ on:
       - 'tests/e2e/node/mcp_release_run.py'
       - '.github/workflows/node-memory.yml'
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
   measure:
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository ||
+      vars.INTEGRATION_CI == 'off')
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+          fetch-depth: ${{ github.ref == 'refs/heads/integration' && '0' || '1' }}
+      - name: Check whether this batch touches the memory test
+        id: scope
+        if: github.event_name == 'push' && github.ref == 'refs/heads/integration'
+        run: |
+          # Match the pull_request paths against the batch, not the previous batch tip.
+          if git diff --quiet origin/main...HEAD -- \
+              go-shellmcp/internal/nodebudget/memory_linux_test.go \
+              tests/e2e/node/memory_soak.py \
+              tests/e2e/node/mcp_release_run.py \
+              .github/workflows/node-memory.yml; then
+            echo 'required=false' >> "$GITHUB_OUTPUT"
+          else
+            test "$?" -eq 1
+          fi
+      - if: steps.scope.outputs.required != 'false'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
           go-version: 1.27.2
           cache: false
-      - working-directory: go-hub
+      - if: steps.scope.outputs.required != 'false'
+        working-directory: go-hub
         run: go build -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node
-      - working-directory: go-shellmcp
+      - if: steps.scope.outputs.required != 'false'
+        working-directory: go-shellmcp
         run: go build -o "$RUNNER_TEMP/shell" ./cmd/shellmcp-go
-      - run: |
+      - if: steps.scope.outputs.required != 'false'
+        run: |
           printf '[Slice]\nMemoryMax=1G\n' | sudo tee /run/systemd/system/memoryprobe.slice
           sudo systemctl daemon-reload
           sudo python3 tests/e2e/node/memory_soak.py "$RUNNER_TEMP/node" "$RUNNER_TEMP/shell" memory.csv
-      - if: always()
+      - if: always() && steps.scope.outputs.required != 'false'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: hub-memory
