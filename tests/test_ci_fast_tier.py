@@ -6,9 +6,12 @@ the full tier.
 """
 import json
 import os
+import shlex
+import sys
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -129,6 +132,55 @@ def test_readme_only_pr_routes_to_green_gate_without_product_jobs(tmp_path):
     _git(tmp_path, "commit", "-m", "rename")
     assert _classify(jobs, tmp_path, "pull_request", before_rename) == "fast"
     assert _classify(jobs, tmp_path, "push", "0" * 40) == "fast"
+
+
+@pytest.mark.parametrize(("path", "expected"), [
+    ("README.md", "docs"),
+    ("README.ru.md", "docs"),
+    ("README.zh.md", "docs"),
+    ("AGENTS.md", "docs"),
+    ("docs/components/HUB.md", "docs"),
+    ("docs/assets/client-hub-machine.svg", "docs"),
+    ("go-hub/internal/hub/custom_gpt_instructions.md", "fast"),
+    ("go-hub/internal/hub/shared_workflow.md", "fast"),
+    ("public/custom-gpt-instructions.md", "fast"),
+    ("public/logo.svg", "fast"),
+    ("admin-ui/src/logo.png", "fast"),
+    ("docs/qa/fixture.md", "fast"),
+    ("docs/qa/fixture.svg", "fast"),
+    ("docs/replaced-code.json", "fast"),
+    ("docs/operation-surfaces.tsv", "fast"),
+    ("docs/NETWORK_PROXY.md", "fast"),
+    ("unknown.md", "fast"),
+])
+def test_release_pr_only_skips_source_for_documentation_paths(tmp_path, path, expected):
+    _git(tmp_path, "init", "-b", "base")
+    for key, value in (("user.email", "ci@example.invalid"), ("user.name", "CI")):
+        _git(tmp_path, "config", key, value)
+    (tmp_path / "README.md").write_text("Before\n")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "base")
+    base = _git(tmp_path, "rev-parse", "HEAD")
+    (tmp_path / "README.md").write_text("After\n")
+    candidate = tmp_path / path
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    candidate.write_text("After\n")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "mixed change")
+    assert _classify(_ci()["jobs"], tmp_path, "pull_request", base) == expected
+
+
+def test_docs_route_runs_its_real_checks_from_the_checkout():
+    # Run the actual workflow-selected pytest arguments using the already
+    # installed runner. No network/uv cache needed for the CI contract test.
+    step = next(s for s in _ci()["jobs"]["changes"]["steps"]
+                if s.get("name") == "Check documentation links, manifest and contributor guidance")
+    assert step["if"] == "steps.classify.outputs.tier == 'docs'"
+    command = shlex.split(step["run"])
+    assert command[:2] == ["uvx", "pytest@9.0.3"]
+    result = subprocess.run([sys.executable, "-m", "pytest", *command[2:]],
+                            cwd=ROOT, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def _git(repo, *args):

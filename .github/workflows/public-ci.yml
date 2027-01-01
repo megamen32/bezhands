@@ -57,11 +57,24 @@ jobs:
 
         def is_document(path):
             suffix = posixpath.splitext(path)[1].lower()
-            return suffix in {b'.md', b'.avif', b'.gif', b'.ico', b'.jpeg', b'.jpg',
-                              b'.png', b'.svg', b'.webp'} or (
-                path.startswith(b'docs/') and not path.startswith(b'docs/qa/')
-                and suffix in {b'.adoc', b'.html', b'.json', b'.rst', b'.tsv', b'.txt'}
-            )
+            # Extensions alone are not sufficient: Go embeds Markdown, the
+            # product ships prompts/images, and docs/ contains executable QA
+            # inputs and a packaged network-proxy document.
+            root_docs = {
+                b'README.md', b'README.ru.md', b'README.zh.md', b'AGENTS.md',
+                b'CHANGELOG.md', b'CODE_OF_CONDUCT.md', b'CONTRIBUTING.md',
+                b'SECURITY.md', b'WISHES.md',
+            }
+            if path in root_docs:
+                return True
+            if (not path.startswith(b'docs/') or path.startswith(b'docs/qa/')
+                    or path == b'docs/NETWORK_PROXY.md'):
+                return False
+            if suffix == b'.md':
+                return True
+            return path.startswith(b'docs/assets/') and suffix in {
+                b'.avif', b'.gif', b'.ico', b'.jpeg', b'.jpg', b'.png', b'.svg', b'.webp',
+            }
 
         def is_docs_only(raw):
             # -z emits alternating raw metadata and paths. No rename detection
@@ -103,7 +116,11 @@ jobs:
       uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39
     - name: Check documentation links, manifest and contributor guidance
       if: steps.classify.outputs.tier == 'docs'
-      run: uvx pytest@9.0.3 --noconftest -q tests/test_docs_tidy.py tests/test_agents_md_budget.py
+      run: >-
+        uvx pytest@9.0.3 --noconftest -q
+        tests/test_docs_product_contract.py::test_local_markdown_links_resolve
+        tests/test_docs_product_contract.py::test_docs_manifest_sources_exist
+        tests/test_agents_md_budget.py
   new-source-size:
     name: New program source size
     needs: [macos-release-packages, changes]
