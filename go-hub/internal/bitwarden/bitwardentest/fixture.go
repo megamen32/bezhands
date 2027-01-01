@@ -409,6 +409,16 @@ func (a *Account) SharedLogin(t *testing.T, id, name, password, host string) map
 	}
 }
 
+// SharedNote builds a secure note of the shared organisation in the given folders.
+func (a *Account) SharedNote(t *testing.T, id, name, text string, folders ...string) map[string]any {
+	t.Helper()
+	return map[string]any{
+		"id": id, "type": 2, "organizationId": FakeOrgID, "key": nil, "collectionIds": folders,
+		"revisionDate": FakeModified, "deletedDate": nil, "login": nil, "secureNote": map[string]any{"type": 0},
+		"name": Field(t, a.orgRef, name), "notes": Field(t, a.orgRef, text),
+	}
+}
+
 // Accounts returns the two fake accounts: one with the old key format and one
 // with the new format and a different KDF.
 func Accounts(t *testing.T) []*Account {

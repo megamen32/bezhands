@@ -30,9 +30,14 @@ Empty (the default) means no sync. Only the writer node talks to Bitwarden.
 | Username | Account |
 | Host of each web address | Scope (regex and app addresses are skipped) |
 | Password | Value |
+| Secure note in the folder «Для агентов» | Shared secret NAME, no account and no sites; its text is the value |
 
-Not copied: personal logins, notes, cards, items without a password, items in
-the bin, and items the hub cannot decrypt (those stay as they are).
+Notes are for keys without a login, such as an API key. They are only read:
+change a note in Bitwarden, `promote` over it is refused. Notes anywhere else
+are never read.
+
+Not copied: personal items, notes outside «Для агентов», cards, empty items,
+items in the bin, and items the hub cannot decrypt (those stay as they are).
 
 ## Who sees them
 
@@ -80,7 +85,7 @@ another name. With several shared folders the one named «Для агентов�
 - Synced secrets cannot be forgotten or renamed in the hub; delete the item in
   Bitwarden and it disappears here within minutes.
 - Other secrets created in the hub are sent to Bitwarden only by promoting over a NAME.
-- Notes, TOTP codes, cards, passkeys and attachments.
+- TOTP codes, cards, passkeys and attachments.
 
 ## Limits
 
