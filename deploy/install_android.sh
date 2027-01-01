@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # GPTAdmin ShellMCP Android/Termux installer.
-# Installs only the ShellMCP reliable transport; hub stays on your server.
+# Installs the ShellMCP executor and the default Android computer-use provider.
 #
 # Usage in Termux:
 #   pkg install -y curl tar
@@ -12,7 +12,7 @@ set -euo pipefail
 #   PACKAGE_URL, GPTADMIN_DIR, HUB_URL, SHELLMCP_NAME, SHELLMCP_TOKEN,
 #   SHELLMCP_PORT, SHELLMCP_AUTO_START, SHELLMCP_FOREGROUND, SHELLMCP_QUEUE_TIMEOUT_S, SHELLMCP_HUB_DNS_SERVER, SHELLMCP_HUB_RESOLVE_TO
 #   SHELLMCP_ANDROID_PRIVILEGE=auto|none|shizuku|shizuku-all, SHELLMCP_SHIZUKU_RISH=/path/to/rish,
-#   SHELLMCP_UPDATE_INTERVAL_S
+#   SHELLMCP_UPDATE_INTERVAL_S, GPTADMIN_SLOT_COMPUTER_USE=disabled|inherit|agent-device
 
 PACKAGE_URL=${PACKAGE_URL:-}
 GPTADMIN_DIR=${GPTADMIN_DIR:-$HOME/.local/share/gptadmin}
@@ -50,6 +50,56 @@ if [[ -z "${PREFIX:-}" || ! -d "${PREFIX:-/nope}" ]]; then
 fi
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "ERROR: missing command: $1. Try: pkg install -y $1" >&2; exit 127; }; }
+# Print the updated registry, or nothing if Agent Device is already defined.
+agent_device_registry() {
+  jq -s --arg executable "$1" --arg script "$2" '
+    def add_child($child):
+      if any(.[]; .ref == $child.ref) then empty else . + [$child] end;
+    {ref:"agent-device", name:"Agent Device", transport:"stdio",
+     command:$executable, args:(([$script] | map(select(length > 0))) + ["mcp"]), enabled:true} as $child |
+    if length == 0 then [$child]
+    elif length != 1 then error("expected one MCP registry")
+    else .[0] |
+      if type == "array" then add_child($child)
+      elif (.agents | type) == "array" and ((.agents | length) > 0 or (.mcpServers | type) != "object")
+        then (.agents | add_child($child)) as $agents | .agents = $agents
+      elif (.mcpServers | type) == "object" then
+        if any(.mcpServers | to_entries[];
+          ([.value.agent_id, .value.ref, .key] | map(select(. != null and . != "")) | first) == $child.ref)
+        then empty
+        elif .mcpServers[$child.ref] != null then error("Agent Device registry key already in use")
+        else .mcpServers[$child.ref] = $child end
+      else error("unrecognized MCP registry") end
+    end' "$3"
+}
+
+register_agent_device() (
+  local registry=$1 source=$1 stage executable script='' managed=$GPTADMIN_DIR/agent-device
+  if ! command -v jq >/dev/null 2>&1; then
+    need pkg
+    pkg install -y jq
+  fi
+  if ! executable=$(command -v agent-device); then
+    # Go launches the child directly; don't rely on npm's /usr/bin/env shebang on Android.
+    executable=$(command -v node || printf '%s' "$PREFIX/bin/node")
+    script=$managed/bin/agent-device
+  fi
+  if [[ ! -e "$registry" ]]; then source=/dev/null; fi
+  stage=$(mktemp "$registry.XXXXXX")
+  trap 'rm -f -- "$stage"' EXIT
+  agent_device_registry "$executable" "$script" "$source" > "$stage"
+  [[ -s "$stage" ]] || return 0
+  if [[ -n "$script" && ! -x "$script" ]]; then
+    if ! command -v npm >/dev/null 2>&1; then
+      need pkg
+      pkg install -y npm
+    fi
+    npm install --global --prefix "$managed" --engine-strict --ignore-scripts agent-device@0.22.21
+    [[ -x "$script" && -x "$executable" ]] || { echo "ERROR: Agent Device or Node executable missing after installation." >&2; return 1; }
+  fi
+  mv -f -- "$stage" "$registry"
+)
+
 need curl
 need tar
 need uname
@@ -160,7 +210,40 @@ STATUS
   fi
 fi
 
-cat > "$ENV_FILE" <<ENV
+# Saved choices win over installer defaults and reruns. Keep the existing
+# registry location, even when the owner has turned computer use off.
+computer_use=$(read_existing_env GPTADMIN_SLOT_COMPUTER_USE)
+computer_use=${computer_use:-${GPTADMIN_SLOT_COMPUTER_USE:-agent-device}}
+mcp_config=""
+for key in SHELLMCP_MCP_CONFIG GPTADMIN_MCP_CONFIG GPTADMIN_MCP_AGENTS_DIR; do
+  mcp_config=$(read_existing_env "$key")
+  mcp_config=${mcp_config:-${!key:-}}
+  [[ -z "$mcp_config" ]] || break
+done
+heartbeat_default=0
+heartbeat_interval_default=3600
+case "$computer_use" in
+  agent-device|"'agent-device'"|'"agent-device"')
+    default_registry=$CONFIG_DIR/mcp-supervisor.json
+    printf -v default_config '%q' "$default_registry"
+    mcp_config=${mcp_config:-$default_config}
+    # Use a literal path; do not evaluate the saved environment as shell code.
+    case "$mcp_config" in
+      "$default_config") registry=$default_registry ;;
+      "'"*"'") registry=${mcp_config:1:-1} ;;
+      '"'*'"') registry=${mcp_config:1:-1} ;;
+      *) registry=$mcp_config ;;
+    esac
+    register_agent_device "$registry"
+    heartbeat_default=1
+    heartbeat_interval_default=30
+    ;;
+esac
+saved_heartbeat=$(read_existing_env SHELLMCP_HEARTBEAT)
+saved_interval=$(read_existing_env HB_INTERVAL_S)
+env_stage=$(mktemp "$ENV_FILE.XXXXXX")
+trap 'rm -rf "$TMP_DIR"; rm -f -- "$env_stage"' EXIT
+cat > "$env_stage" <<ENV
 SHELLMCP_TOKEN=$SHELLMCP_TOKEN
 HUB_URL=$HUB_URL
 SHELLMCP_HUB_DNS_SERVER=$SHELLMCP_HUB_DNS_SERVER
@@ -171,8 +254,9 @@ SHELLMCP_HOST=127.0.0.1
 SHELLMCP_URL=http://127.0.0.1:$SHELLMCP_PORT
 SHELLMCP_MODE=long_poll
 SHELLMCP_QUEUE=1
-SHELLMCP_HEARTBEAT=${SHELLMCP_HEARTBEAT:-0}
-HB_INTERVAL_S=${HB_INTERVAL_S:-3600}
+SHELLMCP_HEARTBEAT=${SHELLMCP_HEARTBEAT:-${saved_heartbeat:-$heartbeat_default}}
+HB_INTERVAL_S=${HB_INTERVAL_S:-${saved_interval:-$heartbeat_interval_default}}
+GPTADMIN_SLOT_COMPUTER_USE=$computer_use
 QUEUE_LONG_POLL_TIMEOUT_S=$SHELLMCP_QUEUE_TIMEOUT_S
 SHELLMCP_IDENTITY_DIR=$IDENTITY_DIR
 SHELLMCP_SPOOL_DIR=$SPOOL_DIR
@@ -194,7 +278,17 @@ SHELLMCP_ANDROID_PRIVILEGE=$SHELLMCP_ANDROID_PRIVILEGE
 SHELLMCP_SHIZUKU_RISH=$SHELLMCP_SHIZUKU_RISH
 RISH_PRESERVE_ENV=$RISH_PRESERVE_ENV
 ENV
-chmod 600 "$ENV_FILE"
+if [[ -n "$mcp_config" ]]; then
+  printf 'SHELLMCP_MCP_CONFIG=%s\n' "$mcp_config" >> "$env_stage"
+fi
+# Retain settings the installer does not own (including other slots and ACLs).
+if [[ -r "$ENV_FILE" ]]; then
+  awk -F= 'NR == FNR { seen[$1] = 1; next }
+           NF > 1 && $1 ~ /^[A-Za-z_][A-Za-z0-9_]*$/ && !($1 in seen)' \
+    "$env_stage" "$ENV_FILE" > "$TMP_DIR/retained-env"
+  cat "$TMP_DIR/retained-env" >> "$env_stage"
+fi
+mv -f -- "$env_stage" "$ENV_FILE"
 
 cat > "$RUN_FILE" <<'RUN'
 #!/usr/bin/env bash

@@ -333,6 +333,7 @@ def verify_android(installer_url: str, mirror: Mirror) -> RunReport:
                 "SHELLMCP_AUTO_START": "0",
                 "SHELLMCP_FOREGROUND": "0",
                 "SHELLMCP_ANDROID_PRIVILEGE": "none",
+                "GPTADMIN_SLOT_COMPUTER_USE": "disabled",
             }
         )
         command = f"curl -fsSL {shlex.quote(installer_url)} | bash"

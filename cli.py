@@ -11473,7 +11473,7 @@ def _main(argv, receipt=None):
             receipt['command'] = 'node'
             if node_args and node_args[0] in ('install', 'status', 'update', 'join', 'grant', 'autoupdate', 'uninstall',
                                               'client-access', 'instruction-set', 'shellmcp', 'proxy-route', 'site-upgrade',
-                                              'ui-publish', 'socket-prepare', 'rollback'):
+                                              'ui-publish', 'socket-prepare', 'rollback', 'api'):
                 receipt['command'] += ' ' + node_args[0]
         if node_args[:2] == ['join', '--activate-user']:
             manager = _node_manager(Path(sys.argv[0]))
