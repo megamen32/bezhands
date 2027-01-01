@@ -220,6 +220,7 @@ type QueueJob struct {
 	Env               map[string]string        `json:"env,omitempty"`
 	RuntimeSettings   map[string]any           `json:"runtime_settings,omitempty"`
 	RootAllowed       bool                     `json:"root_allowed,omitempty"` // the owner stands behind root in this command
+	RootPermit        string                   `json:"root_permit,omitempty"`  // the same, signed for the root service of the machine
 	FilesystemACL     *FilesystemACL           `json:"filesystem_acl,omitempty"`
 }
 

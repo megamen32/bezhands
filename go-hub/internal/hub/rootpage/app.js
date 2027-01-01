@@ -62,7 +62,7 @@ function fail(text) { errorLine.textContent = text; errorLine.hidden = !text; }
 async function act(work) {
   if (busy) return;
   busy = true; fail('');
-  document.querySelectorAll('button, select').forEach((node) => { node.disabled = true; });
+  document.querySelectorAll('#main button, #main select').forEach((node) => { node.disabled = true; });
   try { await work(); } catch (error) { fail(explain(error)); }
   busy = false; shown = '';
   await refresh();
@@ -111,10 +111,11 @@ function grantRow(grant) {
 
 function machineRow(machine) {
   const choice = el('select', { ariaLabel: `Режим для ${machine.name}` });
-  for (const [value, label] of Object.entries(MODES)) choice.append(el('option', { value, textContent: label, selected: value === machine.mode }));
+  for (const [value, label] of Object.entries(MODES)) choice.append(el('option', { value, textContent: value === 'open' && machine.closed ? 'Root закрыт' : label, selected: value === machine.mode }));
   choice.onchange = () => act(() => confirm({ op: 'mode', machine: machine.name, mode: choice.value }));
   return el('div', { className: 'row' }, el('strong', { textContent: machine.name }), choice,
     machine.mode === 'window' ? button('Открыть всем на 6 часов', '', '', () => confirm({ op: 'open', machine: machine.name })) : null,
+    machine.mode !== 'open' && !machine.can_ask ? el('p', { className: 'bad', textContent: `Защита не работает. ${machine.why}` }) : null,
     machine.open ? el('p', { className: 'quiet', textContent: `Через эти серверы root доступен без разрешения: ${machine.open}` }) : null);
 }
 
@@ -191,3 +192,15 @@ async function refresh() {
 refresh();
 setInterval(() => { if (!document.hidden) refresh(); }, 3000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+
+const side = document.querySelector('#side');
+const menu = document.querySelector('#menu');
+function openMenu(open) {
+  side.classList.toggle('open', open);
+  menu.setAttribute('aria-expanded', String(open));
+  menu.setAttribute('aria-label', open ? 'Закрыть меню' : 'Открыть меню');
+  menu.textContent = open ? '×' : '☰';
+}
+menu.onclick = () => openMenu(!side.classList.contains('open'));
+document.addEventListener('click', (event) => { if (!side.contains(event.target) && event.target !== menu) openMenu(false); });
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && side.classList.contains('open')) { openMenu(false); menu.focus(); } });

@@ -11,6 +11,10 @@ commands (`original_command_v1`) keep their own signed rights.
    connection identity, the machines it may use, a version and an end time.
    The signing key is derived from `OAUTH_CLIENT_SECRET`, which every node that
    can lead already has. No new secret is created.
+   A server that can lead names the `key_id` it would sign with when it fetches
+   the set. If the id differs from the coordinator's, the machine list and
+   `discover` say so after ten minutes, and the coordinator's log at once. Such
+   a server would refuse every current sign-in as soon as it leads.
 2. Every enrolled node fetches the signed set after its heartbeat, normally
    every 30 seconds, and saves it in `connection_rights.json` (mode `0600`).
    The set contains digests and no credentials.

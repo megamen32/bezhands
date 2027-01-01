@@ -156,9 +156,8 @@ func TestAdminLoginRendersWebAuthnBrowserFlow(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, marker := range []string{
-		"webauthn-login",
-		"/admin/api/security/mfa/webauthn/login/begin",
-		"/admin/api/security/mfa/webauthn/login/finish",
+		"passkey-login",
+		"/admin/root/",
 		"navigator.credentials.get",
 	} {
 		if !strings.Contains(body, marker) {
@@ -168,7 +167,7 @@ func TestAdminLoginRendersWebAuthnBrowserFlow(t *testing.T) {
 	if strings.Contains(body, "privateKey") {
 		t.Fatalf("admin login exposed private credential material: %s", body)
 	}
-	if got := rec.Header().Get("Content-Security-Policy"); got != "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'" {
+	if got := rec.Header().Get("Content-Security-Policy"); got != "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; img-src 'self'; manifest-src 'self'" {
 		t.Fatalf("admin login CSP=%q", got)
 	}
 }

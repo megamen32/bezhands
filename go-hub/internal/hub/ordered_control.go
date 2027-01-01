@@ -386,6 +386,9 @@ func (s *Server) startOrdered(ctx context.Context) error {
 		}
 		s.serveOrderedMesh(ctx, cfg.ServiceSocket)
 		go s.maintainOrderedRoster(ctx)
+		if s.ordered.mesh != nil {
+			go vouchForNode(ctx, s.ordered.mesh)
+		}
 		return nil
 	}
 	if err := s.seedOrderedFromLocal(); err != nil {
@@ -413,7 +416,7 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	if s.ordered.mesh != nil {
 		go vouchForNode(ctx, s.ordered.mesh)
 		go s.yieldStalledRole(ctx)
-		go s.followUpdateTurns(ctx, updateTurnLook)
+		go s.followUpdateTurns(ctx)
 		if cfg.StatusFile != "" {
 			s.republishOrderedView(ctx, time.Second)
 			go s.mirrorOrderedStatus(ctx, time.Second, orderedStatusRefresh)
@@ -708,7 +711,9 @@ func (s *Server) handleOrderedMesh(conn net.Conn) {
 	}
 	if string(request.Body) == `"ordered-admission-v1"` {
 		if s.ordered.currentPeer(context.Background(), request.Peer) {
-			_, _ = conn.Write(orderedJSON(s.orderedAdmission()))
+			observation := s.orderedAdmission()
+			observation.Turns = true
+			_, _ = conn.Write(orderedJSON(observation))
 		}
 		return
 	}

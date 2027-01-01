@@ -169,11 +169,16 @@ func compactTaskQueueExpiry(status string, waitingSince float64, ttl int, owned 
 	return waitingSince + float64(ttl)
 }
 
-func (s *Server) compactTaskQueueExpiryLocked(status string, waitingSince float64, ownerID string) float64 {
+// limit is a shorter wait that the command itself allows, 0 for none.
+func (s *Server) compactTaskQueueExpiryLocked(status string, waitingSince, limit float64, ownerID string) float64 {
 	if ownerID == "" || s.taskOwner == nil || s.taskOwner.id != ownerID || (status != "queued" && status != "queued_offline") {
 		return 0
 	}
-	return compactTaskQueueExpiry(status, waitingSince, s.requestTTLSecondsLocked(), true)
+	expires := compactTaskQueueExpiry(status, waitingSince, s.requestTTLSecondsLocked(), true)
+	if expires > 0 && limit > 0 {
+		expires = min(expires, waitingSince+limit)
+	}
+	return expires
 }
 
 func (s *Server) compactRoutes(requestedID string) map[string]compactTaskMetadata {
@@ -182,7 +187,7 @@ func (s *Server) compactRoutes(requestedID string) map[string]compactTaskMetadat
 	rows := map[string]compactTaskMetadata{}
 	for id, j := range s.relayJobs {
 		if j != nil && (s.cfg.ConfigDir == "" || j.Method == "tools/call" && !taskTerminal(j.Status)) {
-			rows[id] = compactTaskMetadata{ID: id, Kind: "relay", Target: j.AgentID, Tool: firstString(j.Params, "name"), Status: j.Status, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, CompletedAt: j.DoneAt, Caller: j.Caller, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID, TraceID: j.TraceID, Revision: j.Revision, QueueExpiresAt: s.compactTaskQueueExpiryLocked(j.Status, j.CreatedAt, j.OwnerID)}
+			rows[id] = compactTaskMetadata{ID: id, Kind: "relay", Target: j.AgentID, Tool: firstString(j.Params, "name"), Status: j.Status, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, CompletedAt: j.DoneAt, Caller: j.Caller, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID, TraceID: j.TraceID, Revision: j.Revision, QueueExpiresAt: s.compactTaskQueueExpiryLocked(j.Status, j.CreatedAt, 0, j.OwnerID)}
 		}
 	}
 	for id, j := range s.shellJobs {
@@ -208,7 +213,7 @@ func (s *Server) compactRoutes(requestedID string) map[string]compactTaskMetadat
 					status = "cancel_requested"
 				}
 			}
-			rows[id] = compactTaskMetadata{ID: id, Kind: "shell", Target: target, Tool: j.ToolName, Status: status, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, CompletedAt: j.DoneAt, Caller: j.Caller, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID, TraceID: j.TraceID, Revision: shellCancelRevision(j), Source: "active_route", QueueExpiresAt: s.compactTaskQueueExpiryLocked(status, j.waitingSince(), j.OwnerID)}
+			rows[id] = compactTaskMetadata{ID: id, Kind: "shell", Target: target, Tool: j.ToolName, Status: status, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, CompletedAt: j.DoneAt, Caller: j.Caller, MachineID: j.MachineID, ParentTaskID: j.ParentTaskID, TraceID: j.TraceID, Revision: shellCancelRevision(j), Source: "active_route", QueueExpiresAt: s.compactTaskQueueExpiryLocked(status, j.waitingSince(), j.queueLimit(), j.OwnerID)}
 		}
 	}
 	return rows

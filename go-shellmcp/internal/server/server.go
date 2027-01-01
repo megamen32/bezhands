@@ -30,8 +30,10 @@ import (
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/mcpclient"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/nodebudget"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/oauth"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/osuser"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/output"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/security"
+	"github.com/megamen32/gptadmin/go-shellmcp/internal/rootservice"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/shell"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/sshexec"
 	"github.com/megamen32/gptadmin/go-shellmcp/internal/supervisor"
@@ -156,7 +158,7 @@ func FromEnv() Config {
 		}
 	}
 	outbox := env("SHELL_OUTBOX_DIR", env("SHELLMCP_OUTBOX_DIR", filepath.Join(spill, "outbox")))
-	defaultUser := env("SHELL_DEFAULT_USER", env("SHELLMCP_DEFAULT_USER", ""))
+	defaultUser := env("SHELL_DEFAULT_USER", env("SHELLMCP_DEFAULT_USER", osuser.Ordinary()))
 	defaultHome := env("SHELL_DEFAULT_HOME", env("SHELLMCP_DEFAULT_HOME", ""))
 	defaultCwd := env("SHELL_DEFAULT_CWD", env("SHELLMCP_DEFAULT_CWD", defaultHome))
 	inspectRoots := appendUniquePath(splitPathList(env("SHELLMCP_INSPECT_ROOTS", defaultCwd)), spill)
@@ -854,7 +856,7 @@ func (s *Server) applyDefaults(req *shell.Request) {
 		req.SpillDir = s.cfg.SpillDir
 	}
 	if req.DefaultUser == "" {
-		req.DefaultUser = s.cfg.DefaultUser
+		req.DefaultUser = s.ordinaryUser()
 	}
 	if req.DefaultCwd == "" {
 		req.DefaultCwd = s.cfg.DefaultCwd
@@ -1465,7 +1467,7 @@ func (s *Server) newBeat() hub.Beat {
 	beat := hub.NewBeat(s.identity, s.cfg.BaseURL, s.cfg.Mode, parseBuildVersion(BuildVersion))
 	beat.Hostname = s.displayHostname
 	beat.GitCommit = GitCommit
-	beat.DefaultUser = s.cfg.DefaultUser
+	beat.DefaultUser = s.ordinaryUser()
 	beat.RootDoor, beat.RunsAs, beat.RootChildren = s.rootFacts()
 	beat.DefaultHome = s.cfg.DefaultHome
 	beat.DefaultCwd = s.cfg.DefaultCwd
@@ -1658,6 +1660,9 @@ func (s *Server) startPolledJob(ctx context.Context, q hub.QueueJob) error {
 		req := shellRequestFromQueueJob(q, s.cfg.SpillDir)
 		s.applyDefaults(&req)
 		req.Sudo = s.sudoRule(q.RootAllowed)
+		if q.RootPermit != "" {
+			req.Root = rootservice.Permit{Job: q.ID, Signed: q.RootPermit}
+		}
 		run = s.operationShellCallback(q.OperationID, q.ID, req, q.ExecutionOrigin)
 	}
 	if q.Record != nil {
@@ -1976,8 +1981,8 @@ func (s *Server) applyHubRuntimeSettings(v map[string]any) {
 	}
 	s.callbackMu.Unlock()
 	if n := intAny(v["storage_max_mb"]); n >= 0 && n <= 10240 {
-		if limit := int64(n) << 20; !s.storage.settled.Swap(true) || s.storageLimit.Load() != limit {
-			s.storageLimit.Store(limit)
+		if limit := int64(n) << 20; s.storageLimit.Swap(limit) != limit || !s.storage.settled.Load() {
+			s.storage.settled.Store(true)
 			s.storageUrgent()
 		}
 	}

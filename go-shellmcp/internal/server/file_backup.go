@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -97,16 +96,7 @@ func (s *Server) fileBackupRoot() string {
 	if v := strings.TrimSpace(os.Getenv("GPTADMIN_FILE_BACKUP_ROOT")); v != "" {
 		return v
 	}
-	home := strings.TrimSpace(s.cfg.DefaultHome)
-	if home == "" {
-		if u, err := user.Current(); err == nil && u.HomeDir != "" {
-			home = u.HomeDir
-		}
-	}
-	if home == "" {
-		home = "/var/lib/gptadmin"
-	}
-	return filepath.Join(home, s.copiesHome(), "file-backups")
+	return filepath.Join(s.copiesHome(), "file-backups")
 }
 
 func (s *Server) fileBackupCreate(req fileBackupArgs) (fileBackupMeta, error) {
