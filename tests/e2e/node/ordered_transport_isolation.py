@@ -8,9 +8,8 @@ def exercise(root, recovery, namespaces, in_node, run, owner, nodes, retained, m
     # The caller asserts it is not in PID 1's network namespace before creating
     # either of these test-only peers. Scope every firewall change to a peer namespace.
     link = recovery.link
-    if mesh_routes:
-        ack = recovery.ingress({"settings": {"mesh_command_routes": {"shell:b": nodes[1]["node_id"]}}}, target="hub", tool="settings_set")
-        assert ack.get("ok") is True, ack
+    # The mesh case enrolls this peer with its signed identity, but never
+    # enables the command route through an administrative setting.
     rules={0:[("192.0.2.3",4201),("192.0.2.3",4301),("192.0.2.1",4445)],
            1:[("192.0.2.2",4200),("192.0.2.2",4300)]}
     def port_open(address):

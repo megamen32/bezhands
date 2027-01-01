@@ -386,9 +386,23 @@ http {{
         assert status == 200, ("owner grant", status)
         # The durable writer route is the same failover ingress used by clients.
         # A returning coordinator must recover the member WS without a restart.
-        joined = perform_join(writer_url if direct else "https://localhost:4443", grant["grant"],
-                              root/"b"/"node-identity.json", "b",
-                              [reader_url], "192.0.2.2" if direct else "192.0.2.1", None)
+        join_origin = writer_url if direct else "https://localhost:4443"
+        join_args = (join_origin, grant["grant"], root/"b"/"node-identity.json", "b",
+                     [reader_url], "192.0.2.2" if direct else "192.0.2.1", None)
+        if relay_binary and ws_recovery:
+            # The mesh route uses the authenticated membership binding, not a
+            # matching name in the roster. This fixture supervises meshd
+            # itself, so expose its config to the join API just for enrollment.
+            writer = root/"a"/"ordered.json"
+            original = writer.read_text()
+            writer.write_text(json.dumps(dict(json.loads(original), observer_config=str(root/"a"/"meshd.toml"))))
+            try:
+                joined = perform_join(*join_args, nodes[1]["node_id"], config=root/"b",
+                                      pin=domain, ordered_role="candidate")
+            finally:
+                writer.write_text(original)
+        else:
+            joined = perform_join(*join_args)
         assert joined["writer_id"] == source
         i = 1
         processes[1] = (processes[1][0], launch([initial_binary], root/"b", configs[1]))

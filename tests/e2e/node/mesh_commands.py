@@ -217,11 +217,13 @@ def exercise(root, namespaces, in_node, run, nodes, processes, launch, stop, con
 
     begun, failures = time.monotonic(), []
     trust = ssl.create_default_context(cafile=str(root / 'nginx.crt'))
-    latency('https')
-    assert cli(0, 'enable', 'absent') != 0 and admin(0, '/admin/api/mesh-commands')['routes'] == []
     for index, (name, peer) in peers.items():
-        assert cli(index, 'enable', name) == 0 and route(index)['node_id'] == peer
-    latency('mesh')
+        wait_event(f'signed route for {name} without a transport setting', lambda: any(
+            row['target'] == 'shell:' + name and row['node_id'] == peer
+            for row in admin(index, '/admin/api/mesh-commands')['routes']), 40)
+        assert cli(index, 'status') == 0
+    latency('mesh-default')
+    latency('mesh-warmed')
     if os.environ.get('GPTADMIN_QA_LATENCY'):
         return
     wire = Wire()
@@ -263,10 +265,9 @@ def exercise(root, namespaces, in_node, run, nodes, processes, launch, stop, con
         wait_event('mesh route returned by itself', lambda: all(not route(i)['down'] for i in (0, 1)), 45)
         phase('meshd returned', 'relay', carried)
         for index in (0, 1):
-            assert cli(index, 'status') == 0 and cli(index, 'disable') == 0
-            assert admin(index, '/admin/api/mesh-commands')['routes'] == []
+            assert cli(index, 'status') == 0
         for load in traffic:
-            load.advance('switched off')
+            load.advance('default route still active')
     finally:
         print('MESH COMMANDS failures:', Counter(row[1:] for row in failures).most_common(12), flush=True)
     wire.judge()
