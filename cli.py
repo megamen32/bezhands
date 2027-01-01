@@ -824,6 +824,7 @@ def _published_full_release():
 
 
 # REMOVE_AFTER(2027-03-31): the name before the rename; an older site script still passes it.
+# REMOVE_AFTER(1280): preserve links emitted by releases published under the former repository name.
 OLD_RELEASES = 'https://github.com/megamen32/gptadmin_opensource/releases/'
 
 

@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [1.2.8.0] — не выпущен
+- Текущие ссылки ведут на `megamen32/bezhands`; сохранён временный переход для старых ссылок на выпуски.
 
 ### Добавлено
 - README на английском, русском и китайском сокращены до первого шага: установка одной командой на систему, общая иллюстрация и ссылки на подробности.

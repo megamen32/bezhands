@@ -29,7 +29,7 @@ identity `https://mcp.bezrabotnyi.com` 和 endpoint
 在新的 Linux 或 macOS 执行器上，将 `https://hub.example` 替换为管理 Server 的 HTTPS 地址：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/megamen32/gptadmin_opensource/main/deploy/install.sh | GPTADMIN_INSTALL_SILENT=1 GPTADMIN_INSTALL_MODE=user GPTADMIN_INSTALL_ROLE=client GPTADMIN_SETUP_HUB_URL=https://hub.example bash
+curl -fsSL https://raw.githubusercontent.com/megamen32/bezhands/main/deploy/install.sh | GPTADMIN_INSTALL_SILENT=1 GPTADMIN_INSTALL_MODE=user GPTADMIN_INSTALL_ROLE=client GPTADMIN_SETUP_HUB_URL=https://hub.example bash
 ```
 
 不带参数的命令会安装完整节点。在 Server 上核对安装程序显示的设备指纹，批准该设备，然后执行 `pwd` 并检查返回的目录。
