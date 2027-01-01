@@ -117,6 +117,12 @@ func (j *Journal) Enabled() bool { return j != nil && j.enabled.Load() }
 func (j *Journal) Start(c Call)  { j.add(c) }
 func (j *Journal) End(o Outcome) { j.add(o) }
 
+// Complete appends one line for an operation that is reported only at its end.
+func (j *Journal) Complete(c Call, outcome Outcome) {
+	outcome.ID = c.ID
+	j.add(Entry{Call: c, End: &outcome})
+}
+
 func (j *Journal) add(v any) {
 	if !j.Enabled() {
 		return

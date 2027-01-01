@@ -334,18 +334,22 @@ func (m *matcher) line(page *Page, line []byte) {
 	if len(m.ids) > 0 && !containsAny(line, m.ids) {
 		return
 	}
-	var c Call
-	if json.Unmarshal(line, &c) != nil || c.ID == "" {
+	var e Entry
+	if json.Unmarshal(line, &e) != nil || e.ID == "" {
 		return
 	}
+	c := e.Call
 	page.Oldest = c.At
 	end, ended := m.ends[c.ID]
 	delete(m.ends, c.ID)
+	if e.End != nil && e.End.ID == c.ID {
+		end, ended = *e.End, true
+	}
 	if m.seen[callMark(c.ID)] || !m.wanted(c, line, end, ended) {
 		return
 	}
 	m.show(callMark(c.ID)) // A redelivered request is recorded twice.
-	e := Entry{Call: c}
+	e.End = nil
 	if ended {
 		e.End = &end
 	}
