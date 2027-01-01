@@ -35,6 +35,17 @@ esac
 err(){ echo "ERROR: $*" >&2; exit 1; }
 have(){ command -v "$1" >/dev/null 2>&1; }
 
+# Full must never start without the kernel-enforced Hub memory budget.
+node_memory_preflight() {
+  local controllers
+  controllers="$(cat /sys/fs/cgroup/cgroup.controllers 2>/dev/null)" ||
+    err "cgroup v2 memory controller is unavailable; see docs/GPTADMIN_RUNTIME_BUDGET.md; no boot changes were made"
+  case " $controllers " in
+    *" memory "*) ;;
+    *) err "cgroup v2 memory controller is unavailable; Full requires kernel memory limits; see docs/GPTADMIN_RUNTIME_BUDGET.md; no boot changes were made" ;;
+  esac
+}
+
 # A native Full may install/update/join as Full. Reject only a separate
 # client before any downloads or CLI replacement. A sudo invocation checks
 # the invoking user's home for the native Full marker.
@@ -284,7 +295,6 @@ if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
   export SHELLMCP_DEFAULT_HOME="${SHELLMCP_DEFAULT_HOME:-$_home}"
 fi
 
-mkdir -p "$INSTALL_DIR" "$(dirname "$CLI_PATH")"
 TMP_DIR="$(mktemp -d)"
 _cli_tmp=""
 trap 'rm -rf "$TMP_DIR"; if [ -n "$_cli_tmp" ]; then rm -f "$_cli_tmp"; fi' EXIT
@@ -347,6 +357,8 @@ if [ -z "$_role" ]; then
   esac
   export GPTADMIN_INSTALL_ROLE="$_role"
 fi
+if [ "$_role" = node ]; then node_memory_preflight; fi
+mkdir -p "$INSTALL_DIR" "$(dirname "$CLI_PATH")"
 if [ -x "$CLI_PATH" ] && [ "$(head -c 4 "$CLI_PATH" 2>/dev/null)" = "$(printf '\177ELF')" ]; then
   _native_cli=1
 fi
@@ -423,6 +435,10 @@ if [ "$_os" = linux ] && [ -z "$_custom_cli" ]; then
 fi
 
 have python3 || err "python3 required"
+if [ "$_os" = linux ] && [ "${GPTADMIN_INSTALL_ROLE:-node}" = node ]; then
+  node_memory_preflight
+fi
+mkdir -p "$INSTALL_DIR" "$(dirname "$CLI_PATH")"
 
 resolve_packages() {
 if [ "$RELEASES_URL" = "$_default_releases_url" ] && { [ -z "${PKG_ALL_URL:-}" ] || [ -z "${PKG_SHELLMCP_URL:-}" ]; }; then

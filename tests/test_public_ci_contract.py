@@ -69,6 +69,24 @@ def test_public_product_gate_requires_all_actual_product_jobs():
             assert not admitted({**fast_results, job: {'result': status}}, full_tier='false')
 
 
+def test_memory_controller_contract_runs_on_linux_and_packaged_arm64():
+    jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']
+    linux = next(step for step in jobs['go-unit-tests-linux']['steps']
+                 if step.get('name') == 'Exercise missing memory-controller preflight and managed health')
+    assert linux['if'] == "runner.os == 'Linux' && matrix.shard == 0"
+    assert not linux.get('continue-on-error')
+    assert all(name in linux['run'] for name in
+               ('memory_controller.py', 'memory_controller_health.py', '--native-cli'))
+    steps = jobs['node-artifact']['steps']
+    arm = next(step for step in steps if step.get('name') == 'Exercise ARM64 memory-controller refusal and real health')
+    upload = next(i for i, step in enumerate(steps) if step.get('uses', '').startswith('actions/upload-artifact@'))
+    assert arm['if'] == "matrix.platform == 'linux' && matrix.arch == 'arm64'"
+    assert steps.index(arm) < upload and not arm.get('continue-on-error')
+    assert all(name in arm['run'] for name in
+               ('bezhands-full-linux-arm64.tar.gz', 'qemu-aarch64-static',
+                'memory_controller.py', 'memory_controller_health.py', '--native-cli'))
+
+
 def test_oauth_browser_contract_blocks_node_publication():
     jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']
     assert {'node-artifact','node-runtime-acceptance'} <= set(jobs['ci-gate']['needs'])

@@ -753,8 +753,10 @@ class NodeAutoupdateTests(unittest.TestCase):
         with patch.object(manager, 'machine_mib', return_value=8192):
             unit=manager.render_unit_template(manager.Layout())
         for line in ('MemoryHigh=3072M','MemoryMax=6144M','MemorySwapMax=0',
-                     'Delegate=cpu memory','TasksMax=1024','IOWeight=10','Environment=GOMAXPROCS=1'):
+                     'Delegate=cpu memory','TasksMax=1024','IOWeight=10','Environment=GOMAXPROCS=1',
+                     'RestartPreventExitStatus=78'):
             with self.subTest(line=line):self.assertIn(line,unit)
+        self.assertIn('RestartPreventExitStatus=78', manager.CPU_DROPIN)
         self.assertNotIn('CPUQuota=100%',unit)
 
     def test_autoupdate_service_can_refresh_helpers_under_protect_system(self):

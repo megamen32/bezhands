@@ -1,6 +1,7 @@
 package nodebudget
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -37,6 +38,14 @@ func Enable() error {
 		return fmt.Errorf("Node budget requires a delegated cgroup v2 service")
 	}
 	base := filepath.Join("/sys/fs/cgroup", group)
+	// A Go heap target is not a substitute for the kernel-enforced Hub limit.
+	// Check before creating or moving either leaf, even with an explicit limit.
+	if err := requireMemoryController("/sys/fs/cgroup"); err != nil {
+		return err
+	}
+	if err := requireMemoryController(base); err != nil {
+		return err
+	}
 	var info syscall.Sysinfo_t
 	if err := syscall.Sysinfo(&info); err != nil {
 		return err
@@ -47,6 +56,11 @@ func Enable() error {
 		if dir != base { // The service ceiling includes commands, not machine RAM.
 			raw, err := os.ReadFile(filepath.Join(dir, "memory.max"))
 			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					if unavailable := requireMemoryController(dir); errors.Is(unavailable, ErrMemoryController) {
+						return unavailable
+					}
+				}
 				return err
 			}
 			if value := strings.TrimSpace(string(raw)); value != "max" {
@@ -99,6 +113,31 @@ func Enable() error {
 	}
 	work, err = os.Open(filepath.Join(base, "work"))
 	return err
+}
+
+// hasMemoryController is deliberately exact: names are whitespace-delimited.
+func hasMemoryController(controllers string) bool {
+	for _, name := range strings.Fields(controllers) {
+		if name == "memory" {
+			return true
+		}
+	}
+	return false
+}
+
+func requireMemoryController(dir string) error {
+	path := filepath.Join(dir, "cgroup.controllers")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if dir == "/sys/fs/cgroup" && errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: %s is missing", ErrMemoryController, path)
+		}
+		return fmt.Errorf("read cgroup controllers at %s: %w", path, err)
+	}
+	if !hasMemoryController(string(raw)) {
+		return fmt.Errorf("%w at %s", ErrMemoryController, dir)
+	}
+	return nil
 }
 
 // MemoryBudget returns Go's target and the hub leaf ceiling in bytes.

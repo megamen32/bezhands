@@ -2,6 +2,45 @@
 
 ## Linux Node contract (December 2026)
 
+### Linux without the memory controller
+
+A managed Full requires the cgroup v2 **memory** controller: the separate Hub
+leaf's kernel-enforced `memory.max` (at most 1 GiB) and `memory.swap.max=0`
+are mandatory. `GOMEMLIMIT` and `GPTADMIN_HUB_MEMORY_MIB` cannot replace that
+protection. The bootstrap, native setup, Python setup and portable Full manager
+check the root controller list before unpacking or creating services. If memory
+is absent, they stop with `cgroup v2 memory controller is unavailable`.
+The Node also checks at startup, including delegation to its service, and exits
+with status 78 for this incompatible configuration; generated managed units
+use `RestartPreventExitStatus=78` rather than retrying indefinitely. Other
+budget errors remain errors and are not downgraded or bypassed.
+
+Read-only diagnosis (no configuration changes):
+
+```sh
+findmnt -no FSTYPE /sys/fs/cgroup
+cat /sys/fs/cgroup/cgroup.controllers
+cat /proc/cmdline
+```
+
+The first command must report `cgroup2`, and the root controller list must
+contain `memory` as a separate word. If root has memory but a delegated service
+does not, inspect the systemd slice's controller/delegation configuration;
+boot flags are not automatically the right remedy.
+
+If the kernel was booted without memory cgroups, **only after separate owner
+approval**: identify the active boot command-line file using that installation's
+DietPi/firmware documentation, make and verify a restorable backup, and propose
+adding `cgroup_enable=memory cgroup_memory=1` to its existing single line.
+Investigate any conflicting `cgroup_disable=memory` rather than silently
+overriding it. Preserve all unrelated parameters. Arrange console/recovery
+access and separately agree on a reboot window before applying and rebooting.
+After reboot repeat the read-only checks, retry installation, verify local
+`/healthz` and inspect the Hub leaf's effective memory and swap limits. If the
+machine cannot boot, restore the verified original command line through the
+recovery path and reboot only with the approved recovery plan. The installer
+never edits boot flags, reboots, or relaxes memory limits.
+
 Use cgroup v2 with `Delegate=cpu memory` and `GPTADMIN_NODE_BUDGET=1`.
 The managed service and its slices must have unlimited CPU bandwidth. Each
 leaf gets `cpu.max=100000 100000` by default; Hub and meshd share `hub`, with

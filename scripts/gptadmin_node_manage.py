@@ -1992,7 +1992,8 @@ def release_slot(layout: Layout, staging: Path, commit: str, rollback: bool) -> 
     return final
 
 
-CPU_DROPIN = '[Service]\nDelegate=cpu memory\nCPUQuota=\nEnvironment=GPTADMIN_NODE_BUDGET=1\n'
+CPU_DROPIN = ('[Service]\nDelegate=cpu memory\nCPUQuota=\n'
+              'Environment=GPTADMIN_NODE_BUDGET=1\nRestartPreventExitStatus=78\n')
 
 
 def sync_cpu_budget(layout, runner, unit, version):
@@ -3060,6 +3061,7 @@ Delegate=cpu memory
 Environment=GPTADMIN_NODE_BUDGET=1
 ExecStart={layout.opt_root}/current/bin/gptadmin-node
 Restart=on-failure
+RestartPreventExitStatus=78
 RestartSec=3
 # Measured Node fleet budget: ~10-40 MiB working set, one CPU, no swap.
 # The cgroup holds the Node process together with its enrolled MCP readers
@@ -4079,8 +4081,26 @@ def pin_pending_switch(layout, current):
     return pin
 
 
+def require_node_memory_controller() -> None:
+    """Check the kernel prerequisite before creating the install root or unpacking."""
+    path = Path('/sys/fs/cgroup/cgroup.controllers')
+    try:
+        controllers = path.read_text().split()
+    except OSError as exc:
+        raise PreflightError(
+            f'cgroup v2 memory controller is unavailable: cannot read {path}: {exc}. '
+            'See docs/GPTADMIN_RUNTIME_BUDGET.md; no boot changes were made.'
+        ) from exc
+    if 'memory' not in controllers:
+        raise PreflightError(
+            'cgroup v2 memory controller is unavailable; Full requires kernel memory limits. '
+            'See docs/GPTADMIN_RUNTIME_BUDGET.md; no boot changes were made.'
+        )
+
+
 def cmd_install(args, layout: Layout, runner: Runner) -> None:
     require_root()
+    require_node_memory_controller()
     layout.opt_root.mkdir(parents=True, exist_ok=True)
     with lifecycle_lock(layout):
         return install_locked(args, layout, runner)
