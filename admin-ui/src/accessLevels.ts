@@ -1,14 +1,21 @@
-import { t } from "./i18n";
+import { t, translate, type Language, type MessageKey } from "./i18n";
 import type { AccessMode, AccessProfile, ClientInventoryItem } from "./api";
 
 export type AccessLevel = "owner" | "worker" | "readonly" | "custom";
 export type AccessRole = "owner" | "client";
 
+const ACCESS_LEVEL_LABELS: Record<AccessLevel, MessageKey> = {
+  owner: "accessLevel.owner",
+  worker: "accessLevel.worker",
+  readonly: "accessLevel.read-only",
+  custom: "accessLevel.custom",
+};
+
 export const ACCESS_LEVELS: readonly { id: AccessLevel; label: string; grants: string }[] = [
-  { id: "owner", get label() { return t("accessLevel.owner"); }, get grants() { return t("accessLevel.everything-including-secrets-and-hub"); } },
-  { id: "worker", get label() { return t("accessLevel.worker"); }, get grants() { return t("accessLevel.commands-and-files-on-machines"); } },
-  { id: "readonly", get label() { return t("accessLevel.read-only"); }, get grants() { return t("accessLevel.view-files-and-status-without"); } },
-  { id: "custom", get label() { return t("accessLevel.custom"); }, get grants() { return t("accessLevel.as-defined-by-the-selected"); } },
+  { id: "owner", get label() { return accessLevelLabel("owner"); }, get grants() { return t("accessLevel.everything-including-secrets-and-hub"); } },
+  { id: "worker", get label() { return accessLevelLabel("worker"); }, get grants() { return t("accessLevel.commands-and-files-on-machines"); } },
+  { id: "readonly", get label() { return accessLevelLabel("readonly"); }, get grants() { return t("accessLevel.view-files-and-status-without"); } },
+  { id: "custom", get label() { return accessLevelLabel("custom"); }, get grants() { return t("accessLevel.as-defined-by-the-selected"); } },
 ];
 
 export const BUILTIN_PROFILE_IDS = ["owner-superuser", "preset-worker", "preset-readonly"] as const;
@@ -19,7 +26,7 @@ export function isBuiltinProfile(profile: AccessProfile | string): boolean {
 }
 
 export function accessLevelLabel(level: AccessLevel): string {
-  return ACCESS_LEVELS.find((item) => item.id === level)!.label;
+  return t(ACCESS_LEVEL_LABELS[level]);
 }
 
 export function accessLevelForConnection(
@@ -91,34 +98,35 @@ function emptyPreset(id: string, name: string, accessMode: AccessMode, targets: 
 export function resolveAccessLevel(
   level: AccessLevel,
   profiles: readonly AccessProfile[],
+  language: Language,
   customProfileId?: string,
   knownTargets?: readonly string[],
 ): ResolvedAccessLevel {
   if (level === "custom") {
     const profile = profiles.find((item) => item.id === customProfileId);
-    if (!profile || isBuiltinProfile(profile)) throw new Error(t("accessLevel.select-a-custom-access-profile"));
+    if (!profile || isBuiltinProfile(profile)) throw new Error(translate(language, "accessLevel.select-a-custom-access-profile"));
     return { profile, role: "client", needsCreate: false };
   }
   const id = level === "owner" ? "owner-superuser" : `preset-${level}`;
   const existing = profiles.find((item) => item.id === id);
   const expectedMode = level === "readonly" ? "readonly" : "full";
   if (existing) {
-    if (existing.access_mode !== expectedMode) throw new Error(t("accessLevel.profile-has-the-wrong-access", { v0: accessLevelLabel(level) }));
+    if (existing.access_mode !== expectedMode) throw new Error(translate(language, "accessLevel.profile-has-the-wrong-access", { v0: translate(language, ACCESS_LEVEL_LABELS[level]) }));
     // Never label an obviously unrestricted profile as the worker preset.
     if (level === "worker" && existing.allowed_targets.some(mayAllowControl)) {
-      throw new Error(t("accessLevel.the-worker-profile-allows-administration"));
+      throw new Error(translate(language, "accessLevel.the-worker-profile-allows-administration"));
     }
     return { profile: existing, role: level === "owner" ? "owner" : "client", needsCreate: false };
   }
-  if (level === "owner") throw new Error(t("accessLevel.the-owner-superuser-profile-was"));
+  if (level === "owner") throw new Error(translate(language, "accessLevel.the-owner-superuser-profile-was"));
   if (level === "worker" && knownTargets === undefined) {
-    throw new Error(t("accessLevel.the-worker-level-needs-a"));
+    throw new Error(translate(language, "accessLevel.the-worker-level-needs-a"));
   }
   const targets = level === "worker"
     ? unique(knownTargets!).filter((target) => !isControlTarget(target) && !target.includes("*") && !target.includes("?"))
     : ["*"];
   return {
-    profile: emptyPreset(id, accessLevelLabel(level), expectedMode, targets),
+    profile: emptyPreset(id, translate(language, ACCESS_LEVEL_LABELS[level]), expectedMode, targets),
     role: "client",
     needsCreate: true,
   };
