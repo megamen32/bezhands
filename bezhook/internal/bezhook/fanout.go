@@ -17,27 +17,29 @@ func ProxyName(sub string) string { return "bezhook-" + sub }
 
 // BuildClientConfig constructs the frp client configuration for one gateway.
 // It mirrors the exact shape of the generated /etc/gptadmin/frpc*.toml files:
-// token auth, forced TLS with the fleet SNI, and an http-vhost proxy bound to
-// the local port.
+// token auth, TLS with the fleet SNI, and a vhost proxy bound to the local port.
 func BuildClientConfig(gw Gateway, opts Options) *v1.ClientConfig {
 	loginFailExit := opts.ReaderKey == ""
 	tlsEnable := true
-	proxyCfg := &v1.HTTPProxyConfig{
-		DomainConfig: v1.DomainConfig{
-			SubDomain: opts.Subdomain,
-		},
+	domain := v1.DomainConfig{SubDomain: opts.Subdomain}
+	var proxyCfg v1.ProxyConfigurer = &v1.HTTPProxyConfig{DomainConfig: domain}
+	kind := "http"
+	if opts.OriginTLS {
+		kind = "https"
+		proxyCfg = &v1.HTTPSProxyConfig{DomainConfig: domain}
 	}
-	proxyCfg.Name = ProxyName(opts.Subdomain)
+	base := proxyCfg.GetBaseConfig()
+	base.Name = ProxyName(opts.Subdomain)
 	if opts.ReaderKey != "" {
-		proxyCfg.Name = "reader-" + opts.Subdomain
+		base.Name = "reader-" + opts.Subdomain
 	}
-	proxyCfg.Type = "http"
-	proxyCfg.Transport.UseEncryption = true
-	proxyCfg.Transport.UseCompression = true
-	proxyCfg.LocalIP = opts.LocalHost
-	proxyCfg.LocalPort = opts.LocalPort
+	base.Type = kind
+	base.Transport.UseEncryption = true
+	base.Transport.UseCompression = !opts.OriginTLS
+	base.LocalIP = opts.LocalHost
+	base.LocalPort = opts.LocalPort
 	if opts.ManagedReader {
-		proxyCfg.Plugin.Type = "bezhands-managed-reader"
+		base.Plugin.Type = "bezhands-managed-reader"
 	}
 
 	cfg := &v1.ClientConfig{
@@ -58,7 +60,7 @@ func BuildClientConfig(gw Gateway, opts Options) *v1.ClientConfig {
 			},
 		},
 		Proxies: []v1.TypedProxyConfig{
-			{Type: "http", ProxyConfigurer: proxyCfg},
+			{Type: kind, ProxyConfigurer: proxyCfg},
 		},
 	}
 	if opts.ReaderKey != "" {
@@ -119,7 +121,7 @@ func RunFanout(ctx context.Context, opts Options, cb func(GatewayState)) error {
 				cb(st)
 				mu.Lock()
 				defer mu.Unlock()
-				if opts.NamedReader && st.Phase == proxy.ProxyPhaseStartErr {
+				if (opts.NamedReader || opts.OriginTLS) && st.Phase == proxy.ProxyPhaseStartErr {
 					nameRejected = true
 					cancel()
 					return
@@ -140,6 +142,9 @@ func RunFanout(ctx context.Context, opts Options, cb func(GatewayState)) error {
 	}
 	wg.Wait()
 	if nameRejected {
+		if opts.OriginTLS {
+			return fmt.Errorf("TLS registration rejected: name unavailable, not permitted, or HTTPS vhost not enabled")
+		}
 		return fmt.Errorf("reader name rejected")
 	}
 	if rejected {
@@ -200,7 +205,7 @@ func runGatewayLoop(ctx context.Context, gw Gateway, opts Options, cb func(Gatew
 		runErr := make(chan error, 1)
 		go func() { runErr <- svc.Run(ctx) }()
 
-		err, exited := watchProxyPhase(ctx, svc, name, gw, cb, runErr)
+		err, exited := watchProxyPhase(ctx, svc, name, gw, cb, runErr, opts.OriginTLS)
 
 		// Wait for either Run to finish or ctx to be done.
 		if !exited {
@@ -225,9 +230,9 @@ func runGatewayLoop(ctx context.Context, gw Gateway, opts Options, cb func(Gatew
 
 // watchProxyPhase polls the proxy status until it reaches a terminal phase
 // for this connection attempt, reporting transitions through cb. It returns
-// once the proxy is running (traffic can flow) or ctx is done; later
-// disconnects are handled by the frp reconnect loop.
-func watchProxyPhase(ctx context.Context, svc *client.Service, name string, gw Gateway, cb func(GatewayState), runErr <-chan error) (error, bool) {
+// once the proxy is running (traffic can flow) or ctx is done. For origin TLS,
+// keep watching so a rejected registration on reconnect also stops the publisher.
+func watchProxyPhase(ctx context.Context, svc *client.Service, name string, gw Gateway, cb func(GatewayState), runErr <-chan error, monitor bool) (error, bool) {
 	exp := svc.StatusExporter()
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
@@ -251,7 +256,9 @@ func watchProxyPhase(ctx context.Context, svc *client.Service, name string, gw G
 			switch phase {
 			case proxy.ProxyPhaseRunning:
 				cb(GatewayState{Gateway: gw, Online: true, Phase: phase})
-				return nil, false
+				if !monitor {
+					return nil, false
+				}
 			case proxy.ProxyPhaseStartErr, proxy.ProxyPhaseCheckFailed:
 				cb(GatewayState{Gateway: gw, Online: false, Phase: phase, Err: errMsg})
 				// frp retries registration after start error; keep watching

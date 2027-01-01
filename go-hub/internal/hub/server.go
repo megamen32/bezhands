@@ -57,6 +57,9 @@ const defaultManagedMCPTokenTTLDays = 5 * 365
 const configuredMCPBearerTokenKind = "configured_opaque_migration"
 
 type Config struct {
+	// NativeUpdateOperatorManaged is set by the Node from local service identity.
+	NativeUpdateOperatorManaged bool
+
 	OriginalRoutesFile            string
 	OperationSequenceExecutorPins map[string]string
 
@@ -105,7 +108,6 @@ type Config struct {
 	ReaderOfflineSharedSigner bool
 	OfflineDurableBearer      bool
 	AuthSourceID              string
-	LegacyMemberControlSource string
 	AuthSnapshotReserveBytes  int64
 	AuthSnapshotBudget        int
 	DefaultTimeout            time.Duration
@@ -152,9 +154,6 @@ type Config struct {
 	BridgeKey                  string
 	Now                        func() time.Time
 	RegistryStateFile          string
-	FailoverConfigFile         string
-	FailoverStateFile          string
-	FailoverReclaimCommandFile string
 	InstructionContextRequired bool
 	InstructionSessionReceipts bool
 	StartupInstructionsFile    string
@@ -188,8 +187,7 @@ type Config struct {
 func FromEnv() Config {
 	port := env("GPTADMIN_HUB_PORT", env("HUB_PORT", env("PORT", "9001")))
 	// Keep the installer/legacy HUB_BIND input while failing closed to the
-	// loopback interface when no explicit deployment host is configured. Public
-	// HAOS/failover deployments set HUB_HOST explicitly at their boundary.
+	// loopback interface when no explicit deployment host is configured.
 	host := env("GPTADMIN_HUB_HOST", env("HUB_HOST", env("HUB_BIND", "127.0.0.1")))
 	root := env("GPTADMIN_ROOT", ".")
 	cfgDir := env("GPTADMIN_CONFIG_DIR", filepath.Join(root, "config"))
@@ -240,7 +238,6 @@ func FromEnv() Config {
 		StandaloneAutoTrust:        truthyString(env("GPTADMIN_STANDALONE", "0")),
 		OperationSequenceV1:        truthyString(env("GPTADMIN_OPERATION_SEQUENCE_V1", "0")),
 		AuthSourceID:               strings.TrimSpace(env("GPTADMIN_AUTH_SOURCE_ID", "")),
-		LegacyMemberControlSource:  strings.TrimSpace(env("GPTADMIN_LEGACY_MEMBER_CONTROL_SOURCE_ID", "")),
 		AuthSnapshotReserveBytes:   authSnapshotReserveFromEnv(),
 		AuthSnapshotBudget:         positiveIntEnv("GPTADMIN_AUTH_SNAPSHOT_MAX_BYTES", authSnapshotDefaultBudget),
 		DefaultTimeout:             time.Duration(defTimeout) * time.Second,
@@ -267,9 +264,6 @@ func FromEnv() Config {
 		BridgeKey:                  env("MCP_BRIDGE_KEY", env("CTL_TOKEN", "")),
 		Now:                        time.Now,
 		RegistryStateFile:          env("GPTADMIN_REGISTRY_STATE_FILE", filepath.Join(cfgDir, "registry_state.json")),
-		FailoverConfigFile:         env("GPTADMIN_FAILOVER_CONFIG_FILE", filepath.Join(cfgDir, "failover_config.json")),
-		FailoverStateFile:          env("GPTADMIN_FAILOVER_STATE_FILE", filepath.Join(cfgDir, "failover_state.json")),
-		FailoverReclaimCommandFile: env("GPTADMIN_FAILOVER_RECLAIM_COMMAND_FILE", filepath.Join(cfgDir, "failover_reclaim_command.json")),
 		InstructionContextRequired: truthyString(env("GPTADMIN_INSTRUCTION_CONTEXT_REQUIRED", "1")),
 		InstructionSessionReceipts: truthyString(env("GPTADMIN_INSTRUCTION_SESSION_RECEIPTS", "1")),
 		StartupInstructionsFile:    env("GPTADMIN_STARTUP_INSTRUCTIONS_FILE", filepath.Join(cfgDir, "startup_instructions.md")),
@@ -855,7 +849,6 @@ type Server struct {
 	foundKeys                 foundKeys
 	audit                     []auditEvent
 	authRate                  map[string]authRateWindow
-	failover                  FailoverConfig
 
 	updateStatePath     string
 	updateLockPath      string
@@ -1148,7 +1141,6 @@ func New(cfg Config) *Server {
 	if err := s.loadWebhookState(); err != nil {
 		log.Printf("webhook state load failed path=%s err=%v", s.webhookStatePath(), err)
 	}
-	s.failover = s.loadFailoverConfig()
 	home := os.Getenv("GPTADMIN_HOME")
 	if home == "" {
 		userHome, _ := os.UserHomeDir()
@@ -2117,10 +2109,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/artifacts/shellmcp.tar.gz", s.requireArtifact(s.shellmcpArtifactDownload))
 	mux.HandleFunc("/artifacts/shellmcp-android-arm64.json", s.requireArtifact(s.androidShellmcpArtifactManifest))
 	mux.HandleFunc("/artifacts/shellmcp-android-arm64.bin", s.requireArtifact(s.androidShellmcpArtifactDownload))
-	// REMOVE_AFTER(1279): old names of the shellmcp artifacts, for services that
-	// still have ROOTD_UPDATE_MANIFEST_URL.
-	mux.HandleFunc("/artifacts/rootd.json", s.requireArtifact(s.shellmcpArtifactManifest))
-	mux.HandleFunc("/artifacts/rootd.tar.gz", s.requireArtifact(s.shellmcpArtifactDownload))
 	mux.HandleFunc("/heartbeat", s.requireShell(s.heartbeat))
 	mux.HandleFunc("/servers", s.requireCtl(s.serversList))
 	mux.HandleFunc("/bulk/exec", s.requireCtl(s.bulkExec))
@@ -2134,8 +2122,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/mcp-relay/list_mcp_servers", s.requireCtl(s.mcpRelayServers))
 	// Read by the installer in cli.py. Not in OpenAPI.
 	mux.HandleFunc("/mcp-relay/agents", s.requireCtl(s.mcpRelayAgents))
-	// REMOVE_AFTER(1279): the old name of /mcp-relay/servers.
-	mux.HandleFunc("/mcp-relay/list_mcp_agents", s.requireCtl(s.mcpRelayAgents))
 	mux.HandleFunc("/mcp-relay/list_mcp_tools", s.requireCtl(s.mcpRelayTools))
 	mux.HandleFunc("/mcp-relay/tools", s.requireCtl(s.mcpRelayTools))
 	mux.HandleFunc("/mcp-relay/expand", s.requireCtl(s.mcpRelayExpand))
@@ -2173,8 +2159,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/_services/", s.httpServiceEndpoint)
 	mux.HandleFunc(browserGrepMeshPrefix, s.browserGrepMeshEndpoint)
 	mux.HandleFunc("/server/", s.serverMCPEndpoint)
-	// REMOVE_AFTER(1279): the old form of /server/, for MCP URLs pinned in clients.
-	mux.HandleFunc("/agent/", s.agentMCPEndpoint)
 	mux.HandleFunc("/connection/", s.connectionMCPEndpoint)
 	mux.HandleFunc("/mcp-prompt/prompt", s.mcpPrompt)
 	mux.HandleFunc("/mcp-prompt/call", s.mcpPromptCall)
@@ -2239,10 +2223,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/admin/api/instruction-sets", s.requireCtl(s.adminInstructionSets))
 	mux.HandleFunc("/admin/api/instruction-sets/", s.requireCtl(s.adminInstructionSet))
 	mux.HandleFunc("/admin/api/update", s.requireCtl(s.adminTriggerUpdate))
-	mux.HandleFunc("/admin/api/failover/state", s.requireCtl(s.adminFailoverState))
-	mux.HandleFunc("/admin/api/failover/reclaim/accept", s.requireCtl(s.adminFailoverReclaimAccept))
-	mux.HandleFunc("/admin/api/failover/reclaim", s.requireCtl(s.adminFailoverReclaim))
-	mux.HandleFunc("/admin/api/failover", s.requireCtl(s.adminFailover))
 	mux.HandleFunc("/admin/api/jobs", s.requireCtl(s.adminJobs))
 	mux.HandleFunc("/admin/api/tasks/", s.requireCtl(s.adminTaskReceipt))
 	mux.HandleFunc("/admin/api/mcp/tool", s.requireCtl(s.adminMCPTool))
@@ -3606,9 +3586,6 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if err := s.saveObservedRegistryLocked(); err != nil {
 		log.Printf("registry state save failed: %v", err)
 	}
-	if err := s.saveFailoverStateBundleLocked(); err != nil {
-		log.Printf("failover state save failed: %v", err)
-	}
 	runtimeSettings := s.executorSettingsLocked(name)
 	s.mu.Unlock()
 	s.announceRevocations(runtimeSettings)
@@ -4183,9 +4160,6 @@ func (s *Server) touchShellPollLocked(name string, r *http.Request) bool {
 	s.addAuditLocked(auditName, map[string]any{"agent_id": agentID, "transport": mode, "self_enrolled": enrollToken != ""})
 	if err := s.saveObservedRegistryLocked(); err != nil {
 		log.Printf("registry state save failed: %v", err)
-	}
-	if err := s.saveFailoverStateBundleLocked(); err != nil {
-		log.Printf("failover state save failed: %v", err)
 	}
 	return approved
 }
@@ -5043,7 +5017,7 @@ func (s *Server) publicAgentsLocked(r *http.Request) []Agent {
 	agents := make([]Agent, 0, len(s.agents)+len(virtualMCPDefinitions)+1)
 	hub := s.hubAgentLocked()
 	agents = append(agents, s.withExposeMetaLocked(hub, r))
-	agents = append(agents, s.withExposeMetaLocked(Agent{AgentID: "control:hub", Name: "Control: Hub", Kind: "virtual_control", Transport: "internal", Status: "online", Capabilities: []string{"hub_settings", "webhooks", "failover"}, Meta: map[string]any{"backing_server_id": "hub"}}, r))
+	agents = append(agents, s.withExposeMetaLocked(Agent{AgentID: "control:hub", Name: "Control: Hub", Kind: "virtual_control", Transport: "internal", Status: "online", Capabilities: []string{"hub_settings", "webhooks"}, Meta: map[string]any{"backing_server_id": "hub"}}, r))
 	for _, virtual := range s.virtualAgentsLocked() {
 		agents = append(agents, s.withExposeMetaLocked(virtual, r))
 	}
@@ -7844,12 +7818,20 @@ func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request) {
 			updateState["last_result"] = st.LastResult
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "build": map[string]any{"name": "gptadmin-go-hub", "build_version": BuildVersion, "git_commit": GitCommit}, "now": time.Now().Unix(), "now_fmt": time.Now().Format("2006-01-02 15:04:05 MST"), "hub_public_url": hubPublicURL, "public_origin": s.cfg.PublicOrigin, "mcp_resource": s.resource(r), "tunnel": tunnel, "servers": servers, "server_counts": serverStatusCounts(servers), "shell_builds": shellBuilds, "update": updateState, "clients": clients, "client_count": len(clients), "clients_with_multiple_ips": []any{}, "jobs": jobs, "audit": audit, "state_files": map[string]any{"mode": "go-persistent", "registry_state": s.registryStatePath(), "mcp_token_state": s.managedMCPStatePath(), "failover_config": s.failoverConfigPath(), "failover_state": s.failoverStatePath()}, "failover_config": s.failover, "settings": s.settings})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "build": map[string]any{"name": "gptadmin-go-hub", "build_version": BuildVersion, "git_commit": GitCommit}, "now": time.Now().Unix(), "now_fmt": time.Now().Format("2006-01-02 15:04:05 MST"), "hub_public_url": hubPublicURL, "public_origin": s.cfg.PublicOrigin, "mcp_resource": s.resource(r), "tunnel": tunnel, "servers": servers, "server_counts": serverStatusCounts(servers), "shell_builds": shellBuilds, "update": updateState, "clients": clients, "client_count": len(clients), "clients_with_multiple_ips": []any{}, "jobs": jobs, "audit": audit, "state_files": map[string]any{"mode": "go-persistent", "registry_state": s.registryStatePath(), "mcp_token_state": s.managedMCPStatePath()}, "settings": s.settings})
 }
 
 func (s *Server) adminTriggerUpdate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"detail": "method not allowed"})
+		return
+	}
+
+	if s.cfg.NativeUpdateOperatorManaged {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"code":   "native_update_operator_required",
+			"detail": "Native Node updates require the installed operator workflow; no update was started.",
+		})
 		return
 	}
 
@@ -10074,7 +10056,7 @@ func (s *Server) slugLivenessScore(a Agent) int {
 }
 
 func parseAgentPath(p string) (slug, tail string, ok bool) {
-	rest := strings.TrimPrefix(strings.TrimPrefix(p, "/server/"), "/agent/")
+	rest := strings.TrimPrefix(p, "/server/")
 	if rest == p || rest == "" {
 		return "", "", false
 	}
@@ -10195,11 +10177,6 @@ func (s *Server) serverMCPEndpoint(w http.ResponseWriter, r *http.Request) {
 		resp["result"] = result
 	}
 	writeJSON(w, http.StatusOK, secretMarkHintForRPC(firstString(body, "method"), firstString(mapValue(body["params"]), "name"), s.maskOutput(r, resp, false)))
-}
-
-// agentMCPEndpoint goes with the /agent/ route.
-func (s *Server) agentMCPEndpoint(w http.ResponseWriter, r *http.Request) {
-	s.serverMCPEndpoint(w, r)
 }
 
 func (s *Server) agentCard(r *http.Request, agent Agent) map[string]any {

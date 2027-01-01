@@ -8,7 +8,6 @@ import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "build-and-sync.yml"
 AUTO_TAG_WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "auto-tag.yml"
-HAOS_WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "publish-haos-addon.yml"
 
 
 def test_release_job_verifies_provenance_before_publication() -> None:
@@ -172,7 +171,7 @@ def test_publication_waits_for_every_platform_and_ui_gate() -> None:
     job = workflow["jobs"]["build-and-release"]
 
     assert set(job["needs"]) >= {
-        "go-unit-tests", "operator-checks", "admin-ui-build", "failover-e2e",
+        "go-unit-tests", "operator-checks", "admin-ui-build",
         "installer-e2e-linux", "docs-as-code-contract", "candidate-client-contract",
         "macos-build", "windows-shellmcp",
     }
@@ -259,19 +258,3 @@ def test_release_job_attests_artifacts_and_scans_dependencies_before_publication
     assert attestation_step["if"] == "startsWith(github.ref, 'refs/tags/v') && github.event.repository.private == false"
     assert "build/manifest.json" in attestation_step["with"]["subject-path"]
     assert "build/gptadmin-sbom.spdx.json" in attestation_step["with"]["subject-path"]
-
-
-def test_haos_image_build_emits_sbom_provenance_and_verifies_digest() -> None:
-    """Keep the HAOS image path aligned with the archive supply-chain gate."""
-
-    workflow = yaml.safe_load(HAOS_WORKFLOW.read_text(encoding="utf-8"))
-    steps = workflow["jobs"]["publish"]["steps"]
-    build = next(step for step in steps if step.get("name") == "Build and publish ARM64 image")
-    verify = next(step for step in steps if step.get("name") == "Verify HAOS image provenance")
-    names = [step.get("name", "") for step in steps]
-    assert names.index(verify["name"]) < names.index("Export sanitized Apps repository artifact")
-    assert "--sbom=true" in build["run"]
-    assert "--provenance=mode=max" in build["run"]
-    assert "--metadata-file" in build["run"]
-    assert "containerimage.digest" in verify["run"]
-    assert "docker buildx imagetools inspect" in verify["run"]

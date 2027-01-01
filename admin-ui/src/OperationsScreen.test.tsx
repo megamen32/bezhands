@@ -10,7 +10,7 @@ function response(body: object) {
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 }
 
-it("uses native React MCP and failover screens without the legacy runtime", async () => {
+it("uses native React MCP screens without the legacy runtime", async () => {
   window.history.replaceState(null, "", "#mcpmanage");
   const mcpCalls: Array<{ target: string; action: string }> = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -26,7 +26,6 @@ it("uses native React MCP and failover screens without the legacy runtime", asyn
         { server_id: "mcp:shell:fixture:filesystem", name: "Filesystem", kind: "child_mcp", status: "online", registry_category: "registered_runtime_child", enabled: true },
       ] } });
     }
-    if (path === "/admin/api/failover") return response({ config: { enabled: false, primary_public_url: "https://saved.example", fail_count_base: 3, nodes: [] }, state: { role: "primary" } });
     throw new Error(`Unexpected request ${path}`);
   });
 
@@ -40,10 +39,7 @@ it("uses native React MCP and failover screens without the legacy runtime", asyn
   expect(screen.getByText("Дочерний MCP из runtime-реестра")).toBeInTheDocument();
   expect(mcpCalls).toEqual([{ target: "hub", action: "list" }]);
 
-  await userEvent.click(screen.getByRole("link", { name: "Резервирование" }));
-  expect(await screen.findByRole("heading", { name: "Резервирование" })).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByDisplayValue("https://saved.example")).toBeInTheDocument());
-  expect(screen.getByText("shell:fixture")).toBeInTheDocument();
+
 });
 
 it("renders advanced security as a native Settings screen", async () => {

@@ -4,15 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-// A writer of 1278 refuses a heartbeat whose executor_meta holds a key it does
-// not know, and a rolling update has such a writer for a while.
-func TestNodeHeartbeatFitsThePreviousWriter(t *testing.T) {
+// Executor capabilities use the current heartbeat field on the wire.
+func TestNodeHeartbeatCarriesExecutorCapabilities(t *testing.T) {
 	var heartbeat map[string]any
 	previous := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/heartbeat") {
@@ -28,16 +26,12 @@ func TestNodeHeartbeatFitsThePreviousWriter(t *testing.T) {
 	member.mu.Unlock()
 	member.membershipMemberTick(&http.Client{Timeout: 5 * time.Second}, true)
 
-	known := []string{"build_version", "file_transfer_version", "file_stream_version", "filesystem_acl_version", "cores", "mem_mb",
-		"git_commit", "os", "hostname", "backend", "mode", "default_user", "default_home", "default_cwd"}
 	meta := mapValue(heartbeat["executor_meta"])
-	if intFromAny(meta["file_transfer_version"]) != 2 {
+	if intFromAny(meta["file_transfer_version"]) != 2 || intFromAny(meta[rootDoorMeta]) != 1 {
 		t.Fatalf("heartbeat lost the executor facts: %v", heartbeat)
 	}
-	for key := range meta {
-		if !slices.Contains(known, key) {
-			t.Fatalf("1278 refuses %q", key)
-		}
+	if _, ok := heartbeat["executor_meta_1279"]; ok {
+		t.Fatalf("heartbeat used the retired capability field: %v", heartbeat)
 	}
 }
 
