@@ -337,7 +337,11 @@ def _full_tier_parallel(value):
 
 def test_initial_ci_wave_leaves_capacity_for_early_publisher():
     jobs = yaml.safe_load((WORKFLOWS / "public-ci.yml").read_text())["jobs"]
-    initial = {name: job for name, job in jobs.items() if not job.get("needs")}
+    # The release-branch classifier is skipped in full runs, so Python
+    # remains eligible in the first wave alongside the root product jobs.
+    assert "needs.changes.result == 'skipped'" in jobs["public-python"]["if"]
+    initial = {name: job for name, job in jobs.items()
+               if name != "changes" and job.get("needs") in (None, "changes")}
     assert set(initial) == {"go-unit-tests", "node-artifact",
                             "candidate-client-contract", "macos-release-packages",
                             "public-python", "release-platform-critical"}
@@ -348,7 +352,7 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
         total += min(expanded, _full_tier_parallel(job.get("strategy", {}).get("max-parallel", expanded)))
     assert total == 13
     assert total + 1 <= 20
-    assert jobs["go-unit-tests-linux"]["needs"] == "macos-release-packages"
+    assert jobs["go-unit-tests-linux"]["needs"] == ["macos-release-packages", "changes"]
     assert jobs["macos-build"]["needs"] == "macos-release-packages"
     assert jobs["release-platform-android"]["needs"] == "node-artifact"
     assert jobs["windows-shellmcp"]["needs"] == ["node-artifact"]
@@ -367,6 +371,8 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
     for name, job in jobs.items():
         if name == "dev-release":
             continue  # runs alone after the gate, only for a manual run of a release branch
+        if name == "changes":  # release branch only
+            continue
         children = [job]
         if job.get("uses", "").startswith("./.github/workflows/"):
             workflow = Path(job["uses"]).name
