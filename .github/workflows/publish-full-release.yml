@@ -99,6 +99,8 @@ jobs:
     permissions:
       contents: write
       actions: read
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
       CI_RUN_ID: ${{ inputs.ci_run_id }}
@@ -107,6 +109,9 @@ jobs:
       CI_RUN_ATTEMPT: ${{ needs.preflight.outputs.attempt }}
       RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
       NODE_RELEASE: ${{ needs.preflight.outputs.node_release }}
+      RECEIPT_NODE_IDS: ${{ needs.preflight.outputs.node_ids }}
+      RECEIPT_FULL_IDS: ${{ needs.preflight.outputs.full_ids }}
+      RECEIPT_DESKTOP_IDS: ${{ needs.preflight.outputs.desktop_ids }}
     steps:
       - name: Checkout the verified public source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -117,30 +122,33 @@ jobs:
 
       - name: Download exact Node packages from CI when the Node release is withheld
         if: env.NODE_RELEASE == 'withheld'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.preflight.outputs.node_ids }}
           path: .tmp/full-release-node-evidence
           merge-multiple: true
           run-id: ${{ inputs.ci_run_id }}
+          digest-mismatch: error
           github-token: ${{ github.token }}
 
       - name: Download complete release shards from the exact CI attempt
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.preflight.outputs.full_ids }}
           path: .tmp/release-shards
           merge-multiple: false
           run-id: ${{ inputs.ci_run_id }}
+          digest-mismatch: error
           github-token: ${{ github.token }}
 
       - name: Download native desktop artifacts from the exact CI attempt
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.preflight.outputs.desktop_ids }}
           path: .tmp/full-release-desktop-evidence
           merge-multiple: false
           run-id: ${{ inputs.ci_run_id }}
+          digest-mismatch: error
           github-token: ${{ github.token }}
 
       - name: Verify public source, CI, Source-Commit and matching Node release
@@ -189,10 +197,30 @@ jobs:
           python3 tools/verify_release_manifest.py verify --root "$GITHUB_WORKSPACE" --manifest "$GITHUB_WORKSPACE/build/manifest.json"
           python3 tools/verify_macos_release.py --build-dir build --minimum-build 1074
 
+      - name: Prepare exact release provenance receipt
+        run: |
+          set -euo pipefail
+          python3 tools/publish_full_release.py \
+            --prepare-receipt --receipt build/bezhands-release-provenance.json \
+            --directory build --node-directory .tmp/full-release-node-evidence \
+            --desktop-directory .tmp/full-release-desktop-evidence \
+            --ci-artifact-attempt "$CI_RUN_ATTEMPT" \
+            --source "$(git rev-parse HEAD)" --private-source "$PRIVATE_SOURCE" \
+            --version "$(tr -d '[:space:]' < VERSION)" --ci-run "$CI_RUN_ID" \
+            --node-release "$NODE_RELEASE"
+
+      - name: Attest exact release provenance receipt
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: build/bezhands-release-matrix.json
+          predicate-type: https://github.com/megamen32/bezhands/attestations/release-provenance/v1
+          predicate-path: build/bezhands-release-provenance.json
+
       - name: Publish verified assets without changing latest
         run: |
           set -euo pipefail
           python3 tools/publish_full_release.py \
+            --receipt build/bezhands-release-provenance.json \
             --directory build --node-directory .tmp/full-release-node-evidence \
             --desktop-directory .tmp/full-release-desktop-evidence \
             --ci-artifact-attempt "$CI_RUN_ATTEMPT" \

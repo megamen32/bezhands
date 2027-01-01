@@ -19,6 +19,9 @@ try:
     from .publish_node_release import CHANNEL_REPOSITORY
     from .ci_node_acceptance import SUITES as CI_NODE_RUNTIME_SUITES
     from . import client_names_before_1279 as former
+    from . import release_receipt as receipt_tool
+    from .wait_ci_release import Identity
+    from .verify_release_manifest import verify_manifest
 except ImportError:
     import publish_node_release as node
     import verify_macos_release as macos
@@ -28,6 +31,9 @@ except ImportError:
     from publish_node_release import CHANNEL_REPOSITORY
     from ci_node_acceptance import SUITES as CI_NODE_RUNTIME_SUITES
     import client_names_before_1279 as former
+    import release_receipt as receipt_tool
+    from wait_ci_release import Identity
+    from verify_release_manifest import verify_manifest
 
 
 # A write to a renamed repository is not redirected: use the name of this run.
@@ -307,15 +313,8 @@ def read_checked_changelog(source: str) -> str:
     ).decode('utf-8')
 
 
-def publish(directory: Path, source: str, private_source: str, version: int,
-            ci_run: int, node_dir: Path, *, ci_artifact_attempt: int | None = None,
-            desktop_directory: Path | None = None, node_release: str = 'published',
-            channel_head=None) -> None:
-    if node_release not in ('published', 'withheld'):
-        raise ValueError('invalid Node release policy')
-    if version < 1074:
-        raise ValueError('full release build must be at least 1074')
-    repository = REPOSITORY
+def prepared_assets(directory: Path, source: str, version: int, node_dir: Path,
+                    ci_artifact_attempt: int | None, desktop_directory: Path | None):
     native_required = version >= desktop.MIN_DESKTOP_VERSION
     if native_required and desktop_directory is None:
         raise ValueError('desktop installer directory is required for every release since v1181')
@@ -337,10 +336,64 @@ def publish(directory: Path, source: str, private_source: str, version: int,
     assets.extend(checked_node_assets(directory, node_dir))
     if former.names(version):  # REMOVE_AFTER(1279): clients of 1276 to 1278 find this release only so.
         assets.extend(former.write(directory, directory))
+    return assets, desktop_note
+
+
+def observed_receipt(directory, source, version, ci_run, node_dir,
+                     ci_artifact_attempt, node_release, assets, ci_state):
+    identity = Identity(REPOSITORY, receipt_tool.REPOSITORY_ID, source, ci_run, ci_artifact_attempt)
+    return receipt_tool.observe(identity, version, ci_state['run'], node_release, assets,
+                                directory / 'manifest.json', node_dir, os.environ)
+
+
+def prepare_receipt(path, directory, source, private_source, version, ci_run, node_dir,
+                    ci_artifact_attempt, desktop_directory, node_release):
+    # This executes only verification and local file generation, never a release mutation.
+    if node_release not in ('published', 'withheld') or type(ci_artifact_attempt) is not int:
+        raise ValueError('receipt requires exact CI attempt and Node route')
+    receipt_tool.runtime_publisher(os.environ, source)
+    manifest_path = directory / 'manifest.json'
+    verify_manifest(directory.parent, manifest_path)
+    manifest = json.loads(manifest_path.read_text())
+    if manifest.get('git_commit') != source or str(manifest.get('build_version')) != str(version):
+        raise ValueError('verified manifest is not bound to exact release source')
+    assets, _ = prepared_assets(directory, source, version, node_dir,
+                                ci_artifact_attempt, desktop_directory)
+    ci_state = verify_ci_and_node(REPOSITORY, source, private_source, version, ci_run, node_dir,
+                                  node_release=node_release)
+    verify_ci_release_artifacts(REPOSITORY, source, ci_run, ci_artifact_attempt,
+                                version=version, _state=ci_state)
+    receipt = observed_receipt(directory, source, version, ci_run, node_dir,
+                               ci_artifact_attempt, node_release, assets, ci_state)
+    receipt_tool.write(path, receipt)
+
+
+def publish(directory: Path, source: str, private_source: str, version: int,
+            ci_run: int, node_dir: Path, *, ci_artifact_attempt: int | None = None,
+            desktop_directory: Path | None = None, node_release: str = 'published',
+            channel_head=None, receipt: Path | None = None) -> None:
+    if node_release not in ('published', 'withheld'):
+        raise ValueError('invalid Node release policy')
+    if version < 1074:
+        raise ValueError('full release build must be at least 1074')
+    repository = REPOSITORY
+    assets, desktop_note = prepared_assets(directory, source, version, node_dir,
+                                            ci_artifact_attempt, desktop_directory)
     ci_state = verify_ci_and_node(repository, source, private_source, version, ci_run, node_dir,
                                   node_release=node_release)
     if ci_artifact_attempt is not None:
         verify_ci_release_artifacts(repository, source, ci_run, ci_artifact_attempt, version=version, _state=ci_state)
+    official = os.environ.get('GITHUB_WORKFLOW_REF') == f'{receipt_tool.REPOSITORY}/{receipt_tool.WORKFLOW}@{receipt_tool.REF}'
+    if official and receipt is None:
+        raise ValueError('official publisher requires the attested release receipt')
+    receipt_data = None
+    if receipt is not None:
+        receipt_data = receipt_tool.read(receipt)
+        expected = observed_receipt(directory, source, version, ci_run, node_dir,
+                                    ci_artifact_attempt, node_release, assets, ci_state)
+        if receipt_data != expected:
+            raise ValueError('release receipt no longer describes the exact verified inputs and assets')
+        receipt_tool.authenticate(receipt, receipt_data, directory / receipt_tool.MATRIX_NAME)
     changelog = read_checked_changelog(source) if version >= 1251 else None
     body = format_release_body(changelog, source, private_source, version, ci_run, node_release, desktop_note)
     tag = f'v{version}'
@@ -396,6 +449,9 @@ def publish(directory: Path, source: str, private_source: str, version: int,
                                   node_release=node_release)
     if ci_artifact_attempt is not None:
         verify_ci_release_artifacts(repository, source, ci_run, ci_artifact_attempt, version=version, _state=ci_state)
+    if receipt_data is not None:
+        receipt_tool.validate_assets(receipt_data, assets)
+        receipt_tool.authenticate(receipt, receipt_data, directory / receipt_tool.MATRIX_NAME)
     node.verify_tag(repository, tag, source)
     final = json.loads(node.gh('api', f'repos/{repository}/releases/{release["id"]}',
                                '--method', 'PATCH', '-F', 'draft=false', '-f', 'make_latest=false'))
@@ -433,12 +489,22 @@ def main() -> None:
     parser.add_argument('--node-release', required=True, choices=('published', 'withheld'),
                         help='published: verify and require the node-v release; '
                              'withheld: carry the Node packages in the full release only')
+    parser.add_argument('--receipt', type=Path, help='Exact attested provenance receipt')
+    parser.add_argument('--prepare-receipt', action='store_true',
+                        help='Verify inputs and prepare receipt without publishing')
     add_channel_store_argument(parser)
     args = parser.parse_args()
+    if args.prepare_receipt:
+        if args.receipt is None:
+            parser.error('--prepare-receipt requires --receipt')
+        prepare_receipt(args.receipt, args.directory, args.source, args.private_source, args.version,
+                        args.ci_run, args.node_directory, args.ci_artifact_attempt,
+                        args.desktop_directory, args.node_release)
+        return
     publish(args.directory, args.source, args.private_source, args.version,
             args.ci_run, args.node_directory, ci_artifact_attempt=args.ci_artifact_attempt,
             desktop_directory=args.desktop_directory, node_release=args.node_release,
-            channel_head=publisher_channel_head(args.channel_store, 'fleet'))
+            channel_head=publisher_channel_head(args.channel_store, 'fleet'), receipt=args.receipt)
 
 
 if __name__ == '__main__':
