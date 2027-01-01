@@ -1,7 +1,7 @@
 """A Full update must not leave a build that is healthy but lets nobody in.
 
 Before the switch the manager remembers whether a login and a harmless command
-to this machine's own client worked through the common address, and repeats both
+to this machine's own client worked through its own listener, and repeats both
 after it. A refusal that is new takes the ordinary rollback; a refusal that was
 already there before the update rolls nothing back, and neither does an entry
 that nobody answers while the new build answers this machine directly.
@@ -269,11 +269,13 @@ def test_entry_that_nobody_answers_rolls_nothing_back(installed, stand_in, quick
     entry.silent = silent_from == 'before the update'
     run_update(layout, hub, entry=entry, on_switch=lambda: setattr(entry, 'silent', True))
     assert_stays_on_new(layout, hub)
+    # The independent node command works before and after even if the public entry is silent.
+    assert [body.get('context') for body in hub.commands] == [None, CONTEXT, None, CONTEXT]
+    assert entry.commands == []
     if silent_from == 'before the update':
-        assert hub.login_attempts == 0 and hub.commands == []  # what did not work before is never asked
+        assert hub.login_attempts == 0  # an already unavailable login is not required
     else:
-        # The new build answered this machine directly, instructions read on the second ask.
-        assert hub.login_attempts == 1 and [body.get('context') for body in hub.commands] == [None, CONTEXT]
+        assert hub.login_attempts == 1  # the public login is checked against the new build directly
 
 
 @pytest.mark.parametrize('answer, verdict', [

@@ -2817,15 +2817,16 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                             expected_commit=target_commit,
                                             expected_dir=final)
         wait_ordered_observer(layout, 'primary', env, final, origin, inherited['pid'])
-        if outside is not None:
-            require_outside_works(outside, env, origin, 'primary', token)
+        outside_receipt = (require_outside_works(outside, env, origin, 'primary', token)
+                           if outside is not None else None)
         transition_release(layout, 'committed', previous_dir=current.name,
                            previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit,
                            canary=canary, handoff=handoff,
                            runtime={'version': version, 'inherited': inherited})
         return {'ok': True, 'mode': 'socket-primary', 'version_dir': final.name,
-                'previous_dir': current.name, 'git_commit': target_commit}
+                'previous_dir': current.name, 'git_commit': target_commit,
+                **({'outside_check': outside_receipt} if outside_receipt is not None else {})}
     except (OSError, RuntimeFailure, PreflightError, urllib.error.URLError) as error:
         if budget is not None:
             budget.cleanup()
@@ -2939,13 +2940,14 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
         version = wait_healthy(origin, target_commit)
         inherited = verify_inherited_socket_for(runner, name, env, origin, token, target_commit, final)
         wait_ordered_observer(layout, name, env, final, origin, inherited['pid'])
-        if outside is not None:
-            require_outside_works(outside, env, origin, name, token)
+        outside_receipt = (require_outside_works(outside, env, origin, name, token)
+                           if outside is not None else None)
         transition_release(layout, 'committed', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit, canary=canary, handoff=handoff,
                            runtime={'version': version, 'inherited': inherited})
         return {'ok': True, 'mode': 'socket', 'name': name, 'version_dir': final.name,
-                'previous_dir': current.name, 'git_commit': target_commit}
+                'previous_dir': current.name, 'git_commit': target_commit,
+                **({'outside_check': outside_receipt} if outside_receipt is not None else {})}
     except (OSError, RuntimeFailure, PreflightError, urllib.error.URLError) as error:
         if budget is not None:
             budget.cleanup()
@@ -3319,38 +3321,39 @@ def outside_verdict(answer: tuple[int | None, bool]) -> str:
     return 'ok' if passed else 'refused'
 
 
-def outside_state(env: dict, origin: str, name: str, token: str, probes=('login', 'command')) -> dict:
-    """One owner login and one harmless command to this machine's own client, asked at one address."""
-    asks = {'login': lambda: outside_login(origin, env.get('ADMIN_PASSWORD') or ''),
+def outside_state(env: dict, origin: str, name: str, token: str, probes=('login', 'command'),
+                  *, direct_login=False) -> dict:
+    """Check public login and this node's command using its own listener and token."""
+    login_origin = origin if direct_login else common_origin(env, origin)
+    asks = {'login': lambda: outside_login(login_origin, env.get('ADMIN_PASSWORD') or ''),
             'command': lambda: outside_command(origin, membership_target(env.get('SHELL_NAME') or name), token)}
     return {probe: outside_verdict(asks[probe]()) for probe in probes}
 
 
-def require_outside_works(before: dict, env: dict, origin: str, name: str, token: str) -> None:
-    """What worked from outside before the switch must work again, for several tries.
-
-    Raising here takes the caller's existing rollback. What did not work before is
-    never required: an entry or another node that is already down rolls nothing back.
-    """
+def require_outside_works(before: dict, env: dict, origin: str, name: str, token: str) -> dict:
+    """Require previous successes after the switch; report unavailable baseline checks."""
     lost = [probe for probe, verdict in before.items() if verdict == 'ok']
+    after = {probe: 'skipped' for probe in before if probe not in lost}
+    if 'command' in after:
+        print('warning: outside command check skipped; before update: ' + before['command'], file=sys.stderr)
     deadline = time.monotonic() + OUTSIDE_CHECK_TIMEOUT_SECS
-    after = {}
     while lost and time.monotonic() < deadline:
-        after = outside_state(env, common_origin(env, origin), name, token, lost)
+        after.update(outside_state(env, origin, name, token, lost))
         lost = [probe for probe in lost if after[probe] != 'ok']
         if lost and time.monotonic() + OUTSIDE_CHECK_INTERVAL_SECS < deadline:
             time.sleep(OUTSIDE_CHECK_INTERVAL_SECS)
     if lost and all(after.get(probe) == 'unreachable' for probe in lost):
-        # Nobody answers at the common address. When the new build answers this machine
-        # directly, the entry or another node is down and nothing is rolled back.
-        local = outside_state(env, origin, name, token, lost)
-        lost = [probe for probe in lost if local[probe] != 'ok']
-        if not lost:
+        # A silent shared login entry does not prove a broken local build.
+        public_login_lost = 'login' in lost and common_origin(env, origin) != origin
+        after.update(outside_state(env, origin, name, token, lost, direct_login=True))
+        lost = [probe for probe in lost if after[probe] != 'ok']
+        if not lost and public_login_lost:
             print('warning: the common address does not answer after the switch; the new build '
                   'answers this machine directly, nothing rolled back', file=sys.stderr)
     if lost:
         raise RuntimeFailure('outside check failed after the switch: ' + ', '.join(sorted(lost))
                              + ' worked before the update and not after it')
+    return {probe: {'before': verdict, 'after': after[probe]} for probe, verdict in before.items()}
 
 
 def ordered_observer_running(pid, slot, name):
@@ -5304,7 +5307,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         raise
 
     # What works from outside before the switch must work again after it.
-    outside = outside_state(env, common_origin(env, origin), name, token)
+    outside = outside_state(env, origin, name, token)
     # Never fall back to a stop/start update if the configured listener is down.
     if socket_unit_path(name).is_file():
         if ordered_invitation and not ordered_settings(config, None, env)[0]:
@@ -5377,7 +5380,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         systemctl(runner, 'restart', unit)
         wait_managed_healthy(origin, new_commit, runner, unit, final)
         wait_ordered_observer(layout, name, env, final, origin, service_identity(runner, unit)['pid'])
-        require_outside_works(outside, env, origin, name, token)
+        outside_receipt = require_outside_works(outside, env, origin, name, token)
         if name == 'primary' and has_admin_ui:
             ui_source, ui_manifest = verify_ui_payload(final)
             public_root = Path(env.get('GPTADMIN_PUBLIC_DIR') or (Path(env.get('GPTADMIN_ROOT') or '.') / 'public'))
@@ -5457,6 +5460,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         'version_dir': final.name, 'previous_dir': current.name,
         'git_commit': new_commit, 'build_version': manifest.get('build_version'),
         'node_public_url': requested_node_url, 'admin_ui': ui_receipt, 'drain': drain_receipt,
+        'outside_check': outside_receipt,
     }, sort_keys=True))
 
 
