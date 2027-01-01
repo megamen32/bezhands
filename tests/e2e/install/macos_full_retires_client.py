@@ -25,6 +25,10 @@ GREP = 'com.gptadmin.grepmesh'
 LABELS = (CLIENT, 'com.gptadmin.hub', 'com.gptadmin.auto-update')
 ROOT_PLIST = Path('/Library/LaunchDaemons') / f'{CLIENT}.plist'
 CTL = 'disposable-test-ctl'
+FIXTURE_ENV = 'BEZHANDS_LEGACY_FIXTURE_ONLY'
+ENV_CASES = ('header-env-missing', 'stdio-env-missing', 'env-ready')
+OAUTH_CASES = ('oauth-missing', 'oauth-mismatch', 'oauth-ready')
+CREDENTIAL_CASES = (*ENV_CASES, *OAUTH_CASES)
 
 
 def run(*args, **kwargs):
@@ -86,7 +90,33 @@ def scenario(binary, case, baseline=None):
         child = {'ref': 'legacy-child', 'name': 'legacy-child', 'command': '/bin/cat'}
         if case == 'credential':
             child['env_credential'] = 'missing-test-secret'
+        registry_path = full / 'config/shellmcp-mcp.json'
+        if case in ENV_CASES:
+            with etc.joinpath('gptadmin.env').open('a') as settings:
+                settings.write(f'{FIXTURE_ENV}=disposable-fixture-value\n')
+            if case == 'stdio-env-missing':
+                child['env'] = {'FIXTURE': '${' + FIXTURE_ENV + '}'}
+            else:
+                child = {'ref': 'legacy-child', 'name': 'legacy-child',
+                         'transport': 'streamable-http', 'url': f'http://127.0.0.1:{free_port()}/mcp',
+                         'headers': {'Authorization': 'Bearer ${' + FIXTURE_ENV + '}'}}
+        if case in OAUTH_CASES:
+            child = {'ref': 'legacy-child', 'name': 'legacy-child', 'transport': 'streamable-http',
+                     'url': f'http://127.0.0.1:{free_port()}/mcp', 'oauth': {'enabled': True}}
+            registry_path.parent.mkdir(mode=0o700)
+            registry_path.write_text(json.dumps([child]))
+            if case != 'oauth-missing':
+                resource = child['url'] if case == 'oauth-ready' else child['url'] + '/different'
+                client = {'client_id': 'disposable-public-client', 'resource': resource,
+                          'issuer': 'https://issuer.example', 'token_endpoint': 'https://issuer.example/token'}
+                token = dict(client, access_token='disposable-synthetic-token', token_type='Bearer',
+                             expires_at=int(time.time()) + 600)
+                oauth_state = registry_path.with_name('mcp-oauth-state.json')
+                oauth_state.write_text(json.dumps({'clients': {'legacy-child': client},
+                                                  'tokens': {'legacy-child': token}}))
+                oauth_state.chmod(0o600)
         etc.joinpath('mcp-supervisor.json').write_text(json.dumps([child]))
+        previous_registry = registry_path.read_bytes() if registry_path.exists() else None
         if case in ('same', 'busy'):
             for name in ('shellmcp-workers', 'shellmcp-sequence-workers'):
                 workers = etc / name
@@ -132,6 +162,10 @@ def scenario(binary, case, baseline=None):
                    GPTADMIN_HUB_HOST='127.0.0.1', GPTADMIN_HUB_PORT=str(port), PUBLIC_ORIGIN=origin,
                    CTL_TOKEN=CTL, SHELL_TOKEN='disposable-shell', SHELL_NAME='full-fixture',
                    ADMIN_PASSWORD=secrets.token_urlsafe(24), SHELL_DEFAULT_CWD=tmp, QUEUE_LONG_POLL_TIMEOUT_S='2')
+        if case in ENV_CASES:
+            env.pop(FIXTURE_ENV, None)
+            if case == 'env-ready':
+                env[FIXTURE_ENV] = 'disposable-fixture-value'
         if case == 'offline':
             env['GPTADMIN_NODE_SEED'] = hub_url
         full.joinpath('node.env.json').write_text(json.dumps({'PUBLIC_ORIGIN': origin}))
@@ -167,6 +201,27 @@ def scenario(binary, case, baseline=None):
             cleanup.callback(run, 'launchctl', 'bootout', f'{DOMAIN}/{FULL}')
             status = json.loads(run(sys.executable, cli, 'status', '--json', env=env, check=True).stdout)
             assert 'sudo' in status['legacy_root_client']['command']
+        if case in CREDENTIAL_CASES:
+            if case in ('env-ready', 'oauth-ready'):
+                wait(lambda: 'legacy client archived' in log.read_text(),
+                     'configured child blocked retirement', log)
+                assert not any(loaded(label) for label in LABELS)
+                registry = json.loads(registry_path.read_text())
+                assert [item['ref'] for item in registry] == ['legacy-child']
+                assert len(list(full.glob('legacy-client-*/restore.sh'))) == 1
+                return
+            reason = 'environment variable' if case in ENV_CASES else 'needs its credential'
+            wait(lambda: reason in log.read_text() or 'legacy client archived' in log.read_text(),
+                 'credential decision not observed', log)
+            assert reason in log.read_text(), f'{case}: legacy client retired without usable credential'
+            assert etc.joinpath('gptadmin.env').is_file() and install.is_dir()
+            assert all(loaded(label) and (agents / f'{label}.plist').exists() for label in LABELS)
+            assert not list(full.glob('legacy-client-*/restore.sh'))
+            if previous_registry is None:
+                assert not registry_path.exists()
+            else:
+                assert registry_path.read_bytes() == previous_registry
+            return
         if case != 'same':
             reason = {'other': 'different hub', 'busy': 'worker directories are not empty',
                       'offline': 'full is not ready', 'credential': 'legacy-child', 'root': 'LaunchDaemon',
@@ -229,6 +284,18 @@ if __name__ == '__main__':
     run('launchctl', 'print', DOMAIN, check=True)
     assert not any(loaded(label) for label in (*LABELS, FULL, GREP))
     if len(sys.argv) > 2:
+        if sys.argv[2] == '--credential-regressions':
+            failures = []
+            for variant in CREDENTIAL_CASES:
+                try:
+                    scenario(sys.argv[1], variant)
+                except AssertionError as error:
+                    failures.append(f'{variant}: {error}')
+                    print(f'{variant}: FAILED: {error}', flush=True)
+                else:
+                    print(f'{variant}: passed', flush=True)
+            assert not failures, '\n'.join(failures)
+            sys.exit(0)
         assert sys.argv[2] in ('--baseline', '--capacity-lock-baseline')
         sys.exit(scenario(sys.argv[1], 'same', baseline=sys.argv[2]))
     for variant in ('other', 'busy', 'offline', 'credential', 'root', 'rollback', 'same'):

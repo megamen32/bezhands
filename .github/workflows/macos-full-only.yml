@@ -45,8 +45,15 @@ jobs:
       # The current base supplies the RED proof above. The same and busy
       # cases below retain the capacity-lock regression and active-work refusal
       # without rebuilding a historical commit from a divergent release branch.
+      - name: Build current Full for macOS acceptance
+        run: (cd go-hub && go build -o "$RUNNER_TEMP/full-after" ./cmd/gptadmin-node)
       - name: Verify retirement and safeties on macOS
         run: |
-          (cd go-hub && go build -o "$RUNNER_TEMP/full-after" ./cmd/gptadmin-node)
           python3 tests/e2e/install/macos_full_retires_client.py "$RUNNER_TEMP/full-after"
           (cd go-hub && go test ./internal/node -run '^Test(LegacyBlocker|PlanLegacyChildren|LegacyRetryDelay)$')
+      - name: Verify legacy child credential dependencies
+        if: ${{ !cancelled() }}
+        run: python3 tests/e2e/install/macos_full_retires_client.py "$RUNNER_TEMP/full-after" --credential-regressions
+      - name: Verify durable registry rollback preserves independent changes
+        if: ${{ !cancelled() }}
+        run: (cd go-shellmcp && go test ./internal/supervisor -run '^TestLegacyAdoptionRollbackPreservesEnableState$')
