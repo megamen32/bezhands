@@ -47,12 +47,12 @@ def test_job_runs_nightly_by_hand_and_when_its_own_files_change_in_a_pr():
 
 
 @pytest.mark.skipif(sys.platform != 'linux', reason='the stranger workflow uses a Linux terminal')
-def test_without_a_documented_independent_https_route_the_public_cli_fails_without_installing(tmp_path):
+def test_documented_quick_tunnel_without_published_acceptance_fails_without_installing(tmp_path):
     # Exercise the executable as Actions does. Stub external commands so an
     # accidental install or cleanup cannot touch the real test machine.
     commands = tmp_path / 'commands'
     commands.mkdir()
-    for name in ('bash', 'curl', 'systemctl', 'journalctl'):
+    for name in ('bash', 'curl', 'systemctl', 'journalctl', 'cloudflared', 'npx', 'gh'):
         stub = commands / name
         stub.write_text('#!/bin/sh\nprintf "%s\\n" "$0" >> "$HOME/external-commands"\nexit 42\n')
         stub.chmod(0o755)
@@ -66,9 +66,22 @@ def test_without_a_documented_independent_https_route_the_public_cli_fails_witho
     route, *steps = report['steps']
     assert route['step'] == 'independent_https_route'
     assert route['status'] == 'failed'
+    assert 'Cloudflare Quick Tunnel' in route['error']
+    assert 'SSE' in route['error']
+    assert 'опубликованном Full' in route['error']
     assert 'FRP' in route['error']
     assert all(step['status'] == 'skipped' for step in steps)
     assert not (work / 'install.log').exists()
+
+
+@pytest.mark.parametrize('doc', ['docs/TUNNELS_DOCS.md', 'docs/ru/TUNNELS_DOCS.md', 'docs/cn/TUNNELS_DOCS.md'])
+def test_the_existing_temporary_route_is_documented_without_a_project_relay(doc):
+    text = (ROOT / doc).read_text()
+    assert 'GPTADMIN_INSTALL_SILENT=1' in text
+    assert 'GPTADMIN_INSTALL_ROLE=full' in text
+    assert 'GPTADMIN_SETUP_TUNNEL=cloudflare' in text
+    assert 'trycloudflare.com' in text and 'SSE' in text
+    assert 'https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/' in text
 
 
 def test_the_hub_journal_is_kept_for_whoever_repairs_a_refused_step(monkeypatch):
