@@ -364,6 +364,12 @@ func (s *Server) clientHistoryTask(r *http.Request, id, owner string) (*shellJob
 
 func (s *Server) mergeClientHistory(r *http.Request, items []map[string]any, cursor *taskListCursor, limit int, exhausted bool) (map[string]any, error) {
 	var missing []string
+	// A Node's pending delivery can already be in the local page. Keep
+	// that authorized TaskID once when merging the live/executor view.
+	local := make(map[string]bool, len(items))
+	for _, row := range items {
+		local[firstString(row, "task_id")] = true
+	}
 	for _, name := range s.historySources(r, "") {
 		jobs, ok := s.requestHistory(r, name, "", cursor, limit+1)
 		if !ok {
@@ -392,6 +398,9 @@ func (s *Server) mergeClientHistory(r *http.Request, items []map[string]any, cur
 			}
 		}
 		for _, j := range jobs {
+			if local[j.ID] {
+				continue
+			}
 			row := map[string]any{"task_id": j.ID, "status": mcpTaskStatus(j.Status), "target": "shell:" + name, "tool": j.ToolName, "created_at": j.CreatedAt, "get": fmt.Sprintf("mcp.tasks.get(%q)", j.ID), "receipt_path": "/admin/api/tasks/" + j.ID}
 			if j.TraceID != "" {
 				row["trace_id"] = j.TraceID

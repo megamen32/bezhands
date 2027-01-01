@@ -272,7 +272,9 @@ class SiteUpgradeOrderTests(SiteUpgradeBase):
     def test_g_dry_run_makes_no_http_calls(self):
         hub, layout, runner = self.harness()
         self.patched()
-        self.assertEqual(node.build_parser().parse_args(self.argv()).writer_fence_secs, 75)
+        args = node.build_parser().parse_args(self.argv())
+        self.assertEqual(args.writer_fence_secs, 13)
+        self.assertEqual(args.wait_secs, 13)
         lines = self.run_cli(self.argv(extra=('--dry-run',)), layout, runner)
         self.assertEqual(hub.calls, [])
         self.assertEqual(self.cas_seen, [])

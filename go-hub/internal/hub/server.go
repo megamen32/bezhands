@@ -595,6 +595,7 @@ type shellJob struct {
 	rootStored                bool                 // it waits for the owner in a file of its own
 	RootAllowed               bool                 `json:"root_allowed,omitempty"` // the owner was asked and stands behind root here
 	rootOnce                  bool                 // they answered for this very command, so a closed permission does not matter
+	awaited                   bool                 // an admitted synchronous caller still needs dispatch during drain
 	rootActor, rootChat       string               // who asked, for a second question; see rootQuestionLocked
 	ParentTaskID              string               `json:"parent_task_id,omitempty"`
 }
@@ -890,6 +891,10 @@ type Server struct {
 	// Node drain state; drainMu guards admission and the in-flight counter.
 	drainMu              sync.Mutex
 	nodeDrainActive      bool
+	nodeDrainReady       bool
+	nodeDrainTimedOut    bool
+	nodeDrainTimer       *time.Timer
+	nodeDrainBlockers    NodeDrainStatus
 	nodeDrainReason      string
 	nodeDrainSince       time.Time
 	nodeDrainSubmissions int
@@ -3937,7 +3942,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if job == nil || job.Status != "queued" {
 					return nil, false, nil
 				}
-				if job.originalPush || job.pendingUnmaterialized && job.sequenceAdmissionSelector != "" {
+				if job.originalPush || job.pendingUnmaterialized || s.drainingPolls && !job.awaited && pendingShellSnapshot(job) {
 					return nil, false, errOriginalPushReserved
 				}
 				if !s.localShellReceiptMatchesLocked(r, job) {
@@ -4368,6 +4373,10 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 	}
 	if strings.HasSuffix(strings.TrimRight(r.URL.Path, "/"), "/accept") {
 		defer s.mu.Unlock()
+		if job.Status == "queued" && s.drainingPolls && !job.awaited && pendingShellSnapshot(job) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": nodeDrainRetryDetail, "retryable": true})
+			return
+		}
 		if job.RequestKey == "" || res.Result != nil || res.Error != nil || res.Process != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "invalid acceptance"})
 			return
@@ -7155,7 +7164,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 			args["_child_task_poll_only"] = true
 		}
 	}
-	job := &shellJob{ID: id, Server: server, ChildTaskPollOnly: pollOnly, ReceiptTarget: receiptTarget, Caller: taskCallerFromRequest(r), TraceID: traceID, TraceParent: traceParent, ToolName: toolName, Arguments: cloneMap(args), DisplayCmd: shellMarkDisplayCmd(shellMarkDisplayFromRequest(r)), DisplayArguments: shellMarkDisplayFromRequest(r), SecretValues: append([]string(nil), secretValues...), callRequest: callRequestFrom(r), VaultUse: s.snapshotVaultUse(r), echoLabels: requestEchoLabels(r), FilesystemACL: filesystemACL, CreatedAt: createdAt, Status: "queued"}
+	job := &shellJob{ID: id, Server: server, awaited: !background, ChildTaskPollOnly: pollOnly, ReceiptTarget: receiptTarget, Caller: taskCallerFromRequest(r), TraceID: traceID, TraceParent: traceParent, ToolName: toolName, Arguments: cloneMap(args), DisplayCmd: shellMarkDisplayCmd(shellMarkDisplayFromRequest(r)), DisplayArguments: shellMarkDisplayFromRequest(r), SecretValues: append([]string(nil), secretValues...), callRequest: callRequestFrom(r), VaultUse: s.snapshotVaultUse(r), echoLabels: requestEchoLabels(r), FilesystemACL: filesystemACL, CreatedAt: createdAt, Status: "queued"}
 	if job.FilesystemACL != nil {
 		job.FilesystemACL = cloneFilesystemACLPolicy(job.FilesystemACL)
 		job.FilesystemACL.JobID = job.ID
@@ -7296,6 +7305,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	}
 	if question != nil {
 		job.Status = taskAwaitingRoot
+		job.awaited = false
 	}
 	change := s.beginTaskMutationLocked(job.ID)
 	s.shellJobs[job.ID] = job
@@ -7347,7 +7357,10 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	deadline := time.Now().Add(timeout)
 	stream, seen := progressStreamOf(r), 0
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		job.awaited = false
+		s.mu.Unlock()
+	}()
 	for {
 		if err := s.refreshTaskRecordsLocked(job.ID); err != nil {
 			return taskPersistenceFailure(err)
