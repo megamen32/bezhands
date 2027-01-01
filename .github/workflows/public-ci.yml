@@ -327,10 +327,24 @@ jobs:
         sudo apt-get -o Acquire::Retries=3 update
         sudo apt-get -o Acquire::Retries=3 install -y bubblewrap
         bwrap --unshare-user --unshare-net --uid 0 --gid 0 --cap-drop ALL --ro-bind / / --dev /dev python3 -c 'import socket; socket.socket().bind(("127.0.0.1", 18443))'
+    - name: Build the local Node for peer acceptance
+      if: matrix.shard == 0
+      run: go -C go-hub build -o "$RUNNER_TEMP/gptadmin-node" ./cmd/gptadmin-node
+    - name: Read Tasks on a non-voting 1280 and 1279 peer
+      if: matrix.shard == 0
+      run: |
+        fixture="$(mktemp -d "$RUNNER_TEMP/receipt-owner.XXXXXX")"
+        trap 'rm -rf "$fixture"' EXIT
+        asset=bezhands-full-linux-amd64.tar.gz
+        curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+          "https://github.com/megamen32/bezhands/releases/download/v1279/$asset" -o "$fixture/$asset"
+        (cd "$fixture" && printf '%s  %s\n' c4ccc75ad748f5b1012e24f0089300b5394e098f88c65a7279ad06388355ed7e "$asset" | sha256sum --check)
+        tar -xzf "$fixture/$asset" -C "$fixture" bin/gptadmin-node
+        python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --task-owner "$RUNNER_TEMP/gptadmin-node"
+        python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --task-owner "$fixture/bin/gptadmin-node"
     - name: Resume 1 GiB file_share between two nodes
       if: runner.os == 'Linux' && matrix.shard == 0
       run: |
-        go -C go-hub build -o "$RUNNER_TEMP/gptadmin-node" ./cmd/gptadmin-node
         python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --file-share --share-bytes 1073741824
     - name: Run every test in its deterministic shard
       env:
