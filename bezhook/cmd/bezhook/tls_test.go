@@ -37,7 +37,7 @@ func TestTLSPublisher(t *testing.T) {
 	origin.StartTLS()
 	defer origin.Close()
 
-	startFRPS := func(bind, https, plain int) {
+	startFRPS := func(bind, https, plain int) *proc {
 		t.Helper()
 		cfg := filepath.Join(t.TempDir(), "frps.toml")
 		text := fmt.Sprintf(`bindAddr = "127.0.0.1"
@@ -54,8 +54,9 @@ auth.token = "local-fixture"
 		if !server.waitLine(t, "frps started", onlineWait) {
 			t.Fatal(server.out.String())
 		}
+		return server
 	}
-	startFRPS(bind, https, plain)
+	server := startFRPS(bind, https, plain)
 	publicURL := "https://" + host + ":" + proxy.port
 	ready := fmt.Sprintf(`{"url":%q,"ready":true}`, publicURL)
 	home := t.TempDir()
@@ -90,7 +91,7 @@ auth.token = "local-fixture"
 	}
 	p := start(bind, local, "tls-demo")
 	if !p.waitLine(t, ready, onlineWait) {
-		t.Fatalf("no readiness record: %s", p.out)
+		t.Fatalf("no readiness record: %s\nfrps output:\n%s", p.out, server.out)
 	}
 	fetch()
 	if !strings.Contains(proxy.wire.String(), host) || strings.Contains(proxy.wire.String(), secret) {
