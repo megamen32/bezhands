@@ -286,6 +286,12 @@ func (c *Client) RequestScoped(ctx context.Context, agent supervisor.Agent, scop
 	if p.ctx.Err() != nil {
 		return nil, errors.New("mcp connection is closed")
 	}
+	// acquireScope checked the configured child's epoch under the parent lock.
+	// The acquired partition has a different process epoch; the parent value
+	// cannot be compared to that private client's generation. Disposal waits
+	// for this active lease and cancels p.ctx. The private client's validator
+	// still checks the original configured child and its parent generation.
+	callCtx = WithExpectedGeneration(callCtx, p.client.Generation(effective.Ref))
 	result, callErr := p.client.session(callCtx, effective, method, params)
 	if callErr != nil && !reusableRPCError(callErr) {
 		// A failed mutable session cannot silently reconnect under the same

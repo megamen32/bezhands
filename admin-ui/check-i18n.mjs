@@ -1,5 +1,7 @@
+import console from "node:console";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import process from "node:process";
 import ts from "typescript";
 
 const admin = "admin-ui";

@@ -856,6 +856,8 @@ type Server struct {
 	updateLockPath      string
 	updateLauncher      *UpdateLauncher
 	networkProxy        *NetworkProxyController
+	screenExecutor      desktopScreenExecutor
+	screenAdmission     chan struct{}
 	cloudOSRegistry     *cloudos.Registry
 	cloudOSTunnel       cloudos.TunnelManager
 	networkProxyOffers  *networkProxyOfferBroker
@@ -988,6 +990,7 @@ func New(cfg Config) *Server {
 		webhookDeliveries: map[string]*webhookDelivery{},
 		instructionSets:   map[string]InstructionSet{},
 		virtualMCP:        map[string]bool{},
+		screenAdmission:   make(chan struct{}, 4),
 		cloudOSRegistry:   cloudos.NewRegistry(),
 		cloudOSTunnel:     &cloudos.NoopTunnelManager{},
 		settings:          defaultHubSettings(),
@@ -11332,7 +11335,17 @@ func (s *Server) mcpEndpoint(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if !s.mcpAuth(w, r) {
+	// Authentication still happens before parsing a caller-controlled body.
+	// Keep failure audits, but collapse successful screen polls into a session summary.
+	var authOK func()
+	defer func() {
+		if authOK != nil {
+			authOK()
+		}
+	}()
+	if !s.mcpAuthWithSuccess(w, r, func(r *http.Request, fields map[string]any) {
+		authOK = func() { s.authAudit("mcp_auth_ok", r, fields) }
+	}) {
 		return
 	}
 	if r.Method == http.MethodGet {
@@ -11352,6 +11365,26 @@ func (s *Server) mcpEndpoint(w http.ResponseWriter, r *http.Request) {
 	if err := readJSON(r, &body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": err.Error()}})
 		return
+	}
+	if firstString(body, "method") == "tools/call" && firstString(mapValue(body["params"]), "name") == desktopScreenTool {
+		authOK = nil
+		if headerErr := validateMCP20260728RoutingHeaders(r, body); headerErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"jsonrpc": "2.0", "id": body["id"], "error": headerErr})
+			return
+		}
+		if offlineShellMCP(r) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "desktop_screen requires the coordinator", "executed": false})
+			return
+		}
+		params := mapValue(body["params"])
+		r = requestWithCallerChat(requestWithInstructionContext(r, params), params)
+		releaseAuthAdmission(r)
+		s.callDesktopScreen(w, r, body, originalBody.Bytes())
+		return
+	}
+	if authOK != nil {
+		authOK()
+		authOK = nil
 	}
 	id := body["id"]
 	legacyCodeAlias, aliasErr := canonicalizeLegacyExecuteCode(body)
@@ -13359,6 +13392,10 @@ func decodeJWTClaimsUnverified(token string) map[string]any {
 }
 
 func (s *Server) mcpAuth(w http.ResponseWriter, r *http.Request) bool {
+	return s.mcpAuthWithSuccess(w, r, func(r *http.Request, fields map[string]any) { s.authAudit("mcp_auth_ok", r, fields) })
+}
+
+func (s *Server) mcpAuthWithSuccess(w http.ResponseWriter, r *http.Request, success func(*http.Request, map[string]any)) bool {
 	if offlineShellMCP(r) {
 		return s.authenticateOfflineShellMCP(w, r)
 	}
@@ -13366,7 +13403,7 @@ func (s *Server) mcpAuth(w http.ResponseWriter, r *http.Request) bool {
 	if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
 		tok := strings.TrimSpace(auth[7:])
 		if s.cfg.CtlToken != "" && tok == s.cfg.CtlToken {
-			s.authAudit("mcp_auth_ok", r, map[string]any{"auth_kind": "ctl_token"})
+			success(r, map[string]any{"auth_kind": "ctl_token"})
 			return true
 		}
 		claims, configured, stateErr := s.existingMCPBearerClaimsChecked(tok)
@@ -13374,7 +13411,7 @@ func (s *Server) mcpAuth(w http.ResponseWriter, r *http.Request) bool {
 			return false
 		}
 		if configured {
-			s.authAudit("mcp_auth_ok", r, map[string]any{"auth_kind": configuredMCPBearerTokenKind, "client_id": claims["client_id"]})
+			success(r, map[string]any{"auth_kind": configuredMCPBearerTokenKind, "client_id": claims["client_id"]})
 			*r = *requestWithAuthClaims(r, claims)
 			if !s.bindAuthenticatedAccessProfile(w, r, claims) {
 				return false
@@ -13382,7 +13419,7 @@ func (s *Server) mcpAuth(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 		if claims, err := s.verifyJWTForRequest(r, tok); err == nil {
-			s.authAudit("mcp_auth_ok", r, map[string]any{"auth_kind": "oauth_jwt", "jwt_claims": claims})
+			success(r, map[string]any{"auth_kind": "oauth_jwt", "jwt_claims": claims})
 			*r = *requestWithAuthClaims(r, claims)
 			if !s.bindAuthenticatedAccessProfile(w, r, claims) {
 				return false
