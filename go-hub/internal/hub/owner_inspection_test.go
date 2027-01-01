@@ -38,17 +38,17 @@ func TestOwnerInspectionWithoutOptIn(t *testing.T) {
 
 func TestOAuthInspectionStatus(t *testing.T) {
 	agents := treeMachines()
-	if got := oauthCurrentRights(oauthClientMetadata{Role: "owner"}, nil, agents); !strings.Contains(got, "Просмотр недоступен") || !strings.Contains(got, "node-44") {
+	if got := oauthCurrentRights("ru", oauthClientMetadata{Role: "owner"}, nil, agents); !strings.Contains(got, "Просмотр недоступен") || !strings.Contains(got, "node-44") {
 		t.Fatal(got)
 	}
 	p := AccessProfile{ID: "reports", Name: "Reports", AllowedTools: []string{"system_inspect"}, ReadRoots: &[]string{"/reports/<daily>"}, WriteRoots: &[]string{}}
-	for _, got := range []string{oauthProfileDescription(p, nil), oauthCurrentRights(oauthClientMetadata{ProfileID: p.ID}, map[string]AccessProfile{p.ID: p}, nil)} {
+	for _, got := range []string{oauthProfileDescription(p, nil), oauthCurrentRights("ru", oauthClientMetadata{ProfileID: p.ID}, map[string]AccessProfile{p.ID: p}, nil)} {
 		if !strings.Contains(got, "/reports/&lt;daily&gt;") || !strings.Contains(got, "запись запрещена") || strings.Contains(got, "все файлы") {
 			t.Fatal(got)
 		}
 	}
 	for role, want := range map[string]string{"owner": "без ограничения папок", "admin": "только папки, разрешённые на машине"} {
-		if got := oauthCurrentRights(oauthClientMetadata{Role: role}, nil, nil); !strings.Contains(got, want) {
+		if got := oauthCurrentRights("ru", oauthClientMetadata{Role: role}, nil, nil); !strings.Contains(got, want) {
 			t.Errorf("%s: %s", role, got)
 		}
 	}

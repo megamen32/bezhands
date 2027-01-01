@@ -196,5 +196,5 @@ func compactDiscovery(raw, args map[string]any) map[string]any {
 }
 
 func oauthProfileDescription(profile AccessProfile, agents map[string]Agent) string {
-	return `<table class="rights">` + oauthProfileRows(profile, agents) + `</table>`
+	return `<table class="rights">` + oauthProfileRows("ru", profile, agents) + `</table>`
 }

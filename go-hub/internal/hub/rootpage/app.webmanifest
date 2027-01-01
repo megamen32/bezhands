@@ -1,6 +1,6 @@
 {
   "id": "/admin/root/",
-  "name": "BezHands: разрешения root",
+  "name": "{{name}}",
   "short_name": "BezHands",
   "lang": "ru",
   "start_url": "/admin/root/",

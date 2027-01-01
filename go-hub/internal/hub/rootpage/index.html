@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ru">
+<html lang="{{language}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Разрешения root</title>
+<title>{{title}}</title>
 <meta name="theme-color" content="#20383b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="BezHands">
@@ -14,10 +14,10 @@
 </head>
 <body>
 <header>
-  <h1>Разрешения root</h1>
+  <h1>{{title}}</h1>
 </header>
 <p id="error" role="alert" hidden></p>
-<main id="main" aria-live="polite"><p class="quiet">Загружаю…</p></main>
+<main id="main" aria-live="polite"><p class="quiet">{{loading}}</p></main>
 <script src="app.js"></script>
 </body>
 </html>

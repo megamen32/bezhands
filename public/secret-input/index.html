@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{.Language}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Secure input</title>
+  <title>{{.Title}}</title>
   <style>
     body { background: #101216; color: #f4f5f7; font: 16px system-ui, sans-serif; margin: 0; padding: 12vh 1.25rem; }
     main { margin: auto; max-width: 32rem; }
@@ -15,12 +15,13 @@
 </head>
 <body>
   <main>
-    <h1>Secure input</h1>
-    <p>Enter the requested value once. This page does not display it after submission.</p>
+    <h1>{{.Title}}</h1>
+    {{if or .Label .Scope .Account}}<p><strong>{{.Label}}</strong>{{if .Scope}} · {{.Scope}}{{end}}{{if .Account}} · {{.Account}}{{end}}</p>{{end}}
+    <p>{{.Instructions}}</p>
     <form method="post" autocomplete="off">
-      <label for="value">Value</label>
+      <label for="value">{{.Value}}</label>
       <input id="value" name="value" type="password" autocomplete="new-password" required>
-      <button type="submit">Submit securely</button>
+      <button type="submit">{{.Submit}}</button>
     </form>
   </main>
 </body>

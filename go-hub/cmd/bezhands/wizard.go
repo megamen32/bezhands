@@ -61,11 +61,11 @@ func (a *answers) askYes(stdout io.Writer, prompt string, fallback bool) (bool, 
 // askRole is the first question, before anything is downloaded. There is no
 // default: Full is never picked silently. One scanner serves every question
 // so buffered input is not lost between them.
-func askRole(a *answers, stdout io.Writer) (string, error) {
-	fmt.Fprintln(stdout, "\nЧто установить?")
-	fmt.Fprintln(stdout, "  1) Full   — Server и исполнитель на этой машине")
-	fmt.Fprintln(stdout, "  2) Client — исполнитель при существующем Server")
-	value, state := a.ask(stdout, "Ваш выбор (1 или 2, q — отмена)", "")
+func askRole(a *answers, stdout io.Writer, lang installLanguage) (string, error) {
+	fmt.Fprintln(stdout, lang.text("\nWhat would you like to install?", "\nЧто установить?"))
+	fmt.Fprintln(stdout, lang.text("  1) full   — hub and client on this machine", "  1) full   — хаб и клиент на этой машине"))
+	fmt.Fprintln(stdout, lang.text("  2) client — connects to an existing hub", "  2) клиент — подключается к существующему хабу"))
+	value, state := a.ask(stdout, lang.text("Your choice (1 or 2, q to cancel)", "Ваш выбор (1 или 2, q — отмена)"), "")
 	switch {
 	case state == wizardFailed:
 		return "", errors.New("no answer: setup needs Full or Client; use --role")
@@ -83,18 +83,19 @@ func askRole(a *answers, stdout io.Writer) (string, error) {
 // confirmation. Everything happens before the first write or download; it
 // continues on the scanner askRole started.
 func wizard(a *answers, stdout io.Writer, l layout, env map[string]string, o *setupOptions) wizardResult {
-	scope := "без root, в домашней папке"
+	lang := o.language
+	scope := lang.text("in your home directory, without root", "без root, в домашней папке")
 	if l.scope == "system" {
-		scope = "с правами root"
+		scope = lang.text("with root privileges", "с правами root")
 	}
-	fmt.Fprintf(stdout, "\n=== Настройка BezHands ===\nРежим установки: %s (%s)\n", l.scope, scope)
+	fmt.Fprintf(stdout, lang.text("\n=== BezHands setup ===\nInstallation mode: %s (%s)\n", "\n=== Настройка BezHands ===\nРежим установки: %s (%s)\n"), l.scope, scope)
 	if o.role == "executor" {
 		current := firstNonEmpty(env["HUB_URL"])
-		fmt.Fprintln(stdout, "\nClient работает под управлением существующего Server.")
-		fmt.Fprintln(stdout, "Нужен его адрес (например, https://gptadmin.example.com) или одноразовая ссылка установки,")
-		fmt.Fprintln(stdout, "которую владелец Server выдал этому устройству (https://.../bootstrap/...).")
+		fmt.Fprintln(stdout, lang.text("\nThe client connects to an existing hub.", "\nКлиент подключается к существующему хабу."))
+		fmt.Fprintln(stdout, lang.text("Enter its address (for example, https://gptadmin.example.com) or a one-time installation link", "Укажите адрес хаба (например, https://gptadmin.example.com) или одноразовую ссылку установки,"))
+		fmt.Fprintln(stdout, lang.text("provided for this device by the hub owner (https://.../bootstrap/...).", "которую владелец хаба выдал для этого устройства (https://.../bootstrap/...)."))
 		for {
-			value, state := a.ask(stdout, "Server", current)
+			value, state := a.ask(stdout, lang.text("Hub", "Хаб"), current)
 			if state != wizardDone {
 				return state
 			}
@@ -106,12 +107,12 @@ func wizard(a *answers, stdout io.Writer, l layout, env map[string]string, o *se
 				o.hubURL = hub
 				break
 			}
-			fmt.Fprintln(stdout, "  Это не адрес: нужно http:// или https://")
+			fmt.Fprintln(stdout, lang.text("  Enter an address starting with http:// or https://", "  Это не адрес: укажите URL с http:// или https://"))
 		}
 	} else {
-		fmt.Fprintln(stdout, "\nFull: Server и исполнитель на этой машине.")
+		fmt.Fprintln(stdout, lang.text("\nfull installs both the hub and the client on this machine.", "\nfull — хаб и клиент на этой машине."))
 		if !o.join {
-			join, state := a.askYes(stdout, "Подать заявку в существующую сеть?", false)
+			join, state := a.askYes(stdout, lang.text("Request admission to an existing network?", "Подать заявку в существующую сеть?"), false)
 			if state != wizardDone {
 				return state
 			}
@@ -120,13 +121,13 @@ func wizard(a *answers, stdout io.Writer, l layout, env map[string]string, o *se
 		if o.join {
 			return wizardFullRequest(a, stdout, o)
 		}
-		public, state := a.askYes(stdout, "Нужен доступ к Server из Интернета?", false)
+		public, state := a.askYes(stdout, lang.text("Should the hub be reachable over the internet?", "Нужен доступ к хабу из интернета?"), false)
 		if state != wizardDone {
 			return state
 		}
 		if public {
 			for {
-				value, state := a.ask(stdout, "Ваш HTTPS-адрес перед Server (reverse-proxy на 127.0.0.1:"+o.hubPort+")", "")
+				value, state := a.ask(stdout, lang.text("Your public HTTPS address (reverse proxy to 127.0.0.1:", "Ваш публичный HTTPS-адрес (обратный прокси на 127.0.0.1:")+o.hubPort+")", "")
 				if state != wizardDone {
 					return state
 				}
@@ -134,12 +135,12 @@ func wizard(a *answers, stdout io.Writer, l layout, env map[string]string, o *se
 					o.publicURL = url
 					break
 				}
-				fmt.Fprintln(stdout, "  Это не адрес: нужно https://")
+				fmt.Fprintln(stdout, lang.text("  Enter an address starting with https://", "  Укажите адрес с https://"))
 			}
 		}
 	}
 	printSummary(stdout, l, env, o)
-	ok, state := a.askYes(stdout, "\nУстановить?", true)
+	ok, state := a.askYes(stdout, lang.text("\nInstall now?", "\nУстановить?"), true)
 	if state != wizardDone {
 		return state
 	}
@@ -150,35 +151,36 @@ func wizard(a *answers, stdout io.Writer, l layout, env map[string]string, o *se
 }
 
 func wizardFullRequest(a *answers, stdout io.Writer, o *setupOptions) wizardResult {
+	lang := o.language
 	for o.hubURL == "" {
-		value, state := a.ask(stdout, "HTTPS-адрес существующего Server", "")
+		value, state := a.ask(stdout, lang.text("HTTPS address of the existing hub", "HTTPS-адрес существующего хаба"), "")
 		if state != wizardDone {
 			return state
 		}
 		if origin, err := fullRequestOrigin(value); err == nil {
 			o.hubURL = origin
 		} else {
-			fmt.Fprintln(stdout, "  Нужен HTTPS-адрес без пути, параметров и фрагмента.")
+			fmt.Fprintln(stdout, lang.text("  Enter an HTTPS address without a path, query, or fragment.", "  Нужен HTTPS-адрес без пути, параметров и фрагмента."))
 		}
 	}
 	for o.joinName == "" {
-		value, state := a.ask(stdout, "Имя этого устройства для владельца сети", "")
+		value, state := a.ask(stdout, lang.text("Name this device for the network owner", "Имя этого устройства для владельца сети"), "")
 		if state != wizardDone {
 			return state
 		}
 		if fullRequestName.MatchString(value) {
 			o.joinName = value
 		} else {
-			fmt.Fprintln(stdout, "  От 1 до 64 символов: строчные латинские буквы, цифры, точки, дефисы, подчёркивания.")
+			fmt.Fprintln(stdout, lang.text("  Use 1 to 64 lowercase letters, digits, dots, hyphens, or underscores.", "  От 1 до 64 символов: строчные латинские буквы, цифры, точки, дефисы, подчёркивания."))
 		}
 	}
 	origin, err := fullRequestOrigin(o.hubURL)
 	if err != nil || !fullRequestName.MatchString(o.joinName) {
-		fmt.Fprintln(stdout, "Исправьте --hub-url или --name перед отправкой заявки.")
+		fmt.Fprintln(stdout, lang.text("Correct --hub-url or --name before submitting the request.", "Исправьте --hub-url или --name перед отправкой заявки."))
 		return wizardFailed
 	}
-	fmt.Fprintf(stdout, "Заявка на %s, имя %s. Server не будет установлен или опубликован.\n", origin, o.joinName)
-	ok, state := a.askYes(stdout, "Отправить заявку?", false)
+	fmt.Fprintf(stdout, lang.text("Request to %s as %s. This does not install or publish a hub.\n", "Заявка на %s, имя %s. Хаб не будет установлен или опубликован.\n"), origin, o.joinName)
+	ok, state := a.askYes(stdout, lang.text("Submit request?", "Отправить заявку?"), false)
 	if state == wizardDone && !ok {
 		return wizardCancelled
 	}
@@ -186,25 +188,30 @@ func wizardFullRequest(a *answers, stdout io.Writer, o *setupOptions) wizardResu
 }
 
 func printSummary(stdout io.Writer, l layout, env map[string]string, o *setupOptions) {
-	fmt.Fprintln(stdout, "\nПроверьте перед установкой:")
+	lang := o.language
+	fmt.Fprintln(stdout, lang.text("\nReview before installing:", "\nПроверьте перед установкой:"))
 	if o.role == "node" {
-		fmt.Fprintln(stdout, "  Роль:           Full — Server и исполнитель на этой машине")
+		fmt.Fprintln(stdout, lang.text("  Role:              full — hub and client on this machine", "  Роль:              full — хаб и клиент на этой машине"))
 		if o.publicURL != "" {
-			fmt.Fprintf(stdout, "  Адрес Server:   %s (из Интернета, через ваш reverse-proxy)\n", o.publicURL)
+			fmt.Fprintf(stdout, lang.text("  Hub address:       %s (public, through your reverse proxy)\n", "  Адрес хаба:        %s (доступ из интернета через ваш обратный прокси)\n"), o.publicURL)
 		} else {
-			fmt.Fprintf(stdout, "  Адрес Server:   http://127.0.0.1:%s — только эта машина, без выхода в Интернет (маршруты и mesh не меняются)\n", o.hubPort)
+			fmt.Fprintf(stdout, lang.text("  Hub address:       http://127.0.0.1:%s — local only (routes and mesh are unchanged)\n", "  Адрес хаба:        http://127.0.0.1:%s — только на этой машине (маршруты и mesh не меняются)\n"), o.hubPort)
 		}
-		fmt.Fprintln(stdout, "  Сеть:           отдельный Server")
+		fmt.Fprintln(stdout, lang.text("  Network:           standalone hub", "  Сеть:              отдельный хаб"))
 	} else {
-		fmt.Fprintln(stdout, "  Роль:           Client — исполнитель при существующем Server")
+		fmt.Fprintln(stdout, lang.text("  Role:              client — connects to an existing hub", "  Роль:              клиент — подключается к существующему хабу"))
 		if o.installLink != "" {
-			fmt.Fprintln(stdout, "  Подключение:    одноразовая ссылка — устройство заранее одобрено владельцем Server")
+			fmt.Fprintln(stdout, lang.text("  Connection:        one-time link; the hub owner has already approved this device", "  Подключение:       одноразовая ссылка — владелец хаба уже одобрил устройство"))
 		} else {
-			fmt.Fprintf(stdout, "  Server:         %s\n", o.hubURL)
-			fmt.Fprintln(stdout, "  Подключение:    запрос на подключение — владелец одобряет устройство на Server")
+			fmt.Fprintf(stdout, lang.text("  Hub:               %s\n", "  Хаб:               %s\n"), o.hubURL)
+			fmt.Fprintln(stdout, lang.text("  Connection:        the device requests access; the hub owner approves it", "  Подключение:       устройство запрашивает доступ, владелец хаба одобряет его"))
 		}
 	}
-	fmt.Fprintf(stdout, "  Режим:          %s (%s)\n", l.scope, map[bool]string{true: "без root", false: "с правами root"}[l.scope == "user"])
-	fmt.Fprintf(stdout, "  Автообновление: %s\n", map[bool]string{true: "включено, каждые 6 ч", false: "выключено"}[autoUpdateEnabled(env)])
-	fmt.Fprintln(stdout, "  q — отмена, ничего не изменится")
+	scope := lang.text("with root privileges", "с правами root")
+	if l.scope == "user" {
+		scope = lang.text("without root", "без root")
+	}
+	fmt.Fprintf(stdout, lang.text("  Mode:              %s (%s)\n", "  Режим:             %s (%s)\n"), l.scope, scope)
+	fmt.Fprintf(stdout, lang.text("  Automatic updates: %s\n", "  Автообновление:    %s\n"), map[bool]string{true: lang.text("enabled, every 6 hours", "включено, каждые 6 часов"), false: lang.text("off", "выключено")}[autoUpdateEnabled(env)])
+	fmt.Fprintln(stdout, lang.text("  q cancels without making changes", "  q — отмена, ничего не изменится"))
 }

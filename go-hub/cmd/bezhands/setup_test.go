@@ -50,6 +50,7 @@ case "$1" in is-active) echo "$state"; [ "$state" = active ] ;; esac
 	f.executable(filepath.Join(stub, "loginctl"), "#!/bin/sh\necho \"loginctl $*\" >> \"$SYSTEMCTL_LOG\"\n[ \"$1\" != show-user ] || echo yes\n")
 	t.Setenv("PATH", stub+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("HOME", f.home)
+	t.Setenv("LC_ALL", "ru_RU.UTF-8")
 	t.Setenv("SYSTEMCTL_LOG", f.logFile)
 	t.Setenv("GPTADMIN_HOME", f.home)
 	t.Setenv("GPTADMIN_CONFIG_DIR", f.config)
@@ -212,7 +213,7 @@ func TestWizardFullStandaloneIsTheDefaultShape(t *testing.T) {
 	pkg := f.bundle("bezhands-ubuntu-x64-full.tar.gz", map[string]string{"bin/gptadmin-node": "\x7fELFnode", "public/index.html": "hello"})
 	f.publish(1281, pkg)
 	code, out, errOut := f.bezhands("1\n\n\n\n", "setup", "--hub-port", portOf(server), "--pkg-all", pkg)
-	f.expect(code, out, errOut, 0, "Full установлен", "Дальше:")
+	f.expect(code, out, errOut, 0, "full установлен", "Дальше:")
 	env := f.env()
 	local := "http://127.0.0.1:" + portOf(server)
 	for key, want := range map[string]string{
@@ -261,7 +262,7 @@ func TestWizardClientAsksForTheServer(t *testing.T) {
 	pkg := f.bundle("bezhands-ubuntu-x64-client.tar.gz", map[string]string{"bin/shellmcp": "\x7fELFshell"})
 	f.publish(1281, pkg)
 	code, out, errOut := f.bezhands("2\nnot-an-address\nhttps://Hub.Example/\n\n", "setup", "--pkg-shellmcp", pkg)
-	f.expect(code, out, errOut, 0, "Client установлен", "Запрос на подключение отправлен", "не адрес")
+	f.expect(code, out, errOut, 0, "клиент установлен", "Запрос на подключение отправлен", "не адрес")
 	env := f.env()
 	for key, want := range map[string]string{
 		"GPTADMIN_INSTALL_ROLE": "executor", "INSTALL_HUB": "false", "INSTALL_SHELLMCP": "true",
@@ -293,7 +294,7 @@ func TestWizardFullOwnDomain(t *testing.T) {
 	pkg := f.bundle("bezhands-ubuntu-x64-full.tar.gz", map[string]string{"bin/gptadmin-node": "\x7fELFnode"})
 	f.publish(1281, pkg)
 	code, out, errOut := f.bezhands("1\nn\ny\nhttps://my.example\n\n", "setup", "--hub-port", portOf(server), "--pkg-all", pkg)
-	f.expect(code, out, errOut, 0, "отдельный Server", "my.example")
+	f.expect(code, out, errOut, 0, "отдельный хаб", "my.example")
 	env := f.env()
 	if env["HUB_URL"] != "https://my.example" || env["HUB_PUBLIC_URL"] != "https://my.example" || env["TUNNEL_MODE"] != "none" || env["FRP_ENABLE"] != "false" {
 		t.Errorf("own domain shape: %v", env)
@@ -352,7 +353,7 @@ func TestInstallLinkGrantsOnceAndRefusesForeignLinks(t *testing.T) {
 	}))
 	t.Cleanup(other.Close)
 	code, out, errOut = foreign.bezhands("", "setup", "--silent", "--role", "client", "--install-link", other.URL+"/bootstrap/abc."+strings.Repeat("s", 43), "--pkg-shellmcp", pkg)
-	foreign.expect(code, out, errOut, 1, "другим Server")
+	foreign.expect(code, out, errOut, 1, "другим хабом")
 	if _, err := os.Stat(foreign.config); !os.IsNotExist(err) {
 		t.Error("a foreign link must grant nothing")
 	}
@@ -507,4 +508,23 @@ func TestUnknownCommandGoesToThePythonCLI(t *testing.T) {
 	f.executable(filepath.Join(f.home, "cli", "gptadmin.py"), "import sys\nprint('PY', *sys.argv[1:])\n")
 	code, out, errOut := f.bezhands("", "--user", "tokens", "--check")
 	f.expect(code, out, errOut, 0, "PY --user tokens --check")
+}
+
+func TestSetupWizardLanguage(t *testing.T) {
+	for _, tc := range []struct{ lang, prompt, canceled, other string }{
+		{"en_US.UTF-8", "What would you like to install?", "No changes were made.", "Что установить?"},
+		{"ru_RU.UTF-8", "Что установить?", "ничего не изменено", "What would you like to install?"},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			f := newFixture(t)
+			t.Setenv("LC_ALL", "")
+			t.Setenv("LC_MESSAGES", "")
+			t.Setenv("LANG", tc.lang)
+			code, out, errOut := f.bezhands("q\n", "setup")
+			f.expect(code, out, errOut, 2, tc.prompt, tc.canceled)
+			if strings.Contains(out+errOut, tc.other) || f.calls() != "" {
+				t.Fatalf("unexpected setup output or service action: %s", out+errOut)
+			}
+		})
+	}
 }

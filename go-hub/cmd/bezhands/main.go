@@ -13,18 +13,20 @@ import (
 
 var buildVersion, gitCommit = "dev", "unknown"
 
-const helpText = `BezHands — одна программа: установка, настройка, запуск и обновление.
-
-  bezhands setup [--role full|client] [--silent] [--hub-url URL] [--public-url URL]
+const helpCommands = `  bezhands setup [--role full|client] [--silent] [--hub-url URL] [--public-url URL]
                  [--install-link URL] [--system|--user]
   bezhands setup --join --hub-url HTTPS_ORIGIN --name NAME [--silent] [--system|--user]
   bezhands status [--json] [--system|--user]
   bezhands update [--auto] [--force] [--trigger timer|server] [--system|--user]
-  bezhands version
+  bezhands version`
 
-Роли: Full — Server и исполнитель на этой машине; Client — исполнитель при
-существующем Server. Остальные команды (tokens, port, mcp, uninstall, ...)
-принимает Python CLI полной установки, если он установлен.`
+func installHelp(lang installLanguage) string {
+	return lang.text("BezHands installs, configures, starts, and updates the hub and client.", "BezHands устанавливает, настраивает, запускает и обновляет хаб и клиент.") + "\n\n" +
+		helpCommands + "\n\n" + lang.text(
+		"Roles: full installs the hub and client on this machine; client connects to an existing hub. Other commands (tokens, port, mcp, uninstall, …) use the Python CLI shipped with full, if installed.",
+		"Роли: full устанавливает на этой машине хаб и клиент; клиент подключается к существующему хабу. Остальные команды (tokens, port, mcp, uninstall и другие) выполняет интерфейс командной строки на Python из комплекта full, если он установлен.",
+	)
+}
 
 func main() {
 	releaseRepo = strings.TrimRight(envOr("GPTADMIN_RELEASES_URL", releaseRepo), "/")
@@ -48,7 +50,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	if len(rest) == 0 {
-		fmt.Fprintln(stderr, helpText)
+		fmt.Fprintln(stderr, installHelp(systemInstallLanguage()))
 		return 2
 	}
 	switch rest[0] {
@@ -56,7 +58,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "bezhands %s (%s, %s/%s)\n", buildVersion, gitCommit, runtime.GOOS, runtime.GOARCH)
 		return 0
 	case "help", "--help", "-h":
-		fmt.Fprintln(stdout, helpText)
+		fmt.Fprintln(stdout, installHelp(systemInstallLanguage()))
 		return 0
 	}
 	l, err := newLayout(scope)

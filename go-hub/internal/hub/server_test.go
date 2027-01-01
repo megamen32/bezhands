@@ -1451,6 +1451,7 @@ func TestAuthPagesUseApprovedAuthenticationLanguage(t *testing.T) {
 
 	req = httptest.NewRequest(http.MethodGet, "/authorize?client_id=chatgpt&redirect_uri=https%3A%2F%2Fchatgpt.com%2Fconnector%2Foauth%2Fcb&resource=https%3A%2F%2Fyour-subdomain.t.became.bezrabotnyi.com&scope=gptadmin.read+gptadmin.exec&code_challenge="+pkceChallenge("verifier")+"&code_challenge_method=S256", nil)
 	registerOAuthFixture(s, req.URL.Query())
+	req.Header.Set("Accept-Language", "ru")
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -1461,6 +1462,7 @@ func TestAuthPagesUseApprovedAuthenticationLanguage(t *testing.T) {
 		t.Fatalf("authorize page is not the password screen: %s", passwordPage[:min(len(passwordPage), 400)])
 	}
 	req = httptest.NewRequest(http.MethodGet, req.URL.String(), nil)
+	req.Header.Set("Accept-Language", "ru")
 	req.AddCookie(&http.Cookie{Name: adminSessionCookieName, Value: s.signAdminSession(time.Now().Add(time.Hour))})
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)

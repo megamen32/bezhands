@@ -34,6 +34,7 @@ func (b *oauthBrowser) send(r *http.Request) *httptest.ResponseRecorder {
 		r.AddCookie(cookie)
 	}
 	r.Header.Set("Accept", "text/html,application/xhtml-html")
+	r.Header.Set("Accept-Language", "ru")
 	w := httptest.NewRecorder()
 	b.handler.ServeHTTP(w, r)
 	for _, cookie := range w.Result().Cookies() {
@@ -445,7 +446,7 @@ func TestOAuthProfileSummaryIsPlainLanguage(t *testing.T) {
 		{"hub only", hubOnly, oauthRightsSummary{"не запускать", "нет доступа", "без доступа к машинам", "не управляет", false}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := oauthProfileSummary(tc.profile, agents); got != tc.want {
+			if got := oauthProfileSummary("ru", tc.profile, agents); got != tc.want {
 				t.Fatalf("summary = %+v, want %+v", got, tc.want)
 			}
 		})
@@ -563,7 +564,7 @@ func TestOAuthRightsTreeFromTheScreen(t *testing.T) {
 	if !bound || tree.Name != "Дерево" || !strings.HasPrefix(tree.ID, "oauth-") || tree.AccessMode != accessModeFull {
 		t.Fatalf("the tree did not become the profile of the connection: %+v", tree)
 	}
-	if lines := oauthProfileMachineRights(tree, agents); len(lines) != 3 || !strings.Contains(lines[2].Rule, "команды: запуск") {
+	if lines := oauthProfileMachineRights("ru", tree, agents); len(lines) != 3 || !strings.Contains(lines[2].Rule, "команды: запуск") {
 		t.Fatalf("every machine must follow the rule: %+v", lines)
 	}
 	if !oauthProfileAllows(tree, "shell:node-44", "access_clients") && !oauthProfileAllows(tree, "hub", "access_clients") {
@@ -577,7 +578,7 @@ func TestOAuthRightsTreeFromTheScreen(t *testing.T) {
 		"m_" + macIdentity + "_folders": "/Users/user/Documents"})
 
 	separate, _ := boundProfile()
-	lines := oauthProfileMachineRights(separate, agents)
+	lines := oauthProfileMachineRights("ru", separate, agents)
 	macLine, serverLine := "", ""
 	for _, line := range lines {
 		if line.Name == "mac" {

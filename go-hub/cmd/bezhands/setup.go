@@ -21,6 +21,7 @@ import (
 
 // setupOptions is what the flags and the wizard decided before any write.
 type setupOptions struct {
+	language    installLanguage
 	silent      bool
 	auto        bool   // update run by the timer or the Server
 	force       bool   // update: reinstall even when current
@@ -88,6 +89,7 @@ func canonicalURL(value string) (string, error) {
 
 func cmdSetup(l layout, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o, err := parseSetup(args)
+	o.language = systemInstallLanguage()
 	if err != nil {
 		return usageError(stderr, err)
 	}
@@ -98,7 +100,7 @@ func cmdSetup(l layout, args []string, stdin io.Reader, stdout, stderr io.Writer
 	a := &answers{bufio.NewScanner(stdin)}
 	role, err := chooseRole(env, &o, a, stdout)
 	if errors.Is(err, errCancelled) {
-		fmt.Fprintln(stdout, "Установка отменена: ничего не изменено.")
+		fmt.Fprintln(stdout, o.language.text("Installation canceled. No changes were made.", "Установка отменена: ничего не изменено."))
 		return 2
 	}
 	if err != nil {
@@ -107,7 +109,7 @@ func cmdSetup(l layout, args []string, stdin io.Reader, stdout, stderr io.Writer
 	if !o.silent {
 		switch wizard(a, stdout, l, env, &o) {
 		case wizardCancelled:
-			fmt.Fprintln(stdout, "Установка отменена: ничего не изменено.")
+			fmt.Fprintln(stdout, o.language.text("Installation canceled. No changes were made.", "Установка отменена: ничего не изменено."))
 			return 2
 		case wizardFailed:
 			return usageError(stderr, errors.New("setup could not read an answer; use --silent with explicit flags"))
@@ -122,7 +124,7 @@ func cmdSetup(l layout, args []string, stdin io.Reader, stdout, stderr io.Writer
 		}
 		return 0
 	}
-	fmt.Fprintf(stdout, "=== Установка BezHands %s ===\nРежим: %s  программа: %s  настройки: %s\n", roleName(role), l.scope, l.home, l.configDir)
+	fmt.Fprintf(stdout, o.language.text("=== Installing BezHands %s ===\nMode: %s  program: %s  configuration: %s\n", "=== Установка BezHands %s ===\nРежим: %s  программа: %s  настройки: %s\n"), o.language.role(role), l.scope, l.home, l.configDir)
 	if o.installLink != "" {
 		if err := useInstallLink(l, &o, stdout); err != nil {
 			return failure(stderr, err)
@@ -175,7 +177,7 @@ func chooseRole(env map[string]string, o *setupOptions, a *answers, stdout io.Wr
 	if o.silent {
 		return "", errors.New("non-interactive setup requires --role full or --role client")
 	}
-	role, err := askRole(a, stdout)
+	role, err := askRole(a, stdout, o.language)
 	o.role = role
 	return role, err
 }
@@ -259,7 +261,7 @@ func completeOptions(env map[string]string, o *setupOptions) error {
 // a grant already stored on this machine is kept and the link left unused.
 func useInstallLink(l layout, o *setupOptions, stdout io.Writer) error {
 	if _, err := os.Stat(l.tokenFile()); err == nil {
-		fmt.Fprintln(stdout, "На этом устройстве уже хранится разрешение: ссылка установки не используется.")
+		fmt.Fprintln(stdout, o.language.text("This device already has an access grant. The installation link was not used.", "На этом устройстве уже хранится разрешение: ссылка установки не используется."))
 		return nil
 	}
 	parsed, err := url.Parse(strings.TrimSpace(o.installLink))
@@ -286,7 +288,7 @@ func useInstallLink(l layout, o *setupOptions, stdout io.Writer) error {
 	}
 	origin := parsed.Scheme + "://" + parsed.Host
 	if hub, err := url.Parse(config.MCPURL); err != nil || hub.Scheme+"://"+hub.Host != origin {
-		return errors.New("ссылка установки выдана другим Server; разрешение устройства не принято")
+		return errors.New(o.language.text("The installation link was issued by a different hub. The device grant was not accepted.", "Ссылка установки выдана другим хабом. Разрешение устройства не принято."))
 	}
 	if o.hubURL != "" && o.hubURL != origin {
 		return errors.New("--hub-url differs from the Server named by the install link")
@@ -295,7 +297,7 @@ func useInstallLink(l layout, o *setupOptions, stdout io.Writer) error {
 	if err := writeFileAtomic(l.tokenFile(), []byte(config.AccessToken+"\n"), 0o600); err != nil {
 		return err
 	}
-	fmt.Fprintln(stdout, "Одноразовая ссылка установки принята: устройство заранее одобрено на Server.")
+	fmt.Fprintln(stdout, o.language.text("One-time installation link accepted. The hub owner has already approved this device.", "Одноразовая ссылка принята: устройство заранее одобрено владельцем хаба."))
 	return nil
 }
 

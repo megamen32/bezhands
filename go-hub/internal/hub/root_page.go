@@ -127,11 +127,26 @@ func (s *Server) rootPageFile(w http.ResponseWriter, r *http.Request, name strin
 		http.NotFound(w, r)
 		return
 	}
+	if name == "index.html" || name == "app.webmanifest" {
+		loc := requestBrowserLanguage(r)
+		loc.setHeaders(w)
+		data = rootPageCopy(data, loc)
+	}
 	w.Header().Set("Content-Type", kind)
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+}
+
+// Only the embedded HTML and manifest contain these placeholders.
+func rootPageCopy(data []byte, loc browserLanguage) []byte {
+	return []byte(strings.NewReplacer(
+		"{{language}}", string(loc),
+		"{{title}}", loc.text("Root permissions", "Разрешения root"),
+		"{{loading}}", loc.text("Loading…", "Загружаю…"),
+		"{{name}}", loc.text("BezHands: root permissions", "BezHands: разрешения root"),
+	).Replace(string(data)))
 }
 
 func (s *Server) rootViewer(r *http.Request) bool {

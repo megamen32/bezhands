@@ -23,6 +23,11 @@ func (s *Server) renderAdminLogin(w http.ResponseWriter, r *http.Request, errorK
 		next = "/admin/"
 	}
 	lang := panelRequestLanguage(r)
+	if strings.HasPrefix(next, "/oauth/authorize?") {
+		lang = string(requestBrowserLanguage(r))
+	}
+	browserLanguage(lang).setHeaders(w)
+	w.Header().Add("Vary", "Cookie")
 	text := func(key string) string { return html.EscapeString(panelText(lang, key)) }
 	errHTML := ""
 	if errorKey != "" {

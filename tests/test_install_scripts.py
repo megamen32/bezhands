@@ -99,6 +99,9 @@ else:
 @pytest.fixture(autouse=True)
 def _hermetic_managed_node_default(monkeypatch, tmp_path):
     """A real /opt/gptadmin-node install on the test host must not flip installer tests into managed routing."""
+    monkeypatch.setenv('LANG', 'en_US.UTF-8')
+    monkeypatch.delenv('LC_ALL', raising=False)
+    monkeypatch.delenv('LC_MESSAGES', raising=False)
     monkeypatch.setenv('GPTADMIN_NODE_BIN', str(tmp_path / 'no-managed-node-here'))
 
 
@@ -207,10 +210,15 @@ def _on_a_terminal(env, answer):
 
 @pytest.mark.skipif(sys.platform != 'linux', reason='a controlling terminal is Linux-only')
 @pytest.mark.parametrize(('answer', 'role'), [('1\n', 'node'), ('2\n', 'executor'), ('client\n', 'executor')])
-def test_fresh_install_asks_the_role_before_any_download(tmp_path, answer, role):
-    env, elf = _native_fixture(tmp_path)
+@pytest.mark.parametrize(('lang', 'prompt', 'client'), [
+    ('en_US.UTF-8', 'What would you like to install?', '2) client'),
+    ('ru_RU.UTF-8', 'Что установить?', '2) клиент'),
+])
+def test_fresh_install_asks_the_role_before_any_download(tmp_path, answer, role, lang, prompt, client):
+    env, elf = _native_fixture(tmp_path, LANG=lang)
     result, out = _on_a_terminal(env, answer)
-    assert 'Что установить?' in out and '1) Full' in out and '2) Client' in out
+    assert prompt in out and '1) full' in out and client in out
+    assert bool(re.search(r'[А-Яа-яЁё]', out)) == lang.startswith('ru')
     assert result.returncode == 0, out
     assert _requests(tmp_path)[0].endswith('/releases.atom')
     assert _cli(tmp_path).read_bytes() == elf
@@ -223,7 +231,7 @@ def test_fresh_install_asks_the_role_before_any_download(tmp_path, answer, role)
 def test_cancelling_the_role_question_downloads_nothing(tmp_path, answer):
     env, _ = _native_fixture(tmp_path)
     result, out = _on_a_terminal(env, answer)
-    assert result.returncode == 2 and 'Ничего не изменено' in out, out
+    assert result.returncode == 2 and 'No changes were made.' in out, out
     assert _requests(tmp_path) == [] and not _cli(tmp_path).exists() and not (tmp_path / 'config').exists()
 
 
@@ -234,7 +242,7 @@ def test_existing_install_asks_update_or_setup_and_never_the_role_again(tmp_path
     (tmp_path / 'config').mkdir()
     (tmp_path / 'config/gptadmin.env').write_text('GPTADMIN_INSTALL_ROLE=full\n')
     result, out = _on_a_terminal(env, answer)
-    assert 'Обновить существующую установку' in out and 'Что установить?' not in out, out
+    assert 'Update the existing installation' in out and 'What would you like to install?' not in out, out
     assert result.returncode == 0, out
     last = result.stdout.strip().splitlines()[-1]
     assert last.startswith(f'--user {action} ') and last.endswith('bezhands-ubuntu-x64-full.tar.gz'), last
@@ -246,7 +254,7 @@ def test_fresh_install_without_a_terminal_refuses_to_pick_a_role(tmp_path):
     env, _ = _native_fixture(tmp_path)
     result, out = _install(env, stdin=subprocess.DEVNULL, start_new_session=True)
     assert result.returncode == 2, out
-    assert 'Укажите роль: GPTADMIN_INSTALL_ROLE=full' in result.stderr
+    assert 'Set GPTADMIN_INSTALL_ROLE=full' in result.stderr
     assert _requests(tmp_path) == [] and not _cli(tmp_path).exists()
 
 
@@ -260,7 +268,7 @@ def test_install_without_tty_and_with_a_role_falls_back_to_silent_setup(tmp_path
     result, out = _install(env, stdin=subprocess.DEVNULL, start_new_session=True)
     assert result.returncode == 0, out
     assert '--user setup --role executor --silent --pkg-shellmcp' in result.stdout
-    assert ('Терминала нет — ставлю без вопросов' in out) is not silent_env
+    assert ('No terminal is available. Installing without prompts' in out) is not silent_env
     assert not (tmp_path / 'python3-was-called').exists()
 
 
@@ -551,7 +559,7 @@ def test_invalid_install_action_leaves_existing_install_untouched(tmp_path, lega
     env['GPTADMIN_INSTALL_ACTION'] = 'unrecognized'
     result = subprocess.run(['bash', str(DEPLOY / 'install.sh')], env=env, capture_output=True, text=True)
     assert result.returncode != 0
-    assert 'unknown GPTADMIN_INSTALL_ACTION' in result.stderr
+    assert 'Unknown GPTADMIN_INSTALL_ACTION' in result.stderr
     assert cli.read_bytes() == b'old-cli'
     assert not Path(env['REQUESTS']).exists()
     assert not Path(env['CAPTURE']).exists()
@@ -608,7 +616,7 @@ def test_managed_node_moves_one_release_at_a_time(tmp_path, installed, published
     assert download + '/bezhands-release-matrix.json' in (tmp_path / 'requests').read_text().splitlines()
     assert (tmp_path / 'capture').read_text().splitlines()[0] == 'site-upgrade'
     waits = installed and chosen < max(map(int, published.split()))
-    assert ('повторите команду' in result.stdout) == bool(waits)
+    assert ('Run this command again' in result.stdout) == bool(waits)
 
 
 def test_managed_node_default_refuses_wrong_full_matrix_before_package(tmp_path):
@@ -1031,3 +1039,21 @@ def test_bootstrap_messages_follow_lang(lang, message, other):
     assert result.returncode == 2
     assert message in result.stderr
     assert other not in result.stderr + result.stdout
+
+
+@pytest.mark.parametrize(
+    ("lang", "message", "other"),
+    [
+        ("en_US.UTF-8", "Install full (hub and client)", "Установить full"),
+        ("ru_RU.UTF-8", "Установить full (хаб и клиент)", "Install full"),
+    ],
+)
+def test_python_setup_help_follows_lang(lang, message, other):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LC_")}
+    env.update(LANG=lang, PYTHONIOENCODING="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-S", str(ROOT / "cli.py"), "setup", "--help"],
+        env=env, encoding="utf-8", capture_output=True, check=True,
+    )
+    assert message in " ".join(result.stdout.split())
+    assert other not in result.stdout + result.stderr

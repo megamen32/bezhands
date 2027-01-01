@@ -29,7 +29,7 @@ func installRole(l layout, env map[string]string, o *setupOptions, stdout io.Wri
 			return err
 		}
 		if newest > version {
-			fmt.Fprintf(stdout, "Ставлю v%d: версии обновляются по одной. Затем повторите команду, последняя версия v%d.\n", version, newest)
+			fmt.Fprintf(stdout, o.language.text("Installing v%d. Upgrades advance one release at a time. Run the command again afterward; the latest release is v%d.\n", "Ставлю v%d: версии обновляются по одной. Затем повторите команду, последняя версия v%d.\n"), version, newest)
 		}
 		pkg = fmt.Sprintf("%s/releases/download/v%d/%s", releaseRepo, version, bundleName(edition))
 	}
@@ -97,7 +97,7 @@ func installRole(l layout, env map[string]string, o *setupOptions, stdout io.Wri
 	}
 	if err != nil {
 		l.rollback(before)
-		return fmt.Errorf("%w\nОткатено к прежнему состоянию. Устраните причину и повторите: bezhands setup", err)
+		return fmt.Errorf(o.language.text("%w\nThe previous installation was restored. Fix the issue and run bezhands setup again.", "%w\nОткатено к прежнему состоянию. Устраните причину и повторите: bezhands setup"), err)
 	}
 	before.release()
 	for key, value := range roleEnv {

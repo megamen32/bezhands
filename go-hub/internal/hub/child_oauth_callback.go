@@ -52,11 +52,12 @@ func (s *Server) childOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"detail": "method not allowed"})
 		return
 	}
+	loc := requestBrowserLanguage(r)
 	host, _ := url.PathUnescape(strings.TrimPrefix(r.URL.Path, childOAuthCallbackPrefix))
 	q := r.URL.Query()
 	state := strings.TrimSpace(q.Get("state"))
 	if !childOAuthHostPattern.MatchString(host) || state == "" || len(state) > 256 {
-		renderChildOAuthPage(w, http.StatusBadRequest, "Invalid authorization callback.")
+		renderChildOAuthPage(w, loc, http.StatusBadRequest, loc.text("Invalid authorization callback.", "Неверный ответ авторизации."))
 		return
 	}
 	args := map[string]any{"action": "oauth_complete", "state": state}
@@ -74,11 +75,11 @@ func (s *Server) childOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	terminal, _ := codeModeCallTerminal(result, codeModeInnerResult(result), status)
 	if terminal != "completed" || codeModeUsableIsError(result) || !childOAuthCompleted(result) {
 		s.authAudit("child_oauth_callback_failed", r, map[string]any{"target": target, "status": status})
-		renderChildOAuthPage(w, http.StatusBadGateway, "Authorization could not be completed. Start it again from your assistant.")
+		renderChildOAuthPage(w, loc, http.StatusBadGateway, loc.text("Authorization could not be completed. Start it again from your assistant.", "Не удалось завершить авторизацию. Начните её заново из приложения ассистента."))
 		return
 	}
 	s.authAudit("child_oauth_callback_ok", r, map[string]any{"target": target})
-	renderChildOAuthPage(w, http.StatusOK, "Authorization completed. You may close this window.")
+	renderChildOAuthPage(w, loc, http.StatusOK, loc.text("Authorization completed. You may close this window.", "Авторизация завершена. Это окно можно закрыть."))
 }
 
 // childOAuthCompleted requires the executor's explicit completion receipt.
@@ -97,9 +98,10 @@ func codeModeUsableIsError(result map[string]any) bool {
 	return truthyAny(value["isError"]) || truthyAny(mapValue(result["response"])["isError"])
 }
 
-func renderChildOAuthPage(w http.ResponseWriter, status int, message string) {
+func renderChildOAuthPage(w http.ResponseWriter, loc browserLanguage, status int, message string) {
+	loc.setHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
 	w.WriteHeader(status)
-	_, _ = w.Write([]byte(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BezHands</title><style>body{font-family:system-ui,sans-serif;background:#070a12;color:#e5eefc;display:grid;place-items:center;min-height:100vh;margin:0}</style></head><body><p>` + html.EscapeString(message) + `</p></body></html>`))
+	_, _ = w.Write([]byte(`<!doctype html><html lang="` + string(loc) + `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BezHands</title><style>body{font-family:system-ui,sans-serif;background:#070a12;color:#e5eefc;display:grid;place-items:center;min-height:100vh;margin:0}</style></head><body><p>` + html.EscapeString(message) + `</p></body></html>`))
 }

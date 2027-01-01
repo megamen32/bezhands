@@ -32,6 +32,7 @@ func parseUpdate(args []string) (setupOptions, error) {
 // asked again.
 func cmdUpdate(l layout, args []string, stdout, stderr io.Writer) int {
 	o, err := parseUpdate(args)
+	o.language = systemInstallLanguage()
 	if err != nil {
 		return usageError(stderr, err)
 	}
@@ -51,7 +52,7 @@ func cmdUpdate(l layout, args []string, stdout, stderr io.Writer) int {
 		return usageError(stderr, err)
 	}
 	if o.auto && !autoUpdateEnabled(env) {
-		fmt.Fprintln(stdout, "Автообновление выключено в настройках.")
+		fmt.Fprintln(stdout, o.language.text("Automatic updates are disabled in settings.", "Автообновление выключено в настройках."))
 		return 0
 	}
 	installed := readBuildMarker(l.buildMarker()).BuildVersion
@@ -61,13 +62,13 @@ func cmdUpdate(l layout, args []string, stdout, stderr io.Writer) int {
 			return failure(stderr, err)
 		}
 		if installed > 0 && version <= installed {
-			fmt.Fprintf(stdout, "Уже последняя версия: v%d.\n", installed)
+			fmt.Fprintf(stdout, o.language.text("Already on the latest release: v%d.\n", "Уже последняя версия: v%d.\n"), installed)
 			return 0
 		}
 	}
 	if err := installRole(l, env, &o, stdout); err != nil {
 		return failure(stderr, err)
 	}
-	fmt.Fprintf(stdout, "✅ BezHands %s обновлён: v%d\n", roleName(role), readBuildMarker(l.buildMarker()).BuildVersion)
+	fmt.Fprintf(stdout, o.language.text("BezHands %s updated to v%d\n", "BezHands %s обновлён: v%d\n"), o.language.role(role), readBuildMarker(l.buildMarker()).BuildVersion)
 	return 0
 }

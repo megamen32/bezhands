@@ -37,10 +37,12 @@ func (s *Server) browserOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	var escapedTargetOrigin bytes.Buffer
 	json.HTMLEscape(&escapedTargetOrigin, targetOriginJSON)
+	loc := requestBrowserLanguage(r)
+	loc.setHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'")
-	page := `<!doctype html><html><head><meta charset="utf-8"><title>BezHands connection</title></head><body><p>Connection completed. You may close this window.</p><script>(function(){const message=` + escapedMessage.String() + `;if(window.opener){window.opener.postMessage(message,` + escapedTargetOrigin.String() + `);}})();</script></body></html>`
+	page := `<!doctype html><html lang="` + string(loc) + `"><head><meta charset="utf-8"><title>` + loc.text("BezHands connection", "Подключение к BezHands") + `</title></head><body><p>` + loc.text("Connection completed. You may close this window.", "Подключение завершено. Это окно можно закрыть.") + `</p><script>(function(){const message=` + escapedMessage.String() + `;if(window.opener){window.opener.postMessage(message,` + escapedTargetOrigin.String() + `);}})();</script></body></html>`
 	_, _ = w.Write([]byte(page))
 }

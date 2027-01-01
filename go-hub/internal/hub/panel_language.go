@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"golang.org/x/text/language"
 )
@@ -58,4 +59,24 @@ func panelText(lang, key string) string {
 		return panelRussian[key]
 	}
 	return panelEnglish[key]
+}
+
+// Browser pages outside the admin panel follow the request, not the
+// admin panel's saved language preference.
+type browserLanguage string
+
+func requestBrowserLanguage(r *http.Request) browserLanguage {
+	return browserLanguage(choosePanelLanguage("", strings.Join(r.Header.Values("Accept-Language"), ",")))
+}
+
+func (lang browserLanguage) text(english, russian string) string {
+	if lang == "ru" {
+		return russian
+	}
+	return english
+}
+
+func (lang browserLanguage) setHeaders(w http.ResponseWriter) {
+	w.Header().Set("Content-Language", string(lang))
+	w.Header().Add("Vary", "Accept-Language")
 }
