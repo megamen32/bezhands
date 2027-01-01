@@ -1,0 +1,27 @@
+name: Standing integration CI
+on:
+  push:
+    branches: [integration]
+
+# The dispatcher owns this ref. BezHands uses check mode; it never promotes it.
+# Project-owned full check, as documented at agent-herder d9cc856cd15cb905b42fcb23c0e24bbd99bd7305.
+concurrency:
+  group: project-integration-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  product:
+    uses: ./.github/workflows/public-ci.yml
+    with:
+      batch: true
+    permissions:
+      # Reusable workflows validate the ceiling even for skipped jobs. Only
+      # the separately fenced, direct/manual dev publisher requests write.
+      # Every product check in the callee has at most read permissions.
+      contents: write
+      actions: read
+  memory:
+    uses: ./.github/workflows/node-memory.yml

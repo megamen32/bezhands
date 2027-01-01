@@ -9,6 +9,12 @@ name: Public Product CI
     - main
     - release/**
   workflow_dispatch: {}
+  workflow_call:
+    inputs:
+      batch:
+        description: Check a dispatcher batch rather than a release commit
+        type: boolean
+        default: false
 permissions:
   contents: read
 # Two tiers. Full (main, tags, pull requests to main, manual runs) runs every
@@ -33,7 +39,7 @@ jobs:
   new-source-size:
     name: New program source size
     needs: macos-release-packages
-    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.macos-release-packages.result) }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') && !cancelled() && contains(fromJSON('["success","skipped"]'), needs.macos-release-packages.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -44,17 +50,21 @@ jobs:
       env:
         PR_BASE: ${{ github.event.pull_request.base.sha }}
         PUSH_BASE: ${{ github.event.before }}
+        BATCH: ${{ inputs.batch }}
       run: |
         base="${PR_BASE:-$PUSH_BASE}"
         # The first push of a release/<VERSION> branch has no previous tip:
         # compare it with public main, which it will be merged into.
         if [ "$base" = 0000000000000000000000000000000000000000 ]; then base="origin/main"; fi
+        # The previous integration tip is an unrelated batch. Check against
+        # our common ancestor with main, from this full checkout.
+        if [ "$BATCH" = true ]; then base="$(git merge-base HEAD origin/main)" || exit; fi
         if [ -z "$base" ]; then base="HEAD^"; fi
         python3 tools/ci_test_shards.py file-size --base "$base"
     - name: No replaced code past its removal term
       run: python3 scripts/check_remove_after.py
   go-unit-tests:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') && !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Go source regressions (${{ matrix.os }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -174,7 +184,7 @@ jobs:
         key: ${{ steps.go-cache.outputs.cache-primary-key }}
   go-unit-tests-linux:
     needs: macos-release-packages
-    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.macos-release-packages.result) }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') && !cancelled() && contains(fromJSON('["success","skipped"]'), needs.macos-release-packages.result) }}
     name: Go source regressions (${{ matrix.os }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -299,7 +309,7 @@ jobs:
           ${{ runner.temp }}/gptadmin-go-mod
         key: ${{ steps.go-cache.outputs.cache-primary-key }}
   node-artifact:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') && !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Exact Node package (${{ matrix.platform }}/${{ matrix.arch }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -373,7 +383,7 @@ jobs:
           ${{ runner.temp }}/gptadmin-go-mod
         key: ${{ steps.node-go-cache.outputs.cache-primary-key }}
   node-runtime-acceptance:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') && !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Linux Node runtime acceptance (${{ matrix.suite }})
     needs: [node-artifact]
     runs-on: ubuntu-latest
@@ -751,7 +761,7 @@ jobs:
         test -s dist/index.html
         grep -q '/admin/assets/' dist/index.html
   failover-e2e:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') && !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Real failover (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -808,7 +818,7 @@ jobs:
     - name: Run real Linux install e2e (served installer, systemd container)
       run: tests/e2e/install/run-install-e2e.sh
   candidate-client-contract:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') && !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Candidate client contract
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -860,7 +870,7 @@ jobs:
           --package build/gptadmin-hub.tar.gz \
           --local-origin
   macos-release-packages:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') && !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Verify both macOS ShellMCP release packages
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -890,11 +900,12 @@ jobs:
     - name: Build and verify both macOS client bundles
       env:
         EVENT_NAME: ${{ github.event_name }}
+        BATCH: ${{ inputs.batch }}
       run: |
         set -euo pipefail
         public_sha="$(git rev-parse HEAD)"
         test "$public_sha" = "$GITHUB_SHA"
-        if [[ "$EVENT_NAME" == push ]]; then
+        if [[ "$EVENT_NAME" == push && "$BATCH" != true ]]; then
           python3 - <<'PY'
         import re, subprocess
         message = subprocess.check_output(['git', 'log', '-1', '--format=%B'], text=True)
@@ -1063,6 +1074,7 @@ jobs:
         go test ./internal/update -run '^TestWindowsNativeSelfRepairRestart$' -v -count=1 -timeout 4m
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   public-python:
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') }}
     name: Public Python and CLI regressions (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1254,7 +1266,7 @@ jobs:
         if-no-files-found: ignore
         retention-days: 7
   desktop-installers:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') && !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Desktop installers
     needs: [node-artifact, release-platform]
     uses: ./.github/workflows/native-installers.yml
@@ -1269,7 +1281,7 @@ jobs:
       APPLE_NOTARY_PASSWORD: ${{ github.repository_id == '1235588595' && github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.APPLE_NOTARY_PASSWORD || '' }}
   ci-gate:
     name: Public product CI gate
-    if: always()
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') && always() }}
     needs:
     - new-source-size
     - go-unit-tests
@@ -1339,7 +1351,7 @@ jobs:
   dev-release:
     name: Publish the tested build to the dev channel
     needs: ci-gate
-    if: ${{ needs.ci-gate.result == 'success' && github.repository_id == '1235588595' && github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/') }}
+    if: ${{ !inputs.batch && github.workflow == 'Public Product CI' && needs.ci-gate.result == 'success' && github.repository_id == '1235588595' && github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # The only job of this workflow that may write: a manual full run of a release branch.
@@ -1371,7 +1383,7 @@ jobs:
         python3 tools/publish_dev_release.py --directory .tmp/node-packages --source "$GITHUB_SHA" \
           --version "$version" --keep "$DEV_RELEASES_KEEP"
   release-platform-critical:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') && !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Release bundles (${{ matrix.pair }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -1489,7 +1501,7 @@ jobs:
         compression-level: 0
         retention-days: 1
   release-platform-android:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') && !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Release bundles (${{ matrix.pair }})
     needs: node-artifact
     runs-on: ubuntu-latest
@@ -1604,7 +1616,7 @@ jobs:
         compression-level: 0
         retention-days: 1
   release-platform:
-    if: ${{ !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off') && !startsWith(github.base_ref || github.event_name == 'push' && github.ref_name, 'release/') }}
     name: Release bundles (${{ matrix.pair }})
     needs: release-platform-critical
     runs-on: ubuntu-latest

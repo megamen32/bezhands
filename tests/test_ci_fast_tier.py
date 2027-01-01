@@ -1,8 +1,8 @@
 """Black-box contract for the two Public Product CI tiers.
 
 Pushes to a release/<VERSION> integration branch and pull requests to it run
-only the fast tier; main, tags, pull requests to main and manual runs always run
-the full tier.
+only the fast tier; main, tags, admitted PRs to main, standing batches and
+manual runs run the full tier.
 """
 import json
 import os
@@ -53,7 +53,7 @@ def test_every_release_only_job_is_skipped_on_the_fast_tier():
     jobs = _ci()["jobs"]
     roots = {name for name, job in jobs.items() if not job.get("needs")} - FAST_JOBS
     for name in roots:
-        assert jobs[name]["if"] == "${{ !" + FAST_EXPR + " }}", name
+        assert jobs[name]["if"].endswith("&& !" + FAST_EXPR + " }}"), name
     for name in FAST_JOBS:
         assert FAST_EXPR not in str(jobs[name].get("if", "")), name
 
@@ -73,3 +73,28 @@ def test_gate_table():
     ]
     for results, tier, accepted in cases:
         assert _gate(results, tier) is accepted, (tier, results)
+
+
+def test_standing_integration_reuses_the_product_and_memory_checks():
+    standing = yaml.safe_load((WORKFLOWS / "integration-ci.yml").read_text())
+    assert standing["name"] == "Standing integration CI"
+    assert standing.get("on", standing.get(True)) == {"push": {"branches": ["integration"]}}
+    assert standing["concurrency"]["cancel-in-progress"] is False
+    jobs = standing["jobs"]
+    assert {job["uses"] for job in jobs.values()} == {
+        "./.github/workflows/public-ci.yml", "./.github/workflows/node-memory.yml"
+    }
+    assert all("secrets" not in job for job in jobs.values())
+
+    for filename in ("public-ci.yml", "node-memory.yml"):
+        workflow = yaml.safe_load((WORKFLOWS / filename).read_text())
+        assert "workflow_call" in workflow.get("on", workflow.get(True))
+        for name, job in workflow["jobs"].items():
+            condition = job.get("if", "")
+            if not job.get("needs") or name in {"new-source-size", "go-unit-tests-linux", "ci-gate"}:
+                assert "vars.INTEGRATION_CI == 'off'" in condition, (filename, name)
+                assert "github.event.pull_request.head.repo.full_name != github.repository" in condition
+            if "write" in job.get("permissions", {}).values():
+                assert "github.workflow == 'Public Product CI'" in condition
+                assert "github.event_name == 'workflow_dispatch'" in condition
+                assert "startsWith(github.ref, 'refs/heads/release/')" in condition
