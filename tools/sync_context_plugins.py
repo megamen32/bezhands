@@ -8,8 +8,8 @@ import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
 MAPPINGS = {
-    ROOT / "extras/os/macos/approval": ROOT / "go-hub/internal/hub/context_plugins/macos/approval",
     ROOT / "plugins/gptadmin-context/fleet-search": ROOT / "go-hub/internal/hub/context_plugins/fleet-search",
+    ROOT / "plugins/gptadmin-context/root": ROOT / "go-hub/internal/hub/context_plugins/root",
 }
 
 
@@ -47,16 +47,6 @@ def main() -> int:
                 return 1
         else:
             copy_tree(source, destination)
-
-    skill_source = ROOT / "extras/os/macos/approval/skills/recover-privileges/SKILL.md"
-    skill_destination = ROOT / "plugins/gptadmin/skills/recover-privileges/SKILL.md"
-    if check:
-        if not skill_destination.exists() or skill_source.read_bytes() != skill_destination.read_bytes():
-            print(f"context plugin skill drift: {skill_destination}")
-            return 1
-    else:
-        skill_destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(skill_source, skill_destination)
     return 0
 
 

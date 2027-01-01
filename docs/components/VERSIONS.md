@@ -9,7 +9,6 @@
 | GrepMesh | GPTAdmin [lock](../../tools/grepmesh-release.json): 0.2.23; upstream main `a9c9aada`, Cargo 0.2.23 | Сборка извлекает native артефакт и проверяет его; отдельный MCP также поддерживается. | Состояние каждого установленного экземпляра и совместимость со всеми версиями Hub. |
 | mesh-core | upstream `7f3473eb`, Cargo 0.1.0; GrepMesh pin `5337d33` | Отдельный task/placement контракт, GPTAdmin необязательный verifier. | Полный проверенный end-to-end OCR/контейнерный production-набор. |
 | meshd | [сборка Node](../../tools/build_node.py) ссылается на `7f3473eb` | Ordered fixture требует совместимый набор mesh binaries; [сценарий](../ORDERED_MESH.md). | Совместимость любой произвольной пары или текущая версия всех демонов. |
-| macOS Approval | [Cargo](../../extras/os/macos/approval/Cargo.toml): 0.1.1 prototype | Самостоятельная установка; тест биометрии не выполняет root. | Подтверждение на каждом физическом Mac и самостоятельная release-цепочка. |
 | BezBrowser | upstream `d19ca342`, package 0.4.4 | Самостоятельный server/extension; возможен generic child Node. | Пин и проверенный интеграционный набор с данным GPTAdmin. |
 | Agent Herder / UserIO / Proxy Relay | См. [карточки](RELATED.md) и собственные релизы | По одному наблюдению нельзя вывести совместимость всего семейства. | Зафиксированная матрица версий и результаты на одном комплекте. |
 

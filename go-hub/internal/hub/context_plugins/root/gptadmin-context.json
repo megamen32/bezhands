@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hints": [
+    {
+      "id": "root/ask",
+      "skill": "ask-root",
+      "when": {
+        "events": ["privilege_unavailable"]
+      },
+      "hint": "Need root? Ask for it with run_as_user \"root\"; the owner's answer comes on the root permissions page."
+    }
+  ]
+}
