@@ -444,3 +444,6 @@ input, select, textarea { border-radius:8px; }
 .attach-mcp-panel input[type="checkbox"] { width: auto; }
 
 .security-body :is(select, .security-inline input) { width: 100%; border: 1px solid #d2d2d7; border-radius: 10px; padding: 10px 12px; color: #1d1d1f; background: #ffffff; font-size: 14px; }
+
+.v2-language-picker { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.v2-language-picker select { min-width: 0; max-width: 100%; font: inherit; }

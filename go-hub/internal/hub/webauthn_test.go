@@ -171,6 +171,27 @@ func TestAdminLoginRendersWebAuthnBrowserFlow(t *testing.T) {
 	if got := rec.Header().Get("Content-Security-Policy"); got != "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'" {
 		t.Fatalf("admin login CSP=%q", got)
 	}
+	for _, language := range []struct{ tag, password, passkey string }{
+		{"en", "Administrator password", "Sign in with a passkey"},
+		{"ru", "Пароль администратора", "Войти с passkey"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/admin/login", nil)
+		req.Header.Set("Accept-Language", language.tag)
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: admin login status=%d", language.tag, rec.Code)
+		}
+		page := rec.Body.String()
+		for _, marker := range []string{
+			language.password, language.passkey, "/admin/api/security/mfa/webauthn/login/begin",
+			"/admin/api/security/mfa/webauthn/login/finish", "form.submit()", "navigator.credentials.get",
+		} {
+			if !strings.Contains(page, marker) {
+				t.Fatalf("%s: missing localized login flow marker %q", language.tag, marker)
+			}
+		}
+	}
 }
 
 func TestWebAuthnLoginBrowserRequiresSameOrigin(t *testing.T) {

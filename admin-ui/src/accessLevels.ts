@@ -1,13 +1,14 @@
+import { t } from "./i18n";
 import type { AccessMode, AccessProfile, ClientInventoryItem } from "./api";
 
 export type AccessLevel = "owner" | "worker" | "readonly" | "custom";
 export type AccessRole = "owner" | "client";
 
 export const ACCESS_LEVELS: readonly { id: AccessLevel; label: string; grants: string }[] = [
-  { id: "owner", label: "Владелец", grants: "Всё, включая секреты и настройки хаба" },
-  { id: "worker", label: "Работник", grants: "Команды и файлы на машинах, без управления хабом" },
-  { id: "readonly", label: "Только чтение", grants: "Смотрит файлы и состояние, ничего не меняет" },
-  { id: "custom", label: "Свой", grants: "Как задано в выбранном профиле" },
+  { id: "owner", get label() { return t("accessLevel.owner"); }, get grants() { return t("accessLevel.everything-including-secrets-and-hub"); } },
+  { id: "worker", get label() { return t("accessLevel.worker"); }, get grants() { return t("accessLevel.commands-and-files-on-machines"); } },
+  { id: "readonly", get label() { return t("accessLevel.read-only"); }, get grants() { return t("accessLevel.view-files-and-status-without"); } },
+  { id: "custom", get label() { return t("accessLevel.custom"); }, get grants() { return t("accessLevel.as-defined-by-the-selected"); } },
 ];
 
 export const BUILTIN_PROFILE_IDS = ["owner-superuser", "preset-worker", "preset-readonly"] as const;
@@ -95,23 +96,23 @@ export function resolveAccessLevel(
 ): ResolvedAccessLevel {
   if (level === "custom") {
     const profile = profiles.find((item) => item.id === customProfileId);
-    if (!profile || isBuiltinProfile(profile)) throw new Error("Выберите свой профиль доступа.");
+    if (!profile || isBuiltinProfile(profile)) throw new Error(t("accessLevel.select-a-custom-access-profile"));
     return { profile, role: "client", needsCreate: false };
   }
   const id = level === "owner" ? "owner-superuser" : `preset-${level}`;
   const existing = profiles.find((item) => item.id === id);
   const expectedMode = level === "readonly" ? "readonly" : "full";
   if (existing) {
-    if (existing.access_mode !== expectedMode) throw new Error(`Профиль «${accessLevelLabel(level)}» имеет неверный режим доступа.`);
+    if (existing.access_mode !== expectedMode) throw new Error(t("accessLevel.profile-has-the-wrong-access", { v0: accessLevelLabel(level) }));
     // Never label an obviously unrestricted profile as the worker preset.
     if (level === "worker" && existing.allowed_targets.some(mayAllowControl)) {
-      throw new Error("Профиль «Работник» разрешает управление. Исправьте его в разделе «Профили».");
+      throw new Error(t("accessLevel.the-worker-profile-allows-administration"));
     }
     return { profile: existing, role: level === "owner" ? "owner" : "client", needsCreate: false };
   }
-  if (level === "owner") throw new Error("Профиль owner-superuser не найден. Обновите список профилей.");
+  if (level === "owner") throw new Error(t("accessLevel.the-owner-superuser-profile-was"));
   if (level === "worker" && knownTargets === undefined) {
-    throw new Error("Для уровня «Работник» нужен полный список целей. Обновите список машин и MCP.");
+    throw new Error(t("accessLevel.the-worker-level-needs-a"));
   }
   const targets = level === "worker"
     ? unique(knownTargets!).filter((target) => !isControlTarget(target) && !target.includes("*") && !target.includes("?"))
@@ -170,7 +171,7 @@ export function toggleMachineTargets(
   otherTargets: readonly string[] = [],
 ): string[] {
   const machine = machines.find((item) => item.id === machineId);
-  if (!machine) throw new Error("Машина больше не найдена. Обновите список.");
+  if (!machine) throw new Error(t("accessLevel.the-machine-was-not-found"));
   const selected = machines.filter((item) => machineHasAccess(profile, item)).map((item) => item.id);
   if (selected.includes(machineId)) return allowedTargetsForMachines(profile, machines, selected.filter((id) => id !== machineId), otherTargets);
   const enabledTargets = machine.targets.filter((target) => !isControlTarget(target) || targetAllowed(profile.allowed_targets, target));
@@ -195,7 +196,7 @@ export function cloneConnectionProfile(
   patch: ConnectionProfilePatch,
   existingIds: readonly string[] = [],
 ): AccessProfile {
-  if (!connectionId.trim()) throw new Error("Не указан идентификатор подключения.");
+  if (!connectionId.trim()) throw new Error(t("accessLevel.the-connection-id-is-missing"));
   const baseId = `${profile.id.slice(0, 60)}-${connectionSuffix(connectionId)}`;
   const used = new Set(existingIds);
   let id = baseId;

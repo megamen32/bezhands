@@ -1,3 +1,4 @@
+import { locale, number, t } from "./i18n";
 import TaskList from "./TaskList";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { adminMcpAttachRequest, getMachinesOverview, getRuntimeOverview, getProfileToolCatalog, readServerResourceJob, sampleServerResources, type ProfileToolCatalog, type ResourceSampleResult } from "./api";
@@ -82,7 +83,7 @@ export default function MachinesScreen() {
       } else setRuntime(parseRuntimeOverview(body));
       setSelected((current) => next.machines.some((machine) => machine.id === current) ? current : next.machines[0]?.id ?? "");
     }).catch(() => {
-      if (!controller.signal.aborted) setOverviewError("Не удалось обновить машины и задачи. Нет данных о текущем состоянии.");
+      if (!controller.signal.aborted) setOverviewError(t("machines.could-not-refresh-machines-and"));
     }).finally(() => { if (!controller.signal.aborted) setOverviewLoading(false); });
     // The catalog is only a cached read; it never probes every MCP on a host.
     void getProfileToolCatalog().then((next) => { if (!controller.signal.aborted) setCatalog(next); }).catch(() => { if (!controller.signal.aborted) setCatalog(null); });
@@ -97,7 +98,7 @@ export default function MachinesScreen() {
       const data = parseMachineMcpInventory(body, selected);
       if (!controller.signal.aborted) setInventory({ machineId: selected, loading: false, data, error: null });
     }).catch(() => {
-      if (!controller.signal.aborted) setInventory({ machineId: selected, loading: false, data: null, error: "Актуальный список MCP: нет данных. Показаны известные записи реестра." });
+      if (!controller.signal.aborted) setInventory({ machineId: selected, loading: false, data: null, error: t("machines.the-current-mcp-list-is") });
     });
     return () => controller.abort();
   }, [selected, revision, inventoryRevision, canonical]);
@@ -124,7 +125,7 @@ export default function MachinesScreen() {
       }
       if (!controller.signal.aborted) setResources((current) => ({ ...current, [key]: { busy: false, result, error: null } }));
     } catch {
-      if (!controller.signal.aborted) setResources((current) => ({ ...current, [key]: { busy: false, result: current[key]?.result ?? previous, error: "Ресурсы: нет данных. Не удалось получить результат измерения." } }));
+      if (!controller.signal.aborted) setResources((current) => ({ ...current, [key]: { busy: false, result: current[key]?.result ?? previous, error: t("machines.resource-data-unavailable-could-not") } }));
     } finally { resourceRequests.current.delete(key); }
   };
 
@@ -160,47 +161,47 @@ export default function MachinesScreen() {
   const closeAdd = () => { if (!attachBusy) { setAdd(null); if (canonical) { setRevision((value) => value + 1); setRecheck(10); } else setInventoryRevision((value) => value + 1); } };
 
   return <div className="v2-page v2-machines-page">
-    <header className="v2-page-header"><h1>Машины и MCP</h1><button type="button" className="v2-button" disabled={overviewLoading} onClick={() => setRevision((value) => value + 1)}>{overviewLoading ? "Обновляем…" : "Обновить"}</button></header>
+    <header className="v2-page-header"><h1>{t("machines.machines-and-mcp")}</h1><button type="button" className="v2-button" disabled={overviewLoading} onClick={() => setRevision((value) => value + 1)}>{overviewLoading ? t("machines.refreshing") : t("machines.refresh")}</button></header>
     {overviewError && <div className="v2-error" role="alert">{overviewError}</div>}
-    {runtimeError && <p className="v2-notice">Хаб не прислал номера версий.</p>}
-    {overviewLoading && !overview && <div className="v2-loading" role="status">Загружаем машины…</div>}
-    {!overviewLoading && machines.length === 0 && <div className="v2-card v2-empty">{overview ? "Машины пока не подключены." : "нет данных"}</div>}
+    {runtimeError && <p className="v2-notice">{t("machines.the-hub-did-not-provide")}</p>}
+    {overviewLoading && !overview && <div className="v2-loading" role="status">{t("machines.loading-machines")}</div>}
+    {!overviewLoading && machines.length === 0 && <div className="v2-card v2-empty">{overview ? t("machines.no-machines-connected-yet") : t("machines.no-data")}</div>}
     {machines.length > 0 && <>
-      <div className="v2-machine-tabs" role="tablist" aria-label="Машина">{groups.map((group, index) => <button key={group.id} id={`machine-tab-${encodeURIComponent(group.id)}`} ref={(element) => { if (element) tabRefs.current.set(group.id, element); else tabRefs.current.delete(group.id); }} type="button" role="tab" aria-selected={selectedGroup?.id === group.id} aria-controls="machine-panel" tabIndex={selectedGroup?.id === group.id ? 0 : -1} onClick={() => selectGroup(group)} onKeyDown={(event) => tabKey(event, index)} title={machineStatusLabel(group.status)}><span className={`v2-machine-dot is-${group.status === "online" ? "online" : "offline"}`} aria-hidden="true" />{group.name}<span className="v2-visually-hidden"> · {machineStatusLabel(group.status)}</span></button>)}</div>
+      <div className="v2-machine-tabs" role="tablist" aria-label={t("machines.machine")}>{groups.map((group, index) => <button key={group.id} id={`machine-tab-${encodeURIComponent(group.id)}`} ref={(element) => { if (element) tabRefs.current.set(group.id, element); else tabRefs.current.delete(group.id); }} type="button" role="tab" aria-selected={selectedGroup?.id === group.id} aria-controls="machine-panel" tabIndex={selectedGroup?.id === group.id ? 0 : -1} onClick={() => selectGroup(group)} onKeyDown={(event) => tabKey(event, index)} title={machineStatusLabel(group.status)}><span className={`v2-machine-dot is-${group.status === "online" ? "online" : "offline"}`} aria-hidden="true" />{group.name}<span className="v2-visually-hidden"> · {machineStatusLabel(group.status)}</span></button>)}</div>
       {machine && selectedGroup && <div id="machine-panel" role="tabpanel" aria-labelledby={`machine-tab-${encodeURIComponent(selectedGroup.id)}`}>
         <MachineSummary key={selectedGroup.id} machine={machine} group={selectedGroup} machines={machines} revision={overview?.displayRevision} versions={versions || { hub: "", shell: "" }} onSelect={selectTab} onSaved={() => setRevision((value) => value + 1)} />
-        <div className="v2-machine-resource-heading"><h2>Нагрузка</h2><span className="v2-muted">{summary?.sampled_at ? `Измерено ${formatTimestamp(summary.sampled_at)}` : ""}</span><button type="button" className="v2-text-button" disabled={resource?.busy || machine.status !== "online" || machine.primaryAvailable === false} onClick={() => void sampleResources()}>{resource?.busy ? "Измеряю…" : resource?.result?.status === "pending" ? "Проверить измерение" : summary ? "Измерить ещё раз" : "Измерить"}</button></div>
-        {summary ? <section className="v2-machine-gauges" aria-label="Ресурсы машины">{resourceGauges(summary).map((gauge) => <Gauge key={gauge.label} gauge={gauge} />)}</section>
-          : !resource?.busy && !resource?.result && !resource?.error && <p className="v2-muted">{machine.status === "online" ? "Процессор, память и диск измеряются по кнопке, чтобы не дёргать машину без нужды." : "Измерить можно, когда машина на связи."}</p>}
-        {resource?.result?.status === "pending" && !resource.busy && <p className="v2-muted" role="status">Измерение ещё выполняется. Проверка продолжит ту же задачу.</p>}
+        <div className="v2-machine-resource-heading"><h2>{t("machines.resource-usage")}</h2><span className="v2-muted">{summary?.sampled_at ? t("machines.measured", { v0: formatTimestamp(summary.sampled_at) }) : ""}</span><button type="button" className="v2-text-button" disabled={resource?.busy || machine.status !== "online" || machine.primaryAvailable === false} onClick={() => void sampleResources()}>{resource?.busy ? t("machines.measuring") : resource?.result?.status === "pending" ? t("machines.check-measurement") : summary ? t("machines.measure-again") : t("machines.measure")}</button></div>
+        {summary ? <section className="v2-machine-gauges" aria-label={t("machines.machine-resources")}>{resourceGauges(summary).map((gauge) => <Gauge key={gauge.label} gauge={gauge} />)}</section>
+          : !resource?.busy && !resource?.result && !resource?.error && <p className="v2-muted">{machine.status === "online" ? t("machines.measure-cpu-memory-and-disk") : t("machines.measurements-are-available-when-the")}</p>}
+        {resource?.result?.status === "pending" && !resource.busy && <p className="v2-muted" role="status">{t("machines.the-measurement-is-still-running")}</p>}
         {resource?.error && <p className="v2-notice" role="status">{resource.error}</p>}
         <section className="v2-machine-running" aria-labelledby="machine-running-title">
-          <div className="v2-machine-section-heading"><h2 id="machine-running-title">Сейчас выполняется</h2><a href={`#jobs?${canonical ? "machine_id" : "server_id"}=${encodeURIComponent(selected)}`} className="v2-text-button">Все задачи</a></div>
-          {canonical ? <TaskList key={selected + ":" + revision} compact initialFilters={{ machine_id: selected, bucket: "active" }} /> : (running && running.length > 0 ? <>{running.map((job) => <article key={job.id} className="v2-machine-job"><span className="v2-machine-job-mark" aria-hidden="true">⌘</span><div className="v2-machine-job-copy"><strong>{job.tool}</strong><span>Клиент: нет данных · Длительность: нет данных</span>{job.createdAt !== undefined && <span>Создано {formatTimestamp(job.createdAt)}</span>}</div><a className="v2-text-button" href={`#jobs?server_id=${encodeURIComponent(selected)}&job_id=${encodeURIComponent(job.id)}`} aria-label={`Открыть задачу ${job.tool}`}>Открыть</a></article>)}<p className="v2-machine-running-note">Остановка: нет данных</p></> : <div className="v2-machine-no-jobs">нет данных{running !== null && <span>В доступном снимке нет выполняющихся задач.</span>}</div>)}
+          <div className="v2-machine-section-heading"><h2 id="machine-running-title">{t("machines.running-now")}</h2><a href={`#jobs?${canonical ? "machine_id" : "server_id"}=${encodeURIComponent(selected)}`} className="v2-text-button">{t("machines.all-tasks")}</a></div>
+          {canonical ? <TaskList key={selected + ":" + revision} compact initialFilters={{ machine_id: selected, bucket: "active" }} /> : (running && running.length > 0 ? <>{running.map((job) => <article key={job.id} className="v2-machine-job"><span className="v2-machine-job-mark" aria-hidden="true">⌘</span><div className="v2-machine-job-copy"><strong>{job.tool}</strong><span>{t("machines.client-no-data-duration-no")}</span>{job.createdAt !== undefined && <span>{t("machines.created") + " "}{formatTimestamp(job.createdAt)}</span>}</div><a className="v2-text-button" href={`#jobs?server_id=${encodeURIComponent(selected)}&job_id=${encodeURIComponent(job.id)}`} aria-label={t("machines.open-task", { v0: job.tool })}>{t("machines.open")}</a></article>)}<p className="v2-machine-running-note">{t("machines.cancellation-no-data")}</p></> : <div className="v2-machine-no-jobs">{t("machines.no-data")}{running !== null && <span>{t("machines.there-are-no-running-tasks")}</span>}</div>)}
         </section>
-        {canonical && <RecentCalls key={selected} filter={{ machine: (machine.primaryTarget ?? selected).replace(/^shell:/, "") }} all="Все команды на этой машине" />}
+        {canonical && <RecentCalls key={selected} filter={{ machine: (machine.primaryTarget ?? selected).replace(/^shell:/, "") }} all={t("machines.all-commands-on-this-machine")} />}
         <section className="v2-machine-mcps" aria-labelledby="machine-mcps-title">
-          <div className="v2-machine-section-heading"><h2 id="machine-mcps-title">MCP на этой машине{mcps.length > 0 || scopedInventory?.data?.complete ? ` · ${mcps.length}` : ""}</h2><label className="v2-search"><span className="v2-visually-hidden">Поиск MCP и инструментов</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Поиск MCP" /></label></div>
-          {canonical && machine.counts && <p className="v2-muted">{([["ready", "готовы"], ["failed", "с ошибкой"], ["auth_required", "ждут входа"]] as const).filter(([key]) => machine.counts![key]).map(([key, label]) => `${label}: ${machine.counts![key]}`).join(" · ")}</p>}
-          {scopedInventory?.loading && <p className="v2-muted" role="status">Обновляем MCP…</p>}
+          <div className="v2-machine-section-heading"><h2 id="machine-mcps-title">{t("machines.mcp-on-this-machine")}{mcps.length > 0 || scopedInventory?.data?.complete ? ` · ${number(mcps.length)}` : ""}</h2><label className="v2-search"><span className="v2-visually-hidden">{t("machines.search-mcp-services-and-tools")}</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("machines.search-mcp")} /></label></div>
+          {canonical && machine.counts && <p className="v2-muted">{([["ready", t("machines.ready")], ["failed", t("machines.failed")], ["auth_required", t("machines.need-sign-in")]] as const).filter(([key]) => machine.counts![key]).map(([key, label]) => `${label}: ${number(machine.counts![key] ?? 0)}`).join(" · ")}</p>}
+          {scopedInventory?.loading && <p className="v2-muted" role="status">{t("machines.refreshing-mcp-list")}</p>}
           {scopedInventory?.error && <p className="v2-notice" role="status">{scopedInventory.error}</p>}
-          {scopedInventory?.data && !scopedInventory.data.complete && <p className="v2-muted">Клиент ещё не прислал полный список, могут быть видны не все.</p>}
-          {!scopedInventory?.loading && shownMcps.length === 0 && <p className="v2-muted">{query.trim() ? "Ничего не найдено" : scopedInventory?.data?.complete ? "MCP пока не добавлены. MCP это программа с инструментами для агентов: почта, браузер, база данных." : "MCP на этой машине не видно"}</p>}
+          {scopedInventory?.data && !scopedInventory.data.complete && <p className="v2-muted">{t("machines.the-client-has-not-sent")}</p>}
+          {!scopedInventory?.loading && shownMcps.length === 0 && <p className="v2-muted">{query.trim() ? t("machines.no-matches") : scopedInventory?.data?.complete ? t("machines.no-mcp-services-yet-an") : t("machines.no-mcp-services-are-visible")}</p>}
           <div className="v2-machine-mcp-grid">{shownMcps.map((mcp) => {
             const tools = machineToolCount(mcp, catalog);
             return <article key={mcp.target} className={`v2-machine-mcp-card${mcp.status === "awaiting_approval" ? " is-pending" : ""}`} aria-label={`${mcp.name} · ${machineStatusLabel(mcp.status)}`}>
-              <div className="v2-machine-mcp-title"><span className="v2-machine-mcp-icon" aria-hidden="true">{mcp.name.charAt(0).toLocaleUpperCase("ru-RU")}</span><strong title={mcp.name}>{mcp.name}</strong><span className={`v2-machine-dot is-${mcp.status === "online" ? "online" : mcp.status === "awaiting_approval" ? "pending" : "offline"}`} aria-hidden="true" /></div>
-              <span className="v2-machine-mcp-state">{mcp.status !== "unknown" ? machineStatusLabel(mcp.status) : mcp.transport === "stdio" ? "Запустится по запросу" : "Ещё не проверялся"}{mcp.transport ? ` · ${mcp.transport}` : ""}</span>
+              <div className="v2-machine-mcp-title"><span className="v2-machine-mcp-icon" aria-hidden="true">{mcp.name.charAt(0).toLocaleUpperCase(locale())}</span><strong title={mcp.name}>{mcp.name}</strong><span className={`v2-machine-dot is-${mcp.status === "online" ? "online" : mcp.status === "awaiting_approval" ? "pending" : "offline"}`} aria-hidden="true" /></div>
+              <span className="v2-machine-mcp-state">{mcp.status !== "unknown" ? machineStatusLabel(mcp.status) : mcp.transport === "stdio" ? t("machines.starts-on-demand") : t("machines.not-checked-yet")}{mcp.transport ? ` · ${mcp.transport}` : ""}</span>
               {mcp.status !== "awaiting_approval" && mcp.status !== "disabled" && <McpTools target={mcp.parentId || machine.primaryTarget || selected} mcp={mcp.ref} count={mcp.toolsCount ?? tools?.count} />}
-              {mcp.status === "awaiting_approval" && <><a className="v2-text-button" href="#security">Запросы подтверждения</a></>}
+              {mcp.status === "awaiting_approval" && <><a className="v2-text-button" href="#security">{t("machines.approval-requests")}</a></>}
             </article>;
-          })}<button type="button" className="v2-machine-add" disabled={machine.primaryAvailable === false} onClick={() => { setAttachBusy(false); setAdd({ target: machine.primaryTarget ?? selected, source: "choose" }); }}><span aria-hidden="true">＋</span> Добавить MCP</button></div>
+          })}<button type="button" className="v2-machine-add" disabled={machine.primaryAvailable === false} onClick={() => { setAttachBusy(false); setAdd({ target: machine.primaryTarget ?? selected, source: "choose" }); }}><span aria-hidden="true">＋</span>{" " + t("machines.add-mcp")}</button></div>
         </section>
       </div>}
     </>}
-    {add && <V2Dialog title="Добавить MCP" onClose={closeAdd} busy={attachBusy}><div className="v2-machine-attach">
-      {add.source === "choose" && <p className="v2-muted">MCP даёт агентам новые инструменты. Самого помощника, например Claude Code или Codex, добавляют в <a href="#clients?new=1">Подключениях</a>.</p>}
-      {add.source === "choose" ? <div className="v2-machine-add-sources"><button type="button" onClick={() => setAdd({ ...add, source: "url" })}><span aria-hidden="true">↗</span><strong>По адресу</strong><small>Сервис в интернете, есть ссылка вида https://…/mcp</small></button><button type="button" onClick={() => setAdd({ ...add, source: "stdio" })}><span aria-hidden="true">⌘</span><strong>Программа на машине</strong><small>Команда, которую клиент запустит сам, например npx</small></button></div> : <AttachMcpPanel current={add.target} initialSource={add.source} onBusyChange={setAttachBusy} />}
+    {add && <V2Dialog title={t("machines.add-mcp")} onClose={closeAdd} busy={attachBusy}><div className="v2-machine-attach">
+      {add.source === "choose" && <p className="v2-muted">{t("machines.mcp-gives-agents-more-tools") + " "}<a href="#clients?new=1">{t("machines.connections")}</a>.</p>}
+      {add.source === "choose" ? <div className="v2-machine-add-sources"><button type="button" onClick={() => setAdd({ ...add, source: "url" })}><span aria-hidden="true">↗</span><strong>{t("machines.by-url")}</strong><small>{t("machines.an-online-service-with-an")}</small></button><button type="button" onClick={() => setAdd({ ...add, source: "stdio" })}><span aria-hidden="true">⌘</span><strong>{t("machines.program-on-a-machine")}</strong><small>{t("machines.a-command-the-client-runs")}</small></button></div> : <AttachMcpPanel current={add.target} initialSource={add.source} onBusyChange={setAttachBusy} />}
     </div></V2Dialog>}
   </div>;
 }

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { ClientInventoryItem } from "./api";
 
 export type Connection = ClientInventoryItem & {
@@ -11,11 +12,11 @@ export function shortId(id: string): string {
   return value.length > 20 ? `${value.slice(0, 10)}…${value.slice(-6)}` : value;
 }
 
-const nameless = (id: string) => `Приложение · ${id.slice(-6)}`;
+const nameless = (id: string) => t("connectionNames.application", { v0: id.slice(-6) });
 
 /** An empty new name brings back the default one: the application and the end of the id. */
 export function renamed(connection: Connection, alias: string): Connection {
-  const app = connection.display?.app ?? "Приложение";
+  const app = connection.display?.app ?? t("connectionNames.application-2");
   const label = alias || `${app} · ${connection.id.slice(-6)}`;
   return { ...connection, bootstrap_label: alias, label, display: { ...connection.display, app, name: label, named: Boolean(alias) } };
 }
@@ -23,7 +24,7 @@ export function renamed(connection: Connection, alias: string): Connection {
 /** What the owner sees next to the name: which application it is, when the name does not say it. */
 export function appLabel(connection: Connection): string {
   const { app = "", site = "", named = false } = connection.display ?? {};
-  if (connection.token_kind !== "oauth") return "Токен";
+  if (connection.token_kind !== "oauth") return t("connectionNames.token");
   const from = site && site !== app && !["localhost", "127.0.0.1", "::1"].includes(site) ? site : "";
   return [named ? app : "", from].filter(Boolean).join(" · ");
 }

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { parseMachineOverview } from "./machineData";
 import type { AccessAuditEvent, AccessInventory, AccessProfile } from "./api";
 import type { Connection } from "./connections";
@@ -54,9 +55,9 @@ export function connectionDenials(events: readonly AccessAuditEvent[], connectio
     if (event.name !== "tool_policy_decision" || !Number.isFinite(time) || time < since || time > until || event.fields.policy_decision !== "deny") continue;
     const client = event.fields.client_id || event.fields.actor || event.fields.subject;
     if (typeof client !== "string" || !ids.has(client)) continue;
-    const target = text(event.fields.target) || text(event.fields.server_id) || "нет данных";
+    const target = text(event.fields.target) || text(event.fields.server_id) || t("connectionData.no-data");
     const tool = text(event.fields.tool);
-    const reason = text(event.fields.reason) || text(event.fields.policy_reason) || text(event.fields.denial_reason) || "нет данных";
+    const reason = text(event.fields.reason) || text(event.fields.policy_reason) || text(event.fields.denial_reason) || t("connectionData.no-data");
     const key = JSON.stringify([target, tool, reason]);
     const prior = groups.get(key);
     if (prior) prior.count += 1;
@@ -84,18 +85,18 @@ function canonicalValue(value: unknown): unknown {
 export function foldersSummary(profile: AccessProfile): string {
   const read = profile.read_roots;
   const write = profile.write_roots;
-  if (read === undefined && (write === undefined || profile.access_mode === "readonly")) return "все";
-  if (read?.length === 0 && (write?.length === 0 || profile.access_mode === "readonly")) return "нет доступа";
-  return "ограничены";
+  if (read === undefined && (write === undefined || profile.access_mode === "readonly")) return t("connectionData.all");
+  if (read?.length === 0 && (write?.length === 0 || profile.access_mode === "readonly")) return t("connectionData.no-access");
+  return t("connectionData.restricted");
 }
 
 export function connectionStatus(connection: Connection): string {
-  if (!connection.registered) return "Регистрация отсутствует";
-  if (connection.revoked_at || connection.status === "revoked") return "Отключено";
-  if (connection.status === "expired") return "Срок истёк";
+  if (!connection.registered) return t("connectionData.registration-missing");
+  if (connection.revoked_at || connection.status === "revoked") return t("connectionData.disabled");
+  if (connection.status === "expired") return t("connectionData.expired");
   if (connection.token_kind === "oauth") return "OAuth";
-  if (connection.token_kind === "legacy_ctl") return "Служебное подключение";
-  return "Токен";
+  if (connection.token_kind === "legacy_ctl") return t("connectionData.service-connection");
+  return t("connectionData.token");
 }
 
 export function canManageConnection(connection: Connection): boolean {

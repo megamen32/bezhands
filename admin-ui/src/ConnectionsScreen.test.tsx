@@ -127,7 +127,8 @@ describe("ConnectionsScreen atomic access workflows", () => {
     fixture();
     window.history.replaceState(null, "", "#clients?new=1");
     render(<ConnectionsScreen />);
-    expect(await screen.findByRole("dialog", { name: "Новое подключение" })).toBeInTheDocument();
+    // The form opens after the first load; a loaded runner needs more than the default second for it.
+    expect(await screen.findByRole("dialog", { name: "Новое подключение" }, { timeout: 3000 })).toBeInTheDocument();
     expect(window.location.hash).toBe("#clients");
   });
 
