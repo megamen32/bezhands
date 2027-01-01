@@ -44,6 +44,7 @@ func TestPlanLegacyChildren(t *testing.T) {
 		{"duplicate", "", old, 0},
 		{"new", "", fresh, 1},
 		{"ref conflict", "different address or command", shell.LegacyChild{Ref: "old", Command: "/bin/false"}, 0},
+		{"cwd conflict", "different address or command", shell.LegacyChild{Ref: "old", Command: "/bin/cat", Cwd: "/different"}, 0},
 		{"env credential", "needs its credential", shell.LegacyChild{Ref: "new", EnvCredential: "missing"}, 0},
 		{"header credential", "needs its credential", shell.LegacyChild{Ref: "new", HeaderCredential: "missing"}, 0},
 		{"legacy path", "depends on legacy", shell.LegacyChild{Ref: "new", Command: "/legacy/install/child"}, 0},
@@ -66,6 +67,7 @@ func TestPlanLegacyChildren(t *testing.T) {
 		{"unmatched environment binding", shell.LegacyChild{Ref: "old", Command: "/bin/cat", Env: map[string]string{"TOKEN": "${FIXTURE}"}}, old, map[string]bool{"FIXTURE": true}, nil, true},
 		{"configured environment", shell.LegacyChild{Ref: "old", Command: "/bin/cat", Env: map[string]string{"TOKEN": "${FIXTURE}"}},
 			shell.LegacyChild{Ref: "old", Command: "/bin/cat", Env: map[string]string{"TOKEN": "${FIXTURE}"}}, map[string]bool{"FIXTURE": true}, nil, false},
+		{"enabled legacy MCP conflicts with disabled Full MCP", shell.LegacyChild{Ref: "old", Command: "/bin/cat", Enabled: true}, shell.LegacyChild{Ref: "old", Command: "/bin/cat", Enabled: false}, nil, nil, true},
 		{"duplicate full has missing credential", old, old, nil, map[string]bool{"old": true}, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
