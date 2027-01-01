@@ -35,6 +35,10 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          # The event can pin a base older than the shallow merge checkout.
+          if ! git cat-file -e "$BASE^{tree}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE"
+          fi
           git cat-file -e "$BASE:go-hub/internal/node/node.go"
           if ! git cat-file -e "$BASE:go-hub/internal/node/macos_legacy_darwin.go" 2>/dev/null; then
             git worktree add --detach "$RUNNER_TEMP/full-before" "$BASE"

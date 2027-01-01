@@ -72,6 +72,34 @@ func TestAdminAPIToolKeepsRestrictedConnectionsRestricted(t *testing.T) {
 	}
 }
 
+// The panel and `bezhands full api` use the same public admin tool route.
+func TestAdminMCPToolDesktopScreenUsesTheEphemeralRoute(t *testing.T) {
+	s := adminAPIServer(t)
+	defer s.Close()
+	const body = `{"target":"hub","method":"tools/call","name":"desktop_screen","arguments":{"machine":"shell:missing","session":"window","action":"frame"}}`
+	req := httptest.NewRequest(http.MethodPost, "/admin/api/mcp/tool", bytes.NewBufferString(body))
+	req.Header.Set("Authorization", "Bearer ctl")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("desktop screen bridge did not return an ephemeral MCP result: %d %s", rec.Code, rec.Body.String())
+	}
+	var reply struct {
+		Result struct {
+			ResultType        string `json:"resultType"`
+			StructuredContent struct {
+				Problem string `json:"problem"`
+			} `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Result.ResultType != "complete" || reply.Result.StructuredContent.Problem != "offline" {
+		t.Fatalf("desktop screen bridge did not preserve the provider's refusal: %s", rec.Body.String())
+	}
+}
+
 func TestAdminMCPToolListsAndCallsHubTools(t *testing.T) {
 	s := adminAPIServer(t)
 	defer s.Close()
