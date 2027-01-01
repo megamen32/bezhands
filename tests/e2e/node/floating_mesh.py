@@ -150,6 +150,33 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
     failures = []
     wait('the entry works', lambda: call('expose_service', '', target='hub', arguments=dict(action='list'))[0] == 200)
 
+    # An otherwise eligible voter has a different secret during a rotation.
+    # Even a server with no private headers must not become a network record.
+    voter = 1
+    original = configs[voter]
+    stop(processes[voter][1])
+    configs[voter] = dict(original, OAUTH_CLIENT_SECRET=uuid7(),
+                          OAUTH_CLIENT_SECRET_PREVIOUS=original['OAUTH_CLIENT_SECRET'])
+    processes[voter] = processes[voter][0], launch(voter, [args.binary])
+
+    def set_unshared(name, **options):
+        return call('floating_mcp', '', key=name, target='control:hub', bearer=control,
+                    arguments=dict(action='set', name=name, url=SERVER, **options))
+
+    def sees_different_secret():
+        answer = set_unshared('mismatch-with-headers', headers=dict(Authorization='Bearer secret-of-the-server'))
+        assert answer[0] != 200 or answer[1].get('status') == 'failed', said(answer)
+        return 'OAUTH_CLIENT_SECRET' in said(answer)
+
+    wait('the leading Hub sees a different voting Hub secret', sees_different_secret)
+    mismatch = set_unshared('mismatch-no-headers')
+    assert (mismatch[0] != 200 or mismatch[1].get('status') == 'failed') and 'OAUTH_CLIENT_SECRET' in said(mismatch), (
+        'floating registration without headers must require the same secret on every voter', said(mismatch))
+    assert call('expose_service', '', target='hub', arguments=dict(action='list'))[0] == 200
+    stop(processes[voter][1])
+    configs[voter] = original
+    processes[voter] = processes[voter][0], launch(voter, [args.binary])
+
     def record():
         answer = call('floating_mcp', '', target='control:hub', arguments=dict(action='set', name='counter', url=SERVER, headers=dict(Authorization='Bearer secret-of-the-server')), bearer=control)
         if answer[0] != 200 or answer[1].get('status') == 'failed':
