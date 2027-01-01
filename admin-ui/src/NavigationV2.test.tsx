@@ -52,7 +52,7 @@ describe("Stage 3 shell navigation", () => {
     expect(screen.getByRole("link", { name: "Настройки" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Машины и MCP" })).not.toHaveAttribute("aria-current");
     const settings = within(screen.getByRole("navigation", { name: "Настройки: подразделы" }));
-    for (const [label, hash] of [["Системные настройки", "#capabilities"], ["Инструкции", "#instructions"], ["Автоматизация", "#webhooks"], ["Токены и доступ", "#client-tools"], ["Серверы: диагностика", "#agents-legacy"], ["Сервисы MCP", "#mcpmanage"], ["Ресурсы MCP", "#resources"], ["Резервирование", "#failover"], ["Маршрут через прокси", "#proxyroute"], ["Версии и обновление", "#system"]]) {
+    for (const [label, hash] of [["Системные настройки", "#capabilities"], ["Инструкции", "#instructions"], ["Автоматизация", "#webhooks"], ["Токены и доступ", "#client-tools"], ["Серверы: диагностика", "#agents-legacy"], ["Сервисы MCP", "#mcpmanage"], ["Ресурсы MCP", "#resources"], ["Маршрут через прокси", "#proxyroute"], ["Версии и обновление", "#system"]]) {
       expect(settings.getByRole("link", { name: label })).toHaveAttribute("href", hash);
     }
     expect(await screen.findByRole("heading", { name: "Серверы" })).toBeInTheDocument();

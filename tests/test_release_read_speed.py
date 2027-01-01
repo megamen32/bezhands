@@ -183,11 +183,13 @@ def _publication_fixture(tmp_path, monkeypatch, fault=None, fault_phase=0):
             return json.dumps({'id': 8, 'tag_name': full_tag, 'draft': True, 'name': state['name']}).encode()
         if endpoint.startswith('https://uploads.github.com/'):
             asset = descriptor(Path(args[args.index('--input') + 1]))
-            state['uploads'].append(asset)
-            state['phase'] = 1
+            with lock:
+                asset['id'] = len(state['uploads']) + 1
+                state['uploads'].append(asset)
+                state['phase'] = 1
             return json.dumps(asset).encode()
-        if endpoint.endswith('/releases/8') and mutation:
-            return json.dumps({'id': 8, 'tag_name': full_tag, 'draft': False, 'name': state['name'],
+        if endpoint.endswith('/releases/8'):
+            return json.dumps({'id': 8, 'tag_name': full_tag, 'draft': not mutation, 'name': state['name'],
                                'assets': state['uploads']}).encode()
         raise AssertionError(args)
     monkeypatch.setattr(node, 'gh', gh)
@@ -201,7 +203,9 @@ def test_publication_reads_fresh_state_before_and_after_upload_and_reuses_only_w
         reads = [args[1] for current, args in calls if current == phase and '--method' not in args]
         for suffix in (f'/git/commits/{SOURCE}', '/git/ref/heads/main', f'/actions/runs/{RUN}', f'/actions/runs/{RUN}/jobs?per_page=100'):
             assert sum(endpoint.endswith(suffix) for endpoint in reads) == 1
-    assert any('PATCH' in args for _, args in calls)
+    release_reads = [(phase, 'PATCH' in args) for phase, args in calls
+                     if args[1].endswith('/releases/8')]
+    assert release_reads == [(1, False), (1, True)]
 
 
 @pytest.mark.parametrize('fault', ['/git/commits/', '/git/ref/heads/main', '/actions/runs/123',

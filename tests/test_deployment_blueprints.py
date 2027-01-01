@@ -30,8 +30,6 @@ def test_reference_deployment_commands_and_runbooks_are_tracked() -> None:
 
     document = BLUEPRINTS.read_text(encoding="utf-8")
     for relative_path in (
-        "tests/e2e/failover/run.sh",
-        "docs/FAILOVER.md",
         "docs/BACKUP_RESTORE.md",
         "docs/NETWORK_PROXY.md",
         "docs/SLO_ALERTS.md",

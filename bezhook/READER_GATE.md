@@ -58,7 +58,8 @@ discards FRPS logs. Disable dashboards and do not collect plugin bodies or
 capabilities in ingress logs, traces or metrics. FRPC must verify the ingress
 certificate. This sample does not configure ingress, TLS or client log sinks.
 
-Only one named HTTP proxy per reader control is admissible. The server enforces
+Only one named proxy per reader control is admissible (HTTP or, for the
+TLS-only partition below, HTTPS). The server enforces
 the configured per-proxy bandwidth (default 1 MiB/s, configurable from 1 to
 100). The reader relay uses no spare work connections and caps ports. The process file
 descriptor ceiling above bounds the instance; set an appropriate service-manager
@@ -101,6 +102,55 @@ including across reconnects; a repeated registration by the same run does
 not extend its lifetime. Only the matching identity and run can close it.
 The gate rejects a new run until verified close or expiry. The maximum chosen
 lease is 72 hours; an old close cannot revoke a replacement.
+
+## Сквозной TLS для общего входа
+
+Используется прежний wildcard `*.t.became.bezrabotnyi.com`, без новой зоны
+и нового сервиса DNS. До включения убедитесь, что префикс `tls-` не занят
+старыми именами или фиксированными маршрутами; не переключайте живые чужие
+имена. Разверните обновлённый reader gate и собранный через
+`build_reader_frps.py` relay с `vhostHTTPSPort = 26473`. Gate допускает на
+этих именах только `type=https` и проверяет владельца, запуск и срок аренды
+на каждом новом соединении. Остальные reader-имена остаются HTTP vhost.
+Все шлюзы сохраняют одного писателя аренды; для публикации используйте
+один маршрут управления и соответствующий ему SNI-вход. Не направляйте
+данный SNI на другой независимый frps по ошибке upstream.
+
+Перед HTTPS-сервером nginx поставьте L4-маршрутизацию SNI (или эквивалент
+в имеющемся TCP-входе). Пример для локального reader frps:
+
+```nginx
+stream {
+    map $ssl_preread_server_name $bezhook_ingress {
+        ~*^tls-[a-z0-9-]+[.]t[.]became[.]bezrabotnyi[.]com$ 127.0.0.1:26473;
+        default 127.0.0.1:4443; # прежний TLS-терминатор, включая WSS /~!frp
+    }
+    server {
+        listen 443;
+        ssl_preread on;
+        proxy_pass $bezhook_ingress;
+    }
+}
+```
+
+Сохраните ограничения входа и поддержку имеющихся IPv4/IPv6 адресов.
+На прежнем HTTPS-входе и на публичном HTTP-входе для этой зоны отклоняйте
+`tls-*` в `Host` до любого проксирования/редиректа; иначе запрос с SNI одного
+имени и Host другого мог бы попасть в HTTP-ветку. Добавьте, например,
+`if ($host ~* "^tls-[a-z0-9-]+[.]t[.]became[.]bezrabotnyi[.]com$") { return 404; }`
+в каждый обслуживающий эту зону HTTP-контекст `server` (включая перенесённый
+на 4443). Не включайте HTTP upstream или fallback для TLS-имён. Если TLS
+upstream выключен, соединение должно закрыться, а не попасть на 4443.
+WSS по-прежнему завершается на прежнем HTTPS-сервере: это канал управления,
+не TLS посетителя приложения.
+
+На своём stock frps включите `subDomainHost` (ваша существующая зона),
+`vhostHTTPSPort` и токен. Используйте тот же SNI-маршрут для своего имени
+или выставьте `vhostHTTPSPort` напрямую. Не выставляйте HTTP vhost для
+публикуемого имени; если данный frps только для TLS, совсем не настраивайте
+`vhostHTTPPort`. Ограничьте доступ к управляющему порту и выдавайте токен
+только доверенным издателям. Stock frps отказывает в повторной регистрации
+живого маршрута, но не хранит резерв имени после отключения клиента.
 
 ## Updating an existing Reader installation
 

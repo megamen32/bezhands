@@ -78,7 +78,7 @@ def test_shared_go_cache_has_one_writer_per_os_and_keeps_all_shards():
     jobs = _workflow("public-ci.yml")["jobs"]
     groups = [jobs[name] for name in ("go-unit-tests", "go-unit-tests-linux")]
     assert not groups[0].get("needs")
-    assert groups[1]["needs"] == "macos-release-packages"
+    assert groups[1]["needs"] == ["macos-release-packages", "changes"]
     cases = [(os, shard) for group in groups
              for os in group["strategy"]["matrix"]["os"]
              for shard in group["strategy"]["matrix"]["shard"]]

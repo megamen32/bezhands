@@ -39,11 +39,11 @@ def _assert_no_secret_inputs(value):
 def test_public_product_gate_requires_all_actual_product_jobs():
     workflow = yaml.safe_load(WORKFLOW.read_text())
     gate = workflow['jobs']['ci-gate']
-    expected = {'go-unit-tests', 'go-unit-tests-linux', 'admin-ui-build', 'failover-e2e',
+    expected = {'go-unit-tests', 'go-unit-tests-linux', 'admin-ui-build',
                 'installer-e2e-linux', 'candidate-client-contract', 'macos-release-packages', 'macos-build',
                 'windows-shellmcp', 'public-python', 'browser-acceptance', 'android-dns', 'node-artifact', 'node-runtime-acceptance', 'desktop-installers',
                 'release-platform-critical', 'release-platform-android', 'release-platform', 'new-source-size'}
-    assert set(gate['needs']) == expected
+    assert set(gate['needs']) == expected | {'changes'}
     assert set(gate['needs']) == set(workflow['jobs']) - {'ci-gate', 'dev-release'}
     script = gate['steps'][0]['run']
     def admitted(results, full_tier='true'):
@@ -51,6 +51,7 @@ def test_public_product_gate_requires_all_actual_product_jobs():
         return subprocess.run(['bash', '-c', script], env=env,
                               capture_output=True, timeout=5).returncode == 0
     results = {job: {'result': 'success'} for job in expected}
+    results['changes'] = {'result': 'skipped'}
     assert admitted(results)
     assert not admitted({})
     assert not admitted(results, full_tier='')
@@ -60,6 +61,7 @@ def test_public_product_gate_requires_all_actual_product_jobs():
     # Fast tier (release/<VERSION> pushes): three source gates succeed, the rest are skipped.
     fast = {'new-source-size', 'go-unit-tests-linux', 'public-python'}
     fast_results = {job: {'result': 'success' if job in fast else 'skipped'} for job in expected}
+    fast_results['changes'] = {'result': 'success', 'outputs': {'tier': 'fast'}}
     assert admitted(fast_results, full_tier='false')
     assert not admitted(fast_results)
     for job in expected:
@@ -339,31 +341,6 @@ def test_node_release_publishes_only_the_exact_commit_after_all_public_gates():
     assert '--source "$SOURCE_SHA"' in workflow
     assert 'contents: write' in workflow
     assert 'cancel-in-progress: false' in workflow
-
-
-def test_haos_standby_release_runs_from_tested_public_source_and_uses_public_actions():
-    workflow_path = ROOT / '.github/workflows/publish-haos-addon.yml'
-    workflow = workflow_path.read_text()
-    assert 'workflow_run:' not in workflow
-    assert 'git@' not in workflow and 'git push' not in workflow
-    assert 'contents: read' in workflow and 'ubuntu-latest' in workflow
-    assert 'scripts/export_haos_app_repository.sh' in workflow
-    assert "'.github/workflows/publish-haos-addon.yml'" not in workflow
-    assert 'secrets.' not in workflow
-    source_root = ROOT if (ROOT / 'deploy/server01/gptadmin_hub_standby/public_publish_image_workflow.yml').is_file() else ROOT.parent.parent
-    addon_image = (source_root / 'deploy/server01/gptadmin_hub_standby/public_publish_image_workflow.yml').read_text()
-    assert 'packages: write' in addon_image
-    assert 'github.token' in addon_image
-    assert addon_image.index('docker/login-action') < addon_image.index('Reject an existing immutable app image version')
-    assert 'SOURCE.json' in addon_image
-    assert 'docker buildx build' in addon_image
-    assert 'refusing to overwrite' in addon_image
-    assert 'secrets.' not in addon_image
-    image_config = yaml.safe_load((source_root / 'deploy/server01/gptadmin_hub_standby/public_config.yaml').read_text())
-    image_workflow = yaml.safe_load(addon_image)
-    dockerfile = (source_root / 'deploy/server01/gptadmin_hub_standby/Dockerfile.public').read_text()
-    assert image_config['image'] == image_workflow['env']['IMAGE_NAME'] == 'ghcr.io/megamen32/gptadmin-haos-addons'
-    assert 'org.opencontainers.image.source="https://github.com/megamen32/gptadmin-haos-addons"' in dockerfile
 
 
 def test_public_source_layout_allows_only_curated_marketplace(tmp_path):

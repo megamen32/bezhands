@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"sync"
@@ -54,19 +56,22 @@ func opened(state peerState, now time.Time, err error) peerState {
 
 // Router sends requests to peer Hubs over the local meshd.
 type Router struct {
-	socket string
-	mu     sync.Mutex
-	peers  map[string]peerState
+	socket     string
+	dialStream func(context.Context, string, string, time.Duration) (net.Conn, error)
+	mu         sync.Mutex
+	peers      map[string]peerState
 }
 
 func NewRouter(socket string) *Router {
-	return &Router{socket: socket, peers: map[string]peerState{}}
+	return &Router{socket: socket, dialStream: Dial, peers: map[string]peerState{}}
 }
 
-func (r *Router) update(peer string, change func(peerState) peerState) {
+func (r *Router) update(peer string, change func(peerState) peerState) peerState {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.peers[peer] = change(r.peers[peer])
+	state := change(r.peers[peer])
+	r.peers[peer] = state
+	return state
 }
 
 // Stats returns the counters of every peer that was offered a request.
@@ -87,7 +92,7 @@ func (r *Router) Path(ctx context.Context, peer string) (*Path, error) {
 
 // Probe opens and closes one stream, and records the result.
 func (r *Router) Probe(ctx context.Context, peer string) error {
-	conn, err := Dial(ctx, r.socket, peer, OpenBudget)
+	conn, err := r.dialStream(ctx, r.socket, peer, OpenBudget)
 	r.update(peer, func(state peerState) peerState { return opened(state, time.Now(), err) })
 	if err == nil {
 		_ = conn.Close()
@@ -111,7 +116,7 @@ func (r *Router) open(ctx context.Context, peer string) (net.Conn, error) {
 	if !open {
 		return nil, fmt.Errorf("%w: peer is down: %s", ErrNotOpened, state.LastError)
 	}
-	conn, err := Dial(ctx, r.socket, peer, OpenBudget)
+	conn, err := r.dialStream(ctx, r.socket, peer, OpenBudget)
 	if err != nil && ctx.Err() != nil {
 		return nil, err // The caller left; that says nothing about the peer.
 	}
@@ -138,7 +143,7 @@ func (r *Router) Do(request *http.Request, peer string, timeout time.Duration, b
 	if err != nil {
 		_ = conn.Close()
 	}
-	r.update(peer, func(state peerState) peerState {
+	state := r.update(peer, func(state peerState) peerState {
 		if err != nil {
 			state.Unanswered, state.LastError, state.LastAt = state.Unanswered+1, err.Error(), time.Now()
 			return state
@@ -146,7 +151,30 @@ func (r *Router) Do(request *http.Request, peer string, timeout time.Duration, b
 		state.Delivered++
 		return state
 	})
+	// Journal each counted failure after releasing the router lock. Only the
+	// observed class is recorded, never the request, its URL, or raw error.
+	if err != nil {
+		log.Printf("mesh_command_unanswered peer=%s ordinal=%d cause=%s", peer, state.Unanswered, unansweredCause(err))
+	}
 	return response, err
+}
+
+// unansweredCause reports what was observed, not whether the peer executed.
+func unansweredCause(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "eof"
+	default:
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return "timeout"
+		}
+		return "transport_error"
+	}
 }
 
 // A stream serves exactly one request: an idle one could die unnoticed and

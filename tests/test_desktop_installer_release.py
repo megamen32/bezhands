@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import json
+import threading
 
 import pytest
 
@@ -199,6 +200,7 @@ def test_publisher_uploads_exact_native_set_with_signing_status(monkeypatch, tmp
     monkeypatch.setattr(release.node, "tag_commit", lambda *args, **kwargs: None)
     monkeypatch.setattr(release.node, "verify_tag", lambda *args: None)
     uploaded, calls, created = {}, [], {}
+    uploads_lock = threading.Lock()
     def gh(*args):
         endpoint = args[1]
         method = args[args.index("--method") + 1] if "--method" in args else "GET"
@@ -213,12 +215,14 @@ def test_publisher_uploads_exact_native_set_with_signing_status(monkeypatch, tmp
                                "name": created["name"], "body": created['body']}).encode()
         if endpoint.startswith("https://uploads.github.com/"):
             path = Path(args[args.index("--input") + 1])
-            asset = {"name": path.name, "size": path.stat().st_size,
-                     "digest": "sha256:" + desktop.digest(path)}
-            uploaded[path.name] = asset
+            digest = "sha256:" + desktop.digest(path)
+            with uploads_lock:
+                asset = {"id": len(uploaded) + 1, "name": path.name,
+                         "size": path.stat().st_size, "digest": digest}
+                uploaded[path.name] = asset
             return json.dumps(asset).encode()
-        if endpoint.endswith("/releases/9") and method == "PATCH":
-            return json.dumps({"id": 9, "tag_name": f"v{VERSION}", "draft": False,
+        if endpoint.endswith("/releases/9") and method in ("GET", "PATCH"):
+            return json.dumps({"id": 9, "tag_name": f"v{VERSION}", "draft": method == "GET",
                                "name": created["name"], "body": created['body'],
                                "assets": list(uploaded.values())}).encode()
         raise AssertionError(args)

@@ -29,12 +29,19 @@ func ValidName(name string, reserved map[string]bool) bool {
 	return true
 }
 
+// TLSName identifies the SNI-only partition of the shared wildcard.
+func TLSName(name string) bool { return strings.HasPrefix(name, "tls-") && ValidName(name, nil) }
+
 // Claim creates one grant or returns the unchanged grant for the exact run.
 func Claim(grants map[string]Grant, name, identity, run string, ttl time.Duration, now time.Time, reserved map[string]bool) (Grant, bool) {
 	if !ValidName(name, reserved) || identity == "" || run == "" || ttl <= 0 || ttl > 72*time.Hour {
 		return Grant{}, false
 	}
 	for _, g := range grants {
+		if TLSName(name) && g.Name == name && g.Identity == identity && g.RunID == "" && now.Before(g.Expires) {
+			// A detached reservation may be reopened only by its owner.
+			continue
+		}
 		decision := lifecycle.Claim(asLifecycle(g), lifecycle.Grant{Name: name, Owner: identity, Run: run}, true, now, false)
 		switch decision {
 		case lifecycle.Replay:

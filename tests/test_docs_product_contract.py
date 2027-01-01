@@ -1,5 +1,6 @@
 """Contract checks for canonical product documentation and local links."""
 
+import json
 import re
 from pathlib import Path
 
@@ -78,6 +79,19 @@ def test_local_markdown_links_resolve() -> None:
             if not candidate.exists():
                 broken.append(f"{source.relative_to(ROOT)} -> {target}")
     assert not broken, "broken local documentation links:\n" + "\n".join(broken)
+
+
+def test_docs_manifest_sources_exist() -> None:
+    """Every published name has a source document in each supported locale."""
+
+    names = json.loads((ROOT / "scripts" / "docs-manifest.json").read_text(encoding="utf-8"))
+    assert isinstance(names, list) and names
+    assert all(isinstance(name, str) and Path(name).name == name
+               and name.endswith(".md") for name in names)
+    assert len(names) == len(set(names)), "duplicate documentation manifest entry"
+    for folder in (ROOT / "docs", ROOT / "docs" / "ru", ROOT / "docs" / "cn"):
+        missing = [name for name in names if not (folder / name).is_file()]
+        assert not missing, f"{folder.relative_to(ROOT)}: missing {missing}"
 
 
 def test_link_targets_ignore_code() -> None:
