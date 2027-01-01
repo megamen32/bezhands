@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Black box: a real macOS Full process, user launchd and disposable homes."""
 import contextlib
+import datetime
 import fcntl
 import hashlib
 import json
@@ -29,7 +30,9 @@ FIXTURE_ENV = 'BEZHANDS_LEGACY_FIXTURE_ONLY'
 ENV_CASES = ('header-env-missing', 'stdio-env-missing', 'env-ready')
 OAUTH_CASES = ('oauth-missing', 'oauth-mismatch', 'oauth-ready')
 CREDENTIAL_CASES = (*ENV_CASES, *OAUTH_CASES)
-DEPENDENCY_CASES = ('duplicate-path', 'launch-agent-args', 'launch-agent-cwd', 'launch-agent-env')
+DEPENDENCY_CASES = ('duplicate-path', 'launch-agent-args', 'launch-agent-cwd', 'launch-agent-env',
+                    'full-disabled-child', 'different-cwd', 'launch-agent-data-date-symlink',
+                    'launch-agent-unreadable')
 DEPENDENT = 'com.example.bezhands-fixture-dependent'
 
 
@@ -98,6 +101,12 @@ def scenario(binary, case, baseline=None):
             # working directory still lives in the legacy client's tree.
             registry_path.parent.mkdir(mode=0o700)
             registry_path.write_text(json.dumps([dict(child, cwd=str(install / 'bin'))]))
+        if case == 'full-disabled-child':
+            registry_path.parent.mkdir(mode=0o700)
+            registry_path.write_text(json.dumps([dict(child, enabled=False)]))
+        if case == 'different-cwd':
+            registry_path.parent.mkdir(mode=0o700)
+            registry_path.write_text(json.dumps([dict(child, cwd=str(home / 'other-workspace'))]))
         if case in ENV_CASES:
             with etc.joinpath('gptadmin.env').open('a') as settings:
                 settings.write(f'{FIXTURE_ENV}=disposable-fixture-value\n')
@@ -166,8 +175,20 @@ def scenario(binary, case, baseline=None):
                 foreign_loaded = True
             if case == 'launch-agent-env':
                 foreign['EnvironmentVariables'] = {'PATH': f'/usr/bin:{install}/bin'}
-            foreign_plist.write_bytes(plistlib.dumps(foreign, fmt=plistlib.FMT_BINARY))
-            foreign_before = foreign_plist.read_bytes()
+            if case == 'launch-agent-data-date-symlink':
+                foreign['Data'] = b'disposable plist payload'
+                foreign['Date'] = datetime.datetime(2025, 1, 2, 3, 4, 5)
+            foreign_bytes = plistlib.dumps(foreign, fmt=plistlib.FMT_BINARY)
+            if case == 'launch-agent-unreadable':
+                foreign_bytes = b'not a property list'
+            if case == 'launch-agent-data-date-symlink':
+                foreign_target = home / 'fixture-launch-agent-target.plist'
+                foreign_target.write_bytes(foreign_bytes)
+                foreign_plist.symlink_to(foreign_target)
+                foreign_before = foreign_target.read_bytes()
+            else:
+                foreign_plist.write_bytes(foreign_bytes)
+                foreign_before = foreign_plist.read_bytes()
             if foreign_loaded:
                 run('launchctl', 'bootstrap', DOMAIN, foreign_plist, check=True)
                 cleanup.callback(run, 'launchctl', 'bootout', f'{DOMAIN}/{DEPENDENT}')
@@ -250,20 +271,36 @@ def scenario(binary, case, baseline=None):
                 assert registry_path.read_bytes() == previous_registry
             return
         if case in DEPENDENCY_CASES:
-            reason = 'depends on legacy installation paths'
+            if case == 'launch-agent-data-date-symlink':
+                wait(lambda: 'legacy client archived' in log.read_text(),
+                     'owned symlink launch agent blocked retirement', log)
+                assert not any(loaded(label) or (agents / f'{label}.plist').exists() for label in LABELS)
+                assert foreign_plist.is_symlink() and foreign_plist.read_bytes() == foreign_before
+                assert len(list(full.glob('legacy-client-*/restore.sh'))) == 1
+                return
+            reasons = {
+                'duplicate-path': 'depends on legacy installation paths',
+                'launch-agent-args': 'depends on legacy installation paths',
+                'launch-agent-cwd': 'depends on legacy installation paths',
+                'launch-agent-env': 'depends on legacy installation paths',
+                'full-disabled-child': 'disabled in full',
+                'different-cwd': 'different address or command in full',
+                'launch-agent-unreadable': 'cannot inspect launch agent',
+            }
+            reason = reasons[case]
             wait(lambda: reason in log.read_text() or 'legacy client archived' in log.read_text(),
                  'dependency decision not observed', log)
-            label = 'legacy-child' if case == 'duplicate-path' else DEPENDENT
+            label = 'legacy-child' if case in ('duplicate-path', 'full-disabled-child', 'different-cwd') else DEPENDENT
             assert reason in log.read_text() and label in log.read_text(), (
-                f'{case}: legacy client retired despite dependency on its paths')
+                f'{case}: expected retirement blocker for {label}')
             assert etc.joinpath('gptadmin.env').is_file() and install.is_dir()
-            assert all(loaded(label) and (agents / f'{label}.plist').exists() for label in LABELS)
+            assert all(loaded(item) and (agents / f'{item}.plist').exists() for item in LABELS)
             assert not list(full.glob('legacy-client-*/restore.sh'))
             if previous_registry is None:
                 assert not registry_path.exists()
             else:
                 assert registry_path.read_bytes() == previous_registry
-            if case != 'duplicate-path':
+            if case in ('launch-agent-args', 'launch-agent-cwd', 'launch-agent-env', 'launch-agent-unreadable'):
                 assert foreign_plist.read_bytes() == foreign_before
                 assert loaded(DEPENDENT) == foreign_loaded
             return

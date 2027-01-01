@@ -155,8 +155,12 @@ func planLegacyChildren(p legacyPaths, existing, source []shell.LegacyChild, ava
 			return nil, fmt.Errorf("MCP %q needs an environment variable configured in full", child.Ref)
 		}
 		if prior, ok := known[child.Ref]; ok {
+			if child.Enabled && !prior.Enabled {
+				return nil, fmt.Errorf("MCP %q is disabled in full", child.Ref)
+			}
 			same := prior.URL != "" && prior.URL == child.URL ||
-				prior.URL == "" && child.URL == "" && prior.Command == child.Command && slices.Equal(prior.Args, child.Args)
+				prior.URL == "" && child.URL == "" && prior.Command == child.Command &&
+					prior.Cwd == child.Cwd && slices.Equal(prior.Args, child.Args)
 			if !same {
 				return nil, fmt.Errorf("MCP %q already has a different address or command in full", child.Ref)
 			}
