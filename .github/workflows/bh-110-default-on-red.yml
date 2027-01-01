@@ -1,0 +1,61 @@
+name: Default-on RED witness
+'on':
+  push:
+    branches:
+    - work/bh-110-default-on-jan01-gpt-a7c2d
+permissions:
+  actions: read
+  contents: read
+jobs:
+  base:
+    name: 1280 base / ${{ matrix.feature }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: [commands, watcher, floating]
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: Fetch the verified package for the exact unchanged release base
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh run download 53115539048 --repo "$GITHUB_REPOSITORY" \
+          --name gptadmin-node-linux-amd64-43611aef2f98f05904319d7a6ffcc4b2c35706d9-1 \
+          --dir "$RUNNER_TEMP/base-artifact"
+        mkdir "$RUNNER_TEMP/base-node"
+        tar -xzf "$RUNNER_TEMP/base-artifact/bezhands-full-linux-amd64.tar.gz" -C "$RUNNER_TEMP/base-node"
+    - name: Runtime fixture tools (hosted runner only)
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends nginx-light iproute2 iptables socat
+    - name: Confirm the old executable fails at the default contract, not fixture setup
+      env:
+        FEATURE: ${{ matrix.feature }}
+      run: |
+        bin="$RUNNER_TEMP/base-node/bin"
+        case "$FEATURE" in
+          commands)
+            expected='defaults: meshd-only command was refused before dispatch'
+            stand=(env GPTADMIN_QA_TRANSPORT_ONLY=mesh python3 -B tests/e2e/node/ordered_mesh.py "$bin/gptadmin-node" "$bin" --member-recovery --ws-recovery)
+            ;;
+          watcher)
+            expected='defaults: no watcher probe for the default file'
+            stand=(python3 -B tests/e2e/node/ordered_entry.py "$bin/gptadmin-node" "$bin")
+            ;;
+          floating)
+            expected='defaults: floating MCP accepted a headerless record with mismatched signers'
+            stand=(python3 -B tests/e2e/node/floating_mesh.py "$bin/gptadmin-node" "$bin" --mixed-signers)
+            ;;
+        esac
+        log="$RUNNER_TEMP/base-$FEATURE.log"
+        if sudo unshare -n "${stand[@]}" >"$log" 2>&1; then
+          cat "$log"
+          echo "Expected RED on the unchanged executable, but the stand passed." >&2
+          exit 1
+        fi
+        cat "$log"
+        grep -F "$expected" "$log" | grep -F 'AssertionError:'

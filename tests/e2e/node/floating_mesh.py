@@ -150,6 +150,30 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
     failures = []
     wait('the entry works', lambda: call('expose_service', '', target='hub', arguments=dict(action='list'))[0] == 200)
 
+    if args.mixed_signers:
+        kill(2)
+        configs[2] = dict(configs[2], OAUTH_CLIENT_SECRET=secrets.token_hex(32))
+        start(2)
+        wait('all voters see the writer after one signer changed', leads(0))
+        settings = dict(action='set', url=SERVER)
+        def set_record(name, **extra):
+            return call('floating_mcp', '', target='control:hub',
+                        arguments=dict(settings, name=name, **extra), bearer=control)
+
+        # First distinguish a verified mismatch from a peer still starting.
+        def witnessed():
+            result = set_record('protected', headers=dict(Authorization='Bearer secret-of-the-server'))
+            return 'different OAUTH_CLIENT_SECRET' in json.dumps(result)
+        wait('the writer has a live vote from the different signer', witnessed)
+        result = set_record('headerless')
+        assert 'different OAUTH_CLIENT_SECRET' in json.dumps(result), (
+            'defaults: floating MCP accepted a headerless record with mismatched signers', said(result))
+        listed = call('floating_mcp', '', target='control:hub', arguments=dict(action='list'), bearer=control)
+        assert listed[0] == 200 and 'mcp:net:headerless' not in json.dumps(listed), said(listed)
+        assert call('expose_service', '', target='hub', arguments=dict(action='list'))[0] == 200
+        print('Different signer prevents floating enrollment; ordinary entry still works', flush=True)
+        return
+
     def record():
         answer = call('floating_mcp', '', target='control:hub', arguments=dict(action='set', name='counter', url=SERVER, headers=dict(Authorization='Bearer secret-of-the-server')), bearer=control)
         if answer[0] != 200 or answer[1].get('status') == 'failed':
@@ -252,6 +276,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('mesh', type=Path)
+    parser.add_argument('--mixed-signers', action='store_true')
     args = parser.parse_args()
     args.binary, args.mesh = args.binary.resolve(strict=True), args.mesh.resolve(strict=True)
     with TemporaryDirectory(prefix='gptadmin-floating-') as tmp, ExitStack() as resources:
