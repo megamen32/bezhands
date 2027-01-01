@@ -13,6 +13,21 @@ import (
 
 // Set once, before the Node starts any goroutines that can launch work.
 var work *os.File
+var warning string
+
+const cgroupV1Warning = "Node resource budget disabled: cgroup v1 is in use; cgroup v2 is required for memory limiting"
+
+func cgroupVersion(raw string) int {
+	for _, line := range strings.Split(raw, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "0::") {
+			return 2
+		}
+	}
+	return 1
+}
+
+// Warning is the startup warning, if the optional resource budget was skipped.
+func Warning() string { return warning }
 
 // Enable splits a delegated systemd unit into two leaves. A browser or build
 // must not be charged to the Hub's hard limit. Both leaves stop with the unit.
@@ -27,6 +42,11 @@ func Enable() error {
 	group, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "0::/")
 	unit := filepath.Base(group)
 	if os.Getenv("GPTADMIN_NODE_BUDGET") == "" && unit != "gptadmin-hub.service" && !strings.HasPrefix(unit, "gptadmin-node@") {
+		return nil
+	}
+	if cgroupVersion(string(raw)) != 2 {
+		warning = cgroupV1Warning
+		os.Unsetenv("GPTADMIN_NODE_BUDGET")
 		return nil
 	}
 	if os.Getenv("GPTADMIN_NODE_BUDGET") != "1" {

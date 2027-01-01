@@ -70,6 +70,10 @@ func main() {
 	if err := shell.EnableNodeBudget(); err != nil {
 		log.Fatalf("configure Node resource budget: %v", err)
 	}
+	if warning := shell.NodeBudgetWarning(); warning != "" {
+		log.Printf("WARNING: %s", warning)
+		_ = os.Setenv("GPTADMIN_NODE_BUDGET_WARNING", warning)
+	}
 	standby := os.Getenv("GPTADMIN_NODE_STANDBY")
 	if standby != "" && (standby != "1" || os.Getenv("BEZHANDS_READER_PROVISIONAL") != "" ||
 		!provisionalPipes(os.Stdin, os.Stdout)) {

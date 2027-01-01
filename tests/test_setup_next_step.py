@@ -24,9 +24,15 @@ DEPLOY = ROOT / 'deploy'
 def _tools(tmp_path: Path) -> Path:
     tools = tmp_path / 'tools'
     tools.mkdir()
-    for name in ('systemctl', 'launchctl'):
-        (tools / name).write_text('#!/bin/sh\nexit 0\n')
-        (tools / name).chmod(0o755)
+    (tools / 'systemctl').write_text(
+        '#!/bin/sh\n'
+        '[ "$1" = "--user" ] && shift\n'
+        '[ "$1" = "is-system-running" ] && { echo running; exit 0; }\n'
+        'exit 0\n'
+    )
+    (tools / 'systemctl').chmod(0o755)
+    (tools / 'launchctl').write_text('#!/bin/sh\nexit 0\n')
+    (tools / 'launchctl').chmod(0o755)
     return tools
 
 
