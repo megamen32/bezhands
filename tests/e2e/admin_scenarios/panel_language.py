@@ -43,6 +43,44 @@ def assert_copy(page, language):
             assert COPY["en"][key] not in visible, visible
 
 
+# Pages already exercised by walk(): overview, agents, clients, bootstrap, consent.
+# Use the public fragment routes and require their actual headings: the default
+# Overview page must not accidentally pass if a route stops working.
+SCREENS = (
+    ("profiles", "Profiles", "Профили"),
+    ("secrets", "Secrets", "Секреты"),
+    ("operations", "Access changes", "Изменения доступа"),
+    ("calls", "Commands", "Команды"),
+    ("activity", "Timeline", "Таймлайн"),
+    ("requests", "Requests", "Запросы"),
+    ("audit", "Audit log", "Журнал"),
+    ("console", "Application logs", "Логи приложения"),
+    ("jobs", "Tasks", "Задачи"),
+    ("tools", "Run a tool manually", "Выполнить вручную"),
+    ("raw", "Technical data", "Технические данные"),
+    ("instructions", "Instructions", "Инструкции"),
+    ("webhooks", "Automation", "Автоматизация"),
+    ("auth", "Connection", "Подключение"),
+    ("capabilities", "System settings", "Системные настройки"),
+    ("client-tools", "Tokens and access", "Токены и доступ"),
+    ("agents-legacy", "Servers", "Серверы"),
+    ("mcpmanage", "MCP services", "Сервисы MCP"),
+    ("resources", "Resources", "Ресурсы"),
+    ("proxyroute", "Proxy route", "Маршрут через прокси"),
+    ("system", "Overview", "Обзор"),
+)
+
+
+def walk_remaining_screens(page, origin, language):
+    main = page.get_by_role("main")
+    for fragment, en, ru in SCREENS:
+        page.goto(f"{origin}/admin/#{fragment}")
+        heading = en if language == "en" else ru
+        expect(main.get_by_role("heading", level=1, name=heading, exact=True)).to_be_visible()
+        expect(page.locator("html")).to_have_attribute("lang", language)
+        assert_copy(page, language)
+
+
 def walk(browser, origin, language):
     copy = COPY[language]
     context = browser.new_context(locale=f"{language}-{'US' if language == 'en' else 'RU'}", ignore_https_errors=True)
@@ -101,6 +139,7 @@ def walk(browser, origin, language):
         page.goto(origin + "/admin/#bootstrap")
         expect(page.get_by_role("heading", name=copy["bootstrap"], exact=True).first).to_be_visible()
         assert_copy(page, language)
+        walk_remaining_screens(page, origin, language)
         # Exercise the client-owned error for an HTTP failure without a server detail.
         def fail_connections(route):
             route.fulfill(status=503, content_type="text/plain", body="")
