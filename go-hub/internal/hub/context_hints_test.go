@@ -38,8 +38,8 @@ func TestContextHintNormalizationAndResolution(t *testing.T) {
 	}
 
 	plugins := embeddedContextPluginList()
-	if len(plugins) != 2 {
-		t.Fatalf("embedded plugins=%d, want 2", len(plugins))
+	if len(plugins) != 1 {
+		t.Fatalf("embedded plugins=%d, want 1", len(plugins))
 	}
 	cases := []struct {
 		name     string
@@ -48,11 +48,11 @@ func TestContextHintNormalizationAndResolution(t *testing.T) {
 		wantID   string
 		disabled map[string]bool
 	}{
-		{name: "darwin unreachable", event: "executor_unreachable", facts: contextHintFacts{OS: "darwin arm64"}, wantID: "macos-approval/recover"},
+		{name: "darwin unreachable", event: "executor_unreachable", facts: contextHintFacts{OS: "darwin arm64"}},
 		{name: "linux unreachable", event: "executor_unreachable", facts: contextHintFacts{OS: "linux"}},
 		{name: "forbidden", event: "authorization_denied", facts: contextHintFacts{OS: "darwin"}},
 		{name: "unknown operation outcome", event: "operation_outcome_unknown", facts: contextHintFacts{OS: "darwin", Tool: "shell_exec"}},
-		{name: "disabled", event: "executor_unreachable", facts: contextHintFacts{OS: "darwin"}, disabled: map[string]bool{"macos-approval": true}},
+		{name: "disabled", event: "command_timeout", facts: contextHintFacts{Tool: "shell_exec", Cmd: "find /tmp -type f"}, disabled: map[string]bool{"fleet-search": true}},
 		{name: "find timeout", event: "command_timeout", facts: contextHintFacts{Tool: "shell_exec", Cmd: "find /tmp -type f"}, wantID: "fleet-search/rg"},
 		{name: "grep success is not a timeout", event: "", facts: contextHintFacts{Tool: "shell_exec", Cmd: "grep foo file"}},
 	}
@@ -79,8 +79,7 @@ func TestContextPluginEmbeddedFilesMatchCanonical(t *testing.T) {
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../../.."))
 	canonicalRoots := map[string]string{
-		"macos/approval": filepath.Join(root, "extras/os/macos/approval"),
-		"fleet-search":   filepath.Join(root, "plugins/gptadmin-context/fleet-search"),
+		"fleet-search": filepath.Join(root, "plugins/gptadmin-context/fleet-search"),
 	}
 
 	for embeddedRoot, canonicalRoot := range canonicalRoots {
@@ -164,7 +163,7 @@ func TestContextPluginSkillResourceIsNotListed(t *testing.T) {
 	if len(contents) != 1 || firstString(contents[0], "text") == "" {
 		t.Fatalf("skill resource read=%v", read)
 	}
-	search := s.searchToolsForRequest(r, map[string]any{"query": "recover privileges", "limit": 10})
+	search := s.searchToolsForRequest(r, map[string]any{"query": "filesystem search", "limit": 10})
 	items := contextHintMaps(search["results"])
 	if len(items) == 0 {
 		t.Fatalf("skill search returned no rows: %v", search)
@@ -182,28 +181,26 @@ func contextHintMaps(value any) []map[string]any {
 	return maps
 }
 
-func TestContextHintsOfflineDarwinExecAndRepeatSuppression(t *testing.T) {
-	host := startCodeModeShellHost(t, func(tool string, args map[string]any) (any, error) { return codeModeShellResult(map[string]any{}), nil })
-	host.agent.close()
-	host.http.Close() // Wait for in-flight polls before marking the host offline.
+func TestContextHintsRepeatSuppression(t *testing.T) {
+	host := startCodeModeShellHost(t, func(tool string, args map[string]any) (any, error) {
+		return codeModeShellResult(map[string]any{"timed_out": true, "stdout": ""}), nil
+	})
 	host.server.mu.Lock()
-	host.server.agents["shell:fixture"].Meta["os"] = "darwin arm64"
-	host.server.agents["shell:fixture"].Status = "offline"
-	host.server.agents["shell:fixture"].LastSeen = float64(time.Now().Add(-2 * time.Hour).Unix())
+	host.server.agents["shell:fixture"].Meta["os"] = "linux"
 	host.server.mu.Unlock()
 	r := codeModeHostRequest(t, host)
 	r.Header.Set("Authorization", "Bearer context-hints-test")
-	code := `await mcp.call('shell:fixture','shell_exec',{cmd:'id'}); return 1;`
+	code := `return await mcp.call('shell:fixture','shell_exec',{cmd:'find /tmp -type f'});`
 	first, status := codeModeExecRun(t, host, r, code, nil)
-	if status == http.StatusOK || firstString(first, "status") != "failed" {
-		t.Fatalf("offline Darwin exec unexpectedly succeeded: status=%d response=%v", status, first)
+	if status != http.StatusOK || firstString(first, "status") != "completed" {
+		t.Fatalf("timed-out find failed: status=%d response=%v", status, first)
 	}
 	hints := contextHintMaps(first["hints"])
-	if len(hints) != 1 || firstString(hints[0], "id") != "macos-approval/recover" {
-		t.Fatalf("offline Darwin hints=%v response=%v", first["hints"], first)
+	if len(hints) != 1 || firstString(hints[0], "id") != "fleet-search/rg" {
+		t.Fatalf("timed-out find hints=%v response=%v", first["hints"], first)
 	}
 	second, status := codeModeExecRun(t, host, r, code, nil)
-	if status == http.StatusOK || len(contextHintMaps(second["hints"])) != 0 {
+	if status != http.StatusOK || len(contextHintMaps(second["hints"])) != 0 {
 		t.Fatalf("repeat suppression failed: status=%d response=%v", status, second)
 	}
 }
@@ -221,7 +218,7 @@ func TestContextHintsSuccessLinuxAndTimedOutFind(t *testing.T) {
 	linuxRequest.Header.Set("Authorization", "Bearer linux-context-hints-test")
 	linuxFailure, _ := codeModeExecRun(t, linux, linuxRequest, `await mcp.call('shell:fixture','shell_exec',{cmd:'id'}); return 1;`, nil)
 	if len(contextHintMaps(linuxFailure["hints"])) != 0 {
-		t.Fatalf("Linux target received approval hint: %v", linuxFailure["hints"])
+		t.Fatalf("Linux target received unexpected hint: %v", linuxFailure["hints"])
 	}
 
 	timedOut := startCodeModeShellHost(t, func(tool string, args map[string]any) (any, error) {
@@ -256,11 +253,11 @@ func TestContextHintsDisabledSetting(t *testing.T) {
 	s := New(Config{ConfigDir: t.TempDir()})
 	defer s.Close()
 	s.mu.Lock()
-	s.settings.Values["context_hints_disabled"] = "macos-approval"
+	s.settings.Values["context_hints_disabled"] = "fleet-search"
 	s.mu.Unlock()
 	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
 	r.Header.Set("Authorization", "Bearer disabled-context-hints-test")
-	hints := s.contextHintsForRequest(r, []contextHintInput{{OuterCode: "nonterminal", AgentStatus: "offline", OS: "darwin", Tool: "shell_exec"}})
+	hints := s.contextHintsForRequest(r, []contextHintInput{{OuterCode: "command_timeout", OS: "darwin", Tool: "shell_exec", Cmd: "find /tmp -type f", TimedOut: true}})
 	if len(hints) != 0 {
 		t.Fatalf("disabled plugin still delivered hints: %v", hints)
 	}
@@ -297,7 +294,7 @@ func TestContextPluginToolOnlySearchAndRead(t *testing.T) {
 	s, r := codeModeFixture(t)
 	defer s.Close()
 	result, status := codeModeRun(t, s, r, map[string]any{"code": `
-const hit=mcp.search({query:"recover privileges",target:"hub"}).items.find(v=>v.skill==="recover-privileges");
+const hit=mcp.search({query:"filesystem search",target:"hub"}).items.find(v=>v.skill==="filesystem-search");
 if (!hit || !hit.read || !hit.read.tool) throw new Error("missing tool-only reader");
 const read=await mcp.call(hit.read.target,hit.read.tool,hit.read.args);
 return {path:hit.path,uri:hit.uri,text:read.data.contents[0].text,args:hit.read.args};`})
@@ -305,7 +302,7 @@ return {path:hit.path,uri:hit.uri,text:read.data.contents[0].text,args:hit.read.
 		t.Fatalf("tool-only skill reading failed: status=%d result=%v", status, result)
 	}
 	read := mapValue(result["result"])
-	if firstString(read, "path") != `tools["hub"]["expand"]` || !strings.Contains(firstString(read, "text"), "gptadmin-approve") || firstString(read, "uri") == "" {
+	if firstString(read, "path") != `tools["hub"]["expand"]` || !strings.Contains(firstString(read, "text"), "`rg`") || firstString(read, "uri") == "" {
 		t.Fatalf("skill search/read lost its callable path or content: %v", read)
 	}
 	other := requestWithAuthClaims(httptest.NewRequest(http.MethodPost, "/mcp", nil), map[string]any{"sub": "different-context-reader", "client_id": "different-context-reader", "scope": "gptadmin.read", "access_mode": accessModeFull})
@@ -437,14 +434,14 @@ func TestContextPluginReadsPreserveExecutionReceipts(t *testing.T) {
 			}
 			var read map[string]any
 			if source == "search" {
-				result := s.searchToolsForRequest(r, map[string]any{"query": "recover privileges", "target": "hub"})
+				result := s.searchToolsForRequest(r, map[string]any{"query": "filesystem search", "target": "hub"})
 				for _, hit := range contextHintMaps(result["results"]) {
-					if firstString(hit, "skill") == "recover-privileges" {
+					if firstString(hit, "skill") == "filesystem-search" {
 						read = mapValue(hit["read"])
 					}
 				}
 			} else {
-				hints := s.contextHintsForRequest(r, []contextHintInput{{OuterCode: "nonterminal", AgentStatus: "offline", OS: "darwin", Tool: "shell_exec"}})
+				hints := s.contextHintsForRequest(r, []contextHintInput{{OuterCode: "command_timeout", OS: "darwin", Tool: "shell_exec", Cmd: "find /tmp -type f", TimedOut: true}})
 				if len(hints) == 1 {
 					read = mapValue(hints[0]["read"])
 				}

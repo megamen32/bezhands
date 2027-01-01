@@ -94,6 +94,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Удалено
 
+- Удалён прежний прототип GPTAdmin Approval для macOS: root на Маке теперь даёт служба по ответу владельца на странице «Разрешения root».
 - Удалена просроченная HAOS/failover-схема и переходные пути выпуска; сохранён единый ordered mesh standby.
 
 ### Проверено

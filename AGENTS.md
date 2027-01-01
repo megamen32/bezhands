@@ -21,7 +21,6 @@ Only a separate, explicitly confirmed full-owner delegation permits issuing a ne
 - [GrepMesh](docs/components/GREPMESH.md) — поиск по разрешённым файлам и узлам.
 - [mesh-core](docs/components/MESH_CORE.md) — основа распределённых вычислительных задач и размещения.
 - [meshd](docs/components/MESHD.md) — сетевой демон идентичности, наблюдений и координации.
-- [Approval для macOS](docs/components/MACOS_APPROVAL.md) — локальное подтверждение команды через Touch ID.
 - [BezBrowser](docs/components/BEZBROWSER.md) — управление арендованной вкладкой браузера.
 - [Agent Herder](docs/components/RELATED.md) — запуск и координация агентских сессий.
 - [UserIO](docs/components/RELATED.md) — коммуникации и потребитель OCR.
