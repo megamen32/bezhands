@@ -8,7 +8,7 @@ import (
 
 func TestFullUnitDoesNotRestartOnMissingMemoryController(t *testing.T) {
 	l := layout{}
-	if !strings.Contains(l.hubUnitText(), "RestartPreventExitStatus=78\\n") {
+	if !strings.Contains(l.hubUnitText(), "RestartPreventExitStatus=78\n") {
 		t.Fatal("Full unit must not restart on permanent memory-controller failure")
 	}
 	if strings.Contains(l.shellmcpUnitText(), "RestartPreventExitStatus=78") {

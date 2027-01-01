@@ -13,8 +13,8 @@ func TestMemoryControllerList(t *testing.T) {
 		name, controllers string
 		want              bool
 	}{
-		{"dietpi", "cpuset cpu io pids\\n", false},
-		{"normal", "cpuset cpu io memory pids\\n", true},
+		{"dietpi", "cpuset cpu io pids\n", false},
+		{"normal", "cpuset cpu io memory pids\n", true},
 		{"only", "memory", true},
 		{"not a substring", "cpu memoryless pids", false},
 		{"empty", "", false},
