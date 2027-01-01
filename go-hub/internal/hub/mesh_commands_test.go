@@ -173,3 +173,42 @@ func TestLegacyMeshCommandAliasRespectsCurrentRoster(t *testing.T) {
 	pair.hub.ordered.signedRoster = nil
 	pair.call(t, 200, `"via":"https"`, 1, 4)
 }
+
+// This public read-only endpoint must report the same effective route even
+// when a mesh stream cannot be opened. No listener or live network is needed.
+func TestLegacyMeshCommandStatusRespectsCurrentRoster(t *testing.T) {
+	local, peer := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	pair := &meshPair{hub: peerTestHub(t, "caller-token", map[string]string{"shell:nodeB": "https://peer.invalid"})}
+	pair.hub.meshRouter = meshlink.NewRouter(filepath.Join(t.TempDir(), "absent.sock"))
+	pair.set(t, `{"mesh_command_routes":{"shell:nodeB":"`+peer+`"}}`)
+	check := func(want bool) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, meshCommandsPath, nil)
+		r.Header.Set("Authorization", "Bearer caller-token")
+		w := httptest.NewRecorder()
+		pair.hub.Handler().ServeHTTP(w, r)
+		if w.Code != 200 || strings.Contains(w.Body.String(), `"target":"shell:nodeB"`) != want {
+			t.Fatalf("want route=%v: %d %s", want, w.Code, w.Body)
+		}
+	}
+	check(true) // standalone compatibility
+	now := pair.hub.now().Unix()
+	roster := verifiedRoster{
+		Serial: 1, Issued: now - 1, Expires: now + 120, MaxStaleness: 120,
+		members: map[string]bool{local: true, peer: true},
+	}
+	pair.hub.ordered = &orderedControl{id: local, signedRoster: func() (verifiedRoster, error) {
+		return roster, nil
+	}}
+	check(true)
+	delete(roster.members, peer)
+	check(false)
+	roster.members[peer] = true
+	roster.Expires = now - 1
+	check(false)
+	roster.Expires = now + 120
+	delete(roster.members, local)
+	check(false)
+	pair.hub.ordered.signedRoster = nil
+	check(false)
+}
