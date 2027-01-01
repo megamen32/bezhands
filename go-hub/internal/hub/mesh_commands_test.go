@@ -147,3 +147,29 @@ func TestMeshCommandSettingsAndServiceRegistration(t *testing.T) {
 		t.Fatalf("%q", twice)
 	}
 }
+
+// The configured compatibility alias is not authority for an ordered Hub.
+// Exercise the actual ingress and count which synthetic transport received it.
+func TestLegacyMeshCommandAliasRespectsCurrentRoster(t *testing.T) {
+	pair := newMeshPair(t, true)
+	local, peer := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	now := pair.hub.now().Unix()
+	roster := verifiedRoster{
+		Serial: 1, Issued: now - 1, Expires: now + 120, MaxStaleness: 120,
+		members: map[string]bool{local: true, peer: true},
+	}
+	pair.hub.ordered = &orderedControl{id: local, signedRoster: func() (verifiedRoster, error) {
+		return roster, nil
+	}}
+	pair.call(t, 200, `"via":"mesh"`, 1, 0)
+	delete(roster.members, peer)
+	pair.call(t, 200, `"via":"https"`, 1, 1)
+	roster.members[peer] = true
+	roster.Expires = now - 1
+	pair.call(t, 200, `"via":"https"`, 1, 2)
+	roster.Expires = now + 120
+	delete(roster.members, local)
+	pair.call(t, 200, `"via":"https"`, 1, 3)
+	pair.hub.ordered.signedRoster = nil
+	pair.call(t, 200, `"via":"https"`, 1, 4)
+}
