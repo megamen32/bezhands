@@ -1605,6 +1605,18 @@ def write_last_check(path, problem):
     os.replace(pending,path)
 
 
+def release_files_pending(error):
+    """GitHub names a new release about a minute before it serves its files."""
+    return (isinstance(error, urllib.error.HTTPError) and error.code == 404
+            and '/releases/download/' in str(error.url))
+
+
+def check_problem(error):
+    if release_files_pending(error):
+        return 'выпуск объявлен, но его файлы на GitHub ещё не раздаются; следующая проверка попробует снова'
+    return str(error) or type(error).__name__
+
+
 def main(**options):
     """One run of update(), and its result for the node that asked for it."""
     if options.get('shadow') is not None or {'--check','--reconcile-only','-h','--help'} & set(sys.argv[1:]):
@@ -1614,8 +1626,11 @@ def main(**options):
     except BlockingIOError:
         raise  # The run that holds the lock writes the result.
     except Exception as error:
-        write_last_check(STATE/'last-check.json', str(error) or type(error).__name__)
-        raise
+        write_last_check(STATE/'last-check.json', check_problem(error))
+        if not release_files_pending(error):
+            raise
+        print(check_problem(error), file=sys.stderr)
+        return
     write_last_check(STATE/'last-check.json', problem)
 
 

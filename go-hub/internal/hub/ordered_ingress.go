@@ -108,6 +108,9 @@ type orderedObservation struct {
 	// ControlSource is the network's source id, stated in answers and never in
 	// a vote: a witness echoes the vote, and the previous version drops it.
 	ControlSource string `json:",omitempty"`
+	// Turns says that this Hub answers the question of its peers about their update.
+	// REMOVE_AFTER(1280): every member does from then on.
+	Turns bool `json:",omitempty"`
 }
 
 // agreementRefusal is why an ingress lookup must not name a writer from two

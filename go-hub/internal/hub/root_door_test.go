@@ -34,12 +34,14 @@ type rootFixture struct {
 	clock    atomic.Int64 // seconds ahead
 	door     string       // what the client announces
 	user     string
+	system   string
+	runsAs   string
 	children string // child servers with root, as the client names them
 }
 
 func newRootFixture(t *testing.T, dir string) *rootFixture {
 	t.Helper()
-	f := &rootFixture{t: t, door: "1", user: "agent"}
+	f := &rootFixture{t: t, door: "1", user: "agent", system: "linux", runsAs: "root"}
 	listener := httptest.NewUnstartedServer(nil)
 	origin := "http://localhost:" + listener.Listener.Addr().String()[strings.LastIndex(listener.Listener.Addr().String(), ":")+1:]
 	f.hub = New(Config{ConfigDir: dir, CtlToken: "ctl", ShellToken: "shell", AdminPassword: "password", OAuthClientSecret: "secret", PublicOrigin: origin, MCPResource: origin,
@@ -108,7 +110,7 @@ func (f *rootFixture) http(client *http.Client, method, path, bearer string, bod
 func (f *rootFixture) poll() map[string]any {
 	f.t.Helper()
 	query := url.Values{"timeout": {"0"}, "server_id": {"box"}, "public_key": {"box-key"}, "fingerprint": {"box-print"}, "build_version": {"1279"},
-		"default_user": {f.user}, "os": {"linux"}, "root_door": {f.door}, "runs_as": {"root"}, "root_children": {f.children}, "durable_accept": {"1"}, "protected_output": {"1"}, "local_filter": {"1"}}
+		"default_user": {f.user}, "os": {f.system}, "root_door": {f.door}, "runs_as": {f.runsAs}, "root_children": {f.children}, "durable_accept": {"1"}, "protected_output": {"1"}, "local_filter": {"1"}}
 	status, job := f.http(http.DefaultClient, http.MethodGet, "/queue/box?"+query.Encode(), strings.Repeat("x", 32), nil)
 	if status != http.StatusOK {
 		f.t.Fatalf("poll: HTTP %d %v", status, job)
@@ -526,8 +528,21 @@ func TestRootPageShowsNothingBeforeSignIn(t *testing.T) {
 	if len(outputRows(phone.state()["requests"])) != 1 {
 		t.Fatal("the phone does not see the request")
 	}
+	if status, _ := f.http(phone.browser, http.MethodGet, "/admin/api/overview", "", nil); status != http.StatusOK {
+		t.Fatalf("one passkey sign-in did not open the panel: HTTP %d", status)
+	}
+	// The long sign-in shows requests; the panel wants a fresh one.
+	site, _ := url.Parse(f.web.URL + "/admin/root/")
+	jar.SetCookies(site, []*http.Cookie{{Name: adminSessionCookieName, Path: "/", MaxAge: -1}})
 	if status, _ := f.http(phone.browser, http.MethodGet, "/admin/api/overview", "", nil); status == http.StatusOK {
-		t.Fatal("the sign-in of the root page opened the whole panel")
+		t.Fatal("the sign-in for requests alone opened the panel")
+	}
+	if len(outputRows(phone.state()["requests"])) != 1 {
+		t.Fatal("the requests are gone together with the panel")
+	}
+	f.http(phone.browser, http.MethodGet, "/admin/logout", "", nil)
+	if status, _ := f.http(phone.browser, http.MethodGet, "/admin/root/state", "", nil); status != http.StatusUnauthorized {
+		t.Fatalf("the requests stay open after signing out: HTTP %d", status)
 	}
 	req, _ := http.NewRequest(http.MethodPost, f.web.URL+"/admin/root/deny", strings.NewReader(`{"request":"x"}`))
 	req.Header.Set("Origin", "https://evil.example")
@@ -538,7 +553,8 @@ func TestRootPageShowsNothingBeforeSignIn(t *testing.T) {
 
 func TestRootAskingNeedsAClientThatKeepsTheDoor(t *testing.T) {
 	for name, change := range map[string]func(*rootFixture){
-		"an older client": func(f *rootFixture) { f.door = "" }, "root is the ordinary user": func(f *rootFixture) { f.user = "root" }} {
+		"an older client": func(f *rootFixture) { f.door = "" }, "root is the ordinary user": func(f *rootFixture) { f.user = "root" },
+		"nothing to give": func(f *rootFixture) { f.runsAs = "agent" }} {
 		t.Run(name, func(t *testing.T) {
 			f := newRootFixture(t, t.TempDir())
 			o := f.owner()
