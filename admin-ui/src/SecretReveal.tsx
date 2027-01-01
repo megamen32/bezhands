@@ -1,3 +1,4 @@
+import { type MessageKey, t } from "./i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import V2Dialog from "./V2Dialog";
 import { vault, type VaultFields } from "./vault";
@@ -12,7 +13,7 @@ const encode = (value: ArrayBuffer) => btoa(Array.from(new Uint8Array(value), (b
 
 async function passkey(request: PublicKey): Promise<VaultFields> {
   const credential = await navigator.credentials.get({ publicKey: { ...request, challenge: decode(request.challenge), allowCredentials: request.allowCredentials?.map((item) => ({ ...item, id: decode(item.id) })) } }) as PublicKeyCredential | null;
-  if (!credential) throw new Error("no credential");
+  if (!credential) throw new Error(t("secretReveal.no-credential"));
   const response = credential.response as AuthenticatorAssertionResponse;
   return { assertion: { id: credential.id, rawId: encode(credential.rawId), type: credential.type, response: {
     clientDataJSON: encode(response.clientDataJSON), authenticatorData: encode(response.authenticatorData), signature: encode(response.signature),
@@ -22,15 +23,15 @@ async function passkey(request: PublicKey): Promise<VaultFields> {
 export default function SecretReveal({ reference, name, onClose }: { reference: string; name: string; onClose: () => void }) {
   const [proof, setProof] = useState<Proof | null>(null);
   const [value, setValue] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [copied, setCopied] = useState("");
+  const [error, setError] = useState<MessageKey | null>(null);
+  const [copied, setCopied] = useState<MessageKey | null>(null);
   const [busy, setBusy] = useState(false);
   const password = useRef<HTMLInputElement>(null);
   const code = useRef<HTMLInputElement>(null);
 
   const begin = useCallback(async () => {
     try { setProof(await vault<Proof>("reveal_begin", { ref: reference })); }
-    catch { setProof(null); setError("Хаб не может сейчас проверить вход. Откройте панель по https и войдите в неё паролем."); }
+    catch { setProof(null); setError("secretReveal.proof-unavailable"); }
   }, [reference]);
   useEffect(() => { void begin(); }, [begin]);
   useEffect(() => {
@@ -39,8 +40,8 @@ export default function SecretReveal({ reference, name, onClose }: { reference: 
     return () => window.clearTimeout(timer);
   }, [value, onClose]);
 
-  async function show(fields: VaultFields | Promise<VaultFields>, refusal: string) {
-    setBusy(true); setError("");
+  async function show(fields: VaultFields | Promise<VaultFields>, refusal: MessageKey) {
+    setBusy(true); setError(null);
     try { setValue((await vault<{ value: string }>("reveal", { ref: reference, ...await fields })).value); }
     catch {
       // A refused proof is spent, the next try needs a new one.
@@ -48,27 +49,27 @@ export default function SecretReveal({ reference, name, onClose }: { reference: 
     } finally { setBusy(false); }
   }
   async function copy() {
-    try { await navigator.clipboard.writeText(value ?? ""); setCopied("Скопировано"); }
-    catch { setCopied("Не скопировалось, выделите значение вручную"); }
+    try { await navigator.clipboard.writeText(value ?? ""); setCopied("secretReveal.copied"); }
+    catch { setCopied("secretReveal.copy-failed"); }
   }
 
   return <V2Dialog title={name} busy={busy} onClose={onClose}>
-    {error && <p className="v2-error" role="alert">{error}</p>}
+    {error && <p className="v2-error" role="alert">{t(error)}</p>}
     {value !== null ? <div className="v2-form">
-      <label>Значение<textarea aria-label="Значение секрета" readOnly rows={Math.min(8, value.split("\n").length)} value={value} spellCheck={false} /></label>
-      <p className="v2-muted">Скроется само через минуту.</p>
-      <div className="v2-dialog-actions"><span role="status" className="v2-muted">{copied}</span><button className="v2-button" type="button" onClick={onClose}>Скрыть</button><button className="v2-button v2-primary" type="button" onClick={() => void copy()}>Копировать</button></div>
-    </div> : proof?.publicKey ? <div className="v2-form"><p>Подтвердите, что это вы.</p>
-      <div className="v2-dialog-actions"><button className="v2-button v2-primary" type="button" disabled={busy} onClick={() => void show(passkey(proof.publicKey!), "Ключ входа не подтвердил просмотр. Попробуйте ещё раз.")}>Подтвердить ключом входа</button></div>
-    </div> : proof?.code === "missing" ? <p>Хаб требует второй фактор, а он ещё не настроен. Настройте его в разделе <a href="#security">«Безопасность»</a>.</p>
+      <label>{t("secretForm.value")}<textarea aria-label={t("secretReveal.secret-value")} readOnly rows={Math.min(8, value.split("\n").length)} value={value} spellCheck={false} /></label>
+      <p className="v2-muted">{t("secretReveal.auto-hide")}</p>
+      <div className="v2-dialog-actions"><span role="status" className="v2-muted">{copied && t(copied)}</span><button className="v2-button" type="button" onClick={onClose}>{t("secretReveal.hide")}</button><button className="v2-button v2-primary" type="button" onClick={() => void copy()}>{t("secretReveal.copy")}</button></div>
+    </div> : proof?.publicKey ? <div className="v2-form"><p>{t("secretReveal.verify")}</p>
+      <div className="v2-dialog-actions"><button className="v2-button v2-primary" type="button" disabled={busy} onClick={() => void show(passkey(proof.publicKey!), "secretReveal.passkey-denied")}>{t("secretReveal.use-passkey")}</button></div>
+    </div> : proof?.code === "missing" ? <p>{t("secretReveal.mfa-required")} <a href="#security">{t("secretReveal.set-up-mfa")}</a></p>
       : proof?.password ? <form className="v2-form" autoComplete="off" onSubmit={(event) => {
         event.preventDefault();
-        void show({ password: password.current!.value, ...(proof.code ? { code: code.current!.value } : {}) }, proof.code ? "Пароль или код не подошёл. Попробуйте ещё раз." : "Пароль не подошёл. Попробуйте ещё раз.");
+        void show({ password: password.current!.value, ...(proof.code ? { code: code.current!.value } : {}) }, proof.code ? "secretReveal.code-denied" : "secretReveal.password-denied");
         password.current!.value = ""; if (code.current) code.current.value = "";
       }}>
-        <label>Пароль, с которым вы входите в эту панель<input ref={password} type="password" name="password" autoComplete="current-password" required autoFocus /></label>
-        {proof.code && <label>Код из приложения<input ref={code} name="code" inputMode="numeric" autoComplete="one-time-code" required /></label>}
-        <div className="v2-dialog-actions"><button className="v2-button" type="button" onClick={onClose}>Отмена</button><button className="v2-button v2-primary" disabled={busy}>Показать</button></div>
-      </form> : !error && <p role="status" className="v2-muted">Готовлю проверку…</p>}
+        <label>{t("secretReveal.password")}<input ref={password} type="password" name="password" autoComplete="current-password" required autoFocus /></label>
+        {proof.code && <label>{t("secretReveal.code")}<input ref={code} name="code" inputMode="numeric" autoComplete="one-time-code" required /></label>}
+        <div className="v2-dialog-actions"><button className="v2-button" type="button" onClick={onClose}>{t("secretForm.cancel")}</button><button className="v2-button v2-primary" disabled={busy}>{t("secretReveal.show")}</button></div>
+      </form> : !error && <p role="status" className="v2-muted">{t("secretReveal.preparing")}</p>}
   </V2Dialog>;
 }

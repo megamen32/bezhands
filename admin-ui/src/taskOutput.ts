@@ -1,3 +1,4 @@
+import { CopyError } from "./i18n";
 export type TaskOutputStream = "stdout" | "stderr";
 export type TaskOutputInput = { stream: TaskOutputStream; action: "download_begin" | "download_chunk" | "download_abort"; transfer_id?: string; offset?: number; max_bytes?: number };
 export type OutputSnapshot = { transferId: string; size: number; sha256: string | null; expiresAt?: number };
@@ -30,29 +31,29 @@ export function outputPendingTask(value: unknown): string | null {
 }
 export function assertOutputSuccess(value: unknown) {
   if (envelopes(value).some(row => row.isError === true || ["failed", "error", "cancelled"].includes(String(row.status)) || typeof row.error === "string" && row.error !== "")) {
-    throw new Error("Исполнитель не смог прочитать сохранённый вывод.");
+    throw new CopyError("taskOutput.runner-failed");
   }
 }
 export function outputTransfer(value: unknown): Record<string, unknown> {
   const rows = envelopes(value);
   assertOutputSuccess(value);
   const found = rows.find(row => typeof row.transfer_id === "string");
-  if (!found) throw new Error("Нет подтверждённого результата чтения файла.");
+  if (!found) throw new CopyError("taskOutput.unconfirmed-read");
   return found;
 }
 export function parseOutputSnapshot(value: unknown): OutputSnapshot {
   const row = outputTransfer(value);
-  if (typeof row.transfer_id !== "string" || !row.transfer_id || typeof row.size !== "number" || !Number.isSafeInteger(row.size) || row.size < 0) throw new Error("Некорректный снимок вывода.");
+  if (typeof row.transfer_id !== "string" || !row.transfer_id || typeof row.size !== "number" || !Number.isSafeInteger(row.size) || row.size < 0) throw new CopyError("taskOutput.invalid-snapshot");
   const expiresAt = typeof row.expires_at === "string" ? Date.parse(row.expires_at) : NaN;
   return { transferId: row.transfer_id, size: row.size, sha256: typeof row.sha256 === "string" && /^[0-9a-f]{64}$/.test(row.sha256) ? row.sha256 : null, ...(Number.isFinite(expiresAt) ? { expiresAt } : {}) };
 }
 export function decodeOutputChunk(value: unknown, snapshot: OutputSnapshot, offset: number, limit: number) {
   const row = outputTransfer(value);
-  if (row.transfer_id !== snapshot.transferId || row.offset !== offset || typeof row.data_base64 !== "string" || row.data_base64.length > Math.ceil(limit / 3) * 4) throw new Error("Часть вывода не соответствует запросу.");
+  if (row.transfer_id !== snapshot.transferId || row.offset !== offset || typeof row.data_base64 !== "string" || row.data_base64.length > Math.ceil(limit / 3) * 4) throw new CopyError("taskOutput.chunk-mismatch");
   let binary: string;
-  try { binary = atob(row.data_base64); } catch { throw new Error("Повреждённая часть вывода."); }
+  try { binary = atob(row.data_base64); } catch { throw new CopyError("taskOutput.corrupt-chunk"); }
   const end = offset + binary.length;
-  if (btoa(binary) !== row.data_base64 || binary.length > limit || end > snapshot.size || row.next_offset !== end || row.eof !== (end === snapshot.size) || binary.length === 0 && end !== snapshot.size) throw new Error("Неполная часть вывода.");
+  if (btoa(binary) !== row.data_base64 || binary.length > limit || end > snapshot.size || row.next_offset !== end || row.eof !== (end === snapshot.size) || binary.length === 0 && end !== snapshot.size) throw new CopyError("taskOutput.incomplete-chunk");
   const bytes = new Uint8Array(new ArrayBuffer(binary.length));
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return { bytes, nextOffset: end, eof: end === snapshot.size, sha256: typeof row.chunk_sha256 === "string" && /^[0-9a-f]{64}$/.test(row.chunk_sha256) ? row.chunk_sha256 : null };

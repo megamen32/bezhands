@@ -24,7 +24,7 @@ it("shows the command itself, who ran it and which machine did not answer", asyn
   expect(within(row).getByText(/Codex · alpha · чат chat-one/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /make test/ })).toHaveTextContent("код 2");
   expect(screen.getByText(/не на связи/)).toHaveTextContent("gamma");
-  expect(screen.getByText(/1.0 МБ из 250.0 МБ/)).toBeInTheDocument();
+  expect(screen.getByText(/1,0 МБ из 250,0 МБ/)).toBeInTheDocument();
 });
 
 it("opens the full request and narrows the list to one connection", async () => {

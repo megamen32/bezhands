@@ -1,3 +1,4 @@
+import { locale, number, t, type MessageKey } from "./i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorNotice, PageHeader, StatusBadge } from "./ui/Primitives";
 import { getTaskReceipt, parseConnectionNames, type ConnectionName } from "./api";
@@ -33,9 +34,9 @@ function compactGroups(lane: Lane): CompactGroup[] {
 type Period = 15 | 60 | 360 | 1440;
 
 const storageKey = "gptadmin:activity:hidden-clients:v1";
-const periods: { value: Period; label: string }[] = [
-  { value: 15, label: "15 минут" }, { value: 60, label: "1 час" },
-  { value: 360, label: "6 часов" }, { value: 1440, label: "24 часа" },
+const periods: { value: Period; label: MessageKey }[] = [
+  { value: 15, label: "activity.15-minutes" }, { value: 60, label: "activity.one-hour" },
+  { value: 360, label: "activity.six-hours" }, { value: 1440, label: "activity.24-hours" },
 ];
 
 function textValue(value: unknown): string {
@@ -51,7 +52,7 @@ function clientOf(event: AuditEntry): string {
   return field(event, "client_id") || field(event, "actor") || field(event, "subject") || "unattributed";
 }
 // Callers that are no connection: the owner in this panel and the command line on the Hub machine.
-const actorLabels: Record<string, string> = { admin_session: "Вы, в этой панели", legacy_ctl: "Командная строка хаба", "legacy-ctl": "Командная строка хаба", unattributed: "Без подключения" };
+const actorLabels: Partial<Record<string, MessageKey>> = { admin_session: "activity.you", legacy_ctl: "activity.hub-cli", "legacy-ctl": "activity.hub-cli", unattributed: "activity.no-connection" };
 // The Hub sends today's names; an event keeps the name from the time of the call for connections that are gone.
 function connectionNames(events: AuditEntry[], current: Record<string, ConnectionName>): Map<string, string> {
   const names = new Map(Object.entries(current).map(([id, value]) => [id, value.name]));
@@ -63,7 +64,7 @@ function connectionNames(events: AuditEntry[], current: Record<string, Connectio
 }
 function chatOf(event: AuditEntry): string {
   const session = field(event, "caller_session"), account = field(event, "caller_account");
-  return [field(event, "caller_client"), session && "чат " + session.slice(0, 8), account && "аккаунт " + account.slice(0, 8)].filter(Boolean).join(" · ");
+  return [field(event, "caller_client"), session && t("callLog.chat", { id: session.slice(0, 8) }), account && t("activity.account", { id: account.slice(0, 8) })].filter(Boolean).join(" · ");
 }
 function timestamp(value: unknown): number {
   if (typeof value === "number") return value < 1e12 ? value * 1000 : value;
@@ -73,16 +74,20 @@ function timestamp(value: unknown): number {
   }
   return typeof value === "string" ? Date.parse(value) : NaN;
 }
-function timeLabel(value: number): string {
-  return Number.isFinite(value) ? new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(value) : "—";
+function requestCount(count: number): string {
+  return plural(count, t("activity.request-one"), t("activity.request-few"), t("activity.request-many"));
+}
+function timeLabel(value: number, withSeconds = true): string {
+  return Number.isFinite(value) ? new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit", second: withSeconds ? "2-digit" : undefined }).format(value) : "—";
 }
 function dateLabel(value: number): string {
-  return Number.isFinite(value) ? new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "medium" }).format(value) : "—";
+  return Number.isFinite(value) ? new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "medium" }).format(value) : "—";
 }
+const decimal = (value: number) => number(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 function durationLabel(ms: number): string {
-  if (ms < 1000) return String(Math.max(0, Math.round(ms))) + " мс";
-  if (ms < 60000) return (ms / 1000).toFixed(1) + " с";
-  return (ms / 60000).toFixed(1) + " мин";
+  if (ms < 1000) return t("units.ms", { value: Math.max(0, Math.round(ms)) });
+  if (ms < 60000) return t("units.seconds", { value: decimal(ms / 1000) });
+  return t("units.minutes", { value: decimal(ms / 60000) });
 }
 function isJobId(value: string): boolean {
   return value !== "" && value !== "none" && value !== "inline";
@@ -199,7 +204,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
         fetch("/admin/api/audit?" + parameters(0), { credentials: "same-origin", signal }),
         fetch("/admin/api/jobs?limit=300", { credentials: "same-origin", signal }).catch(() => null),
       ]);
-      if (!response.ok) throw new Error("Hub вернул HTTP " + response.status);
+      if (!response.ok) throw new Error(t("api.http-status", { status: response.status }));
       const result = await response.json() as AuditPage;
       let recentJobs: JobEntry[] = [];
       if (jobResponse?.ok) {
@@ -215,7 +220,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
       setNow(origin.current);
     } catch (caught) {
       if (!signal?.aborted && requestGeneration.current === generation && (caught as Error).name !== "AbortError") {
-        setError(caught instanceof Error ? caught.message : "Не удалось загрузить операции");
+        setError(caught instanceof Error ? caught.message : t("activity.load-failed"));
       }
     } finally {
       if (!signal?.aborted && requestGeneration.current === generation) setLoading(false);
@@ -238,11 +243,11 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
     const generation = requestGeneration.current;
     try {
       const response = await fetch("/admin/api/audit?" + parameters(entries.length), { credentials: "same-origin" });
-      if (!response.ok) throw new Error("Hub вернул HTTP " + response.status);
+      if (!response.ok) throw new Error(t("api.http-status", { status: response.status }));
       const data = await response.json() as AuditPage;
       if (generation === requestGeneration.current) setEntries((previous) => [...previous, ...(data.events ?? [])]);
     } catch (caught) {
-      if (generation === requestGeneration.current) setError(caught instanceof Error ? caught.message : "Не удалось загрузить историю");
+      if (generation === requestGeneration.current) setError(caught instanceof Error ? caught.message : t("activity.history-failed"));
     } finally { setMoreLoading(false); }
   };
 
@@ -274,7 +279,10 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
     Object.entries(clients).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
   [clients]);
   const names = useMemo(() => connectionNames(entries, currentNames), [entries, currentNames]);
-  const labelClient = (client: string) => names.get(client) ?? actorLabels[client] ?? client;
+  const labelClient = (client: string) => {
+    const key = actorLabels[client];
+    return names.get(client) ?? (key ? t(key) : client);
+  };
   const enabledClients = clientChoices.filter(([name]) => !hidden.includes(name)).length;
   const errorCount = operations.filter((op) => op.outcome === "error").length;
   const related = useMemo(() => {
@@ -296,78 +304,78 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
       const data = await getTaskReceipt(op.jobId);
       if (detailGeneration.current === generation) setJobDetail(data);
     } catch (caught) {
-      if (detailGeneration.current === generation) setDetailError(caught instanceof Error ? caught.message : "Данные задачи недоступны");
+      if (detailGeneration.current === generation) setDetailError(caught instanceof Error ? caught.message : t("activity.job-unavailable"));
     } finally { if (detailGeneration.current === generation) setDetailLoading(false); }
   }, []);
 
   return <div className="page-shell activity-page">
-    <PageHeader title={mode === "requests" ? "Запросы" : "Таймлайн"}
-      description={mode === "requests" ? "Каждое обращение к хабу: кто, что и куда." : "Когда и какие подключения обращались к хабу. Близкие по времени запросы собраны в группы."}
-      actions={<><StatusBadge state={error ? "error" : "ready"}>{loading ? "Синхронизация…" : live ? "Авто · 15 с" : "Авто выключено"}</StatusBadge><button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>Обновить</button></>} />
-    <div className="activity-stats" aria-label="Сводка">
-      <div><span>Всего запросов</span><strong>{total.toLocaleString("ru-RU")}</strong></div>
-      <div><span>Показано</span><strong>{operations.length.toLocaleString("ru-RU")}</strong></div>
-      <div><span>Отказов и сбоев запроса</span><strong>{errorCount}</strong></div>
-      <div><span>Подключений выбрано</span><strong>{enabledClients} / {clientChoices.length}</strong></div>
+    <PageHeader title={mode === "requests" ? t("nav.requests") : t("nav.timeline")}
+      description={mode === "requests" ? t("activity.requests-description") : t("activity.timeline-description")}
+      actions={<><StatusBadge state={error ? "error" : "ready"}>{loading ? t("activity.syncing") : live ? t("activity.live") : t("activity.live-off")}</StatusBadge><button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>{t("operations.refresh")}</button></>} />
+    <div className="activity-stats" aria-label={t("activity.summary")}>
+      <div><span>{t("activity.total-requests")}</span><strong>{total.toLocaleString(locale())}</strong></div>
+      <div><span>{t("activity.shown")}</span><strong>{operations.length.toLocaleString(locale())}</strong></div>
+      <div><span>{t("activity.failed")}</span><strong>{number(errorCount)}</strong></div>
+      <div><span>{t("activity.selected")}</span><strong>{number(enabledClients)} / {number(clientChoices.length)}</strong></div>
     </div>
     <div className="activity-controls card">
       <div className="activity-control-line">
-        <label>Период <select value={period} onChange={(e) => setPeriod(Number(e.target.value) as Period)}>{periods.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}</select></label>
-        <label>Тип <select value={scope} onChange={(e) => setScope(e.target.value as "calls" | "all")}><option value="calls">Вызовы инструментов</option><option value="all">Все события журнала</option></select></label>
-        <label>Результат <select value={outcome} onChange={(e) => setOutcome(e.target.value)}><option value="all">Любой</option><option value="ok">Успешные и активные</option><option value="error">Ошибки и отказы</option></select></label>
-        <label className="activity-live"><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> Автообновление</label>
+        <label>{t("activity.period")} <select value={period} onChange={(e) => setPeriod(Number(e.target.value) as Period)}>{periods.map((entry) => <option key={entry.value} value={entry.value}>{t(entry.label)}</option>)}</select></label>
+        <label>{t("activity.type")} <select value={scope} onChange={(e) => setScope(e.target.value as "calls" | "all")}><option value="calls">{t("activity.tool-calls")}</option><option value="all">{t("activity.all-events")}</option></select></label>
+        <label>{t("operations.result")} <select value={outcome} onChange={(e) => setOutcome(e.target.value)}><option value="all">{t("activity.any")}</option><option value="ok">{t("activity.successful-and-active")}</option><option value="error">{t("activity.failed-only")}</option></select></label>
+        <label className="activity-live"><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> {t("console.auto-refresh")}</label>
       </div>
       <form className="activity-search" onSubmit={(e) => { e.preventDefault(); setQuery(search.trim()); }}>
-        <input aria-label="Поиск по операциям" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Инструмент, сервер, trace ID, клиент…" />
-        <button className="button primary" type="submit">Найти</button>
-        {(query || search) && <button className="button secondary" type="button" onClick={() => { setQuery(""); setSearch(""); }}>Сбросить</button>}
+        <input aria-label={t("activity.search")} value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("activity.search-placeholder")} />
+        <button className="button primary" type="submit">{t("audit.find")}</button>
+        {(query || search) && <button className="button secondary" type="button" onClick={() => { setQuery(""); setSearch(""); }}>{t("audit.reset")}</button>}
       </form>
       <details className="activity-client-selector">
-        <summary><strong>Подключения</strong><span>{enabledClients} из {clientChoices.length} · скрытые не учитываются сервером</span></summary>
+        <summary><strong>{t("nav.connections")}</strong><span>{t("activity.selected-users", { shown: enabledClients, total: clientChoices.length })}</span></summary>
         <div className="activity-client-actions">
-          <button type="button" onClick={() => setHidden([])}>Выбрать всех</button>
-          <button type="button" onClick={() => setHidden(clientChoices.map(([name]) => name))}>Снять все</button>
+          <button type="button" onClick={() => setHidden([])}>{t("activity.select-all")}</button>
+          <button type="button" onClick={() => setHidden(clientChoices.map(([name]) => name))}>{t("activity.clear-all")}</button>
         </div>
         {clientChoices.length ? <div className="activity-client-grid">{clientChoices.map(([client, count]) =>
           <label key={client} className="activity-client-choice">
             <input type="checkbox" checked={!hidden.includes(client)} onChange={(e) =>
               setHidden((current) => e.target.checked ? current.filter((name) => name !== client) : [...current, client])
             } />
-            <span title={client}>{labelClient(client)}</span><small>{count}</small>
+            <span title={client}>{labelClient(client)}</span><small>{number(count)}</small>
           </label>
-        )}</div> : <p className="muted-help">За выбранный период запросов не было.</p>}
+        )}</div> : <p className="muted-help">{t("activity.no-requests")}</p>}
       </details>
     </div>
     <ErrorNotice message={error} />
     <div className="activity-view-header">
-      <div className="activity-segment" role="group" aria-label="Вид операций">
-        <button type="button" className={layout === "timeline" && !parallel ? "chosen" : ""} aria-pressed={layout === "timeline" && !parallel} onClick={() => { setLayout("timeline"); setParallel(false); }}>Компактно</button>
-        <button type="button" className={layout === "timeline" && parallel ? "chosen" : ""} aria-pressed={layout === "timeline" && parallel} onClick={() => { setLayout("timeline"); setParallel(true); setCluster([]); }}>Параллельные</button>
-        <button type="button" className={layout === "list" ? "chosen" : ""} aria-pressed={layout === "list"} onClick={() => setLayout("list")}>Список</button>
+      <div className="activity-segment" role="group" aria-label={t("activity.view")}>
+        <button type="button" className={layout === "timeline" && !parallel ? "chosen" : ""} aria-pressed={layout === "timeline" && !parallel} onClick={() => { setLayout("timeline"); setParallel(false); }}>{t("activity.compact")}</button>
+        <button type="button" className={layout === "timeline" && parallel ? "chosen" : ""} aria-pressed={layout === "timeline" && parallel} onClick={() => { setLayout("timeline"); setParallel(true); setCluster([]); }}>{t("activity.parallel")}</button>
+        <button type="button" className={layout === "list" ? "chosen" : ""} aria-pressed={layout === "list"} onClick={() => setLayout("list")}>{t("activity.list")}</button>
       </div>
-      <div className="activity-legend"><span><i className="ok" /> Принято</span><span><i className="error" /> Отказ или сбой</span><span><i className="running" /> Выполняется</span></div>
+      <div className="activity-legend"><span><i className="ok" /> {t("activity.accepted")}</span><span><i className="error" /> {t("activity.denied-or-failed")}</span><span><i className="running" /> {t("activity.in-progress")}</span></div>
     </div>
-    {layout === "timeline" && !parallel && <p className="activity-compact-help">Одна компактная полоса на клиента. Близкие вызовы сгруппированы: нажмите на число, чтобы увидеть каждый. Полные длительности доступны в режиме «Параллельные».</p>}
-    {cluster.length > 0 && <section className="card activity-cluster-detail" aria-label="Операции группы">
-      <div><strong>{plural(cluster.length, "запрос", "запроса", "запросов")}</strong><button type="button" onClick={() => setCluster([])}>Закрыть группу</button></div>
+    {layout === "timeline" && !parallel && <p className="activity-compact-help">{t("activity.compact-help")}</p>}
+    {cluster.length > 0 && <section className="card activity-cluster-detail" aria-label={t("activity.cluster")}>
+      <div><strong>{requestCount(cluster.length)}</strong><button type="button" onClick={() => setCluster([])}>{t("activity.close-cluster")}</button></div>
       {cluster.map((item) => <button key={item.id} className="activity-cluster-item" type="button" onClick={() => void select(item)}>
         <time>{timeLabel(item.time)}</time><strong>{item.tool}</strong><span>{item.target}</span>
       </button>)}
     </section>}
     <div className={selected ? "activity-content has-detail" : "activity-content"}>
       <section className="card activity-visual">
-        {layout === "timeline" && <div className="activity-scroll-controls" aria-label="Горизонтальная прокрутка">
-          <button type="button" aria-label="Таймлайн влево" disabled={scrollLeft <= 0} onClick={() => moveTimeline(scrollLeft - 400)}>←</button>
-          <input type="range" aria-label="Положение таймлайна" min={0} max={scrollMax} value={scrollLeft} disabled={scrollMax === 0} onChange={(event) => moveTimeline(Number(event.target.value))} />
-          <button type="button" aria-label="Таймлайн вправо" disabled={scrollLeft >= scrollMax} onClick={() => moveTimeline(scrollLeft + 400)}>→</button>
+        {layout === "timeline" && <div className="activity-scroll-controls" aria-label={t("activity.scroll")}>
+          <button type="button" aria-label={t("activity.scroll-left")} disabled={scrollLeft <= 0} onClick={() => moveTimeline(scrollLeft - 400)}>←</button>
+          <input type="range" aria-label={t("activity.scroll-position")} min={0} max={scrollMax} value={scrollLeft} disabled={scrollMax === 0} onChange={(event) => moveTimeline(Number(event.target.value))} />
+          <button type="button" aria-label={t("activity.scroll-right")} disabled={scrollLeft >= scrollMax} onClick={() => moveTimeline(scrollLeft + 400)}>→</button>
         </div>}
-        {layout === "timeline" ? <div className="activity-scroll" ref={scrollRef} onScroll={(event) => setScrollLeft(event.currentTarget.scrollLeft)} tabIndex={0} aria-label="Прокручиваемый таймлайн операций">
+        {layout === "timeline" ? <div className="activity-scroll" ref={scrollRef} onScroll={(event) => setScrollLeft(event.currentTarget.scrollLeft)} tabIndex={0} aria-label={t("activity.scroll-area")}>
           <div className="activity-board" style={{ width: width + 192 }}>
-            <div className="activity-axis"><div className="activity-axis-client">Подключение</div><div className="activity-axis-ticks" style={{ width }}>
-              {Array.from({ length: 7 }, (_, i) => <span key={i} style={{ left: (i / 6 * 100) + "%" }}>{timeLabel(start + (now - start) * i / 6).slice(0, 5)}</span>)}
+            <div className="activity-axis"><div className="activity-axis-client">{t("nav.connection")}</div><div className="activity-axis-ticks" style={{ width }}>
+              {Array.from({ length: 7 }, (_, i) => <span key={i} style={{ left: (i / 6 * 100) + "%" }}>{timeLabel(start + (now - start) * i / 6, false)}</span>)}
             </div></div>
             {lanes.map((lane) => <div className="activity-lane" key={lane.client} style={{ minHeight: parallel ? 20 + lane.tracks * 32 : 96 }}>
-              <div className="activity-lane-label"><strong title={lane.client}>{labelClient(lane.client)}</strong><small>{plural(lane.items.length, "запрос", "запроса", "запросов")}</small></div>
+              <div className="activity-lane-label"><strong title={lane.client}>{labelClient(lane.client)}</strong><small>{requestCount(lane.items.length)}</small></div>
               <div className="activity-lane-track" style={{ width }}>
                 {Array.from({ length: 7 }, (_, i) => <div className="activity-gridline" key={i} style={{ left: (i / 6 * 100) + "%" }} />)}
                 {parallel ? lane.items.map(({ item, x, width: span, track }) => <button
@@ -379,65 +387,65 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
                   key={group.key} type="button" className={"activity-mark activity-cluster " + group.outcome}
                   style={{ left: group.x, top: 8 + (group.outcome === "ok" ? 0 : group.outcome === "error" ? 1 : 2) * 26, width: 24 }}
                   title={group.items.map((item) => item.tool + " · " + timeLabel(item.time)).join("\n")}
-                  aria-label={group.items.length === 1 ? group.items[0].tool + " — " + labelClient(lane.client) + " — " + timeLabel(group.items[0].time) : plural(group.items.length, "запрос", "запроса", "запросов") + " — " + labelClient(lane.client)}
+                  aria-label={group.items.length === 1 ? group.items[0].tool + " — " + labelClient(lane.client) + " — " + timeLabel(group.items[0].time) : requestCount(group.items.length) + " — " + labelClient(lane.client)}
                   onClick={() => { if (group.items.length === 1) { setCluster([]); void select(group.items[0]); } else setCluster(group.items); }}>
-                  {group.items.length > 1 ? group.items.length : "·"}
+                  {group.items.length > 1 ? number(group.items.length) : "·"}
                 </button>)}
               </div>
             </div>)}
-            {!lanes.length && <div className="activity-empty">По текущим фильтрам нет записанных операций.</div>}
+            {!lanes.length && <div className="activity-empty">{t("activity.empty")}</div>}
           </div>
         </div> :
           <div className="activity-rows activity-request-table">
             <div className="activity-request-head" aria-hidden="true">
-              <span>Время</span><span>Статус</span><span>Подключение</span><span>Действие</span><span>Где</span><span>Длительность</span>
+              <span>{t("activity.time")}</span><span>{t("activity.status")}</span><span>{t("nav.connection")}</span><span>{t("operations.action")}</span><span>{t("callLog.where")}</span><span>{t("callLog.duration")}</span>
             </div>
             {operations.map((item) => <button className={"activity-request-row " + (selected?.id === item.id ? "active" : "")} key={item.id} type="button" onClick={() => void select(item)}>
               <time className="activity-request-time" title={dateLabel(item.time)}>{timeLabel(item.time)}</time>
-              <span className={"activity-request-status " + item.outcome}>{field(item.event, "status") || (item.outcome === "running" ? "Выполняется" : "—")}</span>
+              <span className={"activity-request-status " + item.outcome}>{field(item.event, "status") || (item.outcome === "running" ? t("activity.in-progress") : "—")}</span>
               <span className="activity-request-client" title={item.client}>{labelClient(item.client)}</span>
-              <span className="activity-request-tool">{item.tool}<small>{field(item.event, "trace_id") ? "Trace: " + field(item.event, "trace_id").slice(0, 16) : ""}</small></span>
+              <span className="activity-request-tool">{item.tool}<small>{field(item.event, "trace_id") ? t("activity.trace", { id: field(item.event, "trace_id").slice(0, 16) }) : ""}</small></span>
               <span className="activity-request-target">{item.target}</span>
               <span className="activity-request-time">{item.end > item.time ? durationLabel(item.end - item.time) : "—"}</span>
             </button>)}
-            {!operations.length && <div className="activity-empty">По текущим фильтрам нет записанных операций.</div>}
+            {!operations.length && <div className="activity-empty">{t("activity.empty")}</div>}
           </div>}
-        <div className="activity-footer"><span>Отображается {operations.length} из {total} доступных по условиям. Длительность показывается только при наличии времени выполнения задачи.</span>
-          {entries.length < total && <button type="button" className="button secondary" disabled={moreLoading || loading} onClick={() => void loadMore()}>{moreLoading ? "Загрузка…" : "Загрузить ещё"}</button>}
+        <div className="activity-footer"><span>{t("activity.footer", { shown: operations.length, total })}</span>
+          {entries.length < total && <button type="button" className="button secondary" disabled={moreLoading || loading} onClick={() => void loadMore()}>{moreLoading ? t("secrets.loading") : t("activity.more")}</button>}
         </div>
       </section>
-      {selected && <aside className="card activity-detail" aria-label="Детали операции">
-        <div className="activity-detail-top"><span className={"activity-pill " + selected.outcome}>{selected.outcome === "ok" ? "Принято" : selected.outcome === "running" ? "Выполняется" : "Ошибка / отказ"}</span><button type="button" className="text-button" onClick={() => { detailGeneration.current++; setSelected(null); }}>Закрыть ×</button></div>
+      {selected && <aside className="card activity-detail" aria-label={t("activity.detail")}>
+        <div className="activity-detail-top"><span className={"activity-pill " + selected.outcome}>{selected.outcome === "ok" ? t("activity.accepted") : selected.outcome === "running" ? t("activity.in-progress") : t("activity.error-or-denial")}</span><button type="button" className="text-button" onClick={() => { detailGeneration.current++; setSelected(null); }}>{t("activity.close-detail")}</button></div>
         <h2>{selected.tool}</h2>
         <dl className="activity-facts">
-          <div><dt>Кто вызывает</dt><dd>{labelClient(selected.client)}</dd></div>
-          {field(selected.event,"connection_id") && <div><dt>Подключение</dt><dd><a href={"#clients?client=" + encodeURIComponent(field(selected.event,"connection_id"))}>Открыть: {labelClient(selected.client)}</a></dd></div>}
-          <div><dt>Чат (со слов клиента, не проверено)</dt><dd title={field(selected.event,"caller_session")}>{chatOf(selected.event) || "Не сообщён"}</dd></div>
-          <div><dt>Имя профиля при запуске</dt><dd>{field(selected.event,"profile_name") || "не записано"}</dd></div>
-          {field(selected.event,"pid") && <div><dt>Процесс</dt><dd>{field(selected.event,"server")} · PID {field(selected.event,"pid")} · {dateLabel(Number(field(selected.event,"process_started_at_ms")))}</dd></div>}
-          <div><dt>Откуда (actor)</dt><dd>{field(selected.event, "actor") || "Не записано"}</dd></div>
-          <div><dt>Куда</dt><dd>{selected.target}</dd></div>
-          <div><dt>Когда</dt><dd>{dateLabel(selected.time)}</dd></div>
-          <div><dt>Длительность</dt><dd>{selected.end > selected.time ? durationLabel(selected.end - selected.time) : "Не измерялась"}</dd></div>
-          <div><dt>HTTP-статус</dt><dd>{field(selected.event, "status") || "Не записан"}</dd></div>
-          <div><dt>Решение политики</dt><dd>{field(selected.event, "policy_decision") || "—"}</dd></div>
-          <div><dt>Профиль доступа</dt><dd>{field(selected.event, "profile_id") || "—"}</dd></div>
-          <div><dt>Trace ID</dt><dd>{field(selected.event, "trace_id") || "—"}</dd></div>
-          <div><dt>Correlation ID</dt><dd>{field(selected.event, "correlation_id") || "—"}</dd></div>
-          <div><dt>Метод / endpoint</dt><dd>{[field(selected.event, "method"), field(selected.event, "endpoint")].filter(Boolean).join(" ") || "Не записано"}</dd></div>
-          <div><dt>Поля аргументов</dt><dd>{Array.isArray(selected.event.fields?.argument_keys) ? (selected.event.fields.argument_keys as string[]).join(", ") || "Нет" : "Не записаны"}</dd></div>
-          <div><dt>Хеш аргументов</dt><dd>{field(selected.event, "arguments_digest") || "—"}</dd></div>
-          <div><dt>Задача / результат</dt><dd>{selected.jobId || "—"}</dd></div>
+          <div><dt>{t("activity.caller")}</dt><dd>{labelClient(selected.client)}</dd></div>
+          {field(selected.event,"connection_id") && <div><dt>{t("nav.connection")}</dt><dd><a href={"#clients?client=" + encodeURIComponent(field(selected.event,"connection_id"))}>{t("activity.open-connection", { name: labelClient(selected.client) })}</a></dd></div>}
+          <div><dt>{t("activity.reported-chat")}</dt><dd title={field(selected.event,"caller_session")}>{chatOf(selected.event) || t("activity.not-reported")}</dd></div>
+          <div><dt>{t("activity.profile-at-start")}</dt><dd>{field(selected.event,"profile_name") || t("activity.not-recorded-inline")}</dd></div>
+          {field(selected.event,"pid") && <div><dt>{t("activity.process")}</dt><dd>{field(selected.event,"server")} · PID {field(selected.event,"pid")} · {dateLabel(Number(field(selected.event,"process_started_at_ms")))}</dd></div>}
+          <div><dt>{t("activity.actor")}</dt><dd>{field(selected.event, "actor") || t("activity.not-recorded")}</dd></div>
+          <div><dt>{t("activity.target")}</dt><dd>{selected.target}</dd></div>
+          <div><dt>{t("operations.when")}</dt><dd>{dateLabel(selected.time)}</dd></div>
+          <div><dt>{t("callLog.duration")}</dt><dd>{selected.end > selected.time ? durationLabel(selected.end - selected.time) : t("activity.not-measured")}</dd></div>
+          <div><dt>{t("activity.http-status")}</dt><dd>{field(selected.event, "status") || t("activity.not-recorded-status")}</dd></div>
+          <div><dt>{t("activity.policy-decision")}</dt><dd>{field(selected.event, "policy_decision") || "—"}</dd></div>
+          <div><dt>{t("activity.access-profile")}</dt><dd>{field(selected.event, "profile_id") || "—"}</dd></div>
+          <div><dt>{t("activity.trace-id")}</dt><dd>{field(selected.event, "trace_id") || "—"}</dd></div>
+          <div><dt>{t("activity.correlation-id")}</dt><dd>{field(selected.event, "correlation_id") || "—"}</dd></div>
+          <div><dt>{t("activity.method-path")}</dt><dd>{[field(selected.event, "method"), field(selected.event, "endpoint")].filter(Boolean).join(" ") || t("activity.not-recorded")}</dd></div>
+          <div><dt>{t("activity.argument-fields")}</dt><dd>{Array.isArray(selected.event.fields?.argument_keys) ? (selected.event.fields.argument_keys as string[]).join(", ") || t("activity.none") : t("activity.fields-not-recorded")}</dd></div>
+          <div><dt>{t("activity.argument-digest")}</dt><dd>{field(selected.event, "arguments_digest") || "—"}</dd></div>
+          <div><dt>{t("activity.task-result")}</dt><dd>{selected.jobId || "—"}</dd></div>
         </dl>
-        {related.length > 0 && <section className="activity-related"><h3>Связанные запросы ({related.length})</h3><p className="muted-help">Одинаковый Trace ID, Correlation ID или задача. Только записи из загруженного периода.</p>{related.map((op) => <button key={op.id} className="activity-related-row" type="button" onClick={() => void select(op)}><time>{timeLabel(op.time)}</time><strong>{op.tool}</strong><small>{labelClient(op.client)}</small></button>)}</section>}
-        <details className="activity-raw-details"><summary>Все поля записи</summary><pre>{JSON.stringify(selected.event, null, 2)}</pre><button className="button secondary" type="button" onClick={() => { void navigator.clipboard?.writeText(JSON.stringify(selected.event, null, 2)); }}>Копировать запись</button></details>
-        {isJobId(selected.jobId) && <div className="activity-job-detail"><h3>Вызов и результат задачи</h3><p className="muted-help">Детали загружаются по ссылке из журнала. Секреты и отсутствующие аргументы не восстанавливаются.</p>
-          {detailLoading ? <span>Загрузка…</span> : detailError ? <p role="alert">{detailError}</p> : <pre>{displayValue(jobDetail)}</pre>}
-          <a className="text-button" href="#jobs">Открыть задачи</a>
+        {related.length > 0 && <section className="activity-related"><h3>{t("activity.related", { count: related.length })}</h3><p className="muted-help">{t("activity.related-description")}</p>{related.map((op) => <button key={op.id} className="activity-related-row" type="button" onClick={() => void select(op)}><time>{timeLabel(op.time)}</time><strong>{op.tool}</strong><small>{labelClient(op.client)}</small></button>)}</section>}
+        <details className="activity-raw-details"><summary>{t("activity.all-fields")}</summary><pre>{JSON.stringify(selected.event, null, 2)}</pre><button className="button secondary" type="button" onClick={() => { void navigator.clipboard?.writeText(JSON.stringify(selected.event, null, 2)); }}>{t("activity.copy-entry")}</button></details>
+        {isJobId(selected.jobId) && <div className="activity-job-detail"><h3>{t("activity.job-detail")}</h3><p className="muted-help">{t("activity.job-detail-description")}</p>
+          {detailLoading ? <span>{t("secrets.loading")}</span> : detailError ? <p role="alert">{detailError}</p> : <pre>{displayValue(jobDetail)}</pre>}
+          <a className="text-button" href="#jobs">{t("activity.open-jobs")}</a>
         </div>}
-        {!isJobId(selected.jobId) && <p className="muted-help">Здесь сохранён только отпечаток аргументов. Сами команды смотрите в разделе <a href="#calls">«Команды»</a>.</p>}
+        {!isJobId(selected.jobId) && <p className="muted-help">{t("activity.fingerprint-only")} <a href="#calls">{t("activity.open-commands")}</a></p>}
       </aside>}
     </div>
-    <p className="activity-note">Выбор клиентов сохраняется в этом браузере. Здесь видно, что хаб принял запрос. Чем закончилась сама команда, написано в разделе <a href="#calls">«Команды»</a>.</p>
+    <p className="activity-note">{t("activity.note")} <a href="#calls">{t("activity.command-outcome")}</a></p>
   </div>;
 }

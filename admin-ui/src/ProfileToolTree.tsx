@@ -1,3 +1,4 @@
+import { number, t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { filterToolGroups, groupToolSources, machineSelection, sourceIsAtRoot, type Selection, type SelectionKind, type ToolSource, type ToolTreeFilter } from "./profileToolTreeModel";
 import "./ProfileToolTree.css";
@@ -41,36 +42,36 @@ export function ProfileToolTree({ sources, onSource, onTool, onMachine, rootSupp
   const [openMachines, setOpenMachines] = useState<Record<string, boolean>>({});
   const [openSources, setOpenSources] = useState<Record<string, boolean>>({});
   const [limits, setLimits] = useState<Record<string, number>>({});
-  const groups = groupToolSources(sources);
+  const groups = groupToolSources(sources, t("profileTree.other-sources"));
   const activeFilter = rootSupported ? filter : filter === "root" ? "all" : filter;
   const visibleGroups = filterToolGroups(groups, query, activeFilter);
   const grouped = new Map(groups.map((group) => [group.id, group]));
   const originals = new Map(sources.map((source) => [source.target, source]));
   const filtering = Boolean(query.trim()) || activeFilter !== "all";
   const filters: { id: ToolTreeFilter; label: string; count: number }[] = [
-    { id: "all", label: "Все", count: sources.length },
-    { id: "allowed", label: "Разрешено", count: sources.filter((source) => source.allowed !== "none").length },
-    ...(rootSupported ? [{ id: "root" as const, label: "Наверху", count: sources.filter(sourceIsAtRoot).length }] : []),
+    { id: "all", label: t("callLog.all"), count: sources.length },
+    { id: "allowed", label: t("profileTree.allowed"), count: sources.filter((source) => source.allowed !== "none").length },
+    ...(rootSupported ? [{ id: "root" as const, label: t("profileTree.root"), count: sources.filter(sourceIsAtRoot).length }] : []),
   ];
   const resetView = () => { setOpenMachines({}); setOpenSources({}); setLimits({}); };
 
-  return <section className={`profile-tool-tree${rootSupported ? "" : " profile-tree-no-root"}`} aria-label="Инструменты по источникам">
+  return <section className={`profile-tool-tree${rootSupported ? "" : " profile-tree-no-root"}`} aria-label={t("profileTree.heading")}>
     <div className="profile-tree-toolbar">
       <label className="profile-tree-search">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg>
-        <input type="search" aria-label="Поиск инструментов" placeholder="Найти MCP или инструмент" value={query}
+        <input type="search" aria-label={t("profileTree.search")} placeholder={t("profileTree.search-hint")} value={query}
           onChange={(event) => { setQuery(event.target.value); resetView(); }} />
       </label>
-      <div className="profile-tree-filters" role="group" aria-label="Фильтр инструментов">
+      <div className="profile-tree-filters" role="group" aria-label={t("profileTree.filter")}>
         {filters.map((item) => <button key={item.id} type="button" aria-pressed={activeFilter === item.id}
-          onClick={() => { setFilter(item.id); resetView(); }}>{item.label} <span aria-hidden="true">{item.count}</span></button>)}
+          onClick={() => { setFilter(item.id); resetView(); }}>{item.label} <span aria-hidden="true">{number(item.count)}</span></button>)}
       </div>
-      {rootSupported && <span className="profile-tree-root-heading">НАВЕРХУ</span>}
+      {rootSupported && <span className="profile-tree-root-heading">{t("profileTree.root-heading")}</span>}
     </div>
-    <p className="profile-tree-note">Машина: MCP из текущего каталога. MCP: включая будущие инструменты.</p>
-    {filtering && <p className="profile-tree-note">Выбор источника действует на все инструменты, включая скрытые поиском. Выбор машины включает скрытые фильтром MCP.</p>}
-    {!catalogComplete && <p className="profile-tree-note" role="status">Каталог неполный. Выбор всей машины недоступен.</p>}
-    {!visibleGroups.length && <p className="profile-tree-empty" role="status">{filtering ? "Ничего не найдено" : "нет данных"}</p>}
+    <p className="profile-tree-note">{t("profileTree.scope-note")}</p>
+    {filtering && <p className="profile-tree-note">{t("profileTree.filter-note")}</p>}
+    {!catalogComplete && <p className="profile-tree-note" role="status">{t("profileTree.incomplete")}</p>}
+    {!visibleGroups.length && <p className="profile-tree-empty" role="status">{filtering ? t("profileTree.no-results") : t("profiles.no-data")}</p>}
     <div className="profile-tree-scroll">
       <div className="profile-tree-groups">
         {visibleGroups.map((group, groupIndex) => {
@@ -80,19 +81,18 @@ export function ProfileToolTree({ sources, onSource, onTool, onMachine, rootSupp
           const value = machineSelection(originalGroup.sources);
           const limit = limits[group.id] ?? 6;
           const preferredOpen = group.sources.find((source) => source.allowed === "partial" || source.root === "partial")?.target ?? group.sources[0]?.target;
-          const groupLabel = group.machineId ? `машину ${group.name}` : `группу ${group.name}`;
-          return <div key={group.id} className="profile-tree-machine" role="group" aria-label={group.machineId ? `Машина ${group.name}` : group.name}>
+          return <div key={group.id} className="profile-tree-machine" role="group" aria-label={group.machineId ? t("profileTree.machine", { name: group.name }) : group.name}>
             <div className="profile-tree-machine-heading">
-              <button type="button" className="profile-tree-expand" aria-expanded={expanded} aria-label={`${expanded ? "Свернуть" : "Развернуть"} ${groupLabel}`}
+              <button type="button" className="profile-tree-expand" aria-expanded={expanded} aria-label={t(group.machineId ? (expanded ? "profileTree.collapse-machine" : "profileTree.expand-machine") : (expanded ? "profileTree.collapse-group" : "profileTree.expand-group"), { name: group.name })}
                 onClick={() => setOpenMachines((current) => ({ ...current, [group.id]: !expanded }))}><Chevron open={expanded} /></button>
-              {group.machineId && onMachine && <SourceCheckbox label={`Доступ к машине: ${group.name}`} value={value}
+              {group.machineId && onMachine && <SourceCheckbox label={t("profileTree.machine-access", { name: group.name })} value={value}
                 disabled={disabled || !catalogComplete} onChange={(checked) => onMachine(group.machineId!, checked)} />}
               <svg className="profile-tree-machine-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /></svg>
               <strong className="profile-tree-machine-name">{group.name}</strong>
-              <span className="profile-tree-squares" role="img" aria-label={`${originalGroup.sources.length} источников, разрешено ${selected}`}>
+              <span className="profile-tree-squares" role="img" aria-label={t("profileTree.source-summary", { total: originalGroup.sources.length, selected })}>
                 {originalGroup.sources.map((source) => <span key={source.target} title={source.name || source.target} className={`is-${source.allowed}`} />)}
               </span>
-              <span className={`profile-tree-count is-${value}`}>{selected} из {originalGroup.sources.length}</span>
+              <span className={`profile-tree-count is-${value}`}>{t("profileTree.counts", { selected, total: originalGroup.sources.length })}</span>
               {rootSupported && <span className="profile-tree-root-spacer" />}
             </div>
             {expanded && <div className="profile-tree-machine-sources">
@@ -102,31 +102,31 @@ export function ProfileToolTree({ sources, onSource, onTool, onMachine, rootSupp
                 const name = source.name || source.target;
                 return <div role="group" aria-label={source.target} key={source.target} className={`profile-tool-source${source.online ? "" : " profile-tool-offline"}`}>
                   <div className="profile-tree-source-heading">
-                    <button type="button" className="profile-tree-expand" aria-expanded={sourceExpanded} aria-label={`${sourceExpanded ? "Свернуть" : "Развернуть"} MCP ${name}`}
+                    <button type="button" className="profile-tree-expand" aria-expanded={sourceExpanded} aria-label={t(sourceExpanded ? "profileTree.collapse-mcp" : "profileTree.expand-mcp", { name })}
                       onClick={() => setOpenSources((current) => ({ ...current, [source.target]: !sourceExpanded }))}><Chevron open={sourceExpanded} /></button>
-                    <SourceCheckbox label={`Доступ: ${source.target}`} value={source.allowed} disabled={disabled}
+                    <SourceCheckbox label={t("profileTree.access", { id: source.target })} value={source.allowed} disabled={disabled}
                       onChange={(checked) => onSource(source.target, "allowed", checked)} />
                     <span className="profile-tree-source-icon" aria-hidden="true">{name.charAt(0).toLocaleUpperCase()}</span>
                     <span className="profile-tree-source-name" title={source.target}><strong>{name}</strong>
-                      {!source.online && <small>{original.tools.length ? "Не в сети · последние известные инструменты" : "Не в сети · нет сохранённых инструментов"}</small>}</span>
-                    <span className={`profile-tree-count is-${source.allowed}`}>{source.allowed === "all" ? "весь MCP" : `${original.tools.filter((tool) => tool.allowed).length} из ${original.tools.length}`}</span>
-                    {rootSupported && <SourceCheckbox label={`В корне: ${source.target}`} value={source.root} disabled={disabled} toggle
+                      {!source.online && <small>{original.tools.length ? t("profileTree.offline-cached") : t("profileTree.offline-no-cache")}</small>}</span>
+                    <span className={`profile-tree-count is-${source.allowed}`}>{source.allowed === "all" ? t("profileTree.all-tools") : t("profileTree.counts", { selected: original.tools.filter((tool) => tool.allowed).length, total: original.tools.length })}</span>
+                    {rootSupported && <SourceCheckbox label={t("profileTree.at-root", { id: source.target })} value={source.root} disabled={disabled} toggle
                       onChange={(checked) => onSource(source.target, "root", checked)} />}
                   </div>
                   {sourceExpanded && <div className="profile-tree-tools">
                     {source.tools.map((tool) => <div className="profile-tool-row" key={tool.name}>
-                      <SourceCheckbox label={`Доступ: ${source.target}/${tool.name}`} value={tool.allowed ? "all" : "none"} disabled={disabled}
+                      <SourceCheckbox label={t("profileTree.access", { id: `${source.target}/${tool.name}` })} value={tool.allowed ? "all" : "none"} disabled={disabled}
                         onChange={(checked) => onTool(source.target, tool.name, "allowed", checked)} />
                       <code>{tool.name}</code>
-                      {rootSupported && <SourceCheckbox label={`В корне: ${source.target}/${tool.name}`} value={tool.root ? "all" : "none"} disabled={disabled} toggle
+                      {rootSupported && <SourceCheckbox label={t("profileTree.at-root", { id: `${source.target}/${tool.name}` })} value={tool.root ? "all" : "none"} disabled={disabled} toggle
                         onChange={(checked) => onTool(source.target, tool.name, "root", checked)} />}
                     </div>)}
-                    {!source.tools.length && <p className="profile-tree-empty">{original.tools.length ? "Нет инструментов по фильтру" : "нет данных об инструментах"}</p>}
+                    {!source.tools.length && <p className="profile-tree-empty">{original.tools.length ? t("profileTree.no-tool-matches") : t("profileTree.no-tools")}</p>}
                   </div>}
                 </div>;
               })}
               {group.sources.length > limit && <button type="button" className="profile-tree-more"
-                onClick={() => setLimits((current) => ({ ...current, [group.id]: limit + 6 }))}>Показать ещё {Math.min(6, group.sources.length - limit)}</button>}
+                onClick={() => setLimits((current) => ({ ...current, [group.id]: limit + 6 }))}>{t("profileTree.more", { count: Math.min(6, group.sources.length - limit) })}</button>}
             </div>}
           </div>;
         })}

@@ -50,8 +50,8 @@ describe("profile editor model", () => {
 
   it("copies every restriction into a unique custom profile without sharing nested objects", () => {
     const source = { ...profile, id: "owner-superuser", target_group: { future: "opaque" }, target_folders: [{ read: ["/srv"] }], inspect_all_files: false };
-    const copy = copyProfile(source, ["owner-superuser-copy", "owner-superuser-copy-2"]);
-    expect(copy).toEqual({ ...source, id: "owner-superuser-copy-3", name: "Операционный · копия", version: 0, updated_at: null });
+    const copy = copyProfile(source, ["owner-superuser-copy", "owner-superuser-copy-2"], "Owner copy");
+    expect(copy).toEqual({ ...source, id: "owner-superuser-copy-3", name: "Owner copy", version: 0, updated_at: null });
     expect(copy.tool_rules).not.toBe(source.tool_rules);
     expect(copy.target_folders).not.toBe(source.target_folders);
     expect(copy).not.toHaveProperty("write_roots");

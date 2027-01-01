@@ -1,3 +1,4 @@
+import { number, t } from "./i18n";
 import { useCallback, useEffect, useState } from "react";
 import { ErrorNotice, PageHeader } from "./ui/Primitives";
 
@@ -19,7 +20,7 @@ async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
   try { data = text ? JSON.parse(text) : {}; } catch { /* keep text */ }
   if (!response.ok) {
     const refusal = (typeof data === "object" && data ? data : {}) as { detail?: unknown; code?: unknown };
-    throw new RequestRefused("detail" in refusal ? String(refusal.detail) : text || `HTTP ${response.status}`, String(refusal.code ?? ""));
+    throw new RequestRefused("detail" in refusal ? String(refusal.detail) : text || t("api.http-status", { status: response.status }), String(refusal.code ?? ""));
   }
   return data;
 }
@@ -41,7 +42,7 @@ async function confirmWithPasskey(): Promise<void> {
   const base = "/admin/api/security/mfa/webauthn/login/";
   const { publicKey } = await requestJson(`${base}begin`, { method: "POST", body: "{}" }) as { publicKey: PasskeyRequest };
   const credential = await navigator.credentials.get({ publicKey: { ...publicKey, challenge: decodeBase64Url(publicKey.challenge) as BufferSource, allowCredentials: publicKey.allowCredentials?.map((item) => ({ ...item, id: decodeBase64Url(item.id) as BufferSource })) } }) as PublicKeyCredential | null;
-  if (!credential) throw new Error("Ключ входа не выбран");
+  if (!credential) throw new Error(t("security.no-passkey"));
   const response = credential.response as AuthenticatorAssertionResponse;
   await requestJson(`${base}finish`, { method: "POST", body: JSON.stringify({ id: credential.id, rawId: encodeBase64Url(credential.rawId), type: credential.type, response: { clientDataJSON: encodeBase64Url(response.clientDataJSON), authenticatorData: encodeBase64Url(response.authenticatorData), signature: encodeBase64Url(response.signature), userHandle: response.userHandle ? encodeBase64Url(response.userHandle) : null } }) });
 }
@@ -54,6 +55,13 @@ async function beginEnrollment(): Promise<unknown> {
     await confirmWithPasskey();
     return begin();
   }
+}
+
+function approvalStatus(status?: string): string {
+  if (status === "pending") return t("security.pending");
+  if (status === "approved") return t("security.approved");
+  if (status === "rejected") return t("security.rejected");
+  return status || t("format.unknown");
 }
 
 export default function SecurityScreen() {
@@ -83,59 +91,59 @@ export default function SecurityScreen() {
     });
     setTelemetryInfo(telemetry.status === "fulfilled" ? telemetry.value : null);
     setApprovals(waiting.status === "fulfilled" && Array.isArray(waiting.value.approvals) ? waiting.value.approvals : []);
-    const missing = [unread.preset && "профиль безопасности", unread.heartbeat && "дополнительная проверка связи", unread.telemetry && "локальная статистика", waiting.status === "rejected" && "ожидающие подтверждения"].filter(Boolean);
-    if (missing.length) setError(`Не прочитано: ${missing.join(", ")}. Остальное ниже верно.`);
+    const missing = [unread.preset && t("security.missing-preset"), unread.heartbeat && t("security.missing-heartbeat"), unread.telemetry && t("security.missing-telemetry"), waiting.status === "rejected" && t("security.missing-approvals")].filter(Boolean);
+    if (missing.length) setError(t("security.read-incomplete", { sections: missing.join(", ") }));
     setBusy(false);
   }, []);
 
   useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [load]);
 
   const reauth = async (): Promise<boolean> => {
-    const password = window.prompt("Введите пароль от панели, чтобы изменить защиту:");
+    const password = window.prompt(t("security.password-prompt"));
     if (password === null) return false;
     try {
       await requestJson("/admin/api/security/reauth", { method: "POST", body: JSON.stringify({ password, code: mfaCode.trim() }) });
       return true;
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "Повторная авторизация не выполнена"); return false; }
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t("security.reauth-failed")); return false; }
   };
 
   const savePreset = async () => {
     if (!await reauth()) return;
     setBusy(true); setError(null);
     try { await requestJson("/admin/api/security/preset", { method: "PUT", body: JSON.stringify({ preset: state.preset }) }); await load(); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : "Профиль не сохранён"); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : t("security.preset-save-failed")); }
     finally { setBusy(false); }
   };
 
   const enrollTotp = async () => {
     setBusy(true); setError(null);
     try { setMfaResult(await requestJson("/admin/api/security/mfa/totp/enroll", { method: "POST", body: "{}" })); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : "Код из приложения не настроен"); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : t("security.totp-setup-failed")); }
     finally { setBusy(false); }
   };
   const verifyTotp = async () => {
-    if (!mfaCode.trim()) { setError("Введите код из приложения"); return; }
+    if (!mfaCode.trim()) { setError(t("security.enter-totp")); return; }
     setBusy(true); setError(null);
     try { setMfaResult(await requestJson("/admin/api/security/mfa/totp/verify", { method: "POST", body: JSON.stringify({ code: mfaCode.trim() }) })); await load(); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : "Код не подошёл"); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : t("security.bad-code")); }
     finally { setBusy(false); }
   };
 
   const enrollPasskey = async () => {
     setError(null);
-    if (!window.PublicKeyCredential || !navigator.credentials?.create) { setError("WebAuthn недоступен в этом браузере"); return; }
+    if (!window.PublicKeyCredential || !navigator.credentials?.create) { setError(t("security.no-webauthn")); return; }
     setBusy(true);
     try {
       const begin = await beginEnrollment() as { publicKey?: PublicKeyCredentialCreationOptions & { challenge: string; user?: { id: string }; excludeCredentials?: Array<PublicKeyCredentialDescriptor & { id: string }> } };
-      if (!begin.publicKey) throw new Error("Hub не вернул параметры WebAuthn");
+      if (!begin.publicKey) throw new Error(t("security.missing-webauthn-parameters"));
       const publicKey = { ...begin.publicKey, challenge: decodeBase64Url(begin.publicKey.challenge), user: begin.publicKey.user ? { ...begin.publicKey.user, id: decodeBase64Url(begin.publicKey.user.id) } : begin.publicKey.user, excludeCredentials: begin.publicKey.excludeCredentials?.map((item) => ({ ...item, id: decodeBase64Url(String(item.id)) })) } as PublicKeyCredentialCreationOptions;
       const credential = await navigator.credentials.create({ publicKey }) as PublicKeyCredential | null;
-      if (!credential) throw new Error("Регистрация passkey отменена");
+      if (!credential) throw new Error(t("security.passkey-cancelled"));
       const response = credential.response as AuthenticatorAttestationResponse;
       const result = await requestJson("/admin/api/security/mfa/webauthn/register/finish", { method: "POST", body: JSON.stringify({ id: credential.id, rawId: encodeBase64Url(credential.rawId), response: { clientDataJSON: encodeBase64Url(response.clientDataJSON), attestationObject: encodeBase64Url(response.attestationObject) }, type: credential.type }) });
       setPasskeyResult(result);
       await load();
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "Passkey не зарегистрирован"); }
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t("security.passkey-failed")); }
     finally { setBusy(false); }
   };
 
@@ -143,39 +151,39 @@ export default function SecurityScreen() {
     if (!await reauth()) return;
     setBusy(true); setError(null);
     try { await requestJson("/admin/api/security/heartbeat", { method: "POST", body: JSON.stringify({ enabled }) }); setState((current) => ({ ...current, heartbeat: enabled })); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : "Heartbeat не изменён"); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : t("security.heartbeat-failed")); }
     finally { setBusy(false); }
   };
   const toggleTelemetry = async (enabled: boolean) => {
     setBusy(true); setError(null);
     try { const result = await requestJson("/admin/api/telemetry", { method: "PUT", body: JSON.stringify({ enabled }) }) as TelemetryResponse; setTelemetryInfo(result); setState((current) => ({ ...current, telemetry: enabled })); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : "Telemetry не изменена"); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : t("security.telemetry-failed")); }
     finally { setBusy(false); }
   };
   const decide = async (id: string, action: "approve" | "reject") => {
     setBusy(true); setError(null);
     try { await requestJson(`/admin/api/approvals/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ action }) }); await load(); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : "Approval не обработан"); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : t("security.decide-failed")); }
     finally { setBusy(false); }
   };
   const rotateOAuth = async () => {
-    if (!window.confirm("Обновить внутреннюю OAuth-конфигурацию? Подключения MCP потребуется проверить заново.")) return;
+    if (!window.confirm(t("security.confirm-rotate"))) return;
     if (!await reauth()) return;
     setBusy(true); setError(null);
     try { await requestJson("/admin/api/auth/rotate-oauth", { method: "POST" }); await load(); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : "OAuth-сессия не обновлена"); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : t("security.rotate-failed")); }
     finally { setBusy(false); }
   };
 
   return <div className="page-shell">
-    <PageHeader title="Безопасность" description="Редкие параметры защиты. Обычные настройки доступа находятся в «Подключениях» и «Профилях»." actions={<button className="button secondary" type="button" disabled={busy} onClick={() => void load()}>Обновить</button>} />
+    <PageHeader title={t("nav.security")} description={t("security.description")} actions={<button className="button secondary" type="button" disabled={busy} onClick={() => void load()}>{t("operations.refresh")}</button>} />
     <ErrorNotice message={error} />
     <section className="security-native-grid">
-      <article className="card security-section"><div className="card-heading"><div><h2>Профиль безопасности</h2></div><span className={`small-pill ${state.mfaEnrolled ? "" : "is-disabled"}`}>Доп. защита {state.mfaEnrolled ? "включена" : "выключена"}</span></div><div className="security-body"><select aria-label="Профиль безопасности" value={state.preset} disabled={state.unread.preset} onChange={(event) => setState({ ...state, preset: event.target.value })}><option value="working_default">Обычная защита</option><option value="private_access">Только доверенный доступ</option><option value="locked_down">Максимальная защита</option></select><button className="button primary" type="button" disabled={busy || state.unread.preset} onClick={() => void savePreset()}>Сохранить профиль</button><p className="muted-help">Максимальная защита требует настроенного дополнительного подтверждения входа.</p></div></article>
-      <article className="card security-section"><div className="card-heading"><div><h2>Администратор</h2></div></div><div className="security-body"><div className="security-inline"><button className="button secondary" type="button" disabled={busy} onClick={() => void enrollTotp()}>Настроить код из приложения</button><input inputMode="numeric" value={mfaCode} onChange={(event) => setMfaCode(event.target.value)} placeholder="6-значный код" /><button className="button primary" type="button" disabled={busy} onClick={() => void verifyTotp()}>Подтвердить</button></div><button className="button secondary" type="button" disabled={busy} onClick={() => void enrollPasskey()}>Добавить ключ входа</button><a className="button secondary" href="/admin/root/">Разрешения root</a>{mfaResult !== null && <pre className="raw-native-box compact-result">{JSON.stringify(mfaResult, null, 2)}</pre>}{passkeyResult !== null && <pre className="raw-native-box compact-result">{JSON.stringify(passkeyResult, null, 2)}</pre>}</div></article>
-      <article className="card security-section"><div className="card-heading"><div><h2>Диагностика</h2></div></div><div className="security-body"><label className="switch-line"><input type="checkbox" checked={state.heartbeat} disabled={state.unread.heartbeat} onChange={(event) => void toggleHeartbeat(event.target.checked)} /><span><strong>Дополнительная проверка связи</strong><small>Нужна только для диагностики</small></span></label><label className="switch-line"><input type="checkbox" checked={state.telemetry} disabled={state.unread.telemetry} onChange={(event) => void toggleTelemetry(event.target.checked)} /><span><strong>Локальная статистика</strong><small>Данные остаются на этом сервере</small></span></label>{telemetryInfo && <pre className="raw-native-box compact-result">{JSON.stringify({ local_only: telemetryInfo.local_only, counters: telemetryInfo.counters ?? {} }, null, 2)}</pre>}</div></article>
-      <article className="card security-section"><details className="danger-zone-details"><summary>Опасные системные действия</summary><div className="security-body"><p className="muted-help">Используйте только при проблемах с внутренней авторизацией. После этого подключения может потребоваться настроить заново.</p><button className="button danger" type="button" disabled={busy} onClick={() => void rotateOAuth()}>Обновить внутренние ключи OAuth</button></div></details></article>
-      <article className="card security-section approvals-section"><div className="card-heading"><div><h2>Ожидающие подтверждения</h2></div><span className="count-pill">{approvals.filter((item) => item.status === "pending").length}</span></div><div className="approval-list">{approvals.length === 0 ? <div className="compact-empty"><strong>Запросов нет</strong><span>Ничего не ожидает подтверждения.</span></div> : approvals.map((approval) => <article className="approval-row" key={approval.approval_id}><div><strong>{approval.tool || "operation"}</strong><small>{approval.target || "—"} · {approval.actor || "—"} · {approval.status || "unknown"}</small></div>{approval.status === "pending" && <div className="row-actions"><button className="text-button" type="button" disabled={busy} onClick={() => void decide(approval.approval_id || "", "approve")}>Разрешить</button><button className="text-button danger-text" type="button" disabled={busy} onClick={() => void decide(approval.approval_id || "", "reject")}>Отклонить</button></div>}</article>)}</div></article>
+      <article className="card security-section"><div className="card-heading"><div><h2>{t("security.preset")}</h2></div><span className={`small-pill ${state.mfaEnrolled ? "" : "is-disabled"}`}>{state.mfaEnrolled ? t("security.mfa-on") : t("security.mfa-off")}</span></div><div className="security-body"><select aria-label={t("security.preset")} value={state.preset} disabled={state.unread.preset} onChange={(event) => setState({ ...state, preset: event.target.value })}><option value="working_default">{t("security.standard")}</option><option value="private_access">{t("security.trusted-only")}</option><option value="locked_down">{t("security.restricted")}</option></select><button className="button primary" type="button" disabled={busy || state.unread.preset} onClick={() => void savePreset()}>{t("security.save-preset")}</button><p className="muted-help">{t("security.restricted-requirement")}</p></div></article>
+      <article className="card security-section"><div className="card-heading"><div><h2>{t("security.admin")}</h2></div></div><div className="security-body"><div className="security-inline"><button className="button secondary" type="button" disabled={busy} onClick={() => void enrollTotp()}>{t("security.setup-totp")}</button><input inputMode="numeric" value={mfaCode} onChange={(event) => setMfaCode(event.target.value)} placeholder={t("security.totp-example")} /><button className="button primary" type="button" disabled={busy} onClick={() => void verifyTotp()}>{t("security.verify")}</button></div><button className="button secondary" type="button" disabled={busy} onClick={() => void enrollPasskey()}>{t("security.add-passkey")}</button><a className="button secondary" href="/admin/root/">{t("nav.root-permissions")}</a>{mfaResult !== null && <pre className="raw-native-box compact-result">{JSON.stringify(mfaResult, null, 2)}</pre>}{passkeyResult !== null && <pre className="raw-native-box compact-result">{JSON.stringify(passkeyResult, null, 2)}</pre>}</div></article>
+      <article className="card security-section"><div className="card-heading"><div><h2>{t("security.diagnostics")}</h2></div></div><div className="security-body"><label className="switch-line"><input type="checkbox" checked={state.heartbeat} disabled={state.unread.heartbeat} onChange={(event) => void toggleHeartbeat(event.target.checked)} /><span><strong>{t("security.heartbeat")}</strong><small>{t("security.heartbeat-purpose")}</small></span></label><label className="switch-line"><input type="checkbox" checked={state.telemetry} disabled={state.unread.telemetry} onChange={(event) => void toggleTelemetry(event.target.checked)} /><span><strong>{t("security.telemetry")}</strong><small>{t("security.local-only")}</small></span></label>{telemetryInfo && <pre className="raw-native-box compact-result">{JSON.stringify({ local_only: telemetryInfo.local_only, counters: telemetryInfo.counters ?? {} }, null, 2)}</pre>}</div></article>
+      <article className="card security-section"><details className="danger-zone-details"><summary>{t("security.dangerous")}</summary><div className="security-body"><p className="muted-help">{t("security.rotate-warning")}</p><button className="button danger" type="button" disabled={busy} onClick={() => void rotateOAuth()}>{t("security.rotate")}</button></div></details></article>
+      <article className="card security-section approvals-section"><div className="card-heading"><div><h2>{t("security.approvals")}</h2></div><span className="count-pill">{number(approvals.filter((item) => item.status === "pending").length)}</span></div><div className="approval-list">{approvals.length === 0 ? <div className="compact-empty"><strong>{t("security.approvals-empty")}</strong><span>{t("security.nothing-pending")}</span></div> : approvals.map((approval) => <article className="approval-row" key={approval.approval_id}><div><strong>{approval.tool || t("security.operation")}</strong><small>{approval.target || "—"} · {approval.actor || "—"} · {approvalStatus(approval.status)}</small></div>{approval.status === "pending" && <div className="row-actions"><button className="text-button" type="button" disabled={busy} onClick={() => void decide(approval.approval_id || "", "approve")}>{t("security.approve")}</button><button className="text-button danger-text" type="button" disabled={busy} onClick={() => void decide(approval.approval_id || "", "reject")}>{t("security.reject")}</button></div>}</article>)}</div></article>
     </section>
   </div>;
 }

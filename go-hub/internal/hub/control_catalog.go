@@ -27,7 +27,7 @@ func (s *Server) controlCatalog(r *http.Request, target, section string) map[str
 	section = strings.TrimSpace(section)
 	s.mu.Lock()
 	settings := redactControlValue(s.hubSettingsLocked())
-	schema := hubSettingsSchema()
+	schema := hubSettingsSchema("en")
 	shellRuntime := s.shellRuntimeSettingsLocked()
 	membershipMode := s.membershipModeLocked()
 	var descriptors []any
@@ -68,7 +68,7 @@ func (s *Server) controlCatalog(r *http.Request, target, section string) map[str
 		descriptors = nil
 	}
 
-	defs := append([]hubSettingDefinition(nil), hubSettingRegistry...)
+	defs := hubSettingsDefinitions("en")
 	filteredDefs := make([]hubSettingDefinition, 0, len(defs))
 	for _, def := range defs {
 		if section == "" || section == "hub-shellmcp" || section == "hub" {

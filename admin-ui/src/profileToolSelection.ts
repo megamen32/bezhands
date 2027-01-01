@@ -1,3 +1,4 @@
+import { CopyError } from "./i18n";
 export function rootSelection(entries: string[] | null | undefined, defaults: string[], eligibleDefaults: string[]): string[] {
   return entries ?? [...defaults, ...eligibleDefaults];
 }
@@ -12,13 +13,13 @@ export function changeAccess<T extends { allowed_targets: string[]; allowed_tool
   if (tool !== null && checked && !targetAllowed && profile.allowed_tools.some((entry) =>
     (!entry.includes("/") && (entry === "*" || entry !== tool)) ||
     (entry.startsWith(`${target}/`) && entry !== `${target}/${tool}`))) {
-    throw new Error("Добавление цели откроет другие прежние инструменты; сначала измените прежние разрешения.");
+    throw new CopyError("profileTree.legacy-target-rules");
   }
   if (tool !== null && !checked && (profile.allowed_tools.includes("*") || profile.allowed_tools.includes(tool))) {
-    throw new Error("Инструмент разрешён прежним общим правилом; измените его в прежних разрешениях.");
+    throw new CopyError("profileTree.legacy-tool-rules");
   }
   if (tool === null && !checked && targetAllowed && (profile.allowed_tools.includes("*") || tools.some((name) => profile.allowed_tools.includes(name)))) {
-    throw new Error("Источник содержит прежние общие разрешения; измените их в прежних разрешениях.");
+    throw new CopyError("profileTree.legacy-source-rules");
   }
   return {
     ...profile,

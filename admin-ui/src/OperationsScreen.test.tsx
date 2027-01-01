@@ -35,8 +35,8 @@ it("uses native React MCP screens without the legacy runtime", async () => {
   expect(document.querySelector(".operations-console")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Обновить список" }));
   expect(await screen.findByText("BezHands Server")).toBeInTheDocument();
-  expect(screen.getByText("Virtual MCP Hub")).toBeInTheDocument();
-  expect(screen.getByText("Дочерний MCP из runtime-реестра")).toBeInTheDocument();
+  expect(screen.getByText("Виртуальный MCP хаба")).toBeInTheDocument();
+  expect(screen.getByText("Дочерний MCP из отчёта узла")).toBeInTheDocument();
   expect(mcpCalls).toEqual([{ target: "hub", action: "list" }]);
 
 

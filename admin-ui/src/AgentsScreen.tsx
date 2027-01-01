@@ -1,3 +1,4 @@
+import { locale, number, t } from "./i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getLatestJobForServer, readServerResourceJob, sampleServerResources, type ResourceComponent, type ResourceSampleResult } from "./api";
 import { ErrorNotice, PageHeader, StatusBadge } from "./ui/Primitives";
@@ -35,7 +36,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch { setCopied(false); }
-  }}>{copied ? "Скопировано" : label}</button>;
+  }}>{copied ? t("secretReveal.copied") : label}</button>;
 }
 
 function ConnectAgentPanel() {
@@ -50,22 +51,22 @@ function ConnectAgentPanel() {
       setLoading(true);
       const response = await fetch("/admin/api/agents/connect-info", { credentials: "same-origin", headers: { Accept: "application/json" } });
       const data = await response.json() as ConnectInfo & { detail?: string };
-      if (!response.ok) throw new Error(data.detail || `Hub вернул HTTP ${response.status}`);
+      if (!response.ok) throw new Error(data.detail || t("api.http-status", { status: response.status }));
       setInfo(data);
       setError(null);
       setOpen(true);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Не удалось получить код подключения");
+      setError(caught instanceof Error ? caught.message : t("serverDiagnostics.connect-code-failed"));
     } finally { setLoading(false); }
   };
 
   return <section className="card connect-agent-panel">
-    <div className="card-heading"><div><h2>Подключить новый shell MCP</h2></div><button className="text-button" type="button" disabled={loading} onClick={() => void reveal()}>{loading ? "Получаем…" : open ? "Скрыть" : "Показать код подключения"}</button></div>
+    <div className="card-heading"><div><h2>{t("serverDiagnostics.connect-shell")}</h2></div><button className="text-button" type="button" disabled={loading} onClick={() => void reveal()}>{loading ? t("serverDiagnostics.fetching") : open ? t("secretReveal.hide") : t("serverDiagnostics.show-code")}</button></div>
     {open && info && <>
-      <p className="muted-help">Установи агента на новой машине и задай ему переменные окружения ниже. <code>{info.hub_url}</code> — канонический адрес этого хаба.</p>
-      <div className="connect-actions"><pre className="connect-code">{info.install_command}</pre><CopyButton value={info.install_command ?? ""} label="Копировать установку" /></div>
-      <div className="connect-actions"><pre className="connect-code">{info.env_block}</pre><CopyButton value={info.env_block ?? ""} label="Копировать переменные" /></div>
-      <p className="muted-help">SHELL_TOKEN — общий агентный ключ этого хаба: он даёт право выполнять команды на машине, где он прописан. Не публикуй блок целиком и меняй <code>SHELL_NAME</code> на имя машины.</p>
+      <p className="muted-help">{t("serverDiagnostics.attach-instructions", { url: info.hub_url ?? "—" })}</p>
+      <div className="connect-actions"><pre className="connect-code">{info.install_command}</pre><CopyButton value={info.install_command ?? ""} label={t("serverDiagnostics.copy-install")} /></div>
+      <div className="connect-actions"><pre className="connect-code">{info.env_block}</pre><CopyButton value={info.env_block ?? ""} label={t("serverDiagnostics.copy-env")} /></div>
+      <p className="muted-help">{t("serverDiagnostics.token-warning")}</p>
     </>}
     {error && <ErrorNotice message={error} />}
   </section>;
@@ -106,20 +107,20 @@ function waitForResourceJob(jobId: string, serverId: string, signal: AbortSignal
 }
 
 function componentSummary(component: ResourceComponent): string {
-  if (component.status === "unavailable") return component.error ? `Недоступно: ${component.error}` : "Недоступно";
-  return component.status === "partial" ? "Частичные данные" : "Данные получены";
+  if (component.status === "unavailable") return component.error ? t("serverDiagnostics.unavailable-detail", { detail: component.error }) : t("serverDiagnostics.unavailable");
+  return component.status === "partial" ? t("serverDiagnostics.partial") : t("serverDiagnostics.measured");
 }
 
 function formatResourceBytes(value: number | undefined): string {
-  if (value === undefined) return "Нет данных";
-  return `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format(value / (1024 ** 3))} ГиБ`;
+  if (value === undefined) return t("serverDiagnostics.no-data");
+  return t("serverDiagnostics.gib", { value: number(value / (1024 ** 3), { maximumFractionDigits: 1 }) });
 }
 
 function resourceStateLabel(state: ResourceSampleResult["status"]): string {
-  if (state === "available") return "Измерено";
-  if (state === "partial") return "Измерено частично";
-  if (state === "pending") return "Измерение выполняется";
-  return "Метрики недоступны";
+  if (state === "available") return t("serverDiagnostics.sampled");
+  if (state === "partial") return t("serverDiagnostics.sampled-partial");
+  if (state === "pending") return t("serverDiagnostics.sampling");
+  return t("serverDiagnostics.metrics-unavailable");
 }
 
 function resourceComponentValue(component: ResourceComponent, value: string): string {
@@ -147,13 +148,13 @@ export default function AgentsScreen() {
     try {
       setLoading(true);
       const response = await fetch("/admin/api/overview?limit=20", { credentials: "same-origin", signal, headers: { Accept: "application/json" } });
-      if (!response.ok) throw new Error(`Hub вернул HTTP ${response.status}`);
+      if (!response.ok) throw new Error(t("api.http-status", { status: response.status }));
       const data = await response.json() as Overview;
       setServers(Array.isArray(data.servers) ? data.servers : []);
       setHubBuild(data.build?.build_version);
       setError(null);
     } catch (caught) {
-      if ((caught as DOMException).name !== "AbortError") setError(caught instanceof Error ? caught.message : "Не удалось загрузить серверы");
+      if ((caught as DOMException).name !== "AbortError") setError(caught instanceof Error ? caught.message : t("resources.servers-failed"));
     } finally { if (!signal?.aborted) setLoading(false); }
   }, []);
 
@@ -164,14 +165,15 @@ export default function AgentsScreen() {
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [load]);
 
+  const language = locale();
   const filtered = useMemo(() => servers.filter((server) => {
     if (status === "offline" && server.status !== "offline" && server.status !== "stale") return false;
     if (status !== "all" && status !== "offline" && server.status !== status) return false;
     if (!filter.trim()) return true;
     const displayName = friendlyServerName(server.server_id, server.name);
     const qualifier = serverRowQualifier(server.server_id, server.name, server.kind, server.meta);
-    return `${displayName} ${qualifier} ${JSON.stringify(server)}`.toLowerCase().includes(filter.trim().toLowerCase());
-  }), [servers, filter, status]);
+    return `${displayName} ${qualifier} ${JSON.stringify(server)}`.toLocaleLowerCase(language).includes(filter.trim().toLocaleLowerCase(language));
+  }), [servers, filter, status, language]);
   const selected = servers.find((server) => server.server_id === selectedId) ?? null;
   const selectedShellId = selected?.server_id?.startsWith("shell:") ? selected.server_id : null;
 
@@ -193,7 +195,7 @@ export default function AgentsScreen() {
       if (!controller.signal.aborted) setResources(result);
     } catch (caught) {
       if (!controller.signal.aborted && (caught as DOMException).name !== "AbortError") {
-        setResourcesError(caught instanceof Error ? caught.message : "Не удалось получить метрики узла.");
+        setResourcesError(caught instanceof Error ? caught.message : t("serverDiagnostics.metrics-failed"));
       }
     } finally {
       if (!controller.signal.aborted) setResourcesLoading(false);
@@ -225,43 +227,43 @@ export default function AgentsScreen() {
     void getLatestJobForServer(selectedShellId, controller.signal).then((job) => {
       if (!controller.signal.aborted) setLatestJob(job);
     }).catch((caught) => {
-      if (!controller.signal.aborted) setLatestJobError(caught instanceof Error ? caught.message : "Не удалось загрузить историю задач.");
+      if (!controller.signal.aborted) setLatestJobError(caught instanceof Error ? caught.message : t("serverDiagnostics.job-failed"));
     }).finally(() => { if (!controller.signal.aborted) setLatestJobLoading(false); });
     return () => controller.abort();
   }, [selectedShellId, selected?.status]);
 
   return <div className="page-shell">
-    <PageHeader title="Серверы" description="Какие серверы работают, какие недоступны и когда они отвечали в последний раз." actions={<><StatusBadge state={error ? "error" : "ready"}>{loading ? "Обновляем…" : `${filtered.length} узлов`}</StatusBadge><button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>Обновить</button><button className="button" type="button" aria-expanded={attachOpen} aria-controls="attach-mcp" onClick={() => setAttachOpen(!attachOpen)}>Подключить MCP</button></>} />
+    <PageHeader title={t("serverDiagnostics.servers")} description={t("serverDiagnostics.description")} actions={<><StatusBadge state={error ? "error" : "ready"}>{loading ? t("raw.refreshing") : t("serverDiagnostics.node-count", { count: filtered.length })}</StatusBadge><button className="button secondary" type="button" onClick={() => void load()} disabled={loading}>{t("operations.refresh")}</button><button className="button" type="button" aria-expanded={attachOpen} aria-controls="attach-mcp" onClick={() => setAttachOpen(!attachOpen)}>{t("serverDiagnostics.attach-mcp")}</button></>} />
     <ErrorNotice message={error} />
     {attachOpen && <AttachMcpPanel current={selectedShellId} />}
     <ConnectAgentPanel />
     <section className={`agent-native-layout ${selected ? "has-detail" : ""}`}>
       <article className="card agent-native-list">
-        <p className="muted-help">{reportedBuildLabel("Хаб", hubBuild, !error)}</p>
-        <div className="list-toolbar"><input className="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Фильтр серверов" /><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Все статусы</option><option value="online">Работают</option><option value="offline">Недоступны</option><option value="stale">Давно не отвечают</option><option value="failed">Ошибка</option></select></div>
-        {filtered.length === 0 && !loading ? <div className="compact-empty"><strong>Серверов не найдено</strong><span>Измените фильтр или обновите данные.</span></div> : <div className="compact-list">{filtered.map((server) => {
+        <p className="muted-help">{reportedBuildLabel(t("format.hub"), hubBuild, !error)}</p>
+        <div className="list-toolbar"><input className="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t("serverDiagnostics.filter-servers")} /><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">{t("serverDiagnostics.all-statuses")}</option><option value="online">{t("serverDiagnostics.online")}</option><option value="offline">{t("serverDiagnostics.offline")}</option><option value="stale">{t("serverDiagnostics.stale")}</option><option value="failed">{t("format.error")}</option></select></div>
+        {filtered.length === 0 && !loading ? <div className="compact-empty"><strong>{t("serverDiagnostics.no-servers")}</strong><span>{t("serverDiagnostics.filter-hint")}</span></div> : <div className="compact-list">{filtered.map((server) => {
           const qualifier = serverRowQualifier(server.server_id, server.name, server.kind, server.meta);
           const hasLastSeen = hasServerLastSeen(server.last_seen);
           const lastSeen = formatServerLastSeen(server.status, server.last_seen);
           const isShell = server.kind === "virtual_shell" || Boolean(server.server_id?.startsWith("shell:"));
           const shellBuild = isShell
-            ? reportedBuildLabel("Клиент", server.meta?.build_version, !error && server.status === "online" && hasLastSeen)
+            ? reportedBuildLabel(t("serverDiagnostics.client"), server.meta?.build_version, !error && server.status === "online" && hasLastSeen)
             : undefined;
-          return <button type="button" className={`node-native-row ${selectedId === server.server_id ? "selected" : ""}`} key={server.server_id || server.name} onClick={() => setSelectedId(server.server_id || null)}><span className={`status-dot status-${server.status || "unknown"}`} /><span className="node-native-main"><strong>{friendlyServerName(server.server_id, server.name)}{qualifier ? <span className="small-pill"> · {qualifier}</span> : null}</strong><small>{hasLastSeen ? <span title={formatTimestamp(server.last_seen)}>Последний ответ: {lastSeen}</span> : "Ещё не отвечал"}</small>{shellBuild ? <small>{shellBuild}</small> : null}</span><span className="node-native-status">{serverStatusLabel(server.status)}</span></button>;
+          return <button type="button" className={`node-native-row ${selectedId === server.server_id ? "selected" : ""}`} key={server.server_id || server.name} onClick={() => setSelectedId(server.server_id || null)}><span className={`status-dot status-${server.status || "unknown"}`} /><span className="node-native-main"><strong>{friendlyServerName(server.server_id, server.name)}{qualifier ? <span className="small-pill"> · {qualifier}</span> : null}</strong><small>{hasLastSeen ? <span title={formatTimestamp(server.last_seen)}>{t("serverDiagnostics.last-response-time", { time: lastSeen })}</span> : t("format.never-responded")}</small>{shellBuild ? <small>{shellBuild}</small> : null}</span><span className="node-native-status">{serverStatusLabel(server.status)}</span></button>;
         })}</div>}
       </article>
       {selected && <aside className="card agent-detail-pane">
-        <div className="card-heading"><div><h2>{friendlyServerName(selected.server_id, selected.name)}</h2></div><button className="text-button" type="button" onClick={() => setSelectedId(null)}>Закрыть</button></div>
-        <dl className="detail-facts"><div><dt>Технический ID</dt><dd>{selected.server_id || "—"}</dd></div><div><dt>Состояние</dt><dd>{serverStatusLabel(selected.status)}</dd></div><div><dt>Тип узла</dt><dd>{serverRowQualifier(selected.server_id, selected.name, selected.kind, selected.meta) || selected.kind || "—"}</dd></div><div><dt>Тип подключения</dt><dd>{selected.kind || "—"}</dd></div><div><dt>Последний ответ</dt><dd title={hasServerLastSeen(selected.last_seen) ? formatTimestamp(selected.last_seen) : undefined}>{formatServerLastSeen(selected.status, selected.last_seen)}</dd></div></dl>
-        {selectedShellId && <section className="detail-section" aria-label="Метрики узла"><div className="card-heading"><div><h3>Ресурсы узла</h3><p className="muted-help">Один снимок для точного узла {selectedShellId}.</p></div><button className="button secondary" type="button" disabled={resourcesLoading} onClick={() => void loadResources(selectedShellId, resources?.status === "pending" ? resources.job_id : undefined)}>{resourcesLoading ? "Получаем…" : resources?.status === "pending" ? "Проверить результат" : "Обновить метрики"}</button></div>
-          {resourcesLoading && <p role="status">Запрашиваем актуальные метрики…</p>}
+        <div className="card-heading"><div><h2>{friendlyServerName(selected.server_id, selected.name)}</h2></div><button className="text-button" type="button" onClick={() => setSelectedId(null)}>{t("nav.close")}</button></div>
+        <dl className="detail-facts"><div><dt>{t("serverDiagnostics.technical-id")}</dt><dd>{selected.server_id || "—"}</dd></div><div><dt>{t("serverDiagnostics.state")}</dt><dd>{serverStatusLabel(selected.status)}</dd></div><div><dt>{t("serverDiagnostics.node-type")}</dt><dd>{serverRowQualifier(selected.server_id, selected.name, selected.kind, selected.meta) || selected.kind || "—"}</dd></div><div><dt>{t("serverDiagnostics.connection-type")}</dt><dd>{selected.kind || "—"}</dd></div><div><dt>{t("serverDiagnostics.last-response")}</dt><dd title={hasServerLastSeen(selected.last_seen) ? formatTimestamp(selected.last_seen) : undefined}>{formatServerLastSeen(selected.status, selected.last_seen)}</dd></div></dl>
+        {selectedShellId && <section className="detail-section" aria-label={t("serverDiagnostics.metrics")}><div className="card-heading"><div><h3>{t("serverDiagnostics.node-resources")}</h3><p className="muted-help">{t("serverDiagnostics.snapshot", { node: selectedShellId })}</p></div><button className="button secondary" type="button" disabled={resourcesLoading} onClick={() => void loadResources(selectedShellId, resources?.status === "pending" ? resources.job_id : undefined)}>{resourcesLoading ? t("serverDiagnostics.fetching") : resources?.status === "pending" ? t("serverDiagnostics.check-result") : t("serverDiagnostics.refresh-metrics")}</button></div>
+          {resourcesLoading && <p role="status">{t("serverDiagnostics.loading-metrics")}</p>}
           {resourcesError && <p className="warning-text" role="alert">{resourcesError}</p>}
-          {resources && resources.status !== "pending" && <><p className="muted-help" role="status">{resourceStateLabel(resources.status)} · измерено: {resources.sampled_at ? formatTimestamp(resources.sampled_at) : "снимок не выполнялся"}{resources.node_status ? ` · состояние узла: ${serverStatusLabel(resources.node_status)}` : ""}{resources.error ? ` · ${resources.error}` : ""}</p><dl className="detail-facts resource-facts"><div><dt>CPU</dt><dd>{resourceComponentValue(resources.cpu, resources.cpu.utilization_percent === undefined ? componentSummary(resources.cpu) : `${resources.cpu.utilization_percent.toLocaleString("ru-RU")} % · ${resources.cpu.cores ?? "?"} ядер`)}{resources.cpu.status !== "unavailable" && resources.cpu.sample_interval_ms !== undefined ? ` · замер ${resources.cpu.sample_interval_ms} мс` : ""}</dd></div><div><dt>Память</dt><dd>{resourceComponentValue(resources.memory, resources.memory.used_bytes === undefined ? componentSummary(resources.memory) : `${formatResourceBytes(resources.memory.used_bytes)} из ${formatResourceBytes(resources.memory.total_bytes)} · свободно ${formatResourceBytes(resources.memory.available_bytes)}`)}</dd></div><div><dt>Корневой диск</dt><dd>{resourceComponentValue(resources.root_filesystem, resources.root_filesystem.used_bytes === undefined ? componentSummary(resources.root_filesystem) : `${resources.root_filesystem.mount || "/"}: занято ${formatResourceBytes(resources.root_filesystem.used_bytes)} из ${formatResourceBytes(resources.root_filesystem.total_bytes)} · свободно ${formatResourceBytes(resources.root_filesystem.free_bytes)}`)}</dd></div></dl></>}
-          {resources?.status === "pending" && <p role="status">Замер выполняется. Результат будет прочитан по уже созданной задаче без повторного запуска.</p>}
+          {resources && resources.status !== "pending" && <><p className="muted-help" role="status">{resourceStateLabel(resources.status)} {t("serverDiagnostics.measured-at", { time: resources.sampled_at ? formatTimestamp(resources.sampled_at) : t("serverDiagnostics.no-snapshot") })}{resources.node_status ? " " + t("serverDiagnostics.node-state", { status: serverStatusLabel(resources.node_status) }) : ""}{resources.error ? ` · ${resources.error}` : ""}</p><dl className="detail-facts resource-facts"><div><dt>CPU</dt><dd>{resourceComponentValue(resources.cpu, resources.cpu.utilization_percent === undefined ? componentSummary(resources.cpu) : t("serverDiagnostics.cpu", { percent: resources.cpu.utilization_percent, cores: resources.cpu.cores ?? "?" }))}{resources.cpu.status !== "unavailable" && resources.cpu.sample_interval_ms !== undefined ? " " + t("serverDiagnostics.interval", { time: t("units.ms", { value: resources.cpu.sample_interval_ms }) }) : ""}</dd></div><div><dt>{t("serverDiagnostics.memory")}</dt><dd>{resourceComponentValue(resources.memory, resources.memory.used_bytes === undefined ? componentSummary(resources.memory) : t("serverDiagnostics.memory-usage", { used: formatResourceBytes(resources.memory.used_bytes), total: formatResourceBytes(resources.memory.total_bytes), free: formatResourceBytes(resources.memory.available_bytes) }))}</dd></div><div><dt>{t("serverDiagnostics.root-disk")}</dt><dd>{resourceComponentValue(resources.root_filesystem, resources.root_filesystem.used_bytes === undefined ? componentSummary(resources.root_filesystem) : t("serverDiagnostics.disk-usage", { path: resources.root_filesystem.mount || "/", used: formatResourceBytes(resources.root_filesystem.used_bytes), total: formatResourceBytes(resources.root_filesystem.total_bytes), free: formatResourceBytes(resources.root_filesystem.free_bytes) }))}</dd></div></dl></>}
+          {resources?.status === "pending" && <p role="status">{t("serverDiagnostics.sample-pending")}</p>}
         </section>}
-        {selectedShellId && (selected.status === "offline" || selected.status === "stale") && <section className="detail-section" aria-label="Последняя задача узла"><h3>Последняя задача узла</h3>{latestJobLoading && <p role="status">Ищем задачу в сохранённой истории…</p>}{latestJobError && <p className="warning-text" role="alert">{latestJobError}</p>}{!latestJobLoading && !latestJobError && !latestJob && <p className="muted-help">Для этого узла сохранённых задач нет.</p>}{latestJob && <p><a className="button secondary" href={`#jobs?server_id=${encodeURIComponent(latestJob.server_id)}&job_id=${encodeURIComponent(latestJob.job_id)}`}>Открыть последнюю задачу: {latestJob.tool_name || latestJob.job_id}</a><small className="muted-help">История загружена отдельно от недоступного узла.</small></p>}</section>}
-        <details className="detail-section technical-details"><summary>Технические возможности</summary><div className="pill-wrap">{selected.capabilities?.length ? selected.capabilities.map((cap) => <span className="small-pill" key={cap}>{cap}</span>) : <span className="muted-help">Не переданы</span>}</div></details>
-        <details className="detail-section technical-details"><summary>Метаданные</summary>{Object.keys(selected.meta ?? {}).length ? <dl className="meta-grid">{Object.entries(selected.meta ?? {}).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{textValue(value)}</dd></div>)}</dl> : <p className="muted-help">Нет метаданных.</p>}</details>
+        {selectedShellId && (selected.status === "offline" || selected.status === "stale") && <section className="detail-section" aria-label={t("serverDiagnostics.last-job")}><h3>{t("serverDiagnostics.last-job")}</h3>{latestJobLoading && <p role="status">{t("serverDiagnostics.searching-jobs")}</p>}{latestJobError && <p className="warning-text" role="alert">{latestJobError}</p>}{!latestJobLoading && !latestJobError && !latestJob && <p className="muted-help">{t("serverDiagnostics.no-jobs")}</p>}{latestJob && <p><a className="button secondary" href={`#jobs?server_id=${encodeURIComponent(latestJob.server_id)}&job_id=${encodeURIComponent(latestJob.job_id)}`}>{t("serverDiagnostics.open-last-task", { task: latestJob.tool_name || latestJob.job_id })}</a><small className="muted-help">{t("serverDiagnostics.offline-history")}</small></p>}</section>}
+        <details className="detail-section technical-details"><summary>{t("serverDiagnostics.capabilities")}</summary><div className="pill-wrap">{selected.capabilities?.length ? selected.capabilities.map((cap) => <span className="small-pill" key={cap}>{cap}</span>) : <span className="muted-help">{t("serverDiagnostics.no-capabilities")}</span>}</div></details>
+        <details className="detail-section technical-details"><summary>{t("serverDiagnostics.metadata")}</summary>{Object.keys(selected.meta ?? {}).length ? <dl className="meta-grid">{Object.entries(selected.meta ?? {}).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{textValue(value)}</dd></div>)}</dl> : <p className="muted-help">{t("serverDiagnostics.no-metadata")}</p>}</details>
       </aside>}
     </section>
   </div>;

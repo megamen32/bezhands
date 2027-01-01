@@ -623,7 +623,7 @@ func (s *Server) searchToolsForRequest(r *http.Request, args map[string]any) map
 	}
 	// Settings are indexed as read-only schema metadata, never current values.
 	if targetFilter == "" || targetFilter == "control:hub" || targetFilter == "hub" {
-		encoded, _ := json.Marshal(hubSettingsSchema())
+		encoded, _ := json.Marshal(hubSettingsSchema("en"))
 		var schema map[string]any
 		_ = json.Unmarshal(encoded, &schema)
 		rows = append(rows, map[string]any{"target": "control:hub", "name": "settings", "title": "Hub settings", "description": "Typed Hub settings schema", "labels": "control configuration persisted settings", "settings": settingsSearchText(schema)})

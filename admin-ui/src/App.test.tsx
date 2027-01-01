@@ -213,7 +213,7 @@ describe("Profiles / Instructions", () => {
     });
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Прокси через сервер 44" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Маршрут через прокси" })).toBeInTheDocument();
     expect(await screen.findByText("Сохранён")).toBeInTheDocument();
     expect(await screen.findByText("ssh_readback_unavailable")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith("/admin/api/proxy-route", expect.objectContaining({ credentials: "same-origin" }));
@@ -415,7 +415,7 @@ describe("Profiles", () => {
     expect(screen.getByLabelText("Рабочее пространство 1: путь")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Добавить рабочее пространство" }));
     expect(screen.getByLabelText("Рабочее пространство 2: путь")).toBeInTheDocument();
-    expect(screen.getByLabelText("Рабочее пространство 1: shell target")).toBeRequired();
+    expect(screen.getByLabelText("Рабочее пространство 1: цель Shell")).toBeRequired();
   });
 
   it("marks an optimistic-concurrency conflict as stale and offers reload", async () => {
@@ -446,10 +446,10 @@ describe("Profiles", () => {
     fireEvent.change(screen.getByLabelText("Разрешённые цели"), { target: { value: "file:admin-node-100" } });
     fireEvent.change(screen.getByLabelText("Разрешённые инструменты"), { target: { value: "file_editor" } });
     await userEvent.click(screen.getByRole("button", { name: "Добавить рабочее пространство" }));
-    fireEvent.change(screen.getByLabelText("Рабочее пространство 1: machine id"), { target: { value: "admin-node-100" } });
+    fireEvent.change(screen.getByLabelText("Рабочее пространство 1: ID машины"), { target: { value: "admin-node-100" } });
     fireEvent.change(screen.getByLabelText("Рабочее пространство 1: путь"), { target: { value: ".tmp/admin-ux-20261023/qa23d/qa23-folderwrite-a" } });
     await userEvent.click(screen.getByRole("button", { name: "Добавить рабочее пространство" }));
-    fireEvent.change(screen.getByLabelText("Рабочее пространство 2: machine id"), { target: { value: "admin-node-100" } });
+    fireEvent.change(screen.getByLabelText("Рабочее пространство 2: ID машины"), { target: { value: "admin-node-100" } });
     fireEvent.change(screen.getByLabelText("Рабочее пространство 2: путь"), { target: { value: ".tmp/admin-ux-20261023/qa23d/qa23-folderwrite-b" } });
     fireEvent.submit(screen.getByRole("button", { name: "Создать профиль" }).closest("form")!);
 
@@ -594,7 +594,7 @@ describe("Settings / Tokens and Auth", () => {
     const profile = screen.getByLabelText("Профиль для выбранного клиента");
     await userEvent.selectOptions(profile, "ops");
     await userEvent.click(screen.getByRole("button", { name: "Сохранить роль" }));
-    await screen.findByText("Роль сохранена на обоих Hub");
+    await screen.findByText("Роль сохранена");
     expect(profile).toHaveValue("ops");
     expect(screen.getByRole("button", { name: "Привязать профиль" })).toBeEnabled();
   });
@@ -629,7 +629,7 @@ describe("Settings / Tokens and Auth", () => {
       await screen.findByRole("heading", { name: "Токены и доступ" });
       await userEvent.click(screen.getByRole("button", { name: "Показать сохранённый токен" }));
       expect(await screen.findByRole("alert")).toHaveTextContent(tokenValue);
-      await userEvent.click(screen.getByRole("button", { name: "Скопировать bearer" }));
+      await userEvent.click(screen.getByRole("button", { name: "Скопировать токен Bearer" }));
       expect(writeText).toHaveBeenCalledWith(tokenValue);
 
       await userEvent.click(screen.getByRole("link", { name: "Подключение" }));
@@ -667,7 +667,7 @@ describe("Settings / Tokens and Auth", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Выпустить токен" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("bearer-once");
-    expect(screen.getByRole("button", { name: "Скопировать bearer" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Скопировать токен Bearer" })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith("/admin/api/mcp/issue-token", expect.objectContaining({ method: "POST" }));
 
     await userEvent.click(screen.getByRole("link", { name: "Подключение" }));
@@ -705,7 +705,7 @@ describe("Settings / Tokens and Auth", () => {
     await userEvent.click(screen.getByRole("button", { name: "Ротировать токен" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("rotated-once");
     await userEvent.click(screen.getByRole("button", { name: "Отозвать токен" }));
-    expect(await screen.findByText("Managed token отозван")).toBeInTheDocument();
+    expect(await screen.findByText("Управляемый токен отозван")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Выбрать oauth-app" }));
     expect(screen.getByRole("button", { name: "Ротировать токен" })).toBeDisabled();
@@ -938,7 +938,7 @@ it("offers the token issue action up front and explains how to use the result", 
   // issued value is shown once, as a paste-ready Authorization header
   expect(await screen.findByRole("alert")).toHaveTextContent("fake-bearer-value");
   expect(screen.getByText("Authorization: Bearer fake-bearer-value")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Скопировать Authorization" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Скопировать заголовок Authorization" })).toBeInTheDocument();
   // never leaks into the inventory rows
   expect(document.querySelector(".client-list")?.textContent ?? "").not.toContain("fake-bearer-value");
 });
@@ -1035,7 +1035,7 @@ it("hands out a copy-ready mcp.json with the Hub url from the issue response", a
 
   const callout = await screen.findByRole("alert");
   // адрес Hub показан на экране выпуска, а не спрятан в другой вкладке
-  expect(callout).toHaveTextContent("Адрес Hub");
+  expect(callout).toHaveTextContent("Адрес хаба");
   expect(callout).toHaveTextContent("https://hub.example/mcp");
   // цельный серверный блок, который можно вставить в mcp.json как есть
   const config = JSON.parse(Array.from(callout.querySelectorAll("code")).pop()?.textContent ?? "{}");

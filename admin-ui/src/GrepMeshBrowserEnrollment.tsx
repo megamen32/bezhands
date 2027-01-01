@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useState } from "react";
 import { enableGrepMeshBrowser, getGrepMeshBrowserEnrollment, revokeMcpToken } from "./api";
 
@@ -46,26 +47,26 @@ export default function GrepMeshBrowserEnrollment({ onEnabled }: { onEnabled: ()
   }
 
   return <section className="card client-controls" aria-labelledby="grepmesh-browser-title">
-    <h2 id="grepmesh-browser-title">Плагин GrepMesh Browser</h2>
-    <p>Войдите в GrepMesh через SSO, затем проверьте аккаунт и явно разрешите поиск по существующему профилю.</p>
-    <button className="button" type="button" onClick={review} disabled={busy}>Проверить аккаунт GrepMesh</button>
+    <h2 id="grepmesh-browser-title">{t("grepmeshBrowser.heading")}</h2>
+    <p>{t("grepmeshBrowser.description")}</p>
+    <button className="button" type="button" onClick={review} disabled={busy}>{t("grepmeshBrowser.verify")}</button>
     {error && <p role="alert">{error}</p>}
     {state && <>
-      <p>Проверенный SSO-аккаунт: <strong>{state.subject}</strong></p>
+      <p>{t("grepmeshBrowser.verified-account", { account: state.subject })}</p>
       {state.connection_id ? <>
-        <p>Подключение создано для профиля {state.profile_id}.</p>
-        <button className="button" type="button" disabled={busy} onClick={revoke}>Отозвать доступ GrepMesh Browser</button>
+        <p>{t("grepmeshBrowser.profile-connected", { id: state.profile_id ?? "—" })}</p>
+        <button className="button" type="button" disabled={busy} onClick={revoke}>{t("grepmeshBrowser.revoke")}</button>
       </> : <>
-        {state.profiles.length === 0 ? <p>Нет подходящего профиля: нужен доступ только на чтение к точным целям GrepMesh и разрешённым папкам.</p> : <>
-          <label>Профиль поиска <select value={profileID} onChange={(event) => setProfileID(event.target.value)} disabled={busy}>
-            <option value="">Выберите профиль</option>
+        {state.profiles.length === 0 ? <p>{t("grepmeshBrowser.no-profile")}</p> : <>
+          <label>{t("grepmeshBrowser.search-profile")} <select value={profileID} onChange={(event) => setProfileID(event.target.value)} disabled={busy}>
+            <option value="">{t("grepmeshBrowser.choose-profile")}</option>
             {state.profiles.map((item) => <option key={item.id} value={item.id}>{item.name} ({item.id})</option>)}
           </select></label>
           {profile && <>
-            <p>Папки: {profile.read_roots?.join(", ")}</p>
-            <p>Цели: {profile.allowed_targets.join(", ")}</p>
+            <p>{t("grepmeshBrowser.folders", { folders: profile.read_roots?.join(", ") ?? "" })}</p>
+            <p>{t("grepmeshBrowser.targets", { targets: profile.allowed_targets.join(", ") })}</p>
           </>}
-          <button className="button primary" type="button" disabled={!profile || busy} onClick={enable}>Включить GrepMesh Browser</button>
+          <button className="button primary" type="button" disabled={!profile || busy} onClick={enable}>{t("grepmeshBrowser.enable")}</button>
         </>}
       </>}
     </>}

@@ -55,7 +55,7 @@ it("shows caller, target, recorded trace and real job details by clicking operat
   expect(within(detail).getByText("shell:node-100")).toBeInTheDocument();
   expect(within(detail).getByText("trace-other")).toBeInTheDocument();
   expect(await within(detail).findByText(/"stdout": "ok"/)).toBeInTheDocument();
-  expect(within(detail).getByText("3.0 с")).toBeInTheDocument();
+  expect(within(detail).getByText("3,0 с")).toBeInTheDocument();
 });
 
 it("defaults to compact groups, reveals every grouped call and makes parallel layout opt-in", async () => {

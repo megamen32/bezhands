@@ -428,47 +428,47 @@ type agentTombstone struct {
 func intPtr(v int) *int { return &v }
 
 var hubSettingRegistry = []hubSettingDefinition{
-	{Key: "preferred_slots", Type: "object", Category: "mcp_registry", Title: "Кто выполняет возможности", Description: "Какой инструмент брать для браузера, экрана, секретов и памяти: общий выбор и отдельный для машины. Прав это не даёт.", Default: map[string]any{}, Order: 3},
-	{Key: meshCommandRoutesKey, Type: "object", Category: "transport", Title: "Команды через meshd", Description: "Соответствие shell:<имя> и mesh-идентификатора узла. Команды такому исполнителю идут через meshd (напрямую или через релей); если поток не открылся, используется прежний маршрут WebSocket или HTTPS. Пустой объект выключает маршрут.", Default: map[string]any{}, Advanced: true, Order: 45},
-	{Key: "public_app_bindings", Type: "object", Category: "mcp_registry", Title: "Public app bindings", Description: "Map public slugs to exact child MCP IDs; edit using the native settings_set API with expected_revision.", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 4},
-	{Key: connectionToolListsSetting, Type: "object", Category: "mcp_registry", Title: "Tool list per connection", Description: "Shorten tools/list for one connection: {\"<connection id from access_clients list>\": [\"discover\", \"schema\", \"exec\", \"job\"]}. Presentation only; permissions do not change. Edit with settings_set and expected_revision; {} restores the full list everywhere.", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 5},
-	{Key: "request_ttl_seconds", Type: "integer", Category: "jobs", Title: "Срок запроса", Description: "Максимальное время от постановки запроса, включая очередь и выполнение. После истечения — штатная отмена; история сохраняется. Перезапуск не продлевает срок.", Default: 10800, Minimum: intPtr(60), Maximum: intPtr(604800), Unit: "seconds", RestartRequired: false, Order: 15},
-	{Key: "overflow_ranked_chunks", Type: "boolean", Category: "transport", Title: "Фрагменты больших результатов", Description: "Добавлять подходящие фрагменты к сохранённому результату exec.", Default: true, Advanced: true, Order: 51},
-	{Key: "tool_output_verbose", Type: "boolean", Category: "transport", Title: "Подробные ответы инструментов", Description: "Включать служебные поля и полные обёртки execute/job. По умолчанию выключено; detail=full или compact меняет формат одного ответа без повторного выполнения.", Default: false, RestartRequired: false, Advanced: true, Order: 50},
-	{Key: "exec_output_default_bytes", Type: "integer", Category: "transport", Title: "Default exec result bytes", Description: "Default output budget; a request may override it up to exec_output_max_bytes.", Default: codeModeDefaultOutBytes, Minimum: intPtr(256), Maximum: intPtr(codeModeMaxOutBytes), Unit: "bytes", Advanced: true, Order: 53},
-	{Key: "exec_output_max_bytes", Type: "integer", Category: "transport", Title: "Maximum exec result bytes", Description: "Per-request output ceiling within the Hub safety envelope.", Default: codeModeMaxOutBytes, Minimum: intPtr(256), Maximum: intPtr(codeModeMaxOutBytes), Unit: "bytes", Advanced: true, Order: 54},
-	{Key: "job_output_default_bytes", Type: "integer", Category: "transport", Title: "Default job result bytes", Description: "Output budget of one compact job answer. A longer result shows its beginning and the next_call that continues it; detail=full returns everything.", Default: defaultJobOutputBytes, Minimum: intPtr(minJobOutputBytes), Maximum: intPtr(maxJobOutputBytes), Unit: "bytes", Advanced: true, Order: 54},
-	{Key: "content_source_max_bytes", Type: "integer", Category: "transport", Title: "Maximum stored source", Description: "Maximum bytes per content source; takes effect when the content store opens.", Default: int(defaultExecContentLimits.MaxSourceBytes), Minimum: intPtr(1), Maximum: intPtr(64 << 20), Unit: "bytes", RestartRequired: true, Advanced: true, Order: 55},
-	{Key: "content_total_max_bytes", Type: "integer", Category: "transport", Title: "Maximum stored content", Description: "Total content quota; takes effect when the content store opens.", Default: int(defaultExecContentLimits.MaxTotalBytes), Minimum: intPtr(1), Maximum: intPtr(256 << 20), Unit: "bytes", RestartRequired: true, Advanced: true, Order: 56},
-	{Key: "content_max_sources", Type: "integer", Category: "transport", Title: "Maximum stored sources", Description: "Maximum content sources; takes effect when the content store opens.", Default: defaultExecContentLimits.MaxSources, Minimum: intPtr(1), Maximum: intPtr(1000), RestartRequired: true, Advanced: true, Order: 57},
-	{Key: "content_ttl_seconds", Type: "integer", Category: "transport", Title: "Stored content lifetime", Description: "Content lifetime; takes effect when the content store opens.", Default: int(defaultExecContentLimits.TTL / time.Second), Minimum: intPtr(1), Maximum: intPtr(int(maxContentTTL / time.Second)), Unit: "seconds", RestartRequired: true, Advanced: true, Order: 58},
-	{Key: "receipt_result_max_bytes", Type: "integer", Category: "transport", Title: "Durable receipt maximum", Description: "Maximum legacy durable receipt bytes.", Default: persistedResultLimit, Minimum: intPtr(256), Maximum: intPtr(contentMaxSourceBytes), Unit: "bytes", Advanced: true, Order: 59},
-	{Key: "receipt_string_max_bytes", Type: "integer", Category: "transport", Title: "Durable receipt string maximum", Description: "Maximum legacy durable receipt string tail.", Default: persistedStringLimit, Minimum: intPtr(1), Maximum: intPtr(contentMaxSourceBytes), Unit: "bytes", Advanced: true, Order: 60},
-	{Key: "receipt_spill_preview_bytes", Type: "integer", Category: "transport", Title: "Durable spilled preview", Description: "Maximum per-stream spilled output preview in legacy receipts.", Default: persistedSpillPreviewLimit, Minimum: intPtr(1), Maximum: intPtr(contentMaxSourceBytes), Unit: "bytes", Advanced: true, Order: 61},
-	{Key: "context_hints_disabled", Type: "string", Category: "transport", Title: "Отключённые контекстные подсказки", Description: "Список имён plugin через запятую, для которых Hub не доставляет контекстные подсказки.", Default: "", RestartRequired: false, Advanced: true, Order: 52},
-	{Key: "mcp_auto_cleanup_enabled", Type: "boolean", Category: "mcp_registry", Title: "Убирать неработающие MCP", Description: "Автоматически убирать MCP, которые давно не на связи. Машин это не касается.", Default: true, RestartRequired: false, Order: 5},
-	{Key: "stale_mcp_retention_days", Type: "integer", Category: "mcp_registry", Title: "Через сколько дней убирать MCP", Description: "Сколько дней MCP может не выходить на связь, прежде чем его уберут из списка.", Default: defaultStaleMCPRetentionDays, Minimum: intPtr(1), Maximum: intPtr(3650), Unit: "days", RestartRequired: false, Order: 10},
-	{Key: "mcp_offline_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Когда машина считается не на связи", Description: "Сколько секунд хаб ждёт сигнала от машины, прежде чем показать «Не в сети».", Default: 90, Minimum: intPtr(15), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 10},
-	{Key: "mcp_stale_after_seconds", Type: "integer", Category: "agent_lifecycle", Title: "Когда связь считается давно потерянной", Description: "Через сколько секунд без сигнала машина считается давно пропавшей. Не меньше предыдущего срока.", Default: 3600, Minimum: intPtr(60), Maximum: intPtr(2592000), Unit: "seconds", RestartRequired: false, Order: 20},
-	{Key: "completed_job_retention_hours", Type: "integer", Category: "jobs", Title: "Хранение завершённых задач", Description: "Сколько часов хранить завершённые задачи.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 10},
-	{Key: "orphan_shell_job_min_age_seconds", Type: "integer", Category: "jobs", Title: "Когда потерянная команда считается сорвавшейся", Description: "Если машина перестала сообщать о команде, хаб отметит её ошибкой не раньше этого срока и не раньше её собственного срока плюс 5 минут.", Default: 900, Minimum: intPtr(300), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 20},
-	{Key: "audit_max_events", Type: "integer", Category: "audit", Title: "Audit events в памяти", Description: "Максимальное число последних audit events, удерживаемых Hub в памяти.", Default: 500, Minimum: intPtr(100), Maximum: intPtr(50000), Unit: "events", RestartRequired: false, Advanced: true, Order: 10},
-	{Key: "audit_security_events", Type: "integer", Category: "audit", Title: "События безопасности в журнале", Description: "Сколько последних входов, открытий секретов и изменений защиты просматривает журнал. Сам файл не обрезается.", Default: 5000, Minimum: intPtr(100), Maximum: intPtr(20000), Unit: "events", RestartRequired: false, Advanced: true, Order: 12},
-	{Key: "vault_outbox_max_events", Type: "integer", Category: "audit", Title: "Secret audit backlog", Description: "Максимум ожидающих операций аудита секретов; при заполнении новые операции не выдаются исполнителю до освобождения места.", Default: 10000, Minimum: intPtr(1), Maximum: intPtr(100000), Unit: "events", RestartRequired: false, Advanced: true, Order: 11},
-	{Key: "shell_queue_long_poll_seconds", Type: "integer", Category: "transport", Title: "Ожидание команды на машине", Description: "Сколько секунд клиент держит один запрос за следующей командой. Переменная MCP_RELAY_POLL_MAX_TIMEOUT остаётся верхней границей.", Default: 55, Minimum: intPtr(5), Maximum: intPtr(120), Unit: "seconds", RestartRequired: false, Order: 10},
-	{Key: "file_transfer_chunk_bytes", Type: "integer", Category: "transport", Title: "Размер части файла", Description: "Сколько байт передаётся за один раз.", Default: transferlimits.DefaultChunkBytes, Minimum: intPtr(transferlimits.MinChunkBytes), Maximum: intPtr(transferlimits.MaxChunkBytes), Unit: "bytes", RestartRequired: false, Order: 50},
-	{Key: "file_transfer_concurrency", Type: "integer", Category: "transport", Title: "Одновременных передач файлов", Description: "Сколько передач одна машина ведёт сразу.", Default: transferlimits.DefaultConcurrency, Minimum: intPtr(1), Maximum: intPtr(transferlimits.MaxConcurrency), RestartRequired: false, Order: 60},
-	{Key: "file_transfer_expiry_seconds", Type: "integer", Category: "transport", Title: "Срок передачи файла", Description: "Сколько действует начатая передача.", Default: transferlimits.DefaultExpirySeconds, Minimum: intPtr(transferlimits.MinExpirySeconds), Maximum: intPtr(transferlimits.MaxExpirySeconds), Unit: "seconds", RestartRequired: false, Order: 70},
-	{Key: "shell_queue_retry_seconds", Type: "integer", Category: "transport", Title: "Повтор после потери связи", Description: "Через сколько секунд клиент снова обращается к хабу после ошибки.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(300), Unit: "seconds", RestartRequired: false, Order: 20},
-	{Key: connectionRightsTTLSetting, Type: "integer", Category: "agent_lifecycle", Title: "Отозванный доступ без связи с ведущим", Description: "Сколько часов узел, отрезанный от ведущего, ещё может принимать отозванное за это время подключение. При связи отзыв доходит примерно за минуту. Для OAuth не дольше срока токена (12 часов); для постоянных токенов срок проверяет исполнитель узла. Задаётся на каждом узле, который может стать ведущим.", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 30},
-	{Key: "shell_spool_retention_hours", Type: "integer", Category: "storage", Title: "Хранение spool/output", Description: "Срок ответов до 64 KB. Более длинный ответ хранится меньше: 1 MB 18 часов при сроке 72 часа, 50 MB 2,5 часа, но не меньше часа. Отметка о выполненной команде остаётся на весь срок.", Default: 72, Minimum: intPtr(1), Maximum: intPtr(2160), Unit: "hours", RestartRequired: false, Order: 10},
-	{Key: "shell_storage_max_mb", Type: "integer", Category: "storage", Title: "Максимум ShellMCP storage", Description: "Общий лимит spool/outbox/audit/backups. 0 = автоматически min(5% filesystem, 500 MB). Пятая часть всегда остаётся резервным копиям файлов, две пятых истории команд. Журнал вызовов считается отдельно.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(10240), Unit: "MB", RestartRequired: false, Advanced: true, Order: 20},
-	{Key: "call_journal_enabled", Type: "boolean", Category: "storage", Title: "Журнал вызовов", Description: "Каждая машина хранит у себя, что её просили выполнить: команду или аргументы, кто, когда и чем кончилось. Выключение не удаляет уже записанное. Переменная SHELLMCP_CALL_JOURNAL на машине важнее.", Default: true, RestartRequired: false, Order: 21},
-	{Key: "call_journal_max_mb", Type: "integer", Category: "storage", Title: "Размер журнала вызовов на машине", Description: "Сжатые файлы сверх этого размера удаляются, начиная со старых. 0 = автоматически 250 MB, на маленьком диске 2,5% его объёма. Своя папка и размер для одной машины: SHELLMCP_CALL_JOURNAL_DIR и SHELLMCP_CALL_JOURNAL_MAX_MB.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(1 << 20), Unit: "MB", RestartRequired: false, Order: 22},
-	{Key: "shell_outbox_backoff_base_seconds", Type: "integer", Category: "transport", Title: "Outbox backoff base", Description: "Базовая задержка экспоненциального retry отправки результатов ShellMCP.", Default: 5, Minimum: intPtr(1), Maximum: intPtr(600), Unit: "seconds", RestartRequired: false, Advanced: true, Order: 30},
-	{Key: "shell_outbox_backoff_cap_seconds", Type: "integer", Category: "transport", Title: "Outbox backoff cap", Description: "Максимальная задержка retry outbox ShellMCP.", Default: 600, Minimum: intPtr(1), Maximum: intPtr(3600), Unit: "seconds", RestartRequired: false, Advanced: true, Order: 40},
-	{Key: "fleet_auto_update_enabled", Type: "boolean", Category: "self_repair", Title: "Обновлять машины вместе с хабом", Description: "Клиенты на машинах сами ставят ту же версию, что и у хаба.", Default: true, RestartRequired: false, Order: 10},
-	{Key: "fleet_desired_build_version", Type: "integer", Category: "self_repair", Title: "Desired fleet build", Description: "Желаемый build_version ShellMCP. 0 = текущая release-версия Hub.", Default: 0, Minimum: intPtr(0), Maximum: intPtr(1000000000), Unit: "build", RestartRequired: false, Advanced: true, Order: 20},
+	{Key: "preferred_slots", Type: "object", Category: "mcp_registry", Default: map[string]any{}, Order: 3},
+	{Key: meshCommandRoutesKey, Type: "object", Category: "transport", Default: map[string]any{}, Advanced: true, Order: 45},
+	{Key: "public_app_bindings", Type: "object", Category: "mcp_registry", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 4},
+	{Key: connectionToolListsSetting, Type: "object", Category: "mcp_registry", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 5},
+	{Key: "request_ttl_seconds", Type: "integer", Category: "jobs", Default: 10800, Minimum: intPtr(60), Maximum: intPtr(604800), Unit: "seconds", RestartRequired: false, Order: 15},
+	{Key: "overflow_ranked_chunks", Type: "boolean", Category: "transport", Default: true, Advanced: true, Order: 51},
+	{Key: "tool_output_verbose", Type: "boolean", Category: "transport", Default: false, RestartRequired: false, Advanced: true, Order: 50},
+	{Key: "exec_output_default_bytes", Type: "integer", Category: "transport", Default: codeModeDefaultOutBytes, Minimum: intPtr(256), Maximum: intPtr(codeModeMaxOutBytes), Unit: "bytes", Advanced: true, Order: 53},
+	{Key: "exec_output_max_bytes", Type: "integer", Category: "transport", Default: codeModeMaxOutBytes, Minimum: intPtr(256), Maximum: intPtr(codeModeMaxOutBytes), Unit: "bytes", Advanced: true, Order: 54},
+	{Key: "job_output_default_bytes", Type: "integer", Category: "transport", Default: defaultJobOutputBytes, Minimum: intPtr(minJobOutputBytes), Maximum: intPtr(maxJobOutputBytes), Unit: "bytes", Advanced: true, Order: 54},
+	{Key: "content_source_max_bytes", Type: "integer", Category: "transport", Default: int(defaultExecContentLimits.MaxSourceBytes), Minimum: intPtr(1), Maximum: intPtr(64 << 20), Unit: "bytes", RestartRequired: true, Advanced: true, Order: 55},
+	{Key: "content_total_max_bytes", Type: "integer", Category: "transport", Default: int(defaultExecContentLimits.MaxTotalBytes), Minimum: intPtr(1), Maximum: intPtr(256 << 20), Unit: "bytes", RestartRequired: true, Advanced: true, Order: 56},
+	{Key: "content_max_sources", Type: "integer", Category: "transport", Default: defaultExecContentLimits.MaxSources, Minimum: intPtr(1), Maximum: intPtr(1000), RestartRequired: true, Advanced: true, Order: 57},
+	{Key: "content_ttl_seconds", Type: "integer", Category: "transport", Default: int(defaultExecContentLimits.TTL / time.Second), Minimum: intPtr(1), Maximum: intPtr(int(maxContentTTL / time.Second)), Unit: "seconds", RestartRequired: true, Advanced: true, Order: 58},
+	{Key: "receipt_result_max_bytes", Type: "integer", Category: "transport", Default: persistedResultLimit, Minimum: intPtr(256), Maximum: intPtr(contentMaxSourceBytes), Unit: "bytes", Advanced: true, Order: 59},
+	{Key: "receipt_string_max_bytes", Type: "integer", Category: "transport", Default: persistedStringLimit, Minimum: intPtr(1), Maximum: intPtr(contentMaxSourceBytes), Unit: "bytes", Advanced: true, Order: 60},
+	{Key: "receipt_spill_preview_bytes", Type: "integer", Category: "transport", Default: persistedSpillPreviewLimit, Minimum: intPtr(1), Maximum: intPtr(contentMaxSourceBytes), Unit: "bytes", Advanced: true, Order: 61},
+	{Key: "context_hints_disabled", Type: "string", Category: "transport", Default: "", RestartRequired: false, Advanced: true, Order: 52},
+	{Key: "mcp_auto_cleanup_enabled", Type: "boolean", Category: "mcp_registry", Default: true, RestartRequired: false, Order: 5},
+	{Key: "stale_mcp_retention_days", Type: "integer", Category: "mcp_registry", Default: defaultStaleMCPRetentionDays, Minimum: intPtr(1), Maximum: intPtr(3650), Unit: "days", RestartRequired: false, Order: 10},
+	{Key: "mcp_offline_after_seconds", Type: "integer", Category: "agent_lifecycle", Default: 90, Minimum: intPtr(15), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 10},
+	{Key: "mcp_stale_after_seconds", Type: "integer", Category: "agent_lifecycle", Default: 3600, Minimum: intPtr(60), Maximum: intPtr(2592000), Unit: "seconds", RestartRequired: false, Order: 20},
+	{Key: "completed_job_retention_hours", Type: "integer", Category: "jobs", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 10},
+	{Key: "orphan_shell_job_min_age_seconds", Type: "integer", Category: "jobs", Default: 900, Minimum: intPtr(300), Maximum: intPtr(86400), Unit: "seconds", RestartRequired: false, Order: 20},
+	{Key: "audit_max_events", Type: "integer", Category: "audit", Default: 500, Minimum: intPtr(100), Maximum: intPtr(50000), Unit: "events", RestartRequired: false, Advanced: true, Order: 10},
+	{Key: "audit_security_events", Type: "integer", Category: "audit", Default: 5000, Minimum: intPtr(100), Maximum: intPtr(20000), Unit: "events", RestartRequired: false, Advanced: true, Order: 12},
+	{Key: "vault_outbox_max_events", Type: "integer", Category: "audit", Default: 10000, Minimum: intPtr(1), Maximum: intPtr(100000), Unit: "events", RestartRequired: false, Advanced: true, Order: 11},
+	{Key: "shell_queue_long_poll_seconds", Type: "integer", Category: "transport", Default: 55, Minimum: intPtr(5), Maximum: intPtr(120), Unit: "seconds", RestartRequired: false, Order: 10},
+	{Key: "file_transfer_chunk_bytes", Type: "integer", Category: "transport", Default: transferlimits.DefaultChunkBytes, Minimum: intPtr(transferlimits.MinChunkBytes), Maximum: intPtr(transferlimits.MaxChunkBytes), Unit: "bytes", RestartRequired: false, Order: 50},
+	{Key: "file_transfer_concurrency", Type: "integer", Category: "transport", Default: transferlimits.DefaultConcurrency, Minimum: intPtr(1), Maximum: intPtr(transferlimits.MaxConcurrency), RestartRequired: false, Order: 60},
+	{Key: "file_transfer_expiry_seconds", Type: "integer", Category: "transport", Default: transferlimits.DefaultExpirySeconds, Minimum: intPtr(transferlimits.MinExpirySeconds), Maximum: intPtr(transferlimits.MaxExpirySeconds), Unit: "seconds", RestartRequired: false, Order: 70},
+	{Key: "shell_queue_retry_seconds", Type: "integer", Category: "transport", Default: 5, Minimum: intPtr(1), Maximum: intPtr(300), Unit: "seconds", RestartRequired: false, Order: 20},
+	{Key: connectionRightsTTLSetting, Type: "integer", Category: "agent_lifecycle", Default: 24, Minimum: intPtr(1), Maximum: intPtr(720), Unit: "hours", RestartRequired: false, Order: 30},
+	{Key: "shell_spool_retention_hours", Type: "integer", Category: "storage", Default: 72, Minimum: intPtr(1), Maximum: intPtr(2160), Unit: "hours", RestartRequired: false, Order: 10},
+	{Key: "shell_storage_max_mb", Type: "integer", Category: "storage", Default: 0, Minimum: intPtr(0), Maximum: intPtr(10240), Unit: "MB", RestartRequired: false, Advanced: true, Order: 20},
+	{Key: "call_journal_enabled", Type: "boolean", Category: "storage", Default: true, RestartRequired: false, Order: 21},
+	{Key: "call_journal_max_mb", Type: "integer", Category: "storage", Default: 0, Minimum: intPtr(0), Maximum: intPtr(1 << 20), Unit: "MB", RestartRequired: false, Order: 22},
+	{Key: "shell_outbox_backoff_base_seconds", Type: "integer", Category: "transport", Default: 5, Minimum: intPtr(1), Maximum: intPtr(600), Unit: "seconds", RestartRequired: false, Advanced: true, Order: 30},
+	{Key: "shell_outbox_backoff_cap_seconds", Type: "integer", Category: "transport", Default: 600, Minimum: intPtr(1), Maximum: intPtr(3600), Unit: "seconds", RestartRequired: false, Advanced: true, Order: 40},
+	{Key: "fleet_auto_update_enabled", Type: "boolean", Category: "self_repair", Default: true, RestartRequired: false, Order: 10},
+	{Key: "fleet_desired_build_version", Type: "integer", Category: "self_repair", Default: 0, Minimum: intPtr(0), Maximum: intPtr(1000000000), Unit: "build", RestartRequired: false, Advanced: true, Order: 20},
 }
 
 func defaultHubSettings() hubSettings {
@@ -1805,10 +1805,19 @@ func (s *Server) hubSettingsLocked() map[string]any {
 	return out
 }
 
-func hubSettingsSchema() map[string]any {
+func hubSettingsDefinitions(language string) []hubSettingDefinition {
 	defs := make([]hubSettingDefinition, len(hubSettingRegistry))
-	copy(defs, hubSettingRegistry)
-	return map[string]any{"version": 1, "settings": defs}
+	for i, def := range hubSettingRegistry {
+		key := "settings." + def.Key
+		def.Title = panelText(language, key+".title")
+		def.Description = panelText(language, key+".description")
+		defs[i] = def
+	}
+	return defs
+}
+
+func hubSettingsSchema(language string) map[string]any {
+	return map[string]any{"version": 1, "settings": hubSettingsDefinitions(language)}
 }
 
 func (s *Server) settingsRevisionValuesLocked() map[string]any {
@@ -6740,7 +6749,7 @@ func (s *Server) callHubToolForRequest(r *http.Request, name string, args map[st
 		}
 		return map[string]any{"ok": true, "status": "approved", "server_id": target, "identity": shellIdentityView(agent.Meta)}, http.StatusOK
 	case "settings_schema":
-		return map[string]any{"schema": hubSettingsSchema()}, http.StatusOK
+		return map[string]any{"schema": hubSettingsSchema("en")}, http.StatusOK
 	case "settings_get":
 		result := map[string]any{"settings": s.hubSettingsLocked(), "revision": s.settingsRevision, "schema_version": 1}
 		if limits := s.contentEffectiveLimits; limits != nil {
@@ -7517,7 +7526,7 @@ func (s *Server) adminSettings(w http.ResponseWriter, r *http.Request) {
 		revision := s.settingsRevision
 		effectivePoll := int(s.shellQueuePollMaxLocked() / time.Second)
 		s.mu.Unlock()
-		writeJSON(w, http.StatusOK, map[string]any{"settings": settings, "revision": revision, "schema": hubSettingsSchema(), "shell_queue_long_poll_effective_seconds": effectivePoll})
+		writeJSON(w, http.StatusOK, map[string]any{"settings": settings, "revision": revision, "schema": hubSettingsSchema(panelRequestLanguage(r)), "shell_queue_long_poll_effective_seconds": effectivePoll})
 	case http.MethodPut, http.MethodPost:
 		var req map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {

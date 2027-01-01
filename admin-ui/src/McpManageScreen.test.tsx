@@ -36,8 +36,8 @@ it("lists the real Hub registry categories and refreshes a selected node's super
   expect(await screen.findByRole("heading", { name: "Сервисы MCP" })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Обновить список" }));
   expect(await screen.findByText("BezHands Server")).toBeInTheDocument();
-  expect(screen.getByText("Virtual MCP Hub")).toBeInTheDocument();
-  expect(screen.getByText("Дочерний MCP из runtime-реестра")).toBeInTheDocument();
+  expect(screen.getByText("Виртуальный MCP хаба")).toBeInTheDocument();
+  expect(screen.getByText("Дочерний MCP из отчёта узла")).toBeInTheDocument();
   expect(screen.getByText("Выключен")).toBeInTheDocument();
 
   const nodeOption = await within(screen.getByRole("main")).findByRole("option", { name: /^shell:node-a\b/ });
@@ -66,7 +66,7 @@ it("keeps a malformed Hub response unavailable rather than treating a count as a
 
   render(<App />);
   await userEvent.click(await screen.findByRole("button", { name: "Обновить список" }));
-  expect(await screen.findByText(/Hub вернул ответ без перечня сервисов/i)).toBeInTheDocument();
+  expect(await screen.findByText(/хаб вернул ответ без перечня сервисов/i)).toBeInTheDocument();
   expect(screen.getByText("Список недоступен")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("link", { name: "Машины и MCP" }));
   expect(await screen.findByRole("heading", { name: "Машины и MCP" })).toBeInTheDocument();

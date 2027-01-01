@@ -159,7 +159,7 @@ it("combines host, endpoint, server, and consumer filters against real event fie
   await screen.findAllByText("/heartbeat");
   await user.type(screen.getByLabelText("Поиск"), "cloudos_auth_denied");
   await user.type(screen.getByLabelText("Хост MCP"), "mcp.example");
-  await user.type(screen.getByLabelText("Endpoint"), "heartbeat");
+  await user.type(screen.getByLabelText("Путь или инструмент"), "heartbeat");
   await user.type(screen.getByLabelText("Сервер"), "node-a");
   await user.type(screen.getByLabelText("Потребитель"), "consumer-a");
   await user.click(screen.getByRole("button", { name: "Найти" }));

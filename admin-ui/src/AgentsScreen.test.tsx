@@ -66,7 +66,7 @@ it("matches the friendly display name and keeps the result count aligned", async
   await userEvent.type(screen.getByPlaceholderText("Фильтр серверов"), "Сервер 100");
 
   expect(await screen.findAllByRole("button", { name: /Сервер 100/ })).toHaveLength(3);
-  expect(screen.getByText("3 узлов")).toBeTruthy();
+  expect(screen.getByText("Узлов: 3")).toBeTruthy();
 });
 
 it("includes stale nodes in unavailable, while stale remains its own filter", async () => {
@@ -81,11 +81,11 @@ it("includes stale nodes in unavailable, while stale remains its own filter", as
   await userEvent.selectOptions(statusFilter, "offline");
 
   expect(await screen.findAllByRole("button", { name: /Сервер 100/ })).toHaveLength(2);
-  expect(screen.getByText("2 узлов")).toBeTruthy();
+  expect(screen.getByText("Узлов: 2")).toBeTruthy();
 
   await userEvent.selectOptions(statusFilter, "stale");
   expect(await screen.findAllByRole("button", { name: /Сервер 100/ })).toHaveLength(1);
-  expect(screen.getByText("1 узлов")).toBeTruthy();
+  expect(screen.getByText("Узлов: 1")).toBeTruthy();
 });
 
 it("shows a missing last response as never answered instead of the Unix epoch", async () => {

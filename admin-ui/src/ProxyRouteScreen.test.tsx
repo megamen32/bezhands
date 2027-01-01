@@ -38,7 +38,7 @@ it("shows live probe addresses, preserves unknown path verification, and exposes
   const load = vi.fn().mockResolvedValue(snapshot({ server44_path_verified: null, server44_path_reason: "Readback timed out." }));
   render(<ProxyRouteScreen load={load} save={vi.fn()} action={vi.fn()} />);
 
-  expect(await screen.findByText("Путь через сервер 44 неизвестен")).toBeInTheDocument();
+  expect(await screen.findByText("Путь через прокси неизвестен")).toBeInTheDocument();
   expect(screen.getByText("203.0.113.10")).toBeInTheDocument();
   expect(screen.getByText("203.0.113.20")).toBeInTheDocument();
   expect(screen.getByText("Readback timed out.")).toBeInTheDocument();
@@ -99,7 +99,7 @@ it("refreshes the listener after a probe and keeps it unknown until the readback
   finishReadback(freshState);
   expect(await screen.findByText("Слушает")).toBeInTheDocument();
   expect(screen.getByText("Проверка выполнена. Показаны её результаты и актуальное состояние маршрута.")).toBeInTheDocument();
-  expect(screen.getByText("Путь через сервер 44 подтверждён")).toBeInTheDocument();
+  expect(screen.getByText("Путь через прокси подтверждён")).toBeInTheDocument();
   expect(action).toHaveBeenCalledTimes(1);
 });
 
@@ -117,7 +117,7 @@ it("preserves probe results and unknown listener state when the post-probe readb
 
   expect(await screen.findByText("Операция выполнена, но актуальное состояние маршрута не удалось загрузить. Состояние слушателя не подтверждено.")).toBeInTheDocument();
   expect(screen.getByText("Неизвестно")).toBeInTheDocument();
-  expect(screen.getByText("Путь через сервер 44 подтверждён")).toBeInTheDocument();
+  expect(screen.getByText("Путь через прокси подтверждён")).toBeInTheDocument();
   expect(screen.getByText("203.0.113.10")).toBeInTheDocument();
   expect(screen.getByText("203.0.113.20")).toBeInTheDocument();
   expect(load).toHaveBeenCalledTimes(2);
@@ -168,7 +168,7 @@ it("marks runtime unknown and keeps the previous probe as history when a rejecte
   expect(screen.getAllByText("Неизвестно")).toHaveLength(3);
   expect(screen.queryByText("Работает")).not.toBeInTheDocument();
   expect(screen.getByText("Последние сохранённые данные проверки ниже относятся к прошлому результату; исход операции не подтверждён.")).toBeInTheDocument();
-  expect(screen.getByText("Путь через сервер 44 подтверждён")).toBeInTheDocument();
+  expect(screen.getByText("Путь через прокси подтверждён")).toBeInTheDocument();
   expect(screen.getByText("203.0.113.10")).toBeInTheDocument();
   expect(screen.getByText("203.0.113.20")).toBeInTheDocument();
   expect(load).toHaveBeenCalledTimes(2);

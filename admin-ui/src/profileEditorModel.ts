@@ -4,9 +4,9 @@ import type { ToolSource } from "./ProfileToolTree";
 import { accessState, rootSelection, selectionState } from "./profileToolSelection";
 
 export const readyProfiles = [
-  { id: "owner-superuser", name: "Владелец", color: "#AF52DE" },
-  { id: "preset-worker", name: "Работник", color: "#0071E3" },
-  { id: "preset-readonly", name: "Только чтение", color: "#34C759" },
+  { id: "owner-superuser", label: "profiles.preset-owner", color: "#AF52DE" },
+  { id: "preset-worker", label: "profiles.preset-worker", color: "#0071E3" },
+  { id: "preset-readonly", label: "profiles.preset-readonly", color: "#34C759" },
 ] as const;
 
 export function isReadyProfile(id: string): boolean {
@@ -26,12 +26,12 @@ export function newProfile(rootSupported: boolean): AccessProfile {
 }
 
 /** Copy all policy fields, including opaque restrictions and one-sided ACLs. */
-export function copyProfile(profile: AccessProfile, existingIds: readonly string[]): AccessProfile {
+export function copyProfile(profile: AccessProfile, existingIds: readonly string[], copyName: string): AccessProfile {
   const base = `${profile.id}-copy`;
   let id = base;
   let suffix = 2;
   while (existingIds.includes(id)) id = `${base}-${suffix++}`;
-  return { ...structuredClone(profile), id, name: `${profile.name} · копия`, version: 0, updated_at: null };
+  return { ...structuredClone(profile), id, name: copyName, version: 0, updated_at: null };
 }
 
 export function setFolderAclEnabled(profile: AccessProfile, enabled: boolean): AccessProfile {

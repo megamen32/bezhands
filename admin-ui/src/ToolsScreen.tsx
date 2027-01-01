@@ -1,4 +1,6 @@
+import { t } from "./i18n";
 import { useEffect, useMemo, useState } from "react";
+import { serverStatusLabel } from "./ui/format";
 import { ErrorNotice, PageHeader } from "./ui/Primitives";
 import { getTaskReceipt } from "./api";
 
@@ -15,7 +17,7 @@ async function jsonRequest(path: string, init?: RequestInit): Promise<JsonValue>
   const text = await response.text();
   let data: unknown = text;
   try { data = text ? JSON.parse(text) : {}; } catch { /* keep text */ }
-  if (!response.ok) throw new Error(typeof data === "object" && data && "detail" in data ? String((data as { detail?: unknown }).detail) : `HTTP ${response.status}`);
+  if (!response.ok) throw new Error(typeof data === "object" && data && "detail" in data ? String((data as { detail?: unknown }).detail) : t("api.http-status", { status: response.status }));
   return data;
 }
 
@@ -42,7 +44,7 @@ export default function ToolsScreen() {
         setServers(next);
         setTarget((current) => current || next[0]?.server_id || HUB_TARGET);
       })
-      .catch((caught) => { if ((caught as DOMException).name !== "AbortError") setError(caught instanceof Error ? caught.message : "Не удалось загрузить серверы"); });
+      .catch((caught) => { if ((caught as DOMException).name !== "AbortError") setError(caught instanceof Error ? caught.message : t("resources.servers-failed")); });
     return () => controller.abort();
   }, []);
 
@@ -60,8 +62,8 @@ export default function ToolsScreen() {
         setResult(data.result ?? data);
       } else if (action === "call") {
         let parsed: unknown;
-        try { parsed = JSON.parse(args || "{}"); } catch (caught) { throw new Error(`Некорректный JSON: ${caught instanceof Error ? caught.message : "ошибка"}`, { cause: caught }); }
-        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Аргументы должны быть JSON-объектом");
+        try { parsed = JSON.parse(args || "{}"); } catch (caught) { throw new Error(t("manualTool.json-detail", { detail: caught instanceof Error ? caught.message : t("format.error") }), { cause: caught }); }
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(t("manualTool.invalid-arguments"));
         setJobId("");
         setInstructionContext("");
         const data = await jsonRequest("/admin/api/mcp/tool", {
@@ -69,7 +71,7 @@ export default function ToolsScreen() {
           body: JSON.stringify({ target, method: "tools/call", name: toolName, arguments: parsed, ...(approvedContext ? { context: approvedContext } : {}) }),
         }) as { result?: Record<string, unknown> };
         const outcome = data.result;
-        if (!outcome || typeof outcome !== "object") throw new Error("Нативный MCP не вернул результат");
+        if (!outcome || typeof outcome !== "object") throw new Error(t("manualTool.no-result"));
         setResult(outcome);
         if (outcome.resultType === "task" && typeof outcome.taskId === "string" && outcome.taskId) {
           const taskId = outcome.taskId;
@@ -99,34 +101,34 @@ export default function ToolsScreen() {
           }
         }
       } else {
-        if (!jobId.trim()) throw new Error("Укажите taskId");
+        if (!jobId.trim()) throw new Error(t("manualTool.enter-task-id"));
         setResult(await getTaskReceipt(jobId.trim()));
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Операция не выполнена");
+      setError(caught instanceof Error ? caught.message : t("resources.request-failed"));
     } finally { setBusy(false); }
   };
 
   return <div className="page-shell">
-    <PageHeader title="Выполнить вручную" description="Вручную запустить действие на выбранном сервере." />
+    <PageHeader title={t("manualTool.heading")} description={t("manualTool.description")} />
     <ErrorNotice message={error} />
     <section className="card tool-native-card">
       <div className="tool-native-controls">
-        <label><span>Сервер</span><select value={target} onChange={(event) => setTarget(event.target.value)}><option value={HUB_TARGET}>{HUB_TARGET} (инструменты сервера)</option>{servers.filter((server) => server.server_id !== HUB_TARGET).map((server) => <option value={server.server_id} key={server.server_id}>{server.server_id} ({server.status || "—"})</option>)}</select></label>
-        <label><span>Ждать результат до, сек.</span><input type="number" min={1} max={3600} value={timeout} onChange={(event) => setTimeoutValue(Number(event.target.value) || 30)} /></label>
-        <label className="checkbox-line"><input type="checkbox" checked={background} onChange={(event) => setBackground(event.target.checked)} /> Не ждать завершения задачи</label>
-        <button className="button secondary" type="button" disabled={busy || !target} onClick={() => void run("list")}>Получить список действий</button>
+        <label><span>{t("audit.server")}</span><select value={target} onChange={(event) => setTarget(event.target.value)}><option value={HUB_TARGET}>{t("manualTool.hub-tools", { target: HUB_TARGET })}</option>{servers.filter((server) => server.server_id !== HUB_TARGET).map((server) => <option value={server.server_id} key={server.server_id}>{server.server_id} ({server.status ? serverStatusLabel(server.status) : "—"})</option>)}</select></label>
+        <label><span>{t("manualTool.timeout")}</span><input type="number" min={1} max={3600} value={timeout} onChange={(event) => setTimeoutValue(Number(event.target.value) || 30)} /></label>
+        <label className="checkbox-line"><input type="checkbox" checked={background} onChange={(event) => setBackground(event.target.checked)} /> {t("manualTool.background")}</label>
+        <button className="button secondary" type="button" disabled={busy || !target} onClick={() => void run("list")}>{t("manualTool.list")}</button>
       </div>
       <div className="tool-native-grid">
         <div className="tool-editor-pane">
-          <label><span>Действие</span><select value={toolName} onChange={(event) => setToolName(event.target.value)}><option value="">Выберите tool</option>{tools.map((tool) => <option value={tool.name} key={tool.name}>{tool.name}</option>)}</select></label>
+          <label><span>{t("operations.action")}</span><select value={toolName} onChange={(event) => setToolName(event.target.value)}><option value="">{t("manualTool.choose-tool")}</option>{tools.map((tool) => <option value={tool.name} key={tool.name}>{tool.name}</option>)}</select></label>
           {selectedTool?.description && <p className="muted-help">{selectedTool.description}</p>}
-          <label><span>Параметры действия (JSON)</span><textarea value={args} onChange={(event) => setArgs(event.target.value)} rows={12} /></label>
-          <div className="route-actions"><button className="button secondary" type="button" onClick={() => { try { setArgs(JSON.stringify(JSON.parse(args || "{}"), null, 2)); } catch { setError("Некорректный JSON"); } }}>Форматировать</button><button className="button primary" type="button" disabled={busy || !toolName} onClick={() => void run("call")}>Вызвать</button></div>
-          {instructionContext && <button className="button secondary" type="button" disabled={busy} onClick={() => void run("call", instructionContext)}>Я прочитал инструкции, выполнить</button>}
+          <label><span>{t("manualTool.arguments")}</span><textarea value={args} onChange={(event) => setArgs(event.target.value)} rows={12} /></label>
+          <div className="route-actions"><button className="button secondary" type="button" onClick={() => { try { setArgs(JSON.stringify(JSON.parse(args || "{}"), null, 2)); } catch { setError(t("manualTool.json-error")); } }}>{t("manualTool.format")}</button><button className="button primary" type="button" disabled={busy || !toolName} onClick={() => void run("call")}>{t("manualTool.invoke")}</button></div>
+          {instructionContext && <button className="button secondary" type="button" disabled={busy} onClick={() => void run("call", instructionContext)}>{t("manualTool.confirm")}</button>}
         </div>
         <div className="tool-result-pane">
-          <div className="job-inline-control"><input value={jobId} onChange={(event) => setJobId(event.target.value)} placeholder="MCP taskId" /><button className="button secondary" type="button" disabled={busy || !jobId.trim()} onClick={() => void run("job")}>Показать задачу</button></div>
+          <div className="job-inline-control"><input value={jobId} onChange={(event) => setJobId(event.target.value)} placeholder={t("manualTool.task-id-placeholder")} /><button className="button secondary" type="button" disabled={busy || !jobId.trim()} onClick={() => void run("job")}>{t("manualTool.show-task")}</button></div>
           <pre className="raw-native-box tool-result-box">{result === null ? "—" : JSON.stringify(result, null, 2)}</pre>
         </div>
       </div>

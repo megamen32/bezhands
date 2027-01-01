@@ -1,3 +1,4 @@
+import { number, t } from "./i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ErrorNotice, PageHeader, StatusBadge } from "./ui/Primitives";
 import { formatServerLastSeen, formatTimestamp, friendlyActionName, friendlyServerName, hasServerLastSeen, jobStatusLabel, serverRowQualifier, serverStatusLabel } from "./ui/format";
@@ -37,7 +38,7 @@ type Overview = {
 
 async function requestOverview(signal?: AbortSignal): Promise<Overview> {
   const response = await fetch("/admin/api/overview?limit=24", { credentials: "same-origin", signal, headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error(`Не удалось получить состояние системы (HTTP ${response.status})`);
+  if (!response.ok) throw new Error(t("systemOverview.health-http", { status: response.status }));
   return response.json() as Promise<Overview>;
 }
 
@@ -54,7 +55,7 @@ export default function OverviewScreen() {
       setOverview(next);
       setError(null);
     } catch (caught) {
-      if ((caught as DOMException).name !== "AbortError") setError(caught instanceof Error ? caught.message : "Не удалось загрузить обзор");
+      if ((caught as DOMException).name !== "AbortError") setError(caught instanceof Error ? caught.message : t("systemOverview.load-failed"));
     } finally {
       if (!signal?.aborted) setRefreshing(false);
     }
@@ -81,25 +82,25 @@ export default function OverviewScreen() {
   const update = overview?.update;
   const updateRunning = updating || update?.current?.status === "running";
   const publicUrl = overview?.hub_public_url || overview?.public_origin;
-  const shellVersions = Object.entries(overview?.shell_builds?.versions ?? {}).map(([version, count]) => `${version}×${count}`).join(", ") || "—";
+  const shellVersions = Object.entries(overview?.shell_builds?.versions ?? {}).map(([version, count]) => `${version}×${number(count)}`).join(", ") || "—";
 
   const health = error ? "error" : problems.length > 0 || failedJobs.length > 0 ? "warning" : "healthy";
-  const healthTitle = health === "error" ? "Не удалось проверить систему" : health === "warning" ? "Есть то, что требует внимания" : "Всё работает нормально";
+  const healthTitle = health === "error" ? t("systemOverview.health-unavailable") : health === "warning" ? t("systemOverview.health-warning") : t("systemOverview.health-good");
   const healthText = health === "error"
-    ? "Связь с системой временно недоступна. Попробуйте обновить страницу."
+    ? t("systemOverview.health-error-detail")
     : health === "warning"
-      ? `${problems.length ? `${problems.length} сервер${problems.length === 1 ? " требует" : "ов требуют"} внимания. ` : ""}${failedJobs.length ? `${failedJobs.length} последн${failedJobs.length === 1 ? "яя задача завершилась" : "их задач завершились"} с ошибкой.` : ""}`
-      : "Серверы отвечают, критических ошибок в последних задачах нет.";
+      ? [problems.length ? t("systemOverview.server-issues", { count: problems.length }) : "", failedJobs.length ? t("systemOverview.job-issues", { count: failedJobs.length }) : ""].filter(Boolean).join(" ")
+      : t("systemOverview.health-good-detail");
 
   const triggerUpdate = async () => {
     setUpdating(true);
     setError(null);
     try {
       const response = await fetch("/admin/api/update", { method: "POST", credentials: "same-origin", headers: { Accept: "application/json", "Content-Type": "application/json" }, body: "{}" });
-      if (!response.ok) throw new Error(`Обновление не запущено (HTTP ${response.status})`);
+      if (!response.ok) throw new Error(t("systemOverview.update-http", { status: response.status }));
       await refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Не удалось запустить обновление");
+      setError(caught instanceof Error ? caught.message : t("systemOverview.update-failed"));
     } finally {
       setUpdating(false);
     }
@@ -109,9 +110,9 @@ export default function OverviewScreen() {
     <div className="page-shell">
       <PageHeader
        
-        title="Обзор"
-        description="Здесь показано только то, что важно прямо сейчас."
-        actions={<><StatusBadge state={error ? "error" : "ready"}>{refreshing ? "Обновляем…" : error ? "Нет связи" : "Данные актуальны"}</StatusBadge><button className="button secondary" type="button" onClick={() => void refresh()} disabled={refreshing}>Обновить</button></>}
+        title={t("nav.overview")}
+        description={t("systemOverview.description")}
+        actions={<><StatusBadge state={error ? "error" : "ready"}>{refreshing ? t("raw.refreshing") : error ? t("systemOverview.offline") : t("systemOverview.current")}</StatusBadge><button className="button secondary" type="button" onClick={() => void refresh()} disabled={refreshing}>{t("operations.refresh")}</button></>}
       />
 
       <ErrorNotice message={error} />
@@ -119,42 +120,42 @@ export default function OverviewScreen() {
       <section className={`health-hero health-${health}`} aria-live="polite">
         <div className="health-icon" aria-hidden="true">{health === "healthy" ? "✓" : health === "warning" ? "!" : "×"}</div>
         <div className="health-copy"><h2>{healthTitle}</h2><p>{healthText}</p></div>
-        {health === "warning" && <div className="health-actions">{problems.length > 0 && <a className="button secondary" href="#agents">Проверить серверы</a>}{failedJobs.length > 0 && <a className="button secondary" href="#jobs">Посмотреть ошибки</a>}</div>}
+        {health === "warning" && <div className="health-actions">{problems.length > 0 && <a className="button secondary" href="#agents">{t("systemOverview.check-servers")}</a>}{failedJobs.length > 0 && <a className="button secondary" href="#jobs">{t("systemOverview.view-errors")}</a>}</div>}
       </section>
 
-      <section className="overview-summary-strip" aria-label="Краткое состояние">
-        <a href="#agents"><span>Серверы</span><strong>{workingServers} работают</strong><small>{problems.length > 0 ? `${problems.length} требуют внимания${failedServers > 0 ? `, ${failedServers} с ошибкой` : ""}` : "проблем нет"}</small></a>
-        <a href="#jobs"><span>Задачи</span><strong>{backgroundCount} выполняются</strong><small>{queuedCount > 0 ? `${queuedCount} ожидают запуска` : "очередь свободна"}</small></a>
-        <a href="#clients"><span>Доступ</span><strong>{overview?.client_count ?? 0} клиентов</strong><small>управление доступом</small></a>
+      <section className="overview-summary-strip" aria-label={t("systemOverview.summary")}>
+        <a href="#agents"><span>{t("serverDiagnostics.servers")}</span><strong>{t("systemOverview.working", { count: workingServers })}</strong><small>{problems.length > 0 ? t(failedServers > 0 ? "systemOverview.issues-failed" : "systemOverview.issues", { count: problems.length, failed: failedServers }) : t("systemOverview.no-problems")}</small></a>
+        <a href="#jobs"><span>{t("nav.tasks")}</span><strong>{t("systemOverview.running", { count: backgroundCount })}</strong><small>{queuedCount > 0 ? t("systemOverview.queued", { count: queuedCount }) : t("systemOverview.queue-empty")}</small></a>
+        <a href="#clients"><span>{t("systemOverview.access")}</span><strong>{t("systemOverview.client-count", { count: overview?.client_count ?? 0 })}</strong><small>{t("systemOverview.manage-access")}</small></a>
       </section>
 
-      {(problems.length > 0 || failedJobs.length > 0) && <section className="attention-stack" aria-label="Требует внимания">
+      {(problems.length > 0 || failedJobs.length > 0) && <section className="attention-stack" aria-label={t("systemOverview.needs-attention")}>
         {problems.length > 0 && <article className="card overview-panel attention-panel">
-          <div className="card-heading"><div><h2>Серверы</h2></div><span className="count-pill">{problems.length}</span></div>
+          <div className="card-heading"><div><h2>{t("serverDiagnostics.servers")}</h2></div><span className="count-pill">{number(problems.length)}</span></div>
           <div className="compact-list">{problems.map((server) => {
             const qualifier = serverRowQualifier(server.server_id, server.name, server.kind, server.meta);
             const hasLastSeen = hasServerLastSeen(server.last_seen);
-            return <a className="compact-row" href="#agents" key={server.server_id ?? server.name}><span className={`status-dot status-${server.status ?? "unknown"}`} /><span><strong>{friendlyServerName(server.server_id, server.name)}{qualifier ? <span className="small-pill"> · {qualifier}</span> : null}</strong><small>{serverStatusLabel(server.status)}{hasLastSeen ? <span title={formatTimestamp(server.last_seen)}> · последний ответ {formatServerLastSeen(server.status, server.last_seen)}</span> : " · Ещё не отвечал"}</small></span></a>;
+            return <a className="compact-row" href="#agents" key={server.server_id ?? server.name}><span className={`status-dot status-${server.status ?? "unknown"}`} /><span><strong>{friendlyServerName(server.server_id, server.name)}{qualifier ? <span className="small-pill"> · {qualifier}</span> : null}</strong><small>{serverStatusLabel(server.status)}{hasLastSeen ? <span title={formatTimestamp(server.last_seen)}> {" "}{t("systemOverview.last-response", { time: formatServerLastSeen(server.status, server.last_seen) })}</span> : " · " + t("format.never-responded")}</small></span></a>;
           })}</div>
         </article>}
 
         {failedJobs.length > 0 && <article className="card overview-panel attention-panel">
-          <div className="card-heading"><div><h2>Последние задачи</h2></div><a className="text-button" href="#jobs">Все задачи</a></div>
-          <div className="compact-list">{failedJobs.map((job) => <a className="compact-row" href="#jobs" key={job.job_id}><span className={`job-state job-${job.status ?? "unknown"}`}>{jobStatusLabel(job.status)}</span><span><strong>{friendlyActionName(job.tool_name)}</strong><small>{job.error_preview || job.command || job.arguments_preview || "Подробности доступны в задачах"} · <span title={formatTimestamp(job.created_at)}>{formatTimestamp(job.created_at)}</span></small></span></a>)}</div>
+          <div className="card-heading"><div><h2>{t("systemOverview.recent-tasks")}</h2></div><a className="text-button" href="#jobs">{t("systemOverview.all-tasks")}</a></div>
+          <div className="compact-list">{failedJobs.map((job) => <a className="compact-row" href="#jobs" key={job.job_id}><span className={`job-state job-${job.status ?? "unknown"}`}>{jobStatusLabel(job.status)}</span><span><strong>{friendlyActionName(job.tool_name)}</strong><small>{job.error_preview || job.command || job.arguments_preview || t("systemOverview.task-details")} · <span title={formatTimestamp(job.created_at)}>{formatTimestamp(job.created_at)}</span></small></span></a>)}</div>
         </article>}
       </section>}
 
       {activeJobs.length > 0 && <section className="card overview-panel current-work-panel">
-        <div className="card-heading"><div><h2>Активные задачи</h2></div><a className="text-button" href="#jobs">Все задачи</a></div>
+        <div className="card-heading"><div><h2>{t("systemOverview.active-tasks")}</h2></div><a className="text-button" href="#jobs">{t("systemOverview.all-tasks")}</a></div>
         <div className="compact-list">{activeJobs.map((job) => <a className="compact-row" href="#jobs" key={job.job_id}><span className={`job-state job-${job.status ?? "unknown"}`}>{jobStatusLabel(job.status)}</span><span><strong>{friendlyActionName(job.tool_name)}</strong><small title={formatTimestamp(job.created_at)}>{formatTimestamp(job.created_at)}</small></span></a>)}</div>
       </section>}
 
-      <details className="card overview-system-card overview-tech-details"><summary>Техническая информация</summary>
-        <div className="card-heading"><div><h2>Версии и обновление</h2></div><button className="button primary" type="button" onClick={() => void triggerUpdate()} disabled={updateRunning}>{updateRunning ? "Обновляем…" : "Обновить этот узел"}</button></div>
+      <details className="card overview-system-card overview-tech-details"><summary>{t("systemOverview.technical-info")}</summary>
+        <div className="card-heading"><div><h2>{t("systemOverview.versions")}</h2></div><button className="button primary" type="button" onClick={() => void triggerUpdate()} disabled={updateRunning}>{updateRunning ? t("raw.refreshing") : t("systemOverview.update-node")}</button></div>
         <div className="system-facts">
-          <div><span>Главный сервис</span><strong>версия {overview?.build?.build_version ?? "—"}</strong><small>{overview?.build?.git_commit?.slice(0, 7) || "версия кода —"}</small></div>
-          <div><span>Агенты</span><strong>{shellVersions}</strong><small>версии агентов</small></div>
-          <div><span>Адрес системы</span><strong>{publicUrl ? <a href={publicUrl} target="_blank" rel="noreferrer">{publicUrl}</a> : "—"}</strong><small>{overview?.now_fmt || "обновление каждые 15 секунд"}</small></div>
+          <div><span>{t("systemOverview.main-service")}</span><strong>{t("systemOverview.version", { version: String(overview?.build?.build_version ?? "—") })}</strong><small>{overview?.build?.git_commit?.slice(0, 7) || t("systemOverview.code-version-unknown")}</small></div>
+          <div><span>{t("systemOverview.agents")}</span><strong>{shellVersions}</strong><small>{t("systemOverview.agent-versions")}</small></div>
+          <div><span>{t("systemOverview.system-address")}</span><strong>{publicUrl ? <a href={publicUrl} target="_blank" rel="noreferrer">{publicUrl}</a> : "—"}</strong><small>{overview?.now_fmt || t("systemOverview.refresh-period")}</small></div>
         </div>
         {update?.last_result?.message && <div className={`inline-note ${update.last_result.status === "error" ? "danger-note" : ""}`}>{update.last_result.message}</div>}
       </details>

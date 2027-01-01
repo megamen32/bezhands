@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useState } from "react";
 import TaskList from "./TaskList";
 import type { CompactTaskFilters, TaskBucket } from "./compactTasks";
@@ -16,8 +17,8 @@ function jobViewTarget() {
 }
 export default function JobsScreen() {
   const [deepLink] = useState(jobViewTarget);
-  return <div className="page-shell"><PageHeader title="Задачи" description="Очередь, выполнение и история. Результат загружается при открытии задачи." />
-    {deepLink.filters.target && <p className="muted-help">История точной цели: <code>{deepLink.filters.target}</code>.</p>}
+  return <div className="page-shell"><PageHeader title={t("nav.tasks")} description={t("jobs.description")} />
+    {deepLink.filters.target && <p className="muted-help">{t("jobs.target-history")} <code>{deepLink.filters.target}</code>.</p>}
     <TaskList initialFilters={deepLink.filters} initialTaskId={deepLink.taskId} />
   </div>;
 }
