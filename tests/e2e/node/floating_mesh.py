@@ -212,7 +212,9 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
         process.wait()
     print('one key at the woken former leader and at its successor, runs:', [ran(f'both-{n}') for n in range(5)], flush=True)
     assert max(ran(f'both-{n}') for n in range(5)) <= 1
-    # Five minutes pass here: a node that stood still leads no sooner.
+    # Five minutes pass here: a node that stood still leads no sooner. It says so
+    # up to half a second after it wakes, and the calls above may end before that.
+    wait('the woken Hub keeps the role away', lambda: daemon(root / 'a', 'GET', '/v1/status')['alive_table'][nodes[0]['node_id']]['withdrawn'])
     daemon(root / 'a', 'POST', '/v1/withdraw', dict(for_ms=0))
     wait('the first Hub leads again', leads(0))
 

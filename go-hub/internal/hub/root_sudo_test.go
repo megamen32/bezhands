@@ -1,8 +1,12 @@
 package hub
 
 import (
+	"crypto/ed25519"
+	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/megamen32/gptadmin/go-shellmcp/connectionrights"
 )
 
 func TestUsesSudo(t *testing.T) {
@@ -75,5 +79,71 @@ func TestRootSudoInACommandAsksOnce(t *testing.T) {
 	text, _ := f.command(token, "another chat", command("sudo id"))
 	if !strings.Contains(text, "Root waits for the owner") {
 		t.Fatalf("another chat got root: %s", text)
+	}
+}
+
+// Windows gives root only by run_as_user: the word sudo has nobody behind it.
+func TestRootIsAskedOnWindows(t *testing.T) {
+	f := newRootFixture(t, t.TempDir())
+	f.system, f.user = "windows", "signed-in-user"
+	agent := f.connect("agent-one")
+	readyOwner(f, "window")
+	f.mustRun("an ordinary command", agent, "a", map[string]any{"cmd": "dir"})
+	f.mustRun("the word sudo", agent, "a", map[string]any{"cmd": "sudo dir"})
+	f.mustWait("an administrator", agent, "a", map[string]any{"cmd": "net user", "run_as_user": "root"})
+}
+
+// A client that could not close its keys is not called protected, neither
+// before the owner turns the question on nor after.
+func TestRootPageSaysThatWindowsIsNotProtected(t *testing.T) {
+	f := newRootFixture(t, t.TempDir())
+	f.system, f.user = "windows", "signed-in-user"
+	o := readyOwner(f, "window")
+	f.door = "0"
+	f.poll()
+	row := mapValue(outputRows(o.state()["machines"])[0])
+	if row["can_ask"] != false || row["mode"] != "window" || !strings.Contains(firstString(row, "why"), "папку со своими ключами") {
+		t.Fatalf("the page calls an open machine protected: %v", row)
+	}
+}
+
+// The client of such a machine has no root of its own. Its root service trusts
+// only what this Hub signs after an answer.
+func TestRootThroughTheServiceNeedsASignedAnswer(t *testing.T) {
+	f := newRootFixture(t, t.TempDir())
+	f.door, f.runsAs, f.user = "2", "agent", "agent"
+	agent := f.connect("agent-one")
+	o := f.owner()
+	o.password()
+	if status := o.enroll(""); status != http.StatusOK {
+		t.Fatal(status)
+	}
+	f.poll()
+	command := map[string]any{"cmd": "id", "run_as_user": "root"}
+	start := func(arguments string) {
+		f.exec(agent, "a", map[string]any{"code": `return await mcp.tasks.start("shell:box", "shell_exec", ` + arguments + `)`})
+	}
+	start(`{"cmd": "id", "run_as_user": "root"}`)
+	if job := f.poll(); job == nil || job["root_permit"] != nil {
+		t.Fatalf("a machine without a chosen mode got root: %v", job)
+	}
+	if status := o.confirm(map[string]any{"op": "mode", "machine": "box", "mode": "window"}); status != http.StatusOK {
+		t.Fatalf("the mode: HTTP %d", status)
+	}
+	start(`{"cmd": "id"}`)
+	if job := f.poll(); job == nil || job["root_permit"] != nil {
+		t.Fatalf("an ordinary command: %v", job)
+	}
+	id := f.mustWait("root", agent, "a", command)
+	if status := o.confirm(o.allow(id, "once")); status != http.StatusOK {
+		t.Fatalf("the answer: HTTP %d", status)
+	}
+	job := f.poll()
+	signer, err := connectionrights.SigningKey(f.hub.cfg.OAuthClientSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := connectionrights.VerifyRoot(signer.Public().(ed25519.PublicKey), "box", firstString(job, "id"), firstString(job, "root_permit")); !ok {
+		t.Fatalf("no permit for the answered command: %v", job)
 	}
 }

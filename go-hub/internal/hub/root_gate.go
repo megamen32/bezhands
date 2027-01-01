@@ -164,7 +164,8 @@ func (s *Server) askRootLocked(job *shellJob) (*rootRequest, error) {
 	if !state.asks(job.Server) {
 		return nil, nil
 	}
-	if !needs && job.ToolName == "shell_exec" && usesSudo(job.Cmd, job.Arguments["argv"]) {
+	// Windows has no sudo that could be answered.
+	if !needs && job.ToolName == "shell_exec" && firstString(meta, "os") != "windows" && usesSudo(job.Cmd, job.Arguments["argv"]) {
 		needs, user = true, "root"
 	}
 	now, asker := s.now(), s.rootAskerLocked(job.Caller, job.rootActor)
@@ -358,7 +359,7 @@ func (s *Server) releaseRootLocked(id string, once bool) error {
 		return errRootGone
 	}
 	change := s.beginTaskMutationLocked(id)
-	job.Status, job.RootAllowed, job.rootOnce, job.releasedAt = "queued", true, once, nowFloat()
+	job.Status, job.RootAllowed, job.rootOnce, job.ReleasedAt = "queued", true, once, nowFloat()
 	if err := change.commit(); err != nil {
 		s.root.requests[id] = request
 		return err

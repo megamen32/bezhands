@@ -207,7 +207,9 @@ The Hub asks every other voter over the mesh:
 
 - Every voter that is there has to agree. One that agrees does not start an update
   of its own and agrees to nobody else until the first one is through, or for ten
-  minutes. The coordinator goes last.
+  minutes. The coordinator goes last. A voter that runs but cannot update itself
+  therefore keeps the coordinator on its version until that voter is repaired; the
+  machine list names it («ведущий обновляется последним, ждёт …»).
 - The installer says that it is through, after a success and after a rollback. A Hub
   that was restarted without an installer agrees to nobody for ten minutes.
 - A voter that has been off or behind the others for 24 hours holds nobody back, if

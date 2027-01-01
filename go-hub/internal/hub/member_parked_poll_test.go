@@ -161,6 +161,8 @@ func TestParkedAnswerDecisions(t *testing.T) {
 		{200, `{"runtime_settings":{}}`, false, false, false},
 		{503, `{"detail":"down"}`, false, true, true},
 		{503, `{"detail":"down"}`, true, true, false},
+		{403, `{"detail":"not yours"}`, false, true, true},
+		{403, `{"detail":"not yours"}`, true, true, false},
 		{204, ``, true, true, false},
 	} {
 		if got := deliverParkedAnswer(pollCarriesWork(row.code, []byte(row.body)), row.local, row.wait); got != row.want {

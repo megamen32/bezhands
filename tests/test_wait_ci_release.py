@@ -337,11 +337,15 @@ def _full_tier_parallel(value):
 
 def test_initial_ci_wave_leaves_capacity_for_early_publisher():
     jobs = yaml.safe_load((WORKFLOWS / "public-ci.yml").read_text())["jobs"]
-    full_skips = {"go-cross-compile-platforms", "platform-change-detect"}
+    # The release-branch classifier is skipped in full runs, so Python
+    # remains eligible in the first wave alongside the root product jobs.
+    assert "needs.changes.result == 'skipped'" in jobs["public-python"]["if"]
     initial = {name: job for name, job in jobs.items()
-               if name not in full_skips and not (set(job.get("needs", [])) - full_skips)}
-    assert set(initial) == {"go-unit-tests", "node-artifact", "macos-release-packages",
-                            "candidate-client-contract", "public-python", "release-platform-critical"}
+               if name not in {"changes", "go-cross-compile-platforms"}
+               and job.get("needs") in (None, "changes")}
+    assert set(initial) == {"go-unit-tests", "node-artifact",
+                            "candidate-client-contract", "macos-release-packages",
+                            "public-python", "release-platform-critical"}
     total = 0
     for job in initial.values():
         matrix = job.get("strategy", {}).get("matrix", {})
@@ -349,10 +353,10 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
         total += min(expanded, _full_tier_parallel(job.get("strategy", {}).get("max-parallel", expanded)))
     assert total == 13
     assert total + 1 <= 20
-    assert jobs["go-unit-tests-linux"]["needs"] == "macos-release-packages"
+    assert jobs["go-unit-tests-linux"]["needs"] == ["macos-release-packages", "changes"]
     assert jobs["macos-build"]["needs"] == ["macos-release-packages", "node-artifact"]
     assert jobs["release-platform-android"]["needs"] == "node-artifact"
-    assert jobs["windows-shellmcp"]["needs"] == ["node-artifact", "platform-change-detect"]
+    assert jobs["windows-shellmcp"]["needs"] == ["node-artifact", "changes"]
     assert jobs["release-platform"]["needs"] == "release-platform-critical"
     for name in ("admin-ui-build", "installer-e2e-linux", "android-dns"):
         assert jobs[name]["needs"] == ["release-platform-critical"]
@@ -364,8 +368,10 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
         "github.event_name == 'workflow_dispatch' && inputs.windows_updater_only == true"
     )
     assert native["jobs"]["windows"]["needs"] == "windows-package"
-    expanded_jobs = {"full": 0, "fast_only": 0}
+    expanded_jobs = 0
     for name, job in jobs.items():
+        if name in {"changes", "go-cross-compile-platforms"}:  # release branch only
+            continue
         children = [job]
         if job.get("uses", "").startswith("./.github/workflows/"):
             workflow = Path(job["uses"]).name
@@ -376,10 +382,9 @@ def test_initial_ci_wave_leaves_capacity_for_early_publisher():
             ]
         for child in children:
             matrix = child.get("strategy", {}).get("matrix", {})
-            lane = "fast_only" if name in full_skips else "full"
-            expanded_jobs[lane] += len(matrix["include"]) if "include" in matrix else math.prod(len(values) for values in matrix.values())
-    # Preserve the full graph; the independent fast jobs add one detector and three builds.
-    assert expanded_jobs == {"full": 46, "fast_only": 4}
+            expanded_jobs += len(matrix["include"]) if "include" in matrix else math.prod(len(values) for values in matrix.values())
+    # 46 after retiring the obsolete failover matrix.
+    assert expanded_jobs == 46
 
     visiting, visited = set(), set()
 

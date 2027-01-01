@@ -595,6 +595,7 @@ func (s *Server) adminMachines(w http.ResponseWriter, r *http.Request) {
 			row["status_reason"] = clientUpdateReason(mapValue(row["client_update"]), intFromAny(row["shell_build_version"]), intFromAny(targetBuild), intFromAny(row["hub_build_version"]) > 0)
 		}
 		s.memberTroubles.showRefusal(row, firstString(row, "primary_target"), s.now())
+		s.showSigner(row, firstString(row, "primary_target"))
 		if row["identity_verified"] == true {
 			verified++
 		}
