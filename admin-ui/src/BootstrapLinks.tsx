@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ApiError,
@@ -13,16 +14,16 @@ import { formatTimestamp } from "./ui/format";
 import "./BootstrapLinks.css";
 
 const statusLabels: Record<BootstrapLink["status"], string> = {
-  active: "Действует",
-  expired: "Срок истёк",
-  revoked: "Отозвана",
+  get active() { return t("bootstrap.active"); },
+  get expired() { return t("bootstrap.expired"); },
+  get revoked() { return t("bootstrap.revoked"); },
 };
 
 function messageFor(error: unknown): string {
-  if (error instanceof ApiError && error.status === 401) return "Сессия завершена. Войдите в BezHands снова.";
-  if (error instanceof ApiError && error.status === 403) return "Для управления ссылками нужен доступ администратора.";
-  if (error instanceof TypeError) return "Не удалось связаться с BezHands.";
-  return error instanceof Error ? error.message : "Не удалось выполнить запрос.";
+  if (error instanceof ApiError && error.status === 401) return t("bootstrap.your-session-has-ended-sign");
+  if (error instanceof ApiError && error.status === 403) return t("bootstrap.administrator-access-is-required-to");
+  if (error instanceof TypeError) return t("bootstrap.could-not-reach-bezhands");
+  return error instanceof Error ? error.message : t("bootstrap.the-request-could-not-be");
 }
 
 function effectiveStatus(link: BootstrapLink): BootstrapLink["status"] {
@@ -84,12 +85,12 @@ export default function BootstrapLinks() {
       const result = await createBootstrapLink({ label: label.trim(), profile_id: profileId, ttl_days: days });
       setCreated(result);
       setItems((current) => [result.link, ...current.filter((link) => link.id !== result.link.id)]);
-      setNotice("Ссылка создана. Скопируйте готовое сообщение для внешнего агента.");
+      setNotice(t("bootstrap.link-created-copy-the-message"));
     } catch (reason) {
       const uncertain = reason instanceof TypeError || (reason instanceof ApiError && reason.status >= 500);
       setCreationUnknown(uncertain);
       setError(uncertain
-        ? `${messageFor(reason)} Ответ о создании не получен. Обновите список, чтобы проверить результат перед новой попыткой.`
+        ? t("bootstrap.no-confirmation-was-received-refresh", { v0: messageFor(reason) })
         : messageFor(reason));
     } finally {
       setBusy(null);
@@ -103,12 +104,12 @@ export default function BootstrapLinks() {
     const value = kind === "prompt" ? created.prompt : created.url;
     try {
       await navigator.clipboard.writeText(value);
-      setNotice(kind === "prompt" ? "Сообщение скопировано. Вставьте его в чат с внешним агентом." : "Ссылка скопирована.");
+      setNotice(kind === "prompt" ? t("bootstrap.message-copied-paste-it-into") : t("bootstrap.link-copied"));
     } catch {
       const element = kind === "prompt" ? promptRef.current : urlRef.current;
       element?.focus();
       element?.select();
-      setError("Браузер не разрешил копирование. Текст выделен, скопируйте его вручную.");
+      setError(t("bootstrap.the-browser-blocked-copying-the"));
     }
   }
 
@@ -121,7 +122,7 @@ export default function BootstrapLinks() {
       await revokeBootstrapLink(link.id);
       setItems((current) => current.map((item) => item.id === link.id ? { ...item, status: "revoked" } : item));
       setCreated((current) => current?.link.id === link.id ? null : current);
-      setNotice(`Доступ «${link.label}» отозван. Ссылка и скачанный клиент больше не работают.`);
+      setNotice(t("bootstrap.access-for-was-revoked-the", { v0: link.label }));
     } catch (reason) {
       setError(messageFor(reason));
     } finally {
@@ -131,84 +132,84 @@ export default function BootstrapLinks() {
 
   return <>
     <header className="topbar">
-      <div><h1>Внешние агенты</h1></div>
+      <div><h1>{t("bootstrap.external-agents")}</h1></div>
       <button className="button secondary topbar-action" type="button" disabled={loading || busy !== null} onClick={() => void load()}>
-        {loading ? "Загружаем…" : "Обновить"}
+        {loading ? t("bootstrap.loading") : t("bootstrap.refresh")}
       </button>
     </header>
     <div className="content-wrap bootstrap-links">
-      <p className="lede bootstrap-intro">Отправьте агенту одну ссылку. По ней он получит инструкции, готовый MCP-клиент и доступ в пределах выбранного профиля.</p>
+      <p className="lede bootstrap-intro">{t("bootstrap.send-the-agent-a-single")}</p>
 
       {error && <div className="bootstrap-error" role="alert">{error}</div>}
       {notice && <div className="bootstrap-notice" role="status">{notice}</div>}
 
       <section className="card bootstrap-card" aria-labelledby="bootstrap-create-title">
-        <div className="card-heading"><div><h2 id="bootstrap-create-title">Создать временную ссылку</h2></div></div>
+        <div className="card-heading"><div><h2 id="bootstrap-create-title">{t("bootstrap.create-a-temporary-link")}</h2></div></div>
         <form onSubmit={(event) => void create(event)}>
           <fieldset className="bootstrap-fields" disabled={loading || busy !== null}>
             <label className="bootstrap-field" htmlFor="bootstrap-label">
-              <span>Название подключения</span>
-              <input id="bootstrap-label" value={label} onChange={(event) => setLabel(event.target.value)} placeholder="Например, Z.ai для BezHands" maxLength={120} required autoComplete="off" />
+              <span>{t("bootstrap.connection-name")}</span>
+              <input id="bootstrap-label" value={label} onChange={(event) => setLabel(event.target.value)} placeholder={t("bootstrap.for-example-z-ai-for")} maxLength={120} required autoComplete="off" />
             </label>
             <label className="bootstrap-field" htmlFor="bootstrap-profile">
-              <span>Профиль доступа</span>
+              <span>{t("bootstrap.access-profile")}</span>
               <select id="bootstrap-profile" value={profileId} onChange={(event) => setProfileId(event.target.value)} required>
-                <option value="">{loading ? "Загружаем профили…" : "Выберите профиль"}</option>
-                {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · {profile.access_mode === "readonly" ? "только чтение" : "чтение и изменения"}</option>)}
+                <option value="">{loading ? t("bootstrap.loading-profiles") : t("bootstrap.select-a-profile")}</option>
+                {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · {profile.access_mode === "readonly" ? t("bootstrap.read-only") : t("bootstrap.read-and-write")}</option>)}
               </select>
             </label>
             <label className="bootstrap-field bootstrap-ttl" htmlFor="bootstrap-ttl">
-              <span>Срок действия, дней</span>
+              <span>{t("bootstrap.expires-after-days")}</span>
               <input id="bootstrap-ttl" type="number" min="1" max="3650" step="1" value={ttlDays} onChange={(event) => setTtlDays(event.target.value)} required />
             </label>
           </fieldset>
-          {selectedProfile && <p className="bootstrap-hint">Профиль «{selectedProfile.name}» определяет доступные серверы, инструменты и инструкции.</p>}
-          {!loading && profiles.length === 0 && !error && <p className="bootstrap-hint">Сначала <a href="#profiles">создайте профиль доступа</a>, чтобы выбрать права внешнего агента.</p>}
+          {selectedProfile && <p className="bootstrap-hint">{t("bootstrap.profile")}{selectedProfile.name}{t("bootstrap.determines-which-servers-tools-and")}</p>}
+          {!loading && profiles.length === 0 && !error && <p className="bootstrap-hint">{t("bootstrap.first") + " "}<a href="#profiles">{t("bootstrap.create-an-access-profile")}</a>{t("bootstrap.to-choose-what-the-external")}</p>}
           <div className="bootstrap-form-footer">
-            <p className="bootstrap-hint">Срок по умолчанию 7 дней. Его можно изменить. Доступ можно отозвать в любой момент.</p>
-            <button className="button primary" type="submit" disabled={!canCreate || loading || busy !== null || creationUnknown}>{busy === "create" ? "Создаём…" : "Создать ссылку"}</button>
+            <p className="bootstrap-hint">{t("bootstrap.links-expire-after-7-days")}</p>
+            <button className="button primary" type="submit" disabled={!canCreate || loading || busy !== null || creationUnknown}>{busy === "create" ? t("bootstrap.creating") : t("bootstrap.create-link")}</button>
           </div>
         </form>
       </section>
 
       {created && effectiveStatus(created.link) === "active" && <section className="card bootstrap-card bootstrap-issued" aria-labelledby="bootstrap-issued-title">
         <div className="card-heading">
-          <div><h2 id="bootstrap-issued-title">Сообщение для агента</h2></div>
-          <span className="bootstrap-expiry">До {formatTimestamp(created.link.expires_at)}</span>
+          <div><h2 id="bootstrap-issued-title">{t("bootstrap.message-for-the-agent")}</h2></div>
+          <span className="bootstrap-expiry">{t("bootstrap.expires") + " "}{formatTimestamp(created.link.expires_at)}</span>
         </div>
         <label className="bootstrap-field" htmlFor="bootstrap-prompt">
-          <span>Скопируйте сообщение и допишите свою задачу</span>
+          <span>{t("bootstrap.copy-the-message-and-add")}</span>
           <textarea id="bootstrap-prompt" ref={promptRef} value={created.prompt} readOnly rows={6} spellCheck={false} />
         </label>
         <div className="bootstrap-copy-row">
-          <button className="button primary" type="button" onClick={() => void copy("prompt")}>Копировать сообщение</button>
-          <button className="button secondary" type="button" onClick={() => void copy("url")}>Копировать ссылку</button>
+          <button className="button primary" type="button" onClick={() => void copy("prompt")}>{t("bootstrap.copy-message")}</button>
+          <button className="button secondary" type="button" onClick={() => void copy("url")}>{t("bootstrap.copy-link")}</button>
         </div>
         <label className="bootstrap-field bootstrap-url" htmlFor="bootstrap-url">
-          <span>Ссылка на инструкции и клиент</span>
+          <span>{t("bootstrap.link-to-instructions-and-client")}</span>
           <input id="bootstrap-url" ref={urlRef} value={created.url} readOnly spellCheck={false} />
         </label>
-        <p className="bootstrap-hint">Сохраните ссылку сейчас: она показывается только после создания. По ней можно получить доступ с выбранными правами.</p>
+        <p className="bootstrap-hint">{t("bootstrap.save-the-link-now-it")}</p>
       </section>}
 
       <section className="card bootstrap-card" aria-labelledby="bootstrap-list-title">
         <div className="card-heading">
-          <div><h2 id="bootstrap-list-title">Временные ссылки</h2></div>
+          <div><h2 id="bootstrap-list-title">{t("bootstrap.temporary-links")}</h2></div>
           <span className="bootstrap-count">{items.length}</span>
         </div>
-        {loading && <p className="bootstrap-hint" role="status">Загрузка подключений…</p>}
-        {!loading && items.length === 0 && !error && <p className="bootstrap-empty">Выданных ссылок пока нет. Создайте первую с помощью формы выше.</p>}
+        {loading && <p className="bootstrap-hint" role="status">{t("bootstrap.loading-connections")}</p>}
+        {!loading && items.length === 0 && !error && <p className="bootstrap-empty">{t("bootstrap.no-links-yet-use-the")}</p>}
         {items.length > 0 && <div className="bootstrap-table-wrap"><table className="bootstrap-table">
-          <thead><tr><th scope="col">Подключение</th><th scope="col">Профиль</th><th scope="col">Действует до</th><th scope="col">Состояние</th><th scope="col"><span className="bootstrap-visually-hidden">Действия</span></th></tr></thead>
+          <thead><tr><th scope="col">{t("bootstrap.connection")}</th><th scope="col">{t("bootstrap.profile-2")}</th><th scope="col">{t("bootstrap.expires-2")}</th><th scope="col">{t("bootstrap.status")}</th><th scope="col"><span className="bootstrap-visually-hidden">{t("bootstrap.actions")}</span></th></tr></thead>
           <tbody>{items.map((link) => {
             const status = effectiveStatus(link);
             const profile = profiles.find((value) => value.id === link.profile_id);
             return <tr key={link.id}>
-              <td><strong>{link.label}</strong><span className="bootstrap-created-at">Создана {formatTimestamp(link.created_at)}</span></td>
+              <td><strong>{link.label}</strong><span className="bootstrap-created-at">{t("bootstrap.created") + " "}{formatTimestamp(link.created_at)}</span></td>
               <td>{profile?.name || link.profile_id}</td>
               <td>{formatTimestamp(link.expires_at)}</td>
               <td><span className={`bootstrap-status bootstrap-status-${status}`}>{statusLabels[status]}</span></td>
-              <td>{status === "active" && <button className="button danger" type="button" disabled={busy !== null || loading} onClick={() => void revoke(link)} aria-label={`Отозвать доступ «${link.label}»`}>{busy === link.id ? "Отзываем…" : "Отозвать"}</button>}</td>
+              <td>{status === "active" && <button className="button danger" type="button" disabled={busy !== null || loading} onClick={() => void revoke(link)} aria-label={t("bootstrap.revoke-access-for", { v0: link.label })}>{busy === link.id ? t("bootstrap.revoking") : t("bootstrap.revoke")}</button>}</td>
             </tr>;
           })}</tbody>
         </table></div>}

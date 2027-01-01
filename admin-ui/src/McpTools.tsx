@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useState } from "react";
 import { adminMcpAttachRequest } from "./api";
 import { plural } from "./ui/format";
@@ -19,8 +20,8 @@ export default function McpTools({ target, mcp, count }: { target: string; mcp: 
   }
   const known = tools?.length ?? count;
   return <details className="mcp-tools" onToggle={(event) => { if (event.currentTarget.open && !tools) void load(); }}>
-    <summary>{known === undefined ? "Инструменты" : plural(known, "инструмент", "инструмента", "инструментов")}</summary>
-    {tools ? tools.length ? <McpToolList tools={tools} /> : <p className="v2-muted">Этот MCP не дал ни одного инструмента.</p>
-      : failed ? <p className="v2-muted">Машина не ответила. <button type="button" className="v2-text-button" onClick={() => void load()}>Ещё раз</button></p> : <p className="v2-muted">Спрашиваю машину…</p>}
+    <summary>{known === undefined ? t("mcpTools.tools") : plural(known, t("mcpTools.tool"), t("mcpTools.tools-2"), t("mcpTools.tools-3"))}</summary>
+    {tools ? tools.length ? <McpToolList tools={tools} /> : <p className="v2-muted">{t("mcpTools.this-mcp-service-did-not")}</p>
+      : failed ? <p className="v2-muted">{t("mcpTools.the-machine-did-not-respond") + " "}<button type="button" className="v2-text-button" onClick={() => void load()}>{t("mcpTools.try-again")}</button></p> : <p className="v2-muted">{t("mcpTools.contacting-the-machine")}</p>}
   </details>;
 }

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { AccessAuditEvent, AccessProfile, ClientInventoryItem } from "./api";
 import { ACCESS_LEVELS, accessLevelForConnection, type AccessLevel } from "./accessLevels";
 import { logicalConnections } from "./connections";
@@ -146,7 +147,7 @@ export function overviewRunning(rawJobs: unknown, rawOverview: unknown, audit: O
     const started = milliseconds(row.started_at);
     return [{
       id,
-      tool: text(row.tool) || text(row.tool_name) || "нет данных",
+      tool: text(row.tool) || text(row.tool_name) || t("overviewData.no-data"),
       target: target || null,
       who: record(rawJobs)?.schema === "gptadmin.jobs/v2" ? text(record(row.caller)?.client_id) || null : clientForJob(id, audit, now),
       machineId,

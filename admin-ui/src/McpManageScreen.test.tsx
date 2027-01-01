@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 
@@ -40,7 +40,8 @@ it("lists the real Hub registry categories and refreshes a selected node's super
   expect(screen.getByText("Дочерний MCP из runtime-реестра")).toBeInTheDocument();
   expect(screen.getByText("Выключен")).toBeInTheDocument();
 
-  await userEvent.selectOptions(screen.getAllByRole("combobox")[0], "shell:node-a");
+  const nodeOption = await within(screen.getByRole("main")).findByRole("option", { name: /^shell:node-a\b/ });
+  await userEvent.selectOptions(nodeOption.closest("select")!, nodeOption);
   await userEvent.click(screen.getByRole("button", { name: "Обновить список" }));
   expect(await screen.findByText("Конфигурация дочернего MCP узла")).toBeInTheDocument();
   expect(screen.getByText("Настроен")).toBeInTheDocument();
