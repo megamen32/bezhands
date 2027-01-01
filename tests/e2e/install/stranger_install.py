@@ -116,8 +116,9 @@ def origin_from(url):
 
 def password_from(filename):
     # Setup points to this one entry. No other credential is passed to the remote client.
-    lines = Path(filename).read_text().splitlines()
-    values = [line.partition("=")[2].strip().strip("\\\"'") for line in lines if line.startswith("ADMIN_PASSWORD=")]
+    fields = (line.partition("=") for line in Path(filename).read_text().splitlines())
+    values = [value.strip().strip("\\\"'") for key, separator, value in fields
+              if separator and key == "ADMIN_PASSWORD"]
     expect(len(values) == 1 and values[0], "no initial admin password at the location reported by BezHands")
     return values[0]
 
