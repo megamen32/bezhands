@@ -1,27 +1,29 @@
 name: Public standard runner acceptance
-
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: public-standard-runner-probe
-  cancel-in-progress: false
-
 jobs:
-  public-runner:
+  systemd-transition:
+    name: Native Full service rename with live update and rollback traffic
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 18
     steps:
-      - name: Verify a real standard public runner
-        run: |
-          python3 - <<'PY'
-          import json, os
-          print(json.dumps({"public_runner_started": True,
-                            "repository": os.environ["GITHUB_REPOSITORY"],
-                            "source": os.environ["GITHUB_SHA"],
-                            "run_id": os.environ["GITHUB_RUN_ID"]}))
-          assert os.environ["GITHUB_REPOSITORY_ID"] == "1235588595"
-          PY
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      with:
+        go-version: 1.27.2
+        cache: false
+    - name: Build exact pre-rename and candidate installers, and the real Full node
+      run: |
+        test "$RUNNER_ENVIRONMENT" = github-hosted
+        git diff --exit-code 66e6886fc4383ab6b846bef3f4f6fdd31080cdc0 HEAD -- go-hub
+        git worktree add --detach "$RUNNER_TEMP/legacy-source" 63c409eed7afb983a61b955af481106c8295ecfd
+        go -C "$RUNNER_TEMP/legacy-source/go-hub" build -trimpath -o "$RUNNER_TEMP/legacy" ./cmd/bezhands
+        go -C go-hub build -trimpath -o "$RUNNER_TEMP/candidate" ./cmd/bezhands
+        go -C go-hub build -trimpath -o "$RUNNER_TEMP/node" ./cmd/gptadmin-node
+    - name: Verify native systemd update and automatic rollback
+      run: sudo --preserve-env=RUNNER_ENVIRONMENT python3 -B tests/e2e/systemd/native_unit_transition.py "$RUNNER_TEMP"
