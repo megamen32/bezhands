@@ -1107,6 +1107,7 @@ def refresh_installed_helpers(verified_root, destination=None):
     helpers stay root owned and not group/other writable.
     """
     destination = Path(destination) if destination is not None else HELPER_INSTALL_DIR
+    destination.mkdir(mode=0o755, parents=True, exist_ok=True)
     for name in ('gptadmin_node_manage.py', 'gptadmin_node_probe.py',
                  'gptadmin_node_autoupdate.py', 'gptadmin_dns_sweb.py'):
         source = Path(verified_root) / 'scripts' / name

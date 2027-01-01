@@ -788,6 +788,7 @@ def safely_deferred_for_busy_node(result):
 def refresh_installed_helpers(verified_root):
     """Keep the host's updater/control scripts on the same verified public package."""
     destination = HELPER_INSTALL_DIR
+    destination.mkdir(mode=0o755, parents=True, exist_ok=True)
     for name in ('gptadmin_node_manage.py', 'gptadmin_node_probe.py', 'gptadmin_node_autoupdate.py'):
         source = Path(verified_root) / 'scripts' / name
         if source.is_symlink() or not source.is_file() or source.stat().st_size > 2 * 1024**2:

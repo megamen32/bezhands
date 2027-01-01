@@ -1149,14 +1149,17 @@ class NodeAutoupdateTests(unittest.TestCase):
         self.assertFalse(update.safely_deferred_for_busy_node(rollback))
 
     def test_verified_package_refreshes_all_three_protected_runtime_helpers(self):
-        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as install_dir:
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as root:
+            install_dir=Path(root)/'usr/local/lib/gptadmin'
             source=Path(source_dir)/'scripts';source.mkdir()
             names=('gptadmin_node_manage.py','gptadmin_node_probe.py','gptadmin_node_autoupdate.py')
             for name in names:(source/name).write_text('verified:'+name)
             with patch.object(update,'HELPER_INSTALL_DIR',Path(install_dir)):
                 update.refresh_installed_helpers(source_dir)
+            self.assertTrue(install_dir.is_dir())
+            self.assertEqual(stat.S_IMODE(install_dir.stat().st_mode), 0o755)
             for name in names:
-                self.assertEqual((Path(install_dir)/name).read_text(),'verified:'+name)
+                self.assertEqual((install_dir/name).read_text(),'verified:'+name)
 
     def test_refresh_helper_modes_survive_restrictive_updater_umask(self):
         with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as install_dir:
