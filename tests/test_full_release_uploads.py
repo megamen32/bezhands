@@ -59,19 +59,21 @@ def publisher_fixture(monkeypatch, tmp_path: Path, *, upload_hook=None, reject_r
             path = Path(args[args.index("--input") + 1])
             with lock:
                 state["attempts"][path.name] += 1
-            asset = {"name": path.name, "size": path.stat().st_size,
+            asset = {"id": (assets + node_assets).index(path) + 1,
+                     "name": path.name, "size": path.stat().st_size,
                      "digest": "sha256:" + release.node.digest(path)}
             if upload_hook:
                 asset = upload_hook(path, asset)
             with lock:
                 state["remote"][path.name] = asset
             return json.dumps(asset).encode()
-        if endpoint.endswith("/releases/27") and method == "PATCH":
-            assert "draft=false" in args and "make_latest=false" in args
+        if endpoint.endswith("/releases/27") and method in ("GET", "PATCH"):
+            if method == "PATCH":
+                assert "draft=false" in args and "make_latest=false" in args
             with lock:
                 assert state["checks"] == 2
                 remote = list(state["remote"].values())
-            return json.dumps({"id": 27, "tag_name": "v1078", "draft": False,
+            return json.dumps({"id": 27, "tag_name": "v1078", "draft": method == "GET",
                                "name": state["name"], "assets": remote}).encode()
         raise AssertionError((endpoint, method))
 
@@ -181,7 +183,7 @@ def test_release_keeps_its_created_name_through_the_final_readback(monkeypatch, 
     stub = release.node.gh
     def renamed_gh(*args):
         result = stub(*args)
-        if args[1].endswith("/releases/27"):
+        if args[1].endswith("/releases/27") and "PATCH" in args:
             value = json.loads(result)
             value["name"] = "GPTAdmin v1078"
             return json.dumps(value).encode()

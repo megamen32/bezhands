@@ -43,7 +43,7 @@ def test_admin_runtime_is_the_single_react_application():
     assert '<div id="root"></div>' in html
     assert '/admin/assets/' in html
     assert 'src="app.js"' not in html
-    for native_screen in ("OverviewScreen", "AgentsScreen", "JobsScreen", "McpManageScreen", "SecurityScreen", "FailoverScreen"):
+    for native_screen in ("OverviewScreen", "AgentsScreen", "JobsScreen", "McpManageScreen", "SecurityScreen"):
         assert native_screen in app
     assert "OperationsScreen" not in app
     assert not (ROOT / "admin-ui" / "src" / "OperationsScreen.tsx").exists()

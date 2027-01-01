@@ -70,6 +70,7 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 	if executorConfig.OutboxDir == "" {
 		executorConfig.OutboxDir = filepath.Join(executorConfig.SpillDir, "outbox")
 	}
+	cfg.NativeUpdateOperatorManaged = nativeUpdateOperatorManaged()
 	router := hub.New(cfg)
 	defer router.Close()
 	if err := router.CheckSequenceStartup(); err != nil {
@@ -128,7 +129,7 @@ func RunWithDirect(ctx context.Context, listener net.Listener, activated bool, c
 	reader := managedReaderStart(hubCtx, cfg)
 	shellCtx, cancelShell := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelShell()
-	stopNativeReconcile := startNativeLifecycleReconcile(ctx)
+	stopNativeReconcile := startNativeLifecycleReconcile(ctx, cfg.NativeUpdateOperatorManaged)
 	defer stopNativeReconcile()
 	if activated {
 		var shellErr error

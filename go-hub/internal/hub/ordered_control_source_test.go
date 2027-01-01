@@ -12,23 +12,6 @@ import (
 	"time"
 )
 
-func TestRecordedNetworkSource(t *testing.T) {
-	for name, c := range map[string]struct {
-		state     authSnapshotState
-		pin, want string
-	}{
-		"no rights yet":                              {authSnapshotState{WriterID: "a"}, "p", ""},
-		"the id is recorded":                         {authSnapshotState{Generation: 5, WriterID: "b", ControlSource: "a"}, "p", "a"},
-		"1278 reader holds the announced id":         {authSnapshotState{Generation: 5, WriterID: "a", ReadOnly: true}, "", "a"},
-		"1278 first coordinator, its own id":         {authSnapshotState{Generation: 5, WriterID: "a"}, "", "a"},
-		"1278 successor with the installation's pin": {authSnapshotState{Generation: 5, WriterID: "b"}, "a", "a"},
-	} {
-		if got := recordedNetworkSource(c.state, c.pin); got != c.want {
-			t.Errorf("%s: got %q, want %q", name, got, c.want)
-		}
-	}
-}
-
 func TestNewestRights(t *testing.T) {
 	local := orderedObservation{Node: "a", Generation: 5, Digest: "x"}
 	at := func(node string, generation uint64, digest string) orderedObservation {
@@ -114,7 +97,6 @@ func TestVoterFollowsOnlyTheElectedCoordinator(t *testing.T) {
 		}
 		s := ingressServer(t, mesh, "c", 7)
 		s.nodeIdentity = &nodeIdentity{WriterID: "old-id"}
-		s.adoptRecordedSource()
 		network := s.networkSource()
 		if got := s.takesControlSource(context.Background(), bundle, orderedObservation{}); got != c.want {
 			t.Errorf("%s: taken=%t", name, got)

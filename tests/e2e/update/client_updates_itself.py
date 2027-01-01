@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A client takes the next release by itself, from the files that release really has.
 
-    client_updates_itself.py CLIENT INSTALLED NEXT DIRECTORY [--as-published] [--api]
+    client_updates_itself.py CLIENT INSTALLED NEXT DIRECTORY
     client_updates_itself.py --release DIRECTORY
 
 The second form is the gate of a release: the client people have now must take the
@@ -10,10 +10,7 @@ release in DIRECTORY, and the client in DIRECTORY must take the release after it
 CLIENT is a client package (.tar.gz) whose build number is INSTALLED. It runs
 unprivileged and without a hub, against a stand-in for github.com that knows the
 two releases and serves DIRECTORY as the files of vNEXT, under the exact names
-they have there. With --as-published the files are those the publisher uploads.
-The stand-in counts api.github.com as used up: its limit of 60 requests an hour
-is shared by every machine behind one address, so an update cannot rely on it.
---api serves the list of releases there, for a client of 1278 that needs it.
+they have there. The stand-in serves only the direct release download route.
 """
 import argparse
 import hashlib
@@ -35,9 +32,7 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[3]
-HOSTS = ('github.com', 'api.github.com')
-# A client of 1278 without a hub still asks under the former name of the
-# repository, and github.com redirects that. With a hub it is told the present one.
+HOSTS = ('github.com',)
 REPOSITORY = re.compile('^/megamen32/[^/]+(?=/)')
 # The client waits 30 seconds after its start before the first check.
 DEADLINE_S = 120
@@ -53,18 +48,12 @@ def certificate(folder: Path) -> Path:
     return pem
 
 
-def answer(host: str, path: str, versions: list[int], files: dict[str, Path], api: bool) -> tuple[int, bytes]:
-    if host == 'api.github.com':
-        if not api or not re.match(r'/repos/[^/]+/[^/]+/releases\?', path):
-            return 403, b'{"message":"API rate limit exceeded"}'
-        rows = [{'tag_name': f'v{v}', 'name': f'Bez Hands v{v}', 'draft': False, 'prerelease': False,
-                 'published_at': '2026-12-29T00:00:00Z'} for v in versions] if path.endswith('page=1') else []
-        return 200, json.dumps(rows).encode()
+def answer(host: str, path: str, versions: list[int], files: dict[str, Path]) -> tuple[int, bytes]:
     name = REPOSITORY.sub('', path).removeprefix(f'/releases/download/v{versions[0]}/')
     return (200, files[name].read_bytes()) if name in files else (404, b'Not Found')
 
 
-def stand_in(pem: Path, versions: list[int], files: dict[str, Path], api: bool, seen: list[str]):
+def stand_in(pem: Path, versions: list[int], files: dict[str, Path], seen: list[str]):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(pem)
 
@@ -83,7 +72,7 @@ def stand_in(pem: Path, versions: list[int], files: dict[str, Path], api: bool, 
                     while request.readline().strip():
                         pass
                     path = line.split()[1].decode()
-                    status, body = answer(host, path, versions, files, api)
+                    status, body = answer(host, path, versions, files)
                     seen.append(f'{status} {host}{path}')
                     tls.sendall(f'HTTP/1.1 {status} X\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body)
             self.close_connection = True
@@ -125,10 +114,8 @@ def release_gate(directory: Path) -> int:
     with tempfile.TemporaryDirectory() as folder:
         before = Path(folder, 'previous.tar.gz')
         installed = previous_client(version, before)
-        # REMOVE_AFTER(1279): --as-published and --api with their code; a client of 1279 needs neither.
-        former = ['--as-published', '--api'] if installed < 1279 else []
         checks = [subprocess.Popen([sys.executable, __file__, *map(str, row)]) for row in (
-            [before, installed, version, directory, *former],
+            [before, installed, version, directory],
             [directory / 'bezhands-ubuntu-x64-client.tar.gz', version, version + 1, directory])]
         return max(check.wait() for check in checks)
 
@@ -141,22 +128,16 @@ def main() -> int:
     parser.add_argument('installed', type=int)
     parser.add_argument('next', type=int)
     parser.add_argument('directory', type=Path)
-    parser.add_argument('--as-published', action='store_true')
-    parser.add_argument('--api', action='store_true')
     args = parser.parse_args()
     folder = Path(tempfile.mkdtemp(prefix='client-update-'))
     process = None
     try:
         files = {p.name: p for p in args.directory.iterdir() if p.is_file()}
-        if args.as_published:
-            sys.path.insert(0, str(ROOT))
-            from tools import client_names_before_1279 as former
-            files |= {p.name: p for p in former.write(args.directory, folder)}
         binary = folder / 'shellmcp'
         before = unpack_client(args.client, binary)
         inode = binary.stat().st_ino
         seen: list[str] = []
-        server = stand_in(certificate(folder), [args.next, args.installed], files, args.api, seen)
+        server = stand_in(certificate(folder), [args.next, args.installed], files, seen)
         with socket.create_server(('127.0.0.1', 0)) as free:
             port = free.getsockname()[1]
         env = {'PATH': os.environ['PATH'], 'HOME': str(folder), 'TMPDIR': str(folder),
