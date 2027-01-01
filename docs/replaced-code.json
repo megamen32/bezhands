@@ -16,7 +16,12 @@
       "remove_in": "1282"
     },
     {
-      "old": "go-hub/cmd/bezhands/legacy_service_names.go",
+      "old": "deploy/systemd/gptadmin-hub.service",
+      "replacement": "go-hub/cmd/bezhands/units.go",
+      "remove_in": "1282"
+    },
+    {
+      "old": "deploy/systemd/shellmcp.service",
       "replacement": "go-hub/cmd/bezhands/units.go",
       "remove_in": "1282"
     }

@@ -17,3 +17,7 @@ does not leave an independently enabled old unit behind. The legacy names
 resolve to the new units; they are not second instances. If the candidate
 fails to start or prove health, the installer stops it before restoring
 the old files and service. Use \`bezhands status\` to see the installed name.
+
+The previous Full and Client unit templates are frozen until removal in
+1282. The native installer’s temporary migration aliases expire at the same
+boundary (`REMOVE_AFTER` marker in the migration adapter).
