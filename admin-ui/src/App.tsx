@@ -644,7 +644,7 @@ function ClientsScreen({ token, setToken }: { token: TokenResponse | null; setTo
         {(loadState === "ready" || loadState === "empty") && <div className="clients-grid"><section className="card client-inventory" aria-labelledby="client-inventory-title"><div className="card-heading"><div><h3 id="client-inventory-title">{t("legacyToken.registered-clients")}</h3></div><span className="chip">{t("legacyToken.connection-count", { count: connections.length })}</span></div><div className="connection-filters"><label>{t("legacyToken.find-connection")}<input type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t("legacyToken.find-hint")} /></label><label className="inline-check"><input type="checkbox" checked={showInactive} onChange={(event) => setShowInactive(event.target.checked)} />{t("legacyToken.show-inactive")}</label></div>
           {linkedConnection && <p className="connection-notice">{t("legacyToken.link-selection")}</p>}
           <div className="client-list">{visibleClients.map((client) => <article className={`client-row ${selectedClientId === client.id ? "selected" : ""}`} key={client.id} data-connection-id={client.id}>
-            <div className="client-identity"><strong>{client.label}</strong><span>{clientKindLabel(client.token_kind)} · {clientStatusLabel(client.status)}</span><small className="connection-id" title={client.id}>ID: {shortId(client.id)}</small></div>
+            <div className="client-identity"><strong>{client.label}</strong><span>{clientKindLabel(client.token_kind)} · {clientStatusLabel(client.status)}</span><small className="connection-id" title={client.id}>{t("connections.id")}: {shortId(client.id)}</small></div>
             <button className="text-button" type="button" onClick={() => selectClient(client)} aria-label={t("legacyToken.select-connection", { id: client.client_id })}>{selectedClientId === client.id ? t("legacyToken.selected") : t("legacyToken.select")}</button>
             <dl><div><dt>{t("legacyToken.role")}</dt><dd>{client.role === "owner" ? t("accessLevel.owner") : client.role === "admin" ? t("security.admin") : t("serverDiagnostics.client")}</dd></div><div><dt>{t("proxyRoute.profile")}</dt><dd>{profileName(client.profile_id)}</dd></div><div><dt>{t("profiles.mode")}</dt><dd>{accessModeLabel(client.access_mode)}</dd></div><div><dt>{t("legacyToken.expires")}</dt><dd>{client.expires_at ? formatTimestamp(client.expires_at) : t("legacyToken.expiry-unset")}</dd></div></dl>
             {client.credentials.length > 0 && <details className="connection-history"><summary>{t("legacyToken.oauth-history", { count: client.credentials.length })}</summary><p>{t("legacyToken.oauth-history-hint")}</p>{client.credentials.map((credential) => <div className="credential-history-row" key={credential.id}><code title={credential.id}>{shortId(credential.id)}</code><span>{clientStatusLabel(credential.status)}</span><time>{credential.issued_at ? new Date(credential.issued_at * 1000).toLocaleString(locale()) : t("legacyToken.date-missing")}</time></div>)}</details>}
@@ -1050,12 +1050,13 @@ function WebhooksScreen() {
     setConfirmDelete(false);
     setFeedback(null);
     if (kind === "notify") {
+      const eventMessageTemplate = "{{event.message}}";
       setDraft({
         ...emptyWebhookRoute(),
         kind: "mcp",
         target: "mcp:shell:admin-node-100:Notify",
         tool: "send_message",
-        argumentsJson: JSON.stringify({ title: t("webhook.event"), message: "{{event.message}}" }, null, 2),
+        argumentsJson: JSON.stringify({ title: t("webhook.event"), message: eventMessageTemplate }, null, 2),
       });
       return;
     }

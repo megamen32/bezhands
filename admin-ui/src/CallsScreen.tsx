@@ -54,7 +54,7 @@ function CallDetail({ call, onFilter, onClose }: { call: Call; onFilter: (next: 
     <dl className="activity-facts">
       <div><dt>{t("operations.actor")}</dt><dd>{call.connection ? <a href={"#clients?client=" + encodeURIComponent(call.connection)} title={t("callLog.open-connection")}>{callerOf(call)}</a> : callerOf(call)} {call.connection && <button className="text-button" type="button" onClick={() => onFilter({ connection: call.connection })}>{t("callLog.only-connection")}</button>}</dd></div>
       {call.session && <div><dt>{t("callLog.reported-chat")}</dt><dd>{call.session} <button className="text-button" type="button" onClick={() => onFilter({ session: call.session })}>{t("callLog.only-chat")}</button></dd></div>}
-      <div><dt>{t("callLog.where")}</dt><dd>{call.machine_title || call.machine}{call.target.startsWith("mcp:") ? ", MCP " + call.target.split(":").at(-1) : ""}</dd></div>
+      <div><dt>{t("callLog.where")}</dt><dd>{call.machine_title || call.machine}{call.target.startsWith("mcp:") ? t("callLog.mcp-target", { name: call.target.split(":").at(-1) ?? "" }) : ""}</dd></div>
       <div><dt>{t("operations.when")}</dt><dd>{dateLabel(call.at)}</dd></div>
       {call.duration_ms !== undefined && <div><dt>{t("callLog.duration")}</dt><dd>{durationLabel(call.duration_ms)}</dd></div>}
       {call.exit_code !== undefined && <div><dt>{t("callLog.exit-code")}</dt><dd>{call.exit_code}</dd></div>}

@@ -293,8 +293,8 @@ export default function ProfilesScreen() {
     <div className="p2-layout">
       <aside className="p2-sidebar" aria-label={t("profiles.list")}>
         <section className="p2-card p2-profile-list">
-          <h2>{t("profiles.presets")}</h2>{readyProfiles.map((preset) => { const profile = profiles.find((item) => item.id === preset.id); return profile ? profileRow(profile, t(preset.label), preset.color)
-            : <div className="p2-profile-row is-unavailable" key={preset.id}><span className="p2-profile-dot" style={{ backgroundColor: preset.color }} aria-hidden="true" /><span className="p2-profile-label">{t(preset.label)}</span><span className="p2-muted">{t("profiles.no-data")}</span></div>; })}
+          <h2>{t("profiles.presets")}</h2>{readyProfiles.map((preset) => { const profile = profiles.find((item) => item.id === preset.id); return profile ? profileRow(profile, t(preset.labelKey), preset.color)
+            : <div className="p2-profile-row is-unavailable" key={preset.id}><span className="p2-profile-dot" style={{ backgroundColor: preset.color }} aria-hidden="true" /><span className="p2-profile-label">{t(preset.labelKey)}</span><span className="p2-muted">{t("profiles.no-data")}</span></div>; })}
           <h2>{t("profiles.custom")}</h2>{profiles.filter((profile) => !isReadyProfile(profile.id)).map((profile) => profileRow(profile, profile.name || profile.id, "#FF9F0A"))}
           {listState === "loading" && <p className="p2-list-state" role="status">{t("profiles.loading-list")}</p>}
           {listState === "ready" && !profiles.some((profile) => !isReadyProfile(profile.id)) && <p className="p2-list-state">{t("profiles.no-custom")}</p>}

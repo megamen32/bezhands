@@ -34,9 +34,9 @@ function compactGroups(lane: Lane): CompactGroup[] {
 type Period = 15 | 60 | 360 | 1440;
 
 const storageKey = "gptadmin:activity:hidden-clients:v1";
-const periods: { value: Period; label: MessageKey }[] = [
-  { value: 15, label: "activity.15-minutes" }, { value: 60, label: "activity.one-hour" },
-  { value: 360, label: "activity.six-hours" }, { value: 1440, label: "activity.24-hours" },
+const periods: { value: Period; labelKey: MessageKey }[] = [
+  { value: 15, labelKey: "activity.15-minutes" }, { value: 60, labelKey: "activity.one-hour" },
+  { value: 360, labelKey: "activity.six-hours" }, { value: 1440, labelKey: "activity.24-hours" },
 ];
 
 function textValue(value: unknown): string {
@@ -320,7 +320,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
     </div>
     <div className="activity-controls card">
       <div className="activity-control-line">
-        <label>{t("activity.period")} <select value={period} onChange={(e) => setPeriod(Number(e.target.value) as Period)}>{periods.map((entry) => <option key={entry.value} value={entry.value}>{t(entry.label)}</option>)}</select></label>
+        <label>{t("activity.period")} <select value={period} onChange={(e) => setPeriod(Number(e.target.value) as Period)}>{periods.map((entry) => <option key={entry.value} value={entry.value}>{t(entry.labelKey)}</option>)}</select></label>
         <label>{t("activity.type")} <select value={scope} onChange={(e) => setScope(e.target.value as "calls" | "all")}><option value="calls">{t("activity.tool-calls")}</option><option value="all">{t("activity.all-events")}</option></select></label>
         <label>{t("operations.result")} <select value={outcome} onChange={(e) => setOutcome(e.target.value)}><option value="all">{t("activity.any")}</option><option value="ok">{t("activity.successful-and-active")}</option><option value="error">{t("activity.failed-only")}</option></select></label>
         <label className="activity-live"><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> {t("console.auto-refresh")}</label>
@@ -422,7 +422,7 @@ export default function ActivityScreen({ mode = "timeline" }: { mode?: "timeline
           {field(selected.event,"connection_id") && <div><dt>{t("nav.connection")}</dt><dd><a href={"#clients?client=" + encodeURIComponent(field(selected.event,"connection_id"))}>{t("activity.open-connection", { name: labelClient(selected.client) })}</a></dd></div>}
           <div><dt>{t("activity.reported-chat")}</dt><dd title={field(selected.event,"caller_session")}>{chatOf(selected.event) || t("activity.not-reported")}</dd></div>
           <div><dt>{t("activity.profile-at-start")}</dt><dd>{field(selected.event,"profile_name") || t("activity.not-recorded-inline")}</dd></div>
-          {field(selected.event,"pid") && <div><dt>{t("activity.process")}</dt><dd>{field(selected.event,"server")} · PID {field(selected.event,"pid")} · {dateLabel(Number(field(selected.event,"process_started_at_ms")))}</dd></div>}
+          {field(selected.event,"pid") && <div><dt>{t("activity.process")}</dt><dd>{field(selected.event,"server")} · {t("activity.pid-value", { pid: field(selected.event,"pid") })} · {dateLabel(Number(field(selected.event,"process_started_at_ms")))}</dd></div>}
           <div><dt>{t("activity.actor")}</dt><dd>{field(selected.event, "actor") || t("activity.not-recorded")}</dd></div>
           <div><dt>{t("activity.target")}</dt><dd>{selected.target}</dd></div>
           <div><dt>{t("operations.when")}</dt><dd>{dateLabel(selected.time)}</dd></div>

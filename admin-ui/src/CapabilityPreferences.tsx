@@ -5,11 +5,11 @@ import { parseMachineOverview, type Machine, type MachineMcp } from "./machineDa
 
 type Slots = Record<string, Record<string, string>>;
 const slots = [
-  { key: "browser_use", label: "provider.browser", providers: ["bezbrowser"] },
-  { key: "computer_use", label: "provider.screen-control", providers: ["agent-desktop", "agent-device"] },
-  { key: "secrets", label: "nav.secrets", providers: ["builtin", "edge-autofill", "windows-credential-manager", "windows-hello"] },
-  { key: "memory", label: "provider.memory", providers: ["GrepMesh"] },
-  { key: "publish", label: "provider.publishing", providers: ["bezhook", "cloudflared", "ngrok"] },
+  { key: "browser_use", labelKey: "provider.browser", providers: ["bezbrowser"] },
+  { key: "computer_use", labelKey: "provider.screen-control", providers: ["agent-desktop", "agent-device"] },
+  { key: "secrets", labelKey: "nav.secrets", providers: ["builtin", "edge-autofill", "windows-credential-manager", "windows-hello"] },
+  { key: "memory", labelKey: "provider.memory", providers: ["GrepMesh"] },
+  { key: "publish", labelKey: "provider.publishing", providers: ["bezhook", "cloudflared", "ngrok"] },
 ] as const;
 
 export default function CapabilityPreferences({ value, onChange, disabled }: { value: unknown; onChange: (value: Slots) => void; disabled: boolean }) {
@@ -38,7 +38,7 @@ export default function CapabilityPreferences({ value, onChange, disabled }: { v
     {inventoryError && <p>{t("provider.inventory-error")}</p>}
     {slots.map(slot => {
       const current = group[slot.key] || (scope === "defaults" ? ({ browser_use: "bezbrowser", computer_use: "agent-desktop", secrets: "builtin", memory: "disabled", publish: "bezhook" } as Record<string, string>)[slot.key] : "inherit");
-      const label = t(slot.label);
+      const label = t(slot.labelKey);
       const choices = [...slot.providers, ...(slot.key === "memory" && ![...slot.providers, "disabled", "inherit"].includes(current) ? [current] : [])];
       return <div className="client-row" key={slot.key}><strong>{label}</strong><label><span className="v2-visually-hidden">{t("provider.choice-label", { slot: label })}</span><select aria-label={t("provider.choice-label", { slot: label })} value={current} disabled={disabled} onChange={event => update(slot.key, event.target.value)}>
         {scope !== "defaults" && <option value="inherit">{t("provider.inherit")}</option>}<option value="disabled">{t("provider.disabled")}</option>{choices.map(choice => <option key={choice} value={choice}>{choice}</option>)}

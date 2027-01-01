@@ -4,9 +4,9 @@ import type { ToolSource } from "./ProfileToolTree";
 import { accessState, rootSelection, selectionState } from "./profileToolSelection";
 
 export const readyProfiles = [
-  { id: "owner-superuser", label: "profiles.preset-owner", color: "#AF52DE" },
-  { id: "preset-worker", label: "profiles.preset-worker", color: "#0071E3" },
-  { id: "preset-readonly", label: "profiles.preset-readonly", color: "#34C759" },
+  { id: "owner-superuser", labelKey: "profiles.preset-owner", color: "#AF52DE" },
+  { id: "preset-worker", labelKey: "profiles.preset-worker", color: "#0071E3" },
+  { id: "preset-readonly", labelKey: "profiles.preset-readonly", color: "#34C759" },
 ] as const;
 
 export function isReadyProfile(id: string): boolean {
