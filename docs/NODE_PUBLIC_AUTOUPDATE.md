@@ -167,6 +167,60 @@ images or retired VPN-only hosts. Public channel publication is not fleet update
 acceptance; record installed source and genuine MCP execution for every active
 Node host.
 
+### Outside check after the switch
+
+`/healthz`, `/version`, the executable of the slot and the meshd state prove only
+that the new build runs. Before the drain the manager also asks, through the
+common address (`PUBLIC_ORIGIN`, else the local listener), for one owner login
+(`POST /admin/login` with `ADMIN_PASSWORD`; 302 means it worked) and one harmless
+command (`printf <marker>`) to this machine's own client (`shell:<SHELL_NAME>`;
+it worked only when the command completed and the marker came back). Every answer
+is one of three: it worked; `refused`, the entry answered below 500 and did not
+do what was asked; `unreachable`, nobody answered or the answer was 5xx.
+
+After the switch the manager repeats through the common address, every 5 seconds
+for 30 seconds, only what worked before. What is still lost decides:
+
+- a `refused` answer: the update takes its ordinary rollback; no second mechanism
+  rolls anything back;
+- only `unreachable` answers: the manager asks this machine's own Hub directly
+  once. When the new build answers there, the common entry or another node is
+  down: nothing is rolled back and one warning goes to stderr. Otherwise it rolls
+  back.
+
+What did not work before is never required after it, so an entry or another node
+that is already down never causes a rollback. An install without `ADMIN_PASSWORD`
+has no login to lose, so only the command can be required. Where the common
+address is another Hub that refuses this node's own token, the command reads as
+refused before the update and is never required. The check is always on and has no
+switch. Planned updates and the explicit `rollback` command are not covered.
+
+### What rolls back outside a Linux Full node
+
+- Separate client (Shell MCP executor), Linux and macOS: its self-update verifies
+  the download and renames the new executable over the old one. It rolls back only
+  when that swap itself fails — the staged file is removed and the previous
+  executable stays. After a successful swap nothing checks the new executable and
+  nothing restores the previous one: no copy of it is kept, and no login or
+  command is tried.
+- Separate client, Windows: the replace script keeps `.previous-<tag>` until the
+  new `shellmcp.exe` is the only process for three checks 250 ms apart (at most
+  20 seconds). When it is not, the script restores the previous executable and
+  restarts it; on success it deletes the copy. No login or command is tried.
+- Managed client (`shellmcp update`): the `current` link moves and the manager
+  waits for the running process or for the version to read back. When that fails,
+  the previous link is restored and read back. No login or command is tried.
+- Windows Full (`deploy/install_win.ps1`): an update keeps `<exe>.bak` and checks
+  `/healthz` and that the process stays running for 3 seconds. When that fails,
+  the previous executable, environment and scheduled task are restored only if
+  this run also prepared a Reader identity and installed as SYSTEM. A user-mode
+  install restores its configuration only, and an update of an already installed
+  Full without that preparation leaves the new executable in place with `.bak`
+  beside it for a manual restore. Windows has no login or command check.
+- macOS Full: the managed updater returns `current` to the previous release,
+  reloads the service and waits for it when an update fails. It has no login or
+  command check.
+
 ## Managed macOS Node updater
 
 The standard macOS install enables automatic updates when the user has no saved
