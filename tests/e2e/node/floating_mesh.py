@@ -150,6 +150,38 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
     failures = []
     wait('the entry works', lambda: call('expose_service', '', target='hub', arguments=dict(action='list'))[0] == 200)
 
+    def replace_secret(i, secret):
+        stop(processes[i][1])
+        configs[i]['OAUTH_CLIENT_SECRET'] = secret
+        processes[i] = processes[i][0], launch(i, [args.binary])
+
+    def set_probe(with_headers):
+        settings = dict(action='set', name='headerless-probe', url=SERVER)
+        if with_headers:
+            settings['headers'] = dict(Authorization='Bearer secret-of-the-fixture')
+        return call('floating_mcp', '', uuid7(), target='control:hub', arguments=settings, bearer=control)
+
+    # A peer eligible to lead must use the same current key even when there
+    # are no headers to seal. First prove that the restarted peer is visible
+    # to the leader: the existing header-key guard can already see its key.
+    shared_secret = configs[2]['OAUTH_CLIENT_SECRET']
+    replace_secret(2, secrets.token_hex(24))
+    try:
+        def differing_key():
+            answer = set_probe(with_headers=True)
+            assert 'mcp:net:headerless-probe' not in json.dumps(answer[1]), said(answer)
+            return 'different OAUTH_CLIENT_SECRET' in json.dumps(answer[1])
+
+        wait('the leader sees the eligible peer with a differing key', differing_key)
+        answer = set_probe(with_headers=False)
+        assert 'different OAUTH_CLIENT_SECRET' in json.dumps(answer[1]), (
+            f'headerless floating MCP was not refused for the mismatched key: {said(answer)}'
+        )
+        listing = call('floating_mcp', '', target='control:hub', arguments=dict(action='list'), bearer=control)
+        assert listing[0] == 200 and 'mcp:net:headerless-probe' not in json.dumps(listing[1]), said(listing)
+    finally:
+        replace_secret(2, shared_secret)
+
     def record():
         answer = call('floating_mcp', '', target='control:hub', arguments=dict(action='set', name='counter', url=SERVER, headers=dict(Authorization='Bearer secret-of-the-server')), bearer=control)
         if answer[0] != 200 or answer[1].get('status') == 'failed':

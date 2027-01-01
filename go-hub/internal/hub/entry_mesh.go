@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -20,33 +21,57 @@ type entryWatch struct {
 	Nodes, Addresses      []string
 }
 
-// Generate a separate daemon config so disabling the watcher restores the original.
-func prepareEntryWatch(cfg *orderedConfig) (*entryWatch, error) {
-	path := os.Getenv("BEZHANDS_ENTRY_WATCH")
-	if path == "" {
-		return nil, nil
+// Build a separate daemon config without changing the original on failure.
+func prepareEntryWatch(cfg *orderedConfig, path string) (*entryWatch, error) {
+	if cfg.ObserverConfig == "" || cfg.MeshSocket == "" {
+		return nil, errors.New("requires managed meshd and its control socket")
 	}
-	var w entryWatch
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
-	}
-	if err = json.Unmarshal(data, &w); err != nil {
-		return nil, err
-	}
-	if cfg.ObserverConfig == "" || cfg.MeshSocket == "" || w.Site == "" || (len(w.Nodes) == 0) != (w.Listen == "") || w.Service == "" || len(w.Addresses) == 0 || len(w.Addresses) > 64 {
-		return nil, errors.New("invalid entry watcher configuration")
-	}
-	var addresses []string
-	for i, ip := range w.Addresses {
-		if !validFRPRelayIPv4(ip) || slices.Contains(w.Addresses[:i], ip) {
-			return nil, errors.New("invalid or duplicate entry address")
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, errors.New("configuration file is missing")
 		}
-		addresses = append(addresses, ip+":443")
+		return nil, err
 	}
 	base, err := os.ReadFile(cfg.ObserverConfig)
 	if err != nil {
 		return nil, err
+	}
+	w, combined, err := entryWatchConfig(base, data)
+	if err != nil {
+		return nil, err
+	}
+	generated := cfg.ObserverConfig + ".entries.toml"
+	if err := writeSecretFileAtomic(generated, combined); err != nil {
+		return nil, err
+	}
+	cfg.ObserverConfig = generated
+	return w, nil
+}
+
+func entryWatchPath(dir, legacy string) string {
+	// REMOVE_AFTER(1280): installations can keep the explicit path through
+	// the 1279 upgrade; use entry-watch.json in the Node config directory next.
+	if legacy != "" {
+		return legacy
+	}
+	return filepath.Join(dir, "entry-watch.json")
+}
+
+func entryWatchConfig(base, data []byte) (*entryWatch, []byte, error) {
+	var w entryWatch
+	if err := json.Unmarshal(data, &w); err != nil {
+		return nil, nil, err
+	}
+	if w.Site == "" || (len(w.Nodes) == 0) != (w.Listen == "") || w.Service == "" || len(w.Addresses) == 0 || len(w.Addresses) > 64 {
+		return nil, nil, errors.New("invalid entry watcher configuration")
+	}
+	var addresses []string
+	for i, ip := range w.Addresses {
+		if !validFRPRelayIPv4(ip) || slices.Contains(w.Addresses[:i], ip) {
+			return nil, nil, errors.New("invalid or duplicate entry address")
+		}
+		addresses = append(addresses, ip+":443")
 	}
 	section := map[string]any{"service": w.Service, "sites": []string{w.Site}, "addresses": addresses}
 	if w.Listen != "" {
@@ -54,15 +79,15 @@ func prepareEntryWatch(cfg *orderedConfig) (*entryWatch, error) {
 	}
 	extra, err := toml.Marshal(map[string]any{"https_entry": section})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	combined := append(append(base, '\n'), extra...)
+	combined := make([]byte, 0, len(base)+1+len(extra))
+	combined = append(append(append(combined, base...), '\n'), extra...)
 	var check map[string]any
-	if err = toml.Unmarshal(combined, &check); err != nil {
-		return nil, err
+	if err := toml.Unmarshal(combined, &check); err != nil {
+		return nil, nil, err
 	}
-	cfg.ObserverConfig += ".entries.toml"
-	return &w, writeSecretFileAtomic(cfg.ObserverConfig, combined)
+	return &w, combined, nil
 }
 
 func (s *Server) runEntryWatch(ctx context.Context, w *entryWatch) {

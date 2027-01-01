@@ -14,21 +14,24 @@ import threading
 from ordered_mesh import main, stop, wait
 
 
-def start_leaf(root, stack, binary, mesh, nodes):
-    """The public entry on 192.0.2.1:443; it learns the nodes from the signed list."""
+def start_leaf(root, stack, binary, mesh, nodes, *, default_entry=False):
+    """The public entry learns its candidates from the signed list."""
     leaf = root/'leaf'
-    settings = dict(listen='192.0.2.1:443', sites=['localhost'], addresses=[])
     env = dict(PATH=os.environ['PATH'], HOME=str(leaf), GPTADMIN_CONFIG_DIR=str(leaf),
                GPTADMIN_ROOT=str(leaf), GPTADMIN_MESH_MODE='ordered', SHELL_NAME='edge',
-               GPTADMIN_MESHD_BIN=str(mesh/'meshd'), GPTADMIN_MESH_ROSTER_BIN=str(mesh/'mesh-roster'),
-               GPTADMIN_LEAF_HTTPS_ENTRY=json.dumps(settings))
+               GPTADMIN_MESHD_BIN=str(mesh/'meshd'), GPTADMIN_MESH_ROSTER_BIN=str(mesh/'mesh-roster'))
+    if default_entry:
+        env['PUBLIC_ORIGIN'] = 'https://localhost'
+    else:
+        env['GPTADMIN_LEAF_HTTPS_ENTRY'] = json.dumps(
+            dict(listen='192.0.2.1:443', sites=['localhost'], addresses=[]))
     proc = subprocess.Popen([binary], cwd=leaf, env=env)
     stack.callback(stop, proc)
-    # Clients of the test ask for https://localhost, but a node takes no loopback
-    # client from the entry. This hop gives them the address of the bridge.
-    hop = subprocess.Popen(['socat', 'TCP4-LISTEN:443,bind=127.0.0.1,reuseaddr,fork', 'TCP4:192.0.2.1:443'],
-                           stderr=subprocess.DEVNULL)
-    stack.callback(stop, hop)
+    if not default_entry:
+        # Give unmodified home_loss clients a non-loopback source address.
+        hop = subprocess.Popen(['socat', 'TCP4-LISTEN:443,bind=127.0.0.1,reuseaddr,fork', 'TCP4:192.0.2.1:443'],
+                               stderr=subprocess.DEVNULL)
+        stack.callback(stop, hop)
     generated = leaf/'leaf.toml'
     wait('first leaf configuration', generated.exists)
     assert nodes[1]['node_id'] not in generated.read_text()
@@ -37,7 +40,7 @@ def start_leaf(root, stack, binary, mesh, nodes):
 
 
 def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node, owner, reader_ready):
-    start_leaf(root, stack, binary, mesh, nodes)
+    start_leaf(root, stack, binary, mesh, nodes, default_entry=True)
 
     # Capture both the public TCP socket and mesh UDP on the leaf.
     capture = stack.enter_context(socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3)))
@@ -67,7 +70,10 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
     context = ssl.create_default_context(cafile=str(root/'ca'))
 
     def command(name):
-        client = http.client.HTTPSConnection('localhost', context=context, timeout=4)
+        # Keep localhost as SNI but send from the real bridge address: the
+        # receiving Hub rejects forwarded loopback addresses.
+        client = http.client.HTTPSConnection('localhost', context=context, timeout=4,
+                                             source_address=('192.0.2.1', 0))
         try:
             client.connect()
             expected = ssl.PEM_cert_to_DER_cert((root/name/'tls.crt').read_text())
