@@ -172,11 +172,26 @@ func TestOwnerLookupMCP(t *testing.T) {
 	if got := get(client, id, hint); firstString(mapValue(got["result"]), "taskId") != id {
 		t.Fatalf("owner hint failed on URL-only route: %s", code(got))
 	}
+	// A TLS/relay alias describes where the ingress sent the call, not the
+	// origin configured on the receipt-owning process.
+	alias := httptest.NewServer(handler)
+	defer alias.Close()
+	aliasHint := map[string]any{"owner_target": "shell:owner-b", "owner_endpoint": alias.URL}
+	entry.nodePeers["shell:owner-b"] = nodePeerRoute{URL: alias.URL}
+	if got := get(client, id, aliasHint); firstString(mapValue(got["result"]), "taskId") != id {
+		t.Errorf("configured origin alias refused by owner: %s", code(got))
+	}
+	// A route pinned by endpoint and target must beat speculative shell
+	// history lookup, including on a static route without a node_id.
+	if got := get(client, active, aliasHint); firstString(mapValue(got["result"]), "taskId") != active {
+		t.Errorf("exact owner route lost to shell history lookup: %s", code(got))
+	}
+	entry.nodePeers["shell:owner-b"] = nodePeerRoute{URL: peer.URL}
 	foreignID, err := encodeOwnerHandle("task", "wrong-owner", "new-job")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := get(client, foreignID, hint); code(got) != "owner_unavailable" {
+	if got := get(client, foreignID, hint); code(got) != "owner_read_rejected" {
 		t.Fatal("unpinned route accepted a handle issued by a different owner")
 	}
 	entry.nodePeers["shell:owner-b"] = nodePeerRoute{NodeID: "hub-b", URL: peer.URL}
