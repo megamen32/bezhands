@@ -78,6 +78,34 @@ func TestPlanLegacyChildren(t *testing.T) {
 	}
 }
 
+func TestPlanLegacyChildrenPathDependencies(t *testing.T) {
+	p := legacyPaths{etc: "/legacy/etc", install: "/legacy/install"}
+	for _, test := range []struct {
+		name  string
+		child shell.LegacyChild
+		want  bool
+	}{
+		{"safe", shell.LegacyChild{Command: "/bin/cat", Cwd: "/other"}, false},
+		{"command", shell.LegacyChild{Command: "/legacy/install/bin/child"}, true},
+		{"cwd", shell.LegacyChild{Cwd: "/legacy/etc"}, true},
+		{"args", shell.LegacyChild{Args: []string{"--config=/legacy/etc/config"}}, true},
+		{"env", shell.LegacyChild{Env: map[string]string{"PATH": "/bin:/legacy/install/bin"}}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.child.Ref = "old"
+			got := referencesLegacyPaths(p, test.child.Command, test.child.Cwd, test.child.Args, test.child.Env)
+			if got != test.want {
+				t.Fatalf("dependency = %t, want %t", got, test.want)
+			}
+			// A matching Full record must be safe too, even with no additions.
+			additions, err := planLegacyChildren(p, []shell.LegacyChild{test.child}, []shell.LegacyChild{test.child}, nil, nil)
+			if (err != nil) != test.want || len(additions) != 0 {
+				t.Fatalf("duplicate additions=%d error=%v wantError=%t", len(additions), err, test.want)
+			}
+		})
+	}
+}
+
 func TestLegacyRetryDelay(t *testing.T) {
 	for uptime, want := range map[time.Duration]time.Duration{
 		0:                 5 * time.Second,

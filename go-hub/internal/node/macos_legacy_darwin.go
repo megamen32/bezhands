@@ -4,6 +4,7 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -338,7 +339,64 @@ func inspectLegacyJobs(ctx context.Context, p legacyPaths) ([]legacyJob, []strin
 			grep = append(grep, path)
 		}
 	}
+	if err := inspectOtherLegacyJobs(ctx, p, jobs, grepPlist); err != nil {
+		return nil, nil, err
+	}
 	return jobs, grep, nil
+}
+
+type launchAgentDefinition struct {
+	Label                string
+	Program              string
+	ProgramArguments     []string
+	WorkingDirectory     string
+	EnvironmentVariables map[string]string
+}
+
+// The declared dependencies matter even if a service is currently unloaded.
+// Do not stop or relocate unknown launch agents: their next start must work.
+func inspectOtherLegacyJobs(ctx context.Context, p legacyPaths, jobs []legacyJob, grepPlist string) error {
+	entries, err := os.ReadDir(p.agents)
+	if err != nil {
+		return errors.New("cannot inspect this user's LaunchAgents")
+	}
+	handled := map[string]bool{grepPlist: true}
+	for _, job := range jobs {
+		handled[job.plist] = true
+	}
+	for _, entry := range entries {
+		path := filepath.Join(p.agents, entry.Name())
+		if handled[path] || !strings.EqualFold(filepath.Ext(path), ".plist") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("cannot inspect launch agent %q", entry.Name())
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return fmt.Errorf("cannot verify ownership of launch agent %q", entry.Name())
+		}
+		if int(st.Uid) != os.Geteuid() {
+			continue
+		}
+		if !legacyOwnedPath(path, false) {
+			return fmt.Errorf("cannot verify launch agent %q", entry.Name())
+		}
+		// plutil accepts both XML and binary plists. Neither its output nor
+		// parser errors (which could contain credentials) belong in the log.
+		parseCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		raw, err := exec.CommandContext(parseCtx, "/usr/bin/plutil", "-convert", "json", "-o", "-", path).Output()
+		cancel()
+		var agent launchAgentDefinition
+		if err != nil || json.Unmarshal(raw, &agent) != nil || agent.Label == "" {
+			return fmt.Errorf("cannot inspect launch agent %q", entry.Name())
+		}
+		if referencesLegacyPaths(p, agent.Program, agent.WorkingDirectory, agent.ProgramArguments, agent.EnvironmentVariables) {
+			return fmt.Errorf("launch agent %q still depends on legacy installation paths", agent.Label)
+		}
+	}
+	return nil
 }
 
 func legacyPlistUses(ctx context.Context, plist, label, wrapper string) bool {

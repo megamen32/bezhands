@@ -117,9 +117,36 @@ func legacyOAuthMatches(child, prior shell.LegacyChild) bool {
 	return resource(child) == resource(prior) && child.OAuth.Scope == prior.OAuth.Scope
 }
 
+// Dependencies may be embedded in arguments and environment values (for
+// example PATH or --config=...). Keep the same conservative check for child
+// definitions and launch agents, rather than recognizing particular services.
+func referencesLegacyPaths(p legacyPaths, command, cwd string, args []string, env map[string]string) bool {
+	refers := func(value string) bool {
+		return (p.etc != "" && strings.Contains(value, p.etc)) ||
+			(p.install != "" && strings.Contains(value, p.install))
+	}
+	if refers(command) || refers(cwd) {
+		return true
+	}
+	for _, value := range args {
+		if refers(value) {
+			return true
+		}
+	}
+	for _, value := range env {
+		if refers(value) {
+			return true
+		}
+	}
+	return false
+}
+
 func planLegacyChildren(p legacyPaths, existing, source []shell.LegacyChild, available, unavailable map[string]bool) ([]shell.LegacyChild, error) {
 	known := make(map[string]shell.LegacyChild, len(existing)+len(source))
 	for _, agent := range existing {
+		if referencesLegacyPaths(p, agent.Command, agent.Cwd, agent.Args, agent.Env) {
+			return nil, fmt.Errorf("MCP %q still depends on legacy installation paths", agent.Ref)
+		}
 		known[agent.Ref] = agent
 	}
 	var additions []shell.LegacyChild
@@ -154,14 +181,8 @@ func planLegacyChildren(p legacyPaths, existing, source []shell.LegacyChild, ava
 		if child.EnvCredential != "" || child.HeaderCredential != "" || child.OAuth != nil || child.AdminAttached || child.OwnerProfileID != "" {
 			return nil, fmt.Errorf("MCP %q needs its credential or owner attachment configured in full", child.Ref)
 		}
-		values := append([]string{child.Command, child.Cwd}, child.Args...)
-		for _, value := range child.Env {
-			values = append(values, value)
-		}
-		for _, value := range values {
-			if strings.Contains(value, p.etc) || strings.Contains(value, p.install) {
-				return nil, fmt.Errorf("MCP %q still depends on legacy installation paths", child.Ref)
-			}
+		if referencesLegacyPaths(p, child.Command, child.Cwd, child.Args, child.Env) {
+			return nil, fmt.Errorf("MCP %q still depends on legacy installation paths", child.Ref)
 		}
 		additions = append(additions, child)
 		known[child.Ref] = child
