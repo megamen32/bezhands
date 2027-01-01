@@ -9,7 +9,6 @@ import shutil
 ROOT = Path(__file__).resolve().parents[1]
 MAPPINGS = {
     ROOT / "plugins/gptadmin-context/fleet-search": ROOT / "go-hub/internal/hub/context_plugins/fleet-search",
-    ROOT / "plugins/gptadmin-context/root": ROOT / "go-hub/internal/hub/context_plugins/root",
 }
 
 

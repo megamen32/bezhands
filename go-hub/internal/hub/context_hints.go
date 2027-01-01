@@ -102,9 +102,6 @@ func normalizeHintEvent(in contextHintInput) (string, bool) {
 		(in.AgentStatus == "offline" || in.AgentStatus == "stale") {
 		return "executor_unreachable", true
 	}
-	if in.OuterCode == "privilege_unavailable" || in.InnerCode == "privilege_unavailable" {
-		return "privilege_unavailable", true
-	}
 	return "", false
 }
 

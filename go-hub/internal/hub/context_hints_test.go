@@ -38,7 +38,7 @@ func TestContextHintNormalizationAndResolution(t *testing.T) {
 	}
 
 	plugins := embeddedContextPluginList()
-	if len(plugins) != 2 {
+	if len(plugins) != 1 {
 		t.Fatalf("embedded plugins=%d, want 2", len(plugins))
 	}
 	cases := []struct {
@@ -49,11 +49,10 @@ func TestContextHintNormalizationAndResolution(t *testing.T) {
 		disabled map[string]bool
 	}{
 		{name: "darwin unreachable", event: "executor_unreachable", facts: contextHintFacts{OS: "darwin arm64"}},
-		{name: "root unavailable", event: "privilege_unavailable", facts: contextHintFacts{OS: "darwin arm64"}, wantID: "root/ask"},
 		{name: "linux unreachable", event: "executor_unreachable", facts: contextHintFacts{OS: "linux"}},
 		{name: "forbidden", event: "authorization_denied", facts: contextHintFacts{OS: "darwin"}},
 		{name: "unknown operation outcome", event: "operation_outcome_unknown", facts: contextHintFacts{OS: "darwin", Tool: "shell_exec"}},
-		{name: "disabled", event: "privilege_unavailable", facts: contextHintFacts{OS: "darwin"}, disabled: map[string]bool{"root": true}},
+		{name: "disabled", event: "command_timeout", facts: contextHintFacts{Tool: "shell_exec", Cmd: "find /tmp -type f"}, disabled: map[string]bool{"fleet-search": true}},
 		{name: "find timeout", event: "command_timeout", facts: contextHintFacts{Tool: "shell_exec", Cmd: "find /tmp -type f"}, wantID: "fleet-search/rg"},
 		{name: "grep success is not a timeout", event: "", facts: contextHintFacts{Tool: "shell_exec", Cmd: "grep foo file"}},
 	}
@@ -80,7 +79,6 @@ func TestContextPluginEmbeddedFilesMatchCanonical(t *testing.T) {
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../../.."))
 	canonicalRoots := map[string]string{
-		"root":         filepath.Join(root, "plugins/gptadmin-context/root"),
 		"fleet-search": filepath.Join(root, "plugins/gptadmin-context/fleet-search"),
 	}
 
@@ -165,7 +163,7 @@ func TestContextPluginSkillResourceIsNotListed(t *testing.T) {
 	if len(contents) != 1 || firstString(contents[0], "text") == "" {
 		t.Fatalf("skill resource read=%v", read)
 	}
-	search := s.searchToolsForRequest(r, map[string]any{"query": "ask root", "limit": 10})
+	search := s.searchToolsForRequest(r, map[string]any{"query": "find files", "limit": 10})
 	items := contextHintMaps(search["results"])
 	if len(items) == 0 {
 		t.Fatalf("skill search returned no rows: %v", search)
@@ -255,11 +253,11 @@ func TestContextHintsDisabledSetting(t *testing.T) {
 	s := New(Config{ConfigDir: t.TempDir()})
 	defer s.Close()
 	s.mu.Lock()
-	s.settings.Values["context_hints_disabled"] = "root"
+	s.settings.Values["context_hints_disabled"] = "fleet-search"
 	s.mu.Unlock()
 	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
 	r.Header.Set("Authorization", "Bearer disabled-context-hints-test")
-	hints := s.contextHintsForRequest(r, []contextHintInput{{OuterCode: "privilege_unavailable", OS: "darwin", Tool: "shell_exec"}})
+	hints := s.contextHintsForRequest(r, []contextHintInput{{OuterCode: "command_timeout", OS: "darwin", Tool: "shell_exec", Cmd: "find /tmp -type f", TimedOut: true}})
 	if len(hints) != 0 {
 		t.Fatalf("disabled plugin still delivered hints: %v", hints)
 	}
@@ -296,7 +294,7 @@ func TestContextPluginToolOnlySearchAndRead(t *testing.T) {
 	s, r := codeModeFixture(t)
 	defer s.Close()
 	result, status := codeModeRun(t, s, r, map[string]any{"code": `
-const hit=mcp.search({query:"ask root",target:"hub"}).items.find(v=>v.skill==="ask-root");
+const hit=mcp.search({query:"find files",target:"hub"}).items.find(v=>v.skill==="filesystem-search");
 if (!hit || !hit.read || !hit.read.tool) throw new Error("missing tool-only reader");
 const read=await mcp.call(hit.read.target,hit.read.tool,hit.read.args);
 return {path:hit.path,uri:hit.uri,text:read.data.contents[0].text,args:hit.read.args};`})
@@ -436,14 +434,14 @@ func TestContextPluginReadsPreserveExecutionReceipts(t *testing.T) {
 			}
 			var read map[string]any
 			if source == "search" {
-				result := s.searchToolsForRequest(r, map[string]any{"query": "ask root", "target": "hub"})
+				result := s.searchToolsForRequest(r, map[string]any{"query": "find files", "target": "hub"})
 				for _, hit := range contextHintMaps(result["results"]) {
-					if firstString(hit, "skill") == "ask-root" {
+					if firstString(hit, "skill") == "filesystem-search" {
 						read = mapValue(hit["read"])
 					}
 				}
 			} else {
-				hints := s.contextHintsForRequest(r, []contextHintInput{{OuterCode: "privilege_unavailable", OS: "darwin", Tool: "shell_exec"}})
+				hints := s.contextHintsForRequest(r, []contextHintInput{{OuterCode: "command_timeout", OS: "darwin", Tool: "shell_exec", Cmd: "find /tmp -type f", TimedOut: true}})
 				if len(hints) == 1 {
 					read = mapValue(hints[0]["read"])
 				}
