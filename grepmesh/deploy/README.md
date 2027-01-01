@@ -42,3 +42,16 @@ GPTAdmin/ShellMCP is an approved operator transport for the target commands;
 the GrepMesh peer traffic itself remains direct and bearer-authenticated over
 the management/VPN listener. The production apply gate is separate from local
 build and test results.
+
+
+## GrepMesh рядом с BezHands
+
+`install_gptadmin.py` регистрирует локальный MCP, не устанавливая сам
+сервер GrepMesh. Если GrepMesh уже зарегистрирован для BezHands (в реестре,
+supervisor или конфигурации агента), установщик оставляет существующие
+записи без изменений, включая адрес и параметры подключения.
+
+На macOS, если другой процесс уже занял один из настроенных портов
+встроенного GrepMesh (по умолчанию `127.0.0.1:9419`), этот экземпляр
+пишет причину в `grepmesh.log` и завершается без повторных запусков со
+стороны launchd. Остальные ошибки запуска по-прежнему приводят к повтору.

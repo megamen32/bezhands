@@ -80,6 +80,26 @@ def backup(path: Path, stamp: str) -> None:
         shutil.copy2(path, path.with_name(f"{path.name}.bak.grepmesh-{stamp}"))
 
 
+def registered_grepmesh(supervisor: list[dict], registry: dict, agent_present: bool) -> bool:
+    if agent_present:
+        return True
+    servers = registry.get("mcpServers", {})
+    return any(
+        "grepmesh" in {
+            str(value).strip().casefold()
+            for value in (key, entry.get("name"), entry.get("ref"), entry.get("agent_id"))
+        }
+        for key, entry in [(None, entry) for entry in supervisor] + list(servers.items())
+    )
+
+
+def read_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return default
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config-dir", type=Path, default=Path("/etc/gptadmin"))
@@ -89,9 +109,18 @@ def main() -> int:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
     supervisor_path = root / "mcp-supervisor.json"
+    mcp_path = root / "mcp.json"
+    agent_path = root / "mcp-agents.d" / "grepmesh.json"
+    runtime_config = args.runtime_home.resolve() / ".config/gptadmin"
+    runtime_agent_path = runtime_config / "mcp-agents.d" / "grepmesh.json"
+    supervisor = read_json(supervisor_path, [])
+    mcp = read_json(mcp_path, {})
+    agent_present = any(p.exists() or p.is_symlink() for p in (agent_path, runtime_agent_path))
+    if registered_grepmesh(supervisor, mcp, agent_present):
+        print(json.dumps({"registry": "grepmesh", "status": "preserved"}))
+        return 0
+
     backup(supervisor_path, stamp)
-    supervisor = json.loads(supervisor_path.read_text(encoding="utf-8"))
-    supervisor = [entry for entry in supervisor if entry.get("ref") != "GrepMesh"]
     supervisor.append(
         {
             "ref": "GrepMesh",
@@ -108,9 +137,7 @@ def main() -> int:
     )
     supervisor_path.write_text(json.dumps(supervisor, indent=2) + "\n", encoding="utf-8")
 
-    mcp_path = root / "mcp.json"
     backup(mcp_path, stamp)
-    mcp = json.loads(mcp_path.read_text(encoding="utf-8"))
     mcp.setdefault("mcpServers", {})["grepmesh"] = {
         "command": "/usr/local/bin/npx",
         "args": ["-y", "mcp-remote", "http://127.0.0.1:9419/mcp"],
@@ -125,13 +152,10 @@ def main() -> int:
     }
     mcp_path.write_text(json.dumps(mcp, indent=2) + "\n", encoding="utf-8")
 
-    agents_dir = root / "mcp-agents.d"
-    agents_dir.mkdir(parents=True, exist_ok=True)
-    agent_path = agents_dir / "grepmesh.json"
-    backup(agent_path, stamp)
+    agent_path.parent.mkdir(parents=True, exist_ok=True)
     agent = {
         "agent_id": "GrepMesh",
-        "name": "grepmesh via admin-node-100",
+        "name": "Local GrepMesh",
         "hub_url": "http://127.0.0.1:9001",
         "token_file": str(root / "mcp-relay.token"),
         "command": "/usr/local/bin/npx",
@@ -145,12 +169,9 @@ def main() -> int:
     agent_path.write_text(json.dumps(agent, indent=2) + "\n", encoding="utf-8")
     agent_path.chmod(0o644)
 
-    runtime_agents_dir = args.runtime_home.resolve() / ".config/gptadmin/mcp-agents.d"
-    runtime_agents_dir.mkdir(parents=True, exist_ok=True)
-    runtime_agent_path = runtime_agents_dir / "grepmesh.json"
+    runtime_agent_path.parent.mkdir(parents=True, exist_ok=True)
     runtime_agent = dict(agent)
-    runtime_agent["token_file"] = str(args.runtime_home.resolve() / ".config/gptadmin/mcp-relay.token")
-    backup(runtime_agent_path, stamp)
+    runtime_agent["token_file"] = str(runtime_config / "mcp-relay.token")
     runtime_agent_path.write_text(json.dumps(runtime_agent, indent=2) + "\n", encoding="utf-8")
     runtime_agent_path.chmod(0o644)
 
