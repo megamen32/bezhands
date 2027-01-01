@@ -48,7 +48,7 @@ def stop(proc):
         proc.wait()
 
 
-def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False, member_urls=(), standby=False):
+def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, previous_binary=None, client_access=False, recover_reader=None, routing_writer=None, update=None, reconnect_only=False, writer_crash=False, node_replacement=False, reader_staged=False, third_member=False, expose_recovery=False, fleet=False, connection_rights=False, roaming=False, member_mesh=None, roster_seconds=86400, direct=False, member_urls=(), standby=False, entry_watch=False):
     try:
         assert os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino
     except PermissionError:
@@ -139,6 +139,7 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         (d/'standby.json').write_text(json.dumps(dict(spare[0], domain=domain)))
     relays = []
     relay_binary = os.environ.get("GPTADMIN_QA_MESH_COMMANDS")
+    transport_only = os.environ.get("GPTADMIN_QA_TRANSPORT_ONLY")
     if relay_binary:
         from mesh_commands import RELAY_URL, start_relay
         start_relay(root, relay_binary, stack, stop)
@@ -208,13 +209,20 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
             if entry:
                 with (d/'meshd.toml').open('a') as f:
                     print(f'\n[stream_services]\ngptadmin-hub = "{d}/hub.sock"\nbezhands-https = "{d}/entry.sock"', file=f)
-            elif relay_binary:
+            elif relay_binary or transport_only == "mesh":
                 with (d/'meshd.toml').open('a') as f:
                     print(f'\n[stream_services]\ngptadmin-hub = "{d}/hub.sock"', file=f)
             if update and i == 1:
                 with (d/'meshd.toml').open('a') as f:
                     print(f'gptadmin-update = "{d}/update.sock"', file=f)
-            meshd = launch([(member_mesh if member_mesh and i else mesh)/"meshd","--config",d/"meshd.toml"],d,env)
+            managed_watch = entry_watch and i == 0
+            if managed_watch:
+                # The default watcher input describes topology, not an enable bit.
+                (d/'entry-watch.json').write_text(json.dumps(dict(Site='localhost',
+                    Addresses=['192.0.2.19'], Service='bezhands-https')))
+                env['GPTADMIN_MESHD_BIN'] = str(mesh/'meshd')
+            meshd = None if managed_watch else launch(
+                [(member_mesh if member_mesh and i else mesh)/"meshd","--config",d/"meshd.toml"], d, env)
         else:
             meshd = launch([mesh/"mesh-node","--config",d/"mesh.json"],d,env)
         cfg=dict(node_id=node["node_id"],peers=peers,status_file=str(d/"status"),tls_key_file=str(d/"tls.key"),tls_cert_file=str(d/"tls.crt"),tls_ca_file=str(ca))
@@ -222,6 +230,8 @@ def main(root, stack, binary, mesh, member_recovery=False, ws_recovery=False, pr
         cfg['node_config'] = str(d/'mesh.json')
         if member_recovery:
             cfg.update(mesh_socket=str(d/"core.sock"), service_socket=str(d/"control.sock"))
+            if managed_watch:
+                cfg['observer_config'] = str(d/'meshd.toml')
         (d/"ordered.json").write_text(json.dumps(cfg))
         if ws_recovery:
             env.update(SHELL_DEFAULT_HOME=str(d), SHELL_DEFAULT_CWD=str(d),
@@ -681,9 +691,10 @@ http {{
         # Preserve a real accepted TaskID across both upgrades.
         retained = recovery.start("pre-restart-retained")
         recovery.receipt(retained, "pre-restart")
-        if os.environ.get("GPTADMIN_QA_TRANSPORT_ONLY") == "1":
+        if transport_only in ("1", "mesh"):
             from ordered_transport_isolation import exercise
-            return exercise(root, recovery, namespaces, in_node, run, owner, nodes, retained, mesh_routes=bool(relay_binary))
+            return exercise(root, recovery, namespaces, in_node, run, owner, nodes, retained,
+                            mesh_routes=transport_only == "mesh" or bool(relay_binary))
         if relay_binary:
             from mesh_commands import exercise
             return exercise(root, namespaces, in_node, run, nodes, processes, launch, stop, configs, mesh, token, admins[0])

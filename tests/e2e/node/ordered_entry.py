@@ -11,7 +11,7 @@ import sys
 import tempfile
 import threading
 
-from ordered_mesh import main, stop, wait
+from ordered_mesh import main, run, stop, wait
 
 
 def start_leaf(root, stack, binary, mesh, nodes):
@@ -87,9 +87,22 @@ def exercise(root, stack, namespaces, nodes, processes, configs, token, in_node,
             client.close()
 
     wait('command over leaf to original writer', lambda: command('a'))
+    # The observer's default file, with no switch, must cause a real probe to
+    # the configured address. A separate IP avoids counting the client above.
+    run('ip', 'addr', 'add', '192.0.2.19/24', 'dev', 'lan')
+    with socket.create_server(('192.0.2.19', 443)) as listener:
+        listener.settimeout(45)
+        try:
+            probe, address = listener.accept()
+        except TimeoutError:
+            raise AssertionError('defaults: no watcher probe for the default file') from None
+        with probe:
+            assert address[0] == '192.0.2.2', address
+    print('Watcher probed its configured entry with no activation switch', flush=True)
     for process in processes[0]:
-        process.kill()
-        process.wait()
+        if process is not None:
+            process.kill()
+            process.wait()
     wait('command over leaf to newly learned successor', lambda: command('b'))
     finished.set()
     worker.join()
@@ -102,4 +115,4 @@ if __name__ == '__main__':
     os.environ['GPTADMIN_QA_LEAF_ENTRY'] = '1'
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as resources:
         main(Path(tmp), resources, binary, mesh, member_recovery=True, third_member=True,
-             direct=True, update=exercise)
+             direct=True, entry_watch=True, update=exercise)

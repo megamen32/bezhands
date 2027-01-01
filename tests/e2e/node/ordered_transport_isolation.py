@@ -8,9 +8,6 @@ def exercise(root, recovery, namespaces, in_node, run, owner, nodes, retained, m
     # The caller asserts it is not in PID 1's network namespace before creating
     # either of these test-only peers. Scope every firewall change to a peer namespace.
     link = recovery.link
-    if mesh_routes:
-        ack = recovery.ingress({"settings": {"mesh_command_routes": {"shell:b": nodes[1]["node_id"]}}}, target="hub", tool="settings_set")
-        assert ack.get("ok") is True, ack
     rules={0:[("192.0.2.3",4201),("192.0.2.3",4301),("192.0.2.1",4445)],
            1:[("192.0.2.2",4200),("192.0.2.2",4300)]}
     def port_open(address):
@@ -36,7 +33,7 @@ def exercise(root, recovery, namespaces, in_node, run, owner, nodes, retained, m
     assert direct_read.get("taskId")==retained_id and direct_read.get("status")=="completed"
     recovery.receipt(retained, "ws-only-retained")
     accepted=recovery.start("ws-only-submit")
-    print("WS-ONLY command accepted; verifying original receipt and one execution", flush=True)
+    print("BEFORE WS CUT" if mesh_routes else "WS-ONLY", "command accepted; verifying receipt and one execution", flush=True)
     recovery.receipt(accepted, "ws-only-submit")
     try:
         link.cut()
@@ -47,7 +44,6 @@ def exercise(root, recovery, namespaces, in_node, run, owner, nodes, retained, m
         try:
             isolated=recovery.start("mesh-only-submit", nonce=nonce)
         except AssertionError as error:
-            assert not mesh_routes, ("the mesh command route was refused", error.args)
             result=error.args[0]
             failure=result[2] if isinstance(result,tuple) and len(result)>2 else None
             assert isinstance(failure,dict), type(failure).__name__
@@ -55,6 +51,7 @@ def exercise(root, recovery, namespaces, in_node, run, owner, nodes, retained, m
             print("MESH-ONLY command refusal", {k:body.get(k) for k in ("http_status","detail","executed","retryable","outcome")}, flush=True)
             assert body.get("http_status")==503 and body.get("executed") is False
             assert not (root/"b"/(nonce+".invocations")).exists(), "refused command executed"
+            assert not mesh_routes, "defaults: meshd-only command was refused before dispatch"
         else:
             print("MESH-ONLY command accepted; verifying its receipt and one execution", flush=True)
             recovery.receipt(isolated,"mesh-only-submit")
