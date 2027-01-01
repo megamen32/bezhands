@@ -42,7 +42,22 @@ def test_release_branches_trigger_ci_and_main_stays_full():
     ci = _ci()
     on = ci.get("on", ci.get(True))
     assert on["push"]["branches"] == ["main", "release/**"]
-    assert on["pull_request"]["branches"] == ["main", "release/**"]
+    standing = yaml.safe_load((WORKFLOWS / "integration-ci.yml").read_text())
+    events = standing.get("on", standing.get(True))
+    assert standing["name"] == "Standing integration CI"
+    assert events["push"]["branches"] == ["integration"]
+    assert events["pull_request"]["branches"] == ["main"]
+    assert on["pull_request"]["branches"] == ["release/**"]
+    assert "workflow_call" in on
+    assert standing["permissions"] == {"contents": "read", "actions": "read"}
+    product = standing["jobs"]["public-product"]
+    assert product["uses"] == "./.github/workflows/public-ci.yml"
+    assert "secrets" not in product
+    assert "vars.INTEGRATION_CI != 'off'" in product["if"]
+    assert "vars.INTEGRATION_CI == 'off'" in product["if"]
+    assert "github.event.pull_request.head.repo.full_name != github.repository" in product["if"]
+    assert standing["jobs"]["memory"]["uses"] == "./.github/workflows/node-memory.yml"
+    assert "github.event_name == 'push'" in standing["jobs"]["memory"]["if"]
     assert not any(key.startswith("paths") for event in on.values() for key in event)
     assert ci["jobs"]["changes"]["if"] == "${{ " + FAST_EXPR + " }}"
 

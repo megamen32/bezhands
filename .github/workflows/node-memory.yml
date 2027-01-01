@@ -6,11 +6,17 @@ on:
       - 'tests/e2e/node/memory_soak.py'
       - 'tests/e2e/node/mcp_release_run.py'
       - '.github/workflows/node-memory.yml'
+  workflow_call: {}
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   measure:
+    # Herder admits PRs against main only. Keep the existing path-filtered
+    # checks for forks, other base branches and rollback.
+    if: >-
+      github.event_name != 'pull_request' || github.base_ref != 'main' ||
+      github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
