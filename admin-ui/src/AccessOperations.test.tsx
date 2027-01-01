@@ -13,5 +13,5 @@ it("never shows a piece of an address as the changed object", async () => {
   expect(await screen.findByText("Создание подключения")).toBeInTheDocument();
   expect(screen.queryByText("issue-token")).not.toBeInTheDocument();
   expect(screen.getByText("preset-worker")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Команды" })).toHaveAttribute("href", "#calls");
+  expect(screen.getByRole("link", { name: "Что агенты запускали, смотрите в разделе «Команды»." })).toHaveAttribute("href", "#calls");
 });

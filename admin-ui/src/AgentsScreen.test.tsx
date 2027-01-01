@@ -161,7 +161,7 @@ it("polls an admitted resource job by its existing id and renders measured value
 
   await userEvent.click(await screen.findByRole("button", { name: /host-a/ }));
 
-  expect(await screen.findByText(/12,5 % · 8 ядер/)).toBeInTheDocument();
+  expect(await screen.findByText(/12,5 % · ядер: 8/)).toBeInTheDocument();
   expect(screen.getByText(/10 ГиБ из 16 ГиБ/)).toBeInTheDocument();
   expect(screen.getByText(/40 ГиБ из 100 ГиБ/)).toBeInTheDocument();
   await waitFor(() => expect(fetchMock.mock.calls.filter(([input]) => input === "/admin/api/servers/resources")).toHaveLength(1));

@@ -17,5 +17,5 @@ it("shows distinct capability choices without treating preferences as grants", a
   render(<App />);
   await screen.findByText("Чем пользуются агенты");
   for (const name of ["Браузер", "Управление экраном", "Секреты", "Память", "Публикация ссылок"]) expect(screen.getByRole("combobox", { name: `${name}: программа` })).toBeTruthy();
-  expect(screen.getByText(/Прав это не добавляет/)).toBeTruthy();
+  expect(screen.getByText(/Это не добавляет прав\./)).toBeTruthy();
 });
