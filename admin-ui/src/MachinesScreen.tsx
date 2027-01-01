@@ -9,6 +9,7 @@ import { formatTimestamp } from "./ui/format";
 import { groupPhysicalMachines } from "./physicalMachines";
 import MachineSummary from "./MachineSummary";
 import RecentCalls from "./RecentCalls";
+import WaitingCommands from "./WaitingCommands";
 import McpTools from "./McpTools";
 import "./MachinesScreen.css";
 
@@ -179,6 +180,7 @@ export default function MachinesScreen() {
           <div className="v2-machine-section-heading"><h2 id="machine-running-title">{t("machines.running-now")}</h2><a href={`#jobs?${canonical ? "machine_id" : "server_id"}=${encodeURIComponent(selected)}`} className="v2-text-button">{t("machines.all-tasks")}</a></div>
           {canonical ? <TaskList key={selected + ":" + revision} compact initialFilters={{ machine_id: selected, bucket: "active" }} /> : (running && running.length > 0 ? <>{running.map((job) => <article key={job.id} className="v2-machine-job"><span className="v2-machine-job-mark" aria-hidden="true">⌘</span><div className="v2-machine-job-copy"><strong>{job.tool}</strong><span>{t("machines.client-no-data-duration-no")}</span>{job.createdAt !== undefined && <span>{t("machines.created") + " "}{formatTimestamp(job.createdAt)}</span>}</div><a className="v2-text-button" href={`#jobs?server_id=${encodeURIComponent(selected)}&job_id=${encodeURIComponent(job.id)}`} aria-label={t("machines.open-task", { v0: job.tool })}>{t("machines.open")}</a></article>)}<p className="v2-machine-running-note">{t("machines.cancellation-no-data")}</p></> : <div className="v2-machine-no-jobs">{t("machines.no-data")}{running !== null && <span>{t("machines.there-are-no-running-tasks")}</span>}</div>)}
         </section>
+        {canonical && machine.primaryTarget && <WaitingCommands key={machine.primaryTarget + ":" + revision} target={machine.primaryTarget} machine={machine.name} />}
         {canonical && <RecentCalls key={selected} filter={{ machine: (machine.primaryTarget ?? selected).replace(/^shell:/, "") }} all={t("machines.all-commands-on-this-machine")} />}
         <section className="v2-machine-mcps" aria-labelledby="machine-mcps-title">
           <div className="v2-machine-section-heading"><h2 id="machine-mcps-title">{t("machines.mcp-on-this-machine")}{mcps.length > 0 || scopedInventory?.data?.complete ? ` · ${number(mcps.length)}` : ""}</h2><label className="v2-search"><span className="v2-visually-hidden">{t("machines.search-mcp-services-and-tools")}</span><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("machines.search-mcp")} /></label></div>

@@ -53,6 +53,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif self.path == '/admin/api/nodes':
             hub.note('GET', 'nodes')
             self._reply(hub.nodes_status, {'nodes': hub.nodes})
+        elif self.path == '/version':
+            # This Hub does not know the update turn, so it says which build it is.
+            self._reply(200, {'build_version': 1279})
         else:
             self._reply(404, {})
 

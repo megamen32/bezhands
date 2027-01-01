@@ -1449,6 +1449,7 @@ export default function App({ consent }: { consent?: ConsentScreenProps } = {}) 
             const active = item.views.includes(view);
             return <a className={`v2-nav-link ${active ? "active" : ""}`} href={`#${item.target}`} aria-current={active ? "page" : undefined} key={item.id} onClick={(event) => { event.preventDefault(); navigate(item.target); }}><NavigationIcon name={item.id} /><span>{item.label}</span></a>;
           })}
+          <a className="v2-nav-link" href="/admin/root/"><NavigationIcon name="root" /><span>{t("nav.root-permissions")}</span></a>
         </nav>
         <div className="v2-sidebar-footer">
           <LanguagePicker />

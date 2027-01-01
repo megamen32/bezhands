@@ -84,6 +84,52 @@ func TestFollowerHeartbeatSavesObservationsWithoutOrderingEnrollment(t *testing.
 	}
 }
 
+// Settings belong to one Hub. A follower that heard an executor change must
+// still save them, and must leave the recorded enrollment as it was.
+func TestFollowerSavesItsOwnSettingsBesideAnObservedExecutor(t *testing.T) {
+	dir := t.TempDir()
+	s := New(Config{ConfigDir: dir, ShellToken: strings.Repeat("s", 32), DefaultTimeout: time.Second, PollMaxTimeout: time.Second})
+	defer s.Close()
+	agent := Agent{AgentID: "shell:moved", Name: "Shell: moved", Kind: "virtual_shell", Transport: "webhook", Status: "offline", LastSeen: 100,
+		Meta: map[string]any{"approved": true, "server_id": "dev-moved", "fingerprint": "fp-moved", "public_key": "pk-moved"}}
+	if err := writeAccessStateJSON(s.registryStatePath(), persistentRegistryState{Agents: map[string]Agent{agent.AgentID: agent}}, 16<<20); err != nil {
+		t.Fatal(err)
+	}
+	agent.Transport = "long_poll"
+	s.agents[agent.AgentID] = &agent
+	store, err := controlstore.OpenOrderedLwwStore(filepath.Join(dir, "ordered-control.json"), "writer-node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := filepath.Join(dir, "status.json")
+	if err := os.WriteFile(status, []byte(`{"roles":{"coordinator":{"owner_node_id":"writer-node"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.ordered = &orderedControl{OrderedLwwStore: store, id: "reader-node", statusFile: status}
+
+	peer := strings.Repeat("a", 64)
+	routes := map[string]any{meshCommandRoutesKey: map[string]any{"shell:peer": peer}}
+	if result, code := s.callHubTool("settings_set", map[string]any{"settings": routes}); code != http.StatusOK {
+		t.Fatalf("settings_set on a follower: %d %v", code, result)
+	}
+	var disk persistentRegistryState
+	if err := readAccessStateJSON(s.registryStatePath(), 16<<20, &disk); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := disk.Settings.Values[meshCommandRoutesKey].(map[string]any); got["shell:peer"] != peer {
+		t.Fatalf("the setting is not on disk: %v", disk.Settings.Values[meshCommandRoutesKey])
+	}
+	if got := disk.Agents[agent.AgentID]; got.Transport != "webhook" {
+		t.Fatalf("the recorded enrollment changed on a follower: %+v", got)
+	}
+	if result, code := s.callHubTool("settings_rollback", map[string]any{"revision": 1}); code != http.StatusOK {
+		t.Fatalf("settings_rollback on a follower: %d %v", code, result)
+	}
+	if n := len(store.Records("enrollment")); n != 0 {
+		t.Fatalf("the follower stored %d enrollment records", n)
+	}
+}
+
 // Enrollment records stay shared for this reason: after the coordinator is
 // gone, the next one knows an executor's own credential only from its record.
 func TestSuccessorAdmitsExecutorFromSharedEnrollment(t *testing.T) {

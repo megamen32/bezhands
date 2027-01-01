@@ -13,6 +13,7 @@ import platform
 import plistlib
 import re
 import secrets
+import shlex
 import shutil
 import struct
 import subprocess
@@ -565,6 +566,31 @@ def cmd_autoupdate(args):
     print(json.dumps({'enabled':True,'launchd_loaded':True}))
 
 
+def root_service_command(root, action, uid):
+    """The one step that needs an administrator: Full itself stays an ordinary
+    program of the desktop session and gets root only by the owner's answer."""
+    command = [str(root / 'current/bin/gptadmin-node'), 'root-service', action]
+    if action == 'remove':
+        return command
+    env = json.loads((root / 'node.env.json').read_text())
+    host, port = env.get('GPTADMIN_HUB_HOST', '127.0.0.1'), env.get('GPTADMIN_HUB_PORT', '9001')
+    with urllib.request.urlopen(f'http://{host}:{port}/healthz', timeout=5) as response:
+        key = (json.loads(response.read(1 << 20)).get('connection_rights') or {}).get('key')
+    if not key or not env.get('SHELL_NAME'):
+        raise NodeError('this Full does not know the key of the Hubs at home yet; join it to the network first')
+    return [*command, '--machine', env['SHELL_NAME'], '--key', key, '--uid', str(uid)]
+
+
+def cmd_root_service(args):
+    root, _ = roots()
+    command = root_service_command(root, args.action, os.getuid())
+    if sys.stdin.isatty():
+        os.execvp('sudo', ['sudo', *command])
+    # An agent has no terminal: macOS asks the person at the screen itself.
+    text = shlex.join(command).replace('\\', '\\\\').replace('"', '\\"')
+    subprocess.run(['/usr/bin/osascript', '-e', f'do shell script "{text}" with administrator privileges'], check=True)
+
+
 def main():
     if sys.platform != 'darwin':
         raise NodeError('macOS Full lifecycle can only run on macOS')
@@ -582,6 +608,9 @@ def main():
     automatic = sub.add_parser('autoupdate', help='manage verified GitHub release updates')
     automatic.add_argument('action',choices=('status','enable','disable','run'),nargs='?',default='status')
     automatic.set_defaults(func=cmd_autoupdate)
+    root_service = sub.add_parser('root-service', help='let the owner give agents root on this Mac, asks for an administrator once')
+    root_service.add_argument('action', choices=('install', 'remove'))
+    root_service.set_defaults(func=cmd_root_service)
     args = parser.parse_args()
     args.func(args)
 

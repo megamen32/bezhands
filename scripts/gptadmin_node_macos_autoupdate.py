@@ -23,7 +23,8 @@ try:
     sys.dont_write_bytecode = True
     from gptadmin_node_autoupdate import (
         MAX_COMPLETE_RELEASE_INDEX_BYTES, MAX_COMPLETE_RELEASE_PAGES, adjacent_fleet_release, full_package_name,
-        full_release_identity, one_published_release, validate_complete_release_rows, write_last_check)
+        full_release_identity, one_published_release, validate_complete_release_rows, write_last_check,
+        check_problem)
 finally:
     sys.dont_write_bytecode = saved_bytecode
 
@@ -252,7 +253,7 @@ def main():
     try:
         update()
     except Exception as error:
-        write_last_check(ROOT / 'last-check.json', str(error) or type(error).__name__)
+        write_last_check(ROOT / 'last-check.json', check_problem(error))
         # launchd starts a failed check again at once. That is for a Full that an
         # install left unloaded; a running Full asks for the next check itself.
         if full_unloaded():

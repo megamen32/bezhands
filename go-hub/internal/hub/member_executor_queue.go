@@ -267,9 +267,6 @@ func (s *Server) proxyMemberRequest(w http.ResponseWriter, r *http.Request, orig
 			p.Out.Header.Set(memberIngressHeader, "1")
 		}
 	}, ModifyResponse: func(resp *http.Response) error {
-		if executor {
-			s.durableProbeDiagnostic.denied(r, durableProbeForwardedResponse, durableProbeMemberCredential, resp.StatusCode)
-		}
 		if resp.StatusCode >= 500 {
 			refusedPoll = executor && r.Method == http.MethodGet && resp.StatusCode == http.StatusServiceUnavailable
 		}
