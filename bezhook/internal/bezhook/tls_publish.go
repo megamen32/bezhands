@@ -197,6 +197,22 @@ func RunTLS(ctx context.Context, plan TLSPlan, startup time.Duration, identity f
 	}
 }
 
+// validateOriginCertificate decides whether the observed leaf proves origin
+// readiness. A later certificate in the chain cannot satisfy the leaf pin.
+func validateOriginCertificate(peers []*x509.Certificate, expected *x509.Certificate, host string, now time.Time) error {
+	if len(peers) == 0 || peers[0] == nil {
+		return errors.New("missing origin certificate")
+	}
+	leaf := peers[0]
+	if expected != nil && !leaf.Equal(expected) {
+		return errors.New("public endpoint did not present the origin certificate")
+	}
+	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+		return errors.New("origin certificate is not currently valid")
+	}
+	return leaf.VerifyHostname(host)
+}
+
 func tlsPeer(ctx context.Context, addr, host string, expected *x509.Certificate) (*x509.Certificate, error) {
 	// Authenticate the public route by pinning the local leaf. This checks
 	// reachability to the origin key, not trust in a browser's CA store.
@@ -205,18 +221,7 @@ func tlsPeer(ctx context.Context, addr, host string, expected *x509.Certificate)
 		Config: &tls.Config{
 			MinVersion: tls.VersionTLS12, ServerName: host, InsecureSkipVerify: true,
 			VerifyConnection: func(state tls.ConnectionState) error {
-				if len(state.PeerCertificates) == 0 {
-					return errors.New("missing origin certificate")
-				}
-				leaf := state.PeerCertificates[0]
-				if expected != nil && !leaf.Equal(expected) {
-					return errors.New("public endpoint did not present the origin certificate")
-				}
-				now := time.Now()
-				if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
-					return errors.New("origin certificate is not currently valid")
-				}
-				return leaf.VerifyHostname(host)
+				return validateOriginCertificate(state.PeerCertificates, expected, host, time.Now())
 			},
 		},
 	}
