@@ -13,6 +13,7 @@ import (
 
 const (
 	externalPrefix   = "bitwarden:"
+	noteTag          = "note:" // after the prefix: the item is a secure note
 	maxNameBytes     = 64
 	maxScopeEntries  = 16
 	fallbackName     = "login"
@@ -37,12 +38,26 @@ type Secret struct {
 // ToSecret maps one login. Names are not yet unique; see UniqueNames.
 func ToSecret(l Login) Secret {
 	return Secret{
-		External: externalPrefix + l.ID,
+		External: externalKey(l),
 		Name:     nameFor(l.Name, l.ID),
 		Scope:    scopeFor(l.URIs),
 		Account:  l.Username,
 		Value:    l.Password,
 	}
+}
+
+func externalKey(l Login) string {
+	if l.Note {
+		return externalPrefix + noteTag + l.ID
+	}
+	return externalPrefix + l.ID
+}
+
+// ReadOnly is true for a secret whose Bitwarden item is only read: a note.
+func ReadOnly(external string) bool { return strings.HasPrefix(external, externalPrefix+noteTag) }
+
+func itemID(external string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(external, externalPrefix), noteTag)
 }
 
 // nameFor is the cleaned title, or "login-" and a short id when nothing is left.
@@ -192,7 +207,7 @@ func UniqueNames(secrets []Secret, taken []string) []Secret {
 	}
 	sort.Slice(clashing, func(i, j int) bool { return out[clashing[i]].External < out[clashing[j]].External })
 	for _, i := range clashing {
-		out[i].Name = freeName(out[i].Name, strings.TrimPrefix(out[i].External, externalPrefix), used)
+		out[i].Name = freeName(out[i].Name, itemID(out[i].External), used)
 		used[strings.ToLower(out[i].Name)] = true
 	}
 	return out

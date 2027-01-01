@@ -32,6 +32,7 @@ row; port it natively to all three surfaces before lowering the limits in the te
 
 | action | web | mcp | cli | status | note |
 |---|---|---|---|---|---|
+| Machine screen and mouse lease | bridge | desktop_screen frame; desktop_screen take; desktop_screen click; desktop_screen release | bridge | bridge | Panel and `full api`: `POST /admin/api/mcp/tool`, `target: hub`, `name: desktop_screen`. Calls bypass the task journal as on `/mcp`. |
 | Generic: call any Hub tool from the panel | POST /admin/api/mcp/tool | - | - | generic | ToolsScreen «Выполнить вручную», target `hub` or `control:hub`. |
 | Generic: call any admin API route from MCP | - | admin_api | - | generic | The route authorizes the caller again, so a restricted connection gains nothing. |
 | Generic: call any admin API route from the CLI | - | - | full api | generic | Loopback Hub, owner token, the route authorizes the caller again. |

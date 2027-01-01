@@ -639,7 +639,7 @@ def test_hub_contract_global_mcp(hub_contract: HubProcess) -> None:
     tools = tools_result.get("tools")
     assert isinstance(tools, list)
     names = {tool.get("name") for tool in tools if isinstance(tool, dict)}
-    assert names == {"discover", "schema", "search", "exec", "ro", "job", "expand", "secret_request", "file_share", "fleet_transfer"}
+    assert names == {"discover", "schema", "search", "exec", "ro", "job", "expand", "secret_request", "file_share", "fleet_transfer", "desktop_screen"}
     discover_schema = next(tool for tool in tools if tool.get("name") == "discover")
     assert discover_schema["inputSchema"]["properties"]["detail"]["enum"] == ["compact", "full"]
 

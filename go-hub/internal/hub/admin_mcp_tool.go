@@ -66,7 +66,11 @@ func (s *Server) adminMCPTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if target == "hub" {
-		s.adminHubTool(w, r, req.Method, req.Name, req.Arguments)
+		if req.Method == "tools/call" && req.Name == desktopScreenTool {
+			s.adminDesktopScreen(w, r, req.Arguments, req.Context)
+		} else {
+			s.adminHubTool(w, r, req.Method, req.Name, req.Arguments)
+		}
 		return
 	}
 	s.mu.Lock()
