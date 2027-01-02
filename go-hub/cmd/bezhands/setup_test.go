@@ -206,6 +206,31 @@ func TestWizardCancelLeavesSystemUnchanged(t *testing.T) {
 	}
 }
 
+func TestUpgradeMigratesLegacyFullUnitToBezHandsAlias(t *testing.T) {
+	f := newFixture(t)
+	server := healthServer(t)
+	unitDir := filepath.Join(f.home, ".config", "systemd", "user")
+	if err := os.MkdirAll(unitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unitDir, legacyFullUnit), []byte("[Unit]\nDescription=old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pkg := f.bundle("bezhands-ubuntu-x64-full.tar.gz", map[string]string{"bin/gptadmin-node": "\x7fELFnode"})
+	f.publish(1281, pkg)
+	code, out, errOut := f.bezhands("", "setup", "--silent", "--role", "full", "--hub-port", portOf(server), "--pkg-all", pkg)
+	f.expect(code, out, errOut, 0)
+	if target, err := os.Readlink(filepath.Join(unitDir, legacyFullUnit)); err != nil || target != fullUnit {
+		t.Fatalf("legacy unit alias = %q, %v", target, err)
+	}
+	if _, err := os.Stat(filepath.Join(unitDir, fullUnit)); err != nil {
+		t.Fatalf("new full unit missing: %v", err)
+	}
+	if !strings.Contains(f.calls(), "stop "+legacyFullUnit) || !strings.Contains(f.calls(), "restart "+fullUnit) {
+		t.Fatalf("legacy migration calls: %s", f.calls())
+	}
+}
+
 func TestWizardFullStandaloneIsTheDefaultShape(t *testing.T) {
 	f := newFixture(t)
 	server := healthServer(t)
@@ -229,6 +254,9 @@ func TestWizardFullStandaloneIsTheDefaultShape(t *testing.T) {
 		t.Errorf("unexpected public url or secrets: %v", env)
 	}
 	unit := f.read(filepath.Join(f.home, ".config", "systemd", "user", hubUnit))
+	if target, err := os.Readlink(filepath.Join(f.home, ".config", "systemd", "user", legacyFullUnit)); err != nil || target != fullUnit {
+		t.Errorf("full compatibility alias: %q %v", target, err)
+	}
 	for _, want := range []string{"ExecStart=" + filepath.Join(f.home, "bin", "gptadmin-node"), "EnvironmentFile=" + filepath.Join(f.config, "gptadmin.env"), "WantedBy=default.target"} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("hub unit lacks %q", want)
@@ -246,7 +274,7 @@ func TestWizardFullStandaloneIsTheDefaultShape(t *testing.T) {
 	if marker := readBuildMarker(filepath.Join(f.home, "gptadmin_installed_build.json")); marker.BuildVersion != 1281 {
 		t.Errorf("marker %+v", marker)
 	}
-	for _, call := range []string{"enable gptadmin-hub.service", "restart gptadmin-hub.service", "daemon-reload", "enable --now gptadmin-auto-update.timer"} {
+	for _, call := range []string{"enable bezhands-full.service", "restart bezhands-full.service", "daemon-reload", "enable --now bezhands-update.timer"} {
 		if !strings.Contains(f.calls(), call) {
 			t.Errorf("systemctl call missing: %s", call)
 		}
@@ -279,7 +307,10 @@ func TestWizardClientAsksForTheServer(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.home, ".config", "systemd", "user", shellmcpUnit)); err != nil {
 		t.Error("shellmcp unit missing")
 	}
-	if _, err := os.Stat(filepath.Join(f.home, ".config", "systemd", "user", hubUnit)); !os.IsNotExist(err) || !strings.Contains(f.calls(), "restart shellmcp.service") {
+	if target, err := os.Readlink(filepath.Join(f.home, ".config", "systemd", "user", legacyClientUnit)); err != nil || target != clientUnit {
+		t.Errorf("client compatibility alias: %q %v", target, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, ".config", "systemd", "user", hubUnit)); !os.IsNotExist(err) || !strings.Contains(f.calls(), "restart bezhands-client.service") {
 		t.Error("Client must run shellmcp.service only")
 	}
 	if !strings.Contains(f.read(filepath.Join(f.home, ".config", "systemd", "user", shellmcpUnit)), "ExecStart="+filepath.Join(f.home, "bin", "shellmcp")) {
@@ -489,7 +520,7 @@ func TestStatusReportsRoleServiceAndDevice(t *testing.T) {
 	code, out, errOut = f.bezhands("", "status", "--json")
 	f.expect(code, out, errOut, 0)
 	var report statusReport
-	if err := json.Unmarshal([]byte(out), &report); err != nil || report.Role != "Client" || report.Unit != "shellmcp.service" || report.State != "active" || report.Fingerprint != "AB:CD" || report.Version != 1281 {
+	if err := json.Unmarshal([]byte(out), &report); err != nil || report.Role != "Client" || report.Unit != "bezhands-client.service" || report.State != "active" || report.Fingerprint != "AB:CD" || report.Version != 1281 {
 		t.Fatalf("report %+v (%v)", report, err)
 	}
 	t.Setenv("SYSTEMCTL_STATE", "failed")

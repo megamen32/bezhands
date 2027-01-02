@@ -14,29 +14,54 @@ import (
 )
 
 const (
-	hubUnit      = "gptadmin-hub.service"
-	shellmcpUnit = "shellmcp.service"
-	updateUnit   = "gptadmin-auto-update.service"
-	timerUnit    = "gptadmin-auto-update.timer"
-	scheduled    = "gptadmin-scheduled-update.service"
+	fullUnit         = "bezhands-full.service"
+	clientUnit       = "bezhands-client.service"
+	updateUnit       = "bezhands-update.service"
+	timerUnit        = "bezhands-update.timer"
+	scheduled        = "bezhands-scheduled-update.service"
+	legacyFullUnit   = "gptadmin-hub.service"
+	legacyClientUnit = "shellmcp.service"
+	legacyUpdateUnit = "gptadmin-auto-update.service"
+	legacyTimerUnit  = "gptadmin-auto-update.timer"
+	legacyScheduled  = "gptadmin-scheduled-update.service"
 )
+
+// Deprecated source-level aliases keep older helper code compiling while the
+// installed public names are BezHands Full/Client.
+const (
+	hubUnit      = fullUnit
+	shellmcpUnit = clientUnit
+)
+
+var legacyUnitAliases = map[string]string{
+	legacyFullUnit: fullUnit, legacyClientUnit: clientUnit,
+	legacyUpdateUnit: updateUnit, legacyTimerUnit: timerUnit,
+	legacyScheduled: scheduled,
+}
 
 // roleUnit is the service that runs the installed role.
 func roleUnit(role string) string {
 	if role == "executor" {
-		return shellmcpUnit
+		return clientUnit
 	}
-	return hubUnit
+	return fullUnit
+}
+
+func legacyRoleUnit(role string) string {
+	if role == "executor" {
+		return legacyClientUnit
+	}
+	return legacyFullUnit
 }
 
 func (l layout) hubUnitText() string {
-	return fmt.Sprintf("\n[Unit]\nDescription=BezHands Server Proxy\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\n"+
+	return fmt.Sprintf("\n[Unit]\nDescription=BezHands Full\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\n"+
 		"Delegate=cpu memory\nEnvironment=GPTADMIN_NODE_BUDGET=1\nType=simple\nEnvironmentFile=%s\nExecStart=%s\nRestart=always\nRestartSec=3\n\n"+
 		"[Install]\nWantedBy=%s\n", l.envFile(), filepath.Join(l.binDir(), "gptadmin-node"), l.wantedBy())
 }
 
 func (l layout) shellmcpUnitText() string {
-	return fmt.Sprintf("\n[Unit]\nDescription=BezHands Client Agent\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\n"+
+	return fmt.Sprintf("\n[Unit]\nDescription=BezHands Client\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\n"+
 		"Type=simple\nEnvironmentFile=%s\nExecStart=%s\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=%s\n",
 		l.envFile(), filepath.Join(l.binDir(), "shellmcp"), l.wantedBy())
 }
@@ -70,6 +95,24 @@ func (l layout) writeUnits(role string, env map[string]string) error {
 	}
 	for name, text := range units {
 		if err := writeFileAtomic(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			return err
+		}
+	}
+	// Keep old unit paths as compatibility aliases, never as second services.
+	// Remove after 1.2.8.1 once rollback references no longer need them.
+	for legacy, current := range legacyUnitAliases {
+		path := filepath.Join(dir, legacy)
+		if info, err := os.Lstat(path); err == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				if target, _ := os.Readlink(path); target == current {
+					continue
+				}
+			}
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+		}
+		if err := os.Symlink(current, path); err != nil && !os.IsExist(err) {
 			return err
 		}
 	}

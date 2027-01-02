@@ -79,6 +79,12 @@ func installRole(l layout, env map[string]string, o *setupOptions, stdout io.Wri
 		before.release()
 		return err
 	}
+	if legacy := legacyRoleUnit(o.role); legacy != "" && legacy != roleUnit(o.role) {
+		if err := l.stopUnit(legacy); err != nil {
+			before.release()
+			return err
+		}
+	}
 	err = l.placeFiles(unpacked)
 	if err == nil {
 		err = writeEnv(l.envFile(), roleEnv)
@@ -250,7 +256,7 @@ type snapshot struct {
 	active []string
 }
 
-var snapshotUnits = []string{hubUnit, shellmcpUnit, updateUnit, scheduled, timerUnit}
+var snapshotUnits = []string{fullUnit, clientUnit, updateUnit, scheduled, timerUnit, legacyFullUnit, legacyClientUnit, legacyUpdateUnit, legacyScheduled, legacyTimerUnit}
 
 func (l layout) takeSnapshot() (*snapshot, error) {
 	if err := os.MkdirAll(l.home, 0o755); err != nil {
