@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -365,6 +366,12 @@ func finalizeNodePeerReceipt(endpoint, target, origin string, data []byte) []byt
 // Both consumer protocols use this transport; each destination keeps its own
 // admission, approval and queue path. MCP is never converted to a CTL call.
 func (s *Server) forwardNodePeerRequest(w http.ResponseWriter, r *http.Request, target string, body []byte, endpoint string) bool {
+	return s.forwardNodePeerRequestPinned(w, r, target, body, endpoint, nil)
+}
+
+// An exact receipt read must not follow a replacement route snapshot after
+// validating the original endpoint hint.
+func (s *Server) forwardNodePeerRequestPinned(w http.ResponseWriter, r *http.Request, target string, body []byte, endpoint string, exact *lookupPeer) bool {
 	target = strings.TrimSpace(target)
 	s.mu.Lock()
 	queueTarget := target
@@ -388,6 +395,11 @@ func (s *Server) forwardNodePeerRequest(w http.ResponseWriter, r *http.Request, 
 	// so the destination still authorizes and dispatches that exact surface.
 	target = queueTarget
 	route, routed := s.nodePeerRouteLocked(target)
+	if exact != nil && (!routed || exact.target != target || exact.origin != route.URL ||
+		route.NodeID != "" && exact.id != route.NodeID) {
+		s.mu.Unlock()
+		return false
+	}
 	legacyPeer := s.meshCommandOverrideLocked(target)
 	approved := local || routed || legacyPeer != "" || s.nodeConns.get(target) != nil
 	if a := s.agents[target]; a != nil && truthy(a.Meta["approved"]) {
@@ -496,6 +508,11 @@ func (s *Server) forwardNodePeerRequest(w http.ResponseWriter, r *http.Request, 
 	}
 	response, err := client.Do(upstream)
 	if err != nil {
+		var timeout net.Error
+		if endpoint == ownerReadPath && errors.As(err, &timeout) && timeout.Timeout() {
+			fail(http.StatusGatewayTimeout, "node peer receipt deadline exceeded", false)
+			return true
+		}
 		failure("node peer delivery failed; execution outcome may be unknown")
 		return true
 	}

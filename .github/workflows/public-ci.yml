@@ -201,6 +201,9 @@ jobs:
       run: |
         go -C go-hub build -o "$RUNNER_TEMP/gptadmin-node" ./cmd/gptadmin-node
         python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --file-share --share-bytes 1073741824
+    - name: Read Tasks on a non-voting current and v1279 Node
+      if: runner.os == 'Linux' && matrix.shard == 0
+      run: bash tests/e2e/node/remote_task_receipt_ci.sh "$RUNNER_TEMP/gptadmin-node"
     - name: Run every test in its deterministic shard
       env:
         SHARD: ${{ matrix.shard }}
@@ -332,6 +335,9 @@ jobs:
       run: |
         go -C go-hub build -o "$RUNNER_TEMP/gptadmin-node" ./cmd/gptadmin-node
         python3 -B tests/e2e/node/peer_run.py "$RUNNER_TEMP/gptadmin-node" --protocol mcp --file-share --share-bytes 1073741824
+    - name: Read Tasks on a non-voting current and v1279 Node
+      if: runner.os == 'Linux' && matrix.shard == 0
+      run: bash tests/e2e/node/remote_task_receipt_ci.sh "$RUNNER_TEMP/gptadmin-node"
     - name: Run every test in its deterministic shard
       env:
         SHARD: ${{ matrix.shard }}
