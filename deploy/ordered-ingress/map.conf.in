@@ -6,3 +6,10 @@ map $gptadmin_writer $gptadmin_destination {
     independent @LOCAL_ADDR@;
     @MEMBER_ID@ @MEMBER_ADDR@;
 }
+
+# Ordered admission is not needed for OAuth metadata. Keep the local Node
+# first and render one backup per reachable, operator-approved roster peer.
+upstream gptadmin_oauth_discovery {
+    server @LOCAL_ADDR@ max_fails=1 fail_timeout=1s;
+    server @DISCOVERY_PEER_ADDR@ max_fails=1 fail_timeout=1s backup;
+}

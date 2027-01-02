@@ -65,11 +65,24 @@ the relay call endpoint and server inventory, nginx can instead select the
 local Node in restricted `independent` mode. The Node checks the actual path,
 method and bounded body before normal snapshot, credential and profile checks.
 This permits MCP discovery, initialization, tool listings, server inventory and
-an argument-free `system_resource_summary` on a pinned local shell. Both OAuth
-discovery documents are always served this way, without asking a peer: they are
-built from configuration alone. Other calls return 503 before execution. A token that requires online verification
-does not gain offline privileges. Install both upgraded Nodes before enabling
-the snippets. Never route a failed or uncertain upstream request a second time.
+an argument-free `system_resource_summary` on a pinned local shell. Other calls
+return 503 before execution. A token that requires online verification does not
+gain offline privileges. Install upgraded Nodes before enabling the snippets.
+Never route a failed or uncertain writer request a second time.
+
+The two OAuth discovery documents are configuration-only. In the server
+fragment, their regex location must precede any broader regex location. It
+bypasses the local writer resolver and admission pause for GET, HEAD and
+OPTIONS only, strips client headers and the body, and sends the normalized
+metadata path with the `independent` destination fence. Replace the
+`DISCOVERY_PEER_ADDR` template line with one backup server per reachable
+private roster origin other than the local Node. Those Nodes must publish the
+same issuer, resource and legacy public origins for this public address.
+Nginx tries the local Node first and retries connection failures, timeouts,
+invalid headers and 502/503/504 on another member, with one-second upstream
+connection/send/read timeouts and a three-second retry window for selecting a
+backup. If no member answers, the request still fails. OAuth authorization,
+token exchange and registration stay on the original writer route without retries.
 
 A refusal names its cause. The resolver answers 403 with
 `X-GPTAdmin-Writer-Reason` and logs `ordered ingress refused reason=… peer=…`;
