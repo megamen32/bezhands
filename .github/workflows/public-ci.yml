@@ -145,7 +145,7 @@ jobs:
         printf 'ref=%s\n' "$base" >> "$GITHUB_OUTPUT"
         python3 tools/ci_test_shards.py file-size --base "$base"
     - name: Check shared CI marks
-      uses: megamen32/agent-herder/.github/actions/ci-marks@9af489658b7de0c05a129c30d0235cab48edd9c7
+      uses: megamen32/agent-herder/.github/actions/ci-marks@459dde0939c05481dfa8caaa4b9d1a9d19164ca7
       with:
         base: ${{ steps.source-base.outputs.ref }}
         strict: 'true'
