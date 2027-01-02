@@ -76,9 +76,10 @@ func cmdStatus(l layout, args []string, stdout, stderr io.Writer) int {
 	if role == "" {
 		return failure(stderr, errNotInstalled)
 	}
+	unit := l.installedRoleUnit(role)
 	report := statusReport{
-		Role: roleName(role), Scope: l.scope, Unit: roleUnit(role), Program: l.home, Config: l.configDir,
-		State:   l.unitActive(roleUnit(role)),
+		Role: roleName(role), Scope: l.scope, Unit: unit, Program: l.home, Config: l.configDir,
+		State:   l.unitActive(unit),
 		Version: readBuildMarker(l.buildMarker()).BuildVersion,
 		Server:  firstNonEmpty(env["HUB_PUBLIC_URL"], env["HUB_URL"]),
 	}

@@ -14,11 +14,11 @@ import (
 )
 
 const (
-	hubUnit      = "gptadmin-hub.service"
-	shellmcpUnit = "shellmcp.service"
-	updateUnit   = "gptadmin-auto-update.service"
-	timerUnit    = "gptadmin-auto-update.timer"
-	scheduled    = "gptadmin-scheduled-update.service"
+	hubUnit      = "bezhands-full.service"
+	shellmcpUnit = "bezhands-client.service"
+	updateUnit   = "bezhands-update.service"
+	timerUnit    = "bezhands-update.timer"
+	scheduled    = "bezhands-scheduled-update.service"
 )
 
 // roleUnit is the service that runs the installed role.
@@ -30,13 +30,13 @@ func roleUnit(role string) string {
 }
 
 func (l layout) hubUnitText() string {
-	return fmt.Sprintf("\n[Unit]\nDescription=BezHands Server Proxy\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\n"+
+	return fmt.Sprintf("\n[Unit]\nDescription=BezHands Full\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\n"+
 		"Delegate=cpu memory\nEnvironment=GPTADMIN_NODE_BUDGET=1\nType=simple\nEnvironmentFile=%s\nExecStart=%s\nRestart=always\nRestartSec=3\n\n"+
 		"[Install]\nWantedBy=%s\n", l.envFile(), filepath.Join(l.binDir(), "gptadmin-node"), l.wantedBy())
 }
 
 func (l layout) shellmcpUnitText() string {
-	return fmt.Sprintf("\n[Unit]\nDescription=BezHands Client Agent\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\n"+
+	return fmt.Sprintf("\n[Unit]\nDescription=BezHands Client\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\n"+
 		"Type=simple\nEnvironmentFile=%s\nExecStart=%s\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=%s\n",
 		l.envFile(), filepath.Join(l.binDir(), "shellmcp"), l.wantedBy())
 }
@@ -73,7 +73,7 @@ func (l layout) writeUnits(role string, env map[string]string) error {
 			return err
 		}
 	}
-	return nil
+	return l.writeServiceAliases(units)
 }
 
 func (l layout) unitText(role string) string {
