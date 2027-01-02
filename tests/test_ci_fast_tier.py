@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from test_standing_integration_ci_contract import PR_ADMISSION
+
 ROOT = Path(__file__).resolve().parents[1]
 OVERLAY = ROOT / ".gitpublic/public/.github/workflows"
 WORKFLOWS = OVERLAY if OVERLAY.is_dir() else ROOT / ".github/workflows"
@@ -44,12 +46,12 @@ def test_release_branches_trigger_ci_and_main_stays_full():
     assert on["push"]["branches"] == ["main", "release/**"]
     assert on["pull_request"]["branches"] == ["main", "release/**"]
     assert not any(key.startswith("paths") for event in on.values() for key in event)
-    assert ci["jobs"]["changes"]["if"] == "${{ " + FAST_EXPR + " }}"
+    assert ci["jobs"]["changes"]["if"] == f"{PR_ADMISSION} && {FAST_EXPR}"
 
 
 def test_every_tier_condition_is_the_same_expression():
     # A second spelling of the tier would let one job run on the wrong tier.
-    text = PUBLIC_CI.read_text()
+    text = " ".join(PUBLIC_CI.read_text().split()).replace(PR_ADMISSION, "")
     assert text.count("github.base_ref") == text.count(FAST_EXPR) > len(FAST_JOBS)
     assert text.count("startsWith(github.ref") == 0  # publishing lives in publish-dev-release.yml
 
@@ -58,7 +60,7 @@ def test_every_release_only_job_is_skipped_on_the_fast_tier():
     jobs = _ci()["jobs"]
     roots = {name for name, job in jobs.items() if not job.get("needs")} - FAST_JOBS - {"changes"}
     for name in roots:
-        assert jobs[name]["if"] == "${{ !" + FAST_EXPR + " }}", name
+        assert jobs[name]["if"] == f"{PR_ADMISSION} && !{FAST_EXPR}", name
     for name in FAST_JOBS:
         assert FAST_EXPR not in str(jobs[name].get("if", "")), name
 
