@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import ssl
 import subprocess as sp
 import sys
 import tempfile
@@ -27,7 +28,7 @@ def http(origin, path, token=None, body=None, method=None, *, match=None):
     req = urllib.request.Request(origin + path, json.dumps(body).encode() if body is not None else None,
                                  headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=5) as response:
+        with urllib.request.urlopen(req, timeout=5, context=ssl.create_default_context(cafile=os.environ["SSL_CERT_FILE"])) as response:
             return response.status, json.load(response)
     except urllib.error.HTTPError as response:
         return response.status, json.load(response)
