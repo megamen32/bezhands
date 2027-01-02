@@ -132,6 +132,7 @@ jobs:
       with:
         fetch-depth: 0
     - name: Check added source files against base
+      id: source-base
       env:
         PR_BASE: ${{ github.event.pull_request.base.sha }}
         PUSH_BASE: ${{ github.event.before }}
@@ -141,11 +142,13 @@ jobs:
         # compare it with public main, which it will be merged into.
         if [ "$base" = 0000000000000000000000000000000000000000 ]; then base="origin/main"; fi
         if [ -z "$base" ]; then base="HEAD^"; fi
+        printf 'ref=%s\n' "$base" >> "$GITHUB_OUTPUT"
         python3 tools/ci_test_shards.py file-size --base "$base"
     - name: Check shared CI marks
-      uses: megamen32/agent-herder/.github/actions/ci-marks@d3b7eed59a0623e22483daf8fab8b0d47355ddba
+      uses: megamen32/agent-herder/.github/actions/ci-marks@9af489658b7de0c05a129c30d0235cab48edd9c7
       with:
-        base: ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
+        base: ${{ steps.source-base.outputs.ref }}
+        strict: 'true'
     - name: No replaced code past its removal term
       run: python3 scripts/check_remove_after.py
     - name: Check replaced code
