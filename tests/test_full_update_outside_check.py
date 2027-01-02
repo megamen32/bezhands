@@ -41,6 +41,7 @@ class StandInHub:
         self.refusing = {}
         self.failing = {}
         self.silent = False
+        self.draining = False
         self.heals_after = None  # a refusal that answers again after this many tries
         self.refusals = 0
         self.login_attempts = 0
@@ -84,7 +85,14 @@ class StandInHub:
                     self.probe('login', lambda: self.send(302, headers=[('Location', '/admin/')]),
                                lambda: self.send(200, {'refused': True}))  # the login page again
                 elif self.path == DRAIN_PATH:
-                    self.send(200, {'draining': json.loads(raw)['action'] == 'begin', 'ready_to_stop': True})
+                    action = json.loads(raw)['action']
+                    if action == 'begin':
+                        hub.draining = True
+                    elif action == 'cancel':
+                        hub.draining = False
+                    else:
+                        assert action == 'status'
+                    self.send(200, {'draining': hub.draining, 'ready_to_stop': hub.draining})
                 elif self.path == UPDATE_TURN_PATH:
                     self.send(200, {'ok': True})
                 elif self.path == SHELL_EXEC_PATH:

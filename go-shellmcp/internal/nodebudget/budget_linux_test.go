@@ -26,3 +26,22 @@ func TestInvalidWorkGroupNeverRunsInParent(t *testing.T) {
 		t.Fatal("workload ran despite placement failure")
 	}
 }
+
+func TestCgroupVersionDistinguishesV1AndV2(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want int
+	}{
+		{"v2", "0::/system.slice/gptadmin-node.service\n", 2},
+		{"v1", "11:memory:/system.slice/gptadmin-node.service\n", 1},
+		{"mixed", "11:memory:/legacy\n0::/system.slice/gptadmin-node.service\n", 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cgroupVersion(tc.raw); got != tc.want {
+				t.Fatalf("cgroupVersion(%q) = %d, want %d", tc.raw, got, tc.want)
+			}
+		})
+	}
+}

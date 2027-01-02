@@ -220,6 +220,44 @@ def http_endpoint(handler):
         server.server_close()
 
 
+def test_native_password_only_install_uses_admin_session(monkeypatch, tmp_path):
+    settings = tmp_path / "gptadmin.env"
+    settings.write_text("ADMIN_PASSWORD=test-password\n")
+    primary = tmp_path / "nodes" / "primary.env"
+    primary.parent.mkdir()
+    monkeypatch.setattr(cli, "ENV_FILE", settings)
+    monkeypatch.setattr(cli, "_local_unified_node_enabled", lambda: True)
+    calls = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            calls.append((self.path, body))
+            self.send_response(302)
+            self.send_header("Location", "/admin/")
+            self.send_header("Set-Cookie", "gptadmin_admin_session=test-session; Path=/; Secure")
+            self.end_headers()
+
+        def do_GET(self):
+            calls.append((self.path, self.headers.get("Cookie"), self.headers.get("Authorization")))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"servers": []}')
+
+        def log_message(self, *_):
+            pass
+
+    with http_endpoint(Handler) as origin:
+        primary.write_text(f"HUB_PORT={origin.rsplit(':', 1)[1]}\n")
+        client = cli._mcp_unified_client(resolve_executor=False)
+        assert client.request("GET", "/admin/api/overview?limit=1") == {"servers": []}
+
+    assert calls == [
+        ("/admin/login", b"password=test-password"),
+        ("/admin/api/overview?limit=1", "gptadmin_admin_session=test-session", None),
+    ]
+
+
 def test_native_http_does_not_follow_redirect_or_print_response(capsys):
     visited = []
     class Handler(http.server.BaseHTTPRequestHandler):
