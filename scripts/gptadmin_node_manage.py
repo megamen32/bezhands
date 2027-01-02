@@ -79,7 +79,11 @@ PROXY_ROUTE_PACKAGE_VARIANTS = {
 DISK_FLOOR_BYTES = 500 * 1024 * 1024
 MAX_NODE_RELEASES = 5
 HEALTH_TIMEOUT_SECS = 30.0
-DRAIN_POLL_INTERVAL_SECS = 2.0
+DRAIN_POLL_INTERVAL_SECS = .25
+# The Hub also self-reopens after 15s without verified readiness. Reserve
+# time to cancel explicitly, including on an older installed Hub.
+DRAIN_CANCEL_SECS = 2.0
+DRAIN_WAIT_SECS = 15.0 - DRAIN_CANCEL_SECS
 HTTP_CALL_TIMEOUT_SECS = 5.0
 # After the switch, what worked from outside before must answer again within this time.
 OUTSIDE_CHECK_TIMEOUT_SECS = 30.0
@@ -288,6 +292,27 @@ class UpdateDeadlineExceeded(RuntimeFailure):
 
 class UpdateInterrupted(RuntimeFailure):
     """An explicit cancellation must propagate through advisory probes."""
+
+
+class DrainNotReady(RuntimeFailure):
+    def __init__(self, wait_secs, snapshot):
+        super().__init__(f'drain did not reach ready_to_stop within {wait_secs:.0f}s')
+        self.snapshot = snapshot
+
+
+def report_busy_drain(error):
+    # This receipt is emitted only after cancellation succeeded. Neither
+    # caller-supplied reason text nor job payloads are copied to it.
+    snapshot = error.snapshot
+    counts = snapshot.get('counters', {})
+    machines = snapshot.get('blocking_machines', {})
+    print(json.dumps({'event': 'node_drain_deferred',
+                      'counters': {k: counts[k] for k in (
+                          'active_submissions', 'active_callbacks', 'unfinished_executions', 'outbox_pending')
+                          if type(counts.get(k)) is int and counts[k] >= 0} if isinstance(counts, dict) else {},
+                      'blocking_machines': {k: v for k, v in machines.items()
+                                            if type(v) is int and v > 0} if isinstance(machines, dict) else {}},
+                     sort_keys=True), file=sys.stderr, flush=True)
 
 
 class UpdateBudget:
@@ -2772,6 +2797,7 @@ def update_planned_process_owned(layout, runner, *, name, staging, manifest, cur
         status, drain = http_json("GET", origin + DRAIN_ENDPOINT, token=token, timeout=1)
         if status != 200 or drain.get("draining") is not False:
             raise RuntimeFailure(f"previous planned writer drain admission is unavailable (HTTP {status})")
+        wait_deadline = time.monotonic() + DRAIN_WAIT_SECS
         drain_attempted = True
         status, drain = http_json("POST", origin + DRAIN_ENDPOINT, token=token, timeout=1,
                                   body={"action": "begin", "reason": drain_reason})
@@ -2783,7 +2809,7 @@ def update_planned_process_owned(layout, runner, *, name, staging, manifest, cur
         return wait_planned_writer_drain(
             status, drain, drain_reason,
             lambda timeout: http_json("GET", origin + DRAIN_ENDPOINT, token=token, timeout=timeout),
-            deadline=time.monotonic() + 75,
+            deadline=wait_deadline,
         )
 
     def undo_drain():
@@ -2949,15 +2975,16 @@ def update_primary_socket_controller(layout: Layout, runner, *, staging: Path,
                                             expected_commit=target_commit,
                                             expected_dir=final)
         wait_ordered_observer(layout, 'primary', env, final, origin, inherited['pid'])
-        if outside is not None:
-            require_outside_works(outside, env, origin, 'primary', token)
+        outside_receipt = (require_outside_works(outside, env, origin, 'primary', token)
+                           if outside is not None else None)
         transition_release(layout, 'committed', previous_dir=current.name,
                            previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit,
                            canary=canary, handoff=handoff,
                            runtime={'version': version, 'inherited': inherited})
         return {'ok': True, 'mode': 'socket-primary', 'version_dir': final.name,
-                'previous_dir': current.name, 'git_commit': target_commit}
+                'previous_dir': current.name, 'git_commit': target_commit,
+                **({'outside_check': outside_receipt} if outside_receipt is not None else {})}
     except (OSError, RuntimeFailure, PreflightError, urllib.error.URLError) as error:
         if budget is not None:
             budget.cleanup()
@@ -3071,13 +3098,14 @@ def update_socket_controller(layout: Layout, runner, *, name: str, staging: Path
         version = wait_healthy(origin, target_commit)
         inherited = verify_inherited_socket_for(runner, name, env, origin, token, target_commit, final)
         wait_ordered_observer(layout, name, env, final, origin, inherited['pid'])
-        if outside is not None:
-            require_outside_works(outside, env, origin, name, token)
+        outside_receipt = (require_outside_works(outside, env, origin, name, token)
+                           if outside is not None else None)
         transition_release(layout, 'committed', instance=name, previous_dir=current.name, previous_commit=previous_commit,
                            target_dir=final.name, target_commit=target_commit, canary=canary, handoff=handoff,
                            runtime={'version': version, 'inherited': inherited})
         return {'ok': True, 'mode': 'socket', 'name': name, 'version_dir': final.name,
-                'previous_dir': current.name, 'git_commit': target_commit}
+                'previous_dir': current.name, 'git_commit': target_commit,
+                **({'outside_check': outside_receipt} if outside_receipt is not None else {})}
     except (OSError, RuntimeFailure, PreflightError, urllib.error.URLError) as error:
         if budget is not None:
             budget.cleanup()
@@ -3451,38 +3479,39 @@ def outside_verdict(answer: tuple[int | None, bool]) -> str:
     return 'ok' if passed else 'refused'
 
 
-def outside_state(env: dict, origin: str, name: str, token: str, probes=('login', 'command')) -> dict:
-    """One owner login and one harmless command to this machine's own client, asked at one address."""
-    asks = {'login': lambda: outside_login(origin, env.get('ADMIN_PASSWORD') or ''),
+def outside_state(env: dict, origin: str, name: str, token: str, probes=('login', 'command'),
+                  *, direct_login=False) -> dict:
+    """Check public login and this node's command using its own listener and token."""
+    login_origin = origin if direct_login else common_origin(env, origin)
+    asks = {'login': lambda: outside_login(login_origin, env.get('ADMIN_PASSWORD') or ''),
             'command': lambda: outside_command(origin, membership_target(env.get('SHELL_NAME') or name), token)}
     return {probe: outside_verdict(asks[probe]()) for probe in probes}
 
 
-def require_outside_works(before: dict, env: dict, origin: str, name: str, token: str) -> None:
-    """What worked from outside before the switch must work again, for several tries.
-
-    Raising here takes the caller's existing rollback. What did not work before is
-    never required: an entry or another node that is already down rolls nothing back.
-    """
+def require_outside_works(before: dict, env: dict, origin: str, name: str, token: str) -> dict:
+    """Require previous successes after the switch; report unavailable baseline checks."""
     lost = [probe for probe, verdict in before.items() if verdict == 'ok']
+    after = {probe: 'skipped' for probe in before if probe not in lost}
+    if 'command' in after:
+        print('warning: outside command check skipped; before update: ' + before['command'], file=sys.stderr)
     deadline = time.monotonic() + OUTSIDE_CHECK_TIMEOUT_SECS
-    after = {}
     while lost and time.monotonic() < deadline:
-        after = outside_state(env, common_origin(env, origin), name, token, lost)
+        after.update(outside_state(env, origin, name, token, lost))
         lost = [probe for probe in lost if after[probe] != 'ok']
         if lost and time.monotonic() + OUTSIDE_CHECK_INTERVAL_SECS < deadline:
             time.sleep(OUTSIDE_CHECK_INTERVAL_SECS)
     if lost and all(after.get(probe) == 'unreachable' for probe in lost):
-        # Nobody answers at the common address. When the new build answers this machine
-        # directly, the entry or another node is down and nothing is rolled back.
-        local = outside_state(env, origin, name, token, lost)
-        lost = [probe for probe in lost if local[probe] != 'ok']
-        if not lost:
+        # A silent shared login entry does not prove a broken local build.
+        public_login_lost = 'login' in lost and common_origin(env, origin) != origin
+        after.update(outside_state(env, origin, name, token, lost, direct_login=True))
+        lost = [probe for probe in lost if after[probe] != 'ok']
+        if not lost and public_login_lost:
             print('warning: the common address does not answer after the switch; the new build '
                   'answers this machine directly, nothing rolled back', file=sys.stderr)
     if lost:
         raise RuntimeFailure('outside check failed after the switch: ' + ', '.join(sorted(lost))
                              + ' worked before the update and not after it')
+    return {probe: {'before': verdict, 'after': after[probe]} for probe, verdict in before.items()}
 
 
 def ordered_observer_running(pid, slot, name):
@@ -3580,7 +3609,7 @@ def package_target(package) -> dict:
 
 def drain_begin(origin: str, token: str) -> bool:
     """Start node drain; returns False (with a warning) for binaries without the endpoint."""
-    status, payload = http_json('POST', origin + DRAIN_ENDPOINT, token=token, body={'action': 'begin'}, timeout=DRAIN_HTTP_TIMEOUT_SECS)
+    status, payload = http_json('POST', origin + DRAIN_ENDPOINT, token=token, body={'action': 'begin'}, timeout=DRAIN_WAIT_SECS)
     if status == 404:
         print('warning: node does not implement drain (old binary); continuing without drain', file=sys.stderr)
         return False
@@ -3592,14 +3621,16 @@ def drain_begin(origin: str, token: str) -> bool:
 def drain_wait_ready(origin: str, token: str, wait_secs: float,
                      poll_interval: float = DRAIN_POLL_INTERVAL_SECS) -> dict:
     """Poll drain status until ready_to_stop or timeout (caller must then cancel + abort)."""
+    wait_secs = min(wait_secs, DRAIN_WAIT_SECS)
     deadline = time.monotonic() + wait_secs
+    snapshot = {}
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
         try:
             status, payload = http_json('POST', origin + DRAIN_ENDPOINT, token=token,
-                                        body={'action': 'status'}, timeout=min(DRAIN_HTTP_TIMEOUT_SECS, max(0.1, remaining)))
+                                        body={'action': 'status'}, timeout=remaining)
         except (TimeoutError, urllib.error.URLError):
             # Status is a read: retry it within the overall drain deadline.
             # Do not turn one busy snapshot into an uncertain cancel/restart.
@@ -3610,15 +3641,21 @@ def drain_wait_ready(origin: str, token: str, wait_secs: float,
             return {'skipped': True}
         if not 200 <= status < 300:
             raise RuntimeFailure(f'drain status failed: HTTP {status}')
-        if isinstance(payload, dict) and payload.get('ready_to_stop') is True:
-            return payload
-        time.sleep(max(0.01, min(poll_interval, deadline - time.monotonic())))
-    raise RuntimeFailure(f'drain did not reach ready_to_stop within {wait_secs:.0f}s')
+        if isinstance(payload, dict):
+            if payload.get('ready_to_stop') is True and payload.get('draining') is not False:
+                return payload
+            snapshot = payload
+            if payload.get('draining') is False:
+                if payload.get('timed_out') is True:
+                    break
+                raise RuntimeFailure('drain fence released before readiness')
+        time.sleep(min(poll_interval, max(0, deadline - time.monotonic())))
+    raise DrainNotReady(wait_secs, snapshot)
 
 
 def drain_cancel(origin: str, token: str) -> bool:
     try:
-        status, _ = http_json('POST', origin + DRAIN_ENDPOINT, token=token, body={'action': 'cancel'}, timeout=DRAIN_HTTP_TIMEOUT_SECS)
+        status, _ = http_json('POST', origin + DRAIN_ENDPOINT, token=token, body={'action': 'cancel'}, timeout=DRAIN_CANCEL_SECS)
     except (OSError, urllib.error.URLError) as error:
         print(f'warning: drain cancel unreachable ({type(error).__name__})', file=sys.stderr)
         return False
@@ -3634,23 +3671,27 @@ def prepare_update_drain(origin: str, token: str, wait_secs: float, require_drai
                          receipt: dict | None = None, last_question=None) -> bool:
     """Enter a verified drain, cancelling it if an admission response is lost."""
     active = False
+    started = time.monotonic()
     try:
         active = drain_begin(origin, token)
         if not active and require_drain:
             raise RuntimeFailure('automatic update requires the supported drain endpoint')
         if active:
-            disposition = drain_wait_ready(origin, token, wait_secs)
+            disposition = drain_wait_ready(origin, token, min(wait_secs, DRAIN_WAIT_SECS - (time.monotonic() - started)))
             if disposition.get('skipped') and require_drain:
                 raise RuntimeFailure('drain readiness unavailable; automatic update refused')
             if receipt is not None:
                 receipt.update(disposition)
             if last_question:
-                last_question()  # The drain may have taken minutes.
+                last_question()  # Reconfirm authority before mutating the installation.
         return active
     except Exception as error:
-        budget.cleanup()
         if not drain_cancel(origin, token):
+            budget.cleanup()
             raise RuntimeFailure('drain admission failed and cancel is unverified; manual recovery required') from None
+        budget.cleanup()
+        if isinstance(error, DrainNotReady):
+            report_busy_drain(error)
         # A confirmed begin finished before cancel. A lost begin response may
         # still arrive after cancel, so it must retain the existing hold.
         if active and isinstance(error, TimeoutError):
@@ -5437,7 +5478,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         raise
 
     # What works from outside before the switch must work again after it.
-    outside = outside_state(env, common_origin(env, origin), name, token)
+    outside = outside_state(env, origin, name, token)
     # Never fall back to a stop/start update if the configured listener is down.
     if socket_unit_path(name).is_file():
         if ordered_invitation and not ordered_settings(config, None, env)[0]:
@@ -5509,7 +5550,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         systemctl(runner, 'restart', unit)
         wait_managed_healthy(origin, new_commit, runner, unit, final)
         wait_ordered_observer(layout, name, env, final, origin, service_identity(runner, unit)['pid'])
-        require_outside_works(outside, env, origin, name, token)
+        outside_receipt = require_outside_works(outside, env, origin, name, token)
         if name == 'primary' and has_admin_ui:
             ui_source, ui_manifest = verify_ui_payload(final)
             public_root = Path(env.get('GPTADMIN_PUBLIC_DIR') or (Path(env.get('GPTADMIN_ROOT') or '.') / 'public'))
@@ -5589,6 +5630,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         'version_dir': final.name, 'previous_dir': current.name,
         'git_commit': new_commit, 'build_version': manifest.get('build_version'),
         'node_public_url': requested_node_url, 'admin_ui': ui_receipt, 'drain': drain_receipt,
+        'outside_check': outside_receipt,
     }
 
 
@@ -5871,10 +5913,13 @@ def upgrade_reader_behind_writer(args, layout: Layout, runner: Runner,
     if writer_drain_active(writer_origin, writer_token):
         raise PreflightError(
             f'writer {writer!r} is already draining; another owner\'s drain is never cleared')
+    started = time.monotonic()
     if not drain_begin(writer_origin, writer_token):
         raise RuntimeFailure(f'writer {writer!r} did not grant the drain fence; coordinated upgrade required')
+    busy = None
     try:
-        ready = drain_wait_ready(writer_origin, writer_token, args.writer_fence_secs)
+        ready = drain_wait_ready(writer_origin, writer_token,
+                                 min(args.writer_fence_secs, DRAIN_WAIT_SECS - (time.monotonic() - started)))
         if ready.get('ready_to_stop') is not True:
             raise RuntimeFailure(f'writer {writer!r} drain fence did not reach ready_to_stop')
         print(json.dumps({'step': 'writer-fenced', 'reader': reader, 'writer': writer}, sort_keys=True), flush=True)
@@ -5901,9 +5946,14 @@ def upgrade_reader_behind_writer(args, layout: Layout, runner: Runner,
                                             expected_revision=args.target_revision), layout, runner)
             raise
         print(json.dumps({'step': 'reader-recovered', 'name': reader}, sort_keys=True), flush=True)
+    except DrainNotReady as error:
+        busy = error
+        raise
     finally:
         if not drain_cancel(writer_origin, writer_token):
-            raise RuntimeFailure('writer fence release unverified; manual recovery required')
+            raise RuntimeFailure('writer fence cancel is unverified; manual recovery required')
+        if busy is not None:
+            report_busy_drain(busy)
     print(json.dumps({'step': 'writer-released', 'writer': writer}, sort_keys=True), flush=True)
     return warnings
 
@@ -6795,8 +6845,8 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument('--expected-revision', default=None, metavar='SHA',
                         help='fail closed unless the installed commit still equals this full SHA')
     update.add_argument('--name', default=None, metavar='NAME')
-    update.add_argument('--wait-secs', type=float, default=300, metavar='SECS',
-                        help='drain ready_to_stop deadline; default 300')
+    update.add_argument('--wait-secs', type=float, default=DRAIN_WAIT_SECS, metavar='SECS',
+                        help='time to wait for drain readiness (at most 13s; 2s reserved for cancellation)')
     update.add_argument('--require-drain', action='store_true',
                         help='refuse automatic update if drain/readiness is unsupported')
     update.add_argument('--node-public-url', default=None, metavar='HTTPS-URL',
@@ -6819,10 +6869,10 @@ def build_parser() -> argparse.ArgumentParser:
                                   help='one guarded site upgrade: readers first behind a writer drain fence, writer last')
     site_upgrade.add_argument('--package', required=True, metavar='TAR.GZ')
     site_upgrade.add_argument('--target-revision', required=True, metavar='SHA40')
-    site_upgrade.add_argument('--wait-secs', type=float, default=300, metavar='SECS',
-                              help='drain ready_to_stop deadline for each update; default 300')
-    site_upgrade.add_argument('--writer-fence-secs', type=float, default=75, metavar='SECS',
-                              help='writer fence ready_to_stop deadline; default 75 (55s queue long poll)')
+    site_upgrade.add_argument('--wait-secs', type=float, default=DRAIN_WAIT_SECS, metavar='SECS',
+                              help='time to wait for drain readiness per update (at most 13s)')
+    site_upgrade.add_argument('--writer-fence-secs', type=float, default=DRAIN_WAIT_SECS, metavar='SECS',
+                              help='time to wait for writer drain readiness (at most 13s)')
     site_upgrade.add_argument('--recovery-secs', type=float, default=75, metavar='SECS',
                               help='reader reconnect deadline after its update; default 75')
     site_upgrade.add_argument('--operation-deadline-secs', type=float, default=None,

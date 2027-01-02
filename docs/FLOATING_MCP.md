@@ -21,7 +21,7 @@ await mcp.call('control:hub','floating_mcp',{action:'remove',name:'phone'})
 - `owner_profile_id` keeps the server personal, exactly as on a machine. `allowed_tools` narrows its tools.
 - `move` keeps the owner and the allowed tools. The machine gives its record up only after the server has answered at the new address. Access profiles that name the old address get the new one. The old address, also as a web address, works for 90 more days, and the Hub logs every use of it.
 - A machine never shows the headers it keeps, so `move` asks for them again as `<secret:NAME>`.
-- Every voting Hub must answer and run 1.2.8.0 or newer. One that does not know floating servers could lead tomorrow, and the server would be gone.
+- Before `set` or `move`, every voting Hub must answer, run 1.2.8.0 or newer, and use the same nonempty `OAUTH_CLIENT_SECRET`, even for servers without headers. A refusal leaves a machine-bound server on its machine. Already enrolled servers retain their failover behavior during an outage.
 
 ## What is stored where
 

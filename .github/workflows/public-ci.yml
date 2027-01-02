@@ -673,6 +673,14 @@ jobs:
         # Three candidates, the entry, a standby outside home and a machine
         # outside home. All candidates go away, then return under load.
         sudo unshare -n python3 -B tests/e2e/node/home_loss.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+    - name: Verify the entry watcher probes on default settings
+      if: matrix.suite == 'general'
+      timeout-minutes: 3
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'sudo rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        sudo unshare -n python3 -B tests/e2e/node/entry_watch_default.py "$fixture/bin/gptadmin-node"
     - name: Update three voters one after another
       if: matrix.suite == 'ordered'
       timeout-minutes: 15
@@ -798,6 +806,9 @@ jobs:
         python3 -B tests/e2e/node/planned_replacement_controller.py \
           "$old/bin/gptadmin-node" "$fixture/bin/gptadmin-node" "$candidate" \
           --previous-version "${tag##*v}" --candidate-version "$candidate_version" --exercise-rollback
+        # Supply a protected command directory: the runner image makes it world-writable.
+        test "$RUNNER_ENVIRONMENT" = github-hosted
+        sudo chmod go-w /usr/local/bin
         # Last, since it installs a real service here: the previous Full takes this one, which then updates by itself.
         sudo python3 -B tests/e2e/update/full_updates_itself.py \
           "$old/previous.tar.gz" .tmp/node-packages/bezhands-full-linux-amd64.tar.gz \
@@ -828,6 +839,8 @@ jobs:
         run_consent
         run_consent --issuance-only
         run_consent --reconnect-app-owner
+        "$venv/bin/python" tests/e2e/node/fresh_connection_revoke.py cli.py \
+          .tmp/node-packages/bezhands-full-linux-amd64.tar.gz
         sudo unshare -n -- /bin/sh -eu -c \
           'ip link set lo up; actor="$1"; shift; exec sudo -H -u "$actor" -- "$@"' \
           sh "$native_user" "$venv/bin/python" \
@@ -1276,6 +1289,35 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends bubblewrap
         bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc /usr/bin/true
+    - name: GrepMesh registration and macOS launchd command coexist with a running GrepMesh
+      if: matrix.shard == 0
+      env:
+        PR_BASE: ${{ github.event.pull_request.base.sha }}
+      run: |
+        python3 tools/fetch_grepmesh.py --platform linux_amd64 --output "$RUNNER_TEMP/grepmesh-runtime"
+        export GREPMESH_TEST_BINARY="$RUNNER_TEMP/grepmesh-runtime/grepmesh-mcp"
+        regression=grepmesh/deploy/check_macos_side_by_side.py
+        if [[ -n "$PR_BASE" ]]; then
+          git fetch --depth=1 --no-tags origin "$PR_BASE"
+          if ! git cat-file -e "$PR_BASE:$regression"; then
+            # First introduction: prove the same contract detects both defects on the PR base.
+            base=$(mktemp -d)
+            mkdir -p "$base/grepmesh/deploy"
+            git show "$PR_BASE:cli.py" > "$base/cli.py"
+            git show "$PR_BASE:grepmesh/deploy/install_gptadmin.py" > "$base/grepmesh/deploy/install_gptadmin.py"
+            if GREPMESH_TEST_SOURCE="$base" python3 "$regression" > "$base/red.log" 2>&1; then
+              echo "Expected both regressions on the PR base" >&2
+              exit 1
+            fi
+            cat "$base/red.log"
+            grep -F 'installer overwrote existing GrepMesh registration' "$base/red.log"
+            grep -F 'AssertionError: 1 != 0 : busy port caused a retryable launchd exit:' "$base/red.log"
+            grep -F 'Address already in use' "$base/red.log"
+            grep -Fx 'FAILED (failures=2)' "$base/red.log"
+          fi
+        fi
+        python3 "$regression"
+        python3 -m unittest discover -s grepmesh/deploy -p test_install_gptadmin.py
     - name: Public source contract and CLI tests
       run: |
         python3 - <<'PY'

@@ -239,8 +239,11 @@ func CloseFolder(path, bin string) error {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil // a log or a lock that is gone by now
 		}
-		if err != nil || name == path || strings.EqualFold(name, bin) || !entry.IsDir() && !entry.Type().IsRegular() {
+		if err != nil || name == path || !entry.IsDir() && !entry.Type().IsRegular() {
 			return err
+		}
+		if strings.EqualFold(name, bin) {
+			return filepath.SkipDir
 		}
 		if err := setRights(name, "O:BAD:", windows.UNPROTECTED_DACL_SECURITY_INFORMATION); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

@@ -329,6 +329,7 @@ def need_root():
     if os.geteuid() != 0:
         die('run as root (sudo), or use --user / GPTADMIN_INSTALL_MODE=user')
 
+
 def have(cmd: str) -> bool:
     return shutil.which(cmd) is not None
 
@@ -1225,11 +1226,12 @@ if IS_MACOS:
         os.chmod(script, 0o755)
         return script
 
-    def _make_plist(label: str, wrapper: Path, log_file: Path) -> str:
+    def _make_plist(label: str, wrapper: Path, log_file: Path, *, restart_on_success: bool = True) -> str:
         # Long-running launchd service plist (hub / shellmcp / frpc / cloudflared):
         # KeepAlive=true so launchd respawns the job if it exits, and RunAtLoad
         # so it boots with the system. The auto-update path does NOT use this
         # template — see _plist_oneshot at module level for oneshot semantics.
+        keep_alive = '<true/>' if restart_on_success else '<dict><key>SuccessfulExit</key><false/></dict>'
         return (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"'
@@ -1241,7 +1243,7 @@ if IS_MACOS:
             f'        <string>{wrapper}</string>\n'
             '    </array>\n'
             '    <key>RunAtLoad</key><true/>\n'
-            '    <key>KeepAlive</key><true/>\n'
+            f'    <key>KeepAlive</key>{keep_alive}\n'
             f'    <key>StandardOutPath</key><string>{log_file}</string>\n'
             f'    <key>StandardErrorPath</key><string>{log_file}</string>\n'
             '</dict></plist>\n'
@@ -1461,18 +1463,53 @@ if IS_MACOS:
         SERVICES_DIR.mkdir(parents=True, exist_ok=True)
         UNIT_PATH_SHELLMCP.write_text(_make_plist(SVC_SHELLMCP_LABEL, wrapper, LOG_DIR / 'shellmcp.log'))
 
+    def _grepmesh_launch_source(python: Path, binary: Path, config: Path) -> str:
+        command = shlex.join([str(python), '-I', '-', str(binary), str(config)])
+        # Let launchd retry genuine failures, not an occupied port. The daemon
+        # still owns the actual bind; if startup races another process after
+        # this check, the next launch sees the winner and exits successfully.
+        return f"#!/bin/sh\nexec {command} <<'GREPMESH_LAUNCH'\n" + """\
+import errno
+import ipaddress
+import json
+import os
+import socket
+import sys
+
+binary, config = sys.argv[1:]
+with open(config, encoding="utf-8") as source:
+    settings = json.load(source)
+for address in dict.fromkeys((settings.get("bind", "127.0.0.1:9419"), settings.get("local_bind"))):
+    if address is None:
+        continue
+    host, _, port = address.rpartition(":")
+    ip = ipaddress.ip_address(host.strip("[]"))
+    family = socket.AF_INET if ip.version == 4 else socket.AF_INET6
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((str(ip), int(port)))
+            probe.listen(1)
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+            print(f"GrepMesh not started: {address} is already in use", file=sys.stderr)
+            sys.exit(0)
+os.execv(binary, [binary, "--config", config])
+GREPMESH_LAUNCH
+"""
+
     def write_grepmesh_unit(enabled: bool, env: dict):
-        if not enabled or not (BIN_DIR / 'grepmesh-mcp').exists():
+        binary = BIN_DIR / 'grepmesh-mcp'
+        if not enabled or not binary.exists():
             return
         LOG_DIR.mkdir(parents=True, exist_ok=True)
-        wrapper = _wrapper_script('grepmesh', BIN_DIR / 'grepmesh-mcp')
-        wrapper.write_text(
-            f'#!/bin/sh\n'
-            f'exec {BIN_DIR / "grepmesh-mcp"} --config {GREPMESH_CONFIG_FILE}\n'
-        )
-        os.chmod(wrapper, 0o755)
+        wrapper = BIN_DIR / 'run_grepmesh.sh'
+        wrapper.write_text(_grepmesh_launch_source(Path(sys.executable).resolve(), binary, GREPMESH_CONFIG_FILE))
+        wrapper.chmod(0o755)
         SERVICES_DIR.mkdir(parents=True, exist_ok=True)
-        UNIT_PATH_GREPMESH.write_text(_make_plist(SVC_GREPMESH_LABEL, wrapper, LOG_DIR / 'grepmesh.log'))
+        UNIT_PATH_GREPMESH.write_text(_make_plist(
+            SVC_GREPMESH_LABEL, wrapper, LOG_DIR / 'grepmesh.log', restart_on_success=False))
 
     def svc_grepmesh_name(): return SVC_GREPMESH_LABEL
 
@@ -1818,6 +1855,19 @@ WantedBy=timers.target
         result = subprocess.run(_systemctl_cmd(*args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         return (result.stdout or '').strip()
 
+    def _service_failure_reason(name: str, active: str) -> str:
+        try:
+            result = subprocess.run(
+                _journalctl_cmd('-u', name, '-p', 'err..alert', '-n', '1', '-o', 'cat', '--no-pager'),
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=3, check=False)
+            lines = [line.strip() for line in (result.stdout or '').splitlines() if line.strip()]
+            if lines:
+                return ' '.join(lines[-1].split())[:240]
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return f'systemd reports {active}'
+
+
     def svc_status_multi(names_and_paths):
         names = [n for n, p in names_and_paths if p.exists()]
         if not names:
@@ -1828,13 +1878,15 @@ WantedBy=timers.target
             pid = _systemctl_value('show', name, '--property=MainPID', '--value') or '0'
             if active == 'active':
                 status_str = c_green('● active')
-            elif active in ('inactive', 'deactivating'):
-                status_str = c_red('● inactive')
-            elif active in ('failed',):
-                status_str = c_red('● failed')
+            elif active in ('inactive', 'deactivating', 'failed'):
+                status_str = c_red('● ' + ('inactive' if active != 'failed' else 'failed'))
             else:
                 status_str = c_yellow('● ' + active)
             print(f'  {c_bold(name):<40} {status_str}  PID {c_dim(pid):<8} {c_dim("enabled" if enabled == "enabled" else enabled)}')
+            if active != 'active':
+                service_name = 'server' if name == svc_hub_name() else 'client'
+                print(f'    Reason: {_service_failure_reason(name, active)}')
+                print(f'    Next step: run `bezhands logs {service_name}` and fix that service error.')
 
     def svc_start_multi(names_and_paths):
         names = [n for n, p in names_and_paths if p.exists()]
@@ -3030,6 +3082,12 @@ def _prepare_browser(prefix, stage_only):
         return result['child']
 
 
+def _slot_unavailable_message(slot: str, error: BaseException) -> str:
+    if slot == 'browser_use' and isinstance(error, FileNotFoundError):
+        return 'browser_use unavailable: no browser is installed on this machine; browser_use is optional.'
+    return f'{slot} unavailable ({type(error).__name__}); check prerequisites and register the provider with the MCP manager.'
+
+
 def _configure_slot_children(env, stage_only, fresh, explicit):
     if not fresh and not explicit:
         return  # An ordinary upgrade does not install companions.
@@ -3073,7 +3131,7 @@ def _configure_slot_children(env, stage_only, fresh, explicit):
             if not Path(child['command']).is_absolute() or not Path(child['command']).is_file():
                 raise ValueError('Provider command unavailable')
         except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-            print_warn(f'{slot} unavailable ({type(exc).__name__}); check prerequisites and register the provider with the MCP manager.')
+            print_warn(_slot_unavailable_message(slot, exc))
             continue
         servers[provider] = dict(child, enabled=True, agent_id=provider, gptadmin_builtin=True)
         _mcp_save(cfg)
@@ -3385,7 +3443,6 @@ def setup_interactive(args):
     for c in REQUIRED_CMDS:
         if not have(c):
             die(f'required: {c}')
-
     silent = bool(getattr(args, 'silent', False) or getattr(args, 'yes', False))
     # A person at a terminal; silent and machine installs keep their output.
     plain = not silent and not getattr(args, 'json', False)
@@ -3493,6 +3550,9 @@ def setup_interactive(args):
     if install_hub:
         if fresh_desktop:
             env['GPTADMIN_INSTRUCTION_EDITION'] = 'bezhands'
+            if IS_USER_INSTALL and role == 'node':
+                # The panel's conditional revoke needs a committed local authorization snapshot.
+                env['GPTADMIN_AUTH_MODE'] = os.environ.get('GPTADMIN_AUTH_MODE') or 'writer'
         _set_server_install_defaults(env, INSTALL_DIR, INSTALL_SCOPE)
     env.setdefault('SHELLMCP_MCP_CONFIG', str(MCP_SUPERVISOR_CONFIG))
     env.setdefault('GPTADMIN_AUDIT_LOG', str((globals().get('LOG_DIR', Path('/var/log/gptadmin'))) / 'audit.log'))
@@ -3894,15 +3954,20 @@ def _mcp_node_payload(value, depth=0):
 class _MCPNodeClient:
     """Owner-authenticated adapter to the installed node's canonical writer."""
 
-    def __init__(self, origin, token, target):
+    def __init__(self, origin, token, target, *, cookie=None):
         self.origin, self.token, self.target = origin, token, target
+        self.cookie = cookie
         self.context = None
         self._mcp_manage_schema = None
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _MCPNoRedirect())
 
     def request(self, method, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
-        headers = {'Accept': 'application/json', 'Authorization': 'Bearer ' + self.token}
+        headers = {'Accept': 'application/json'}
+        if self.cookie:
+            headers['Cookie'] = self.cookie
+        else:
+            headers['Authorization'] = 'Bearer ' + self.token
         if data is not None:
             headers['Content-Type'] = 'application/json'
         request = urllib.request.Request(self.origin + path, data=data, headers=headers, method=method)
@@ -3983,9 +4048,11 @@ def _mcp_unified_client(*, resolve_executor=True):
                       if ENV_FILE == Path('/etc/gptadmin/gptadmin.env') else ENV_FILE.parent / 'owner.credential')
         try:
             token = credential.read_text().strip()
+        except FileNotFoundError:
+            token = None
         except OSError:
             die('Installed Full owner credential is unavailable; configure its owner authentication')
-    if not token or '\r' in token or '\n' in token:
+    if token is not None and (not token or '\r' in token or '\n' in token):
         die('Installed Full owner credential is invalid')
     host = next((env[key].strip() for key in ('GPTADMIN_HUB_HOST', 'HUB_HOST', 'HUB_BIND') if env.get(key)), '127.0.0.1')
     host = {'0.0.0.0': '127.0.0.1', '::': '::1', '[::]': '::1'}.get(host, host).strip('[]')
@@ -3995,7 +4062,16 @@ def _mcp_unified_client(*, resolve_executor=True):
     if not port.isdecimal() or not 1 <= int(port) <= 65535:
         die('Installed Full listener port is invalid')
     origin = f'http://{"[" + host + "]" if ":" in host else host}:{port}'
-    client = _MCPNodeClient(origin, token, '')
+    if token is None:
+        password = env.get('ADMIN_PASSWORD')
+        if not password:
+            die('Installed Full owner credential is unavailable; configure its owner authentication')
+        cookie = _owner_admin_session(origin, password)
+        if not cookie:
+            die('Installed Full refused the owner login; check its admin password and MFA settings')
+        client = _MCPNodeClient(origin, '', '', cookie=cookie)
+    else:
+        client = _MCPNodeClient(origin, token, '')
     if not resolve_executor:
         return client
     overview = client.request('GET', '/admin/api/overview?limit=1')
@@ -4851,7 +4927,8 @@ class _MCPAddControl:
 
     def client_for_target(self, target):
         if target not in self._clients:
-            self._clients[target] = _MCPNodeClient(self.client.origin, self.client.token, target)
+            self._clients[target] = _MCPNodeClient(self.client.origin, self.client.token, target,
+                                                    cookie=self.client.cookie)
         return self._clients[target]
 
     def call(self, target, tool, args):
@@ -6236,7 +6313,11 @@ def _probe_hub_status(url: str, timeout: float = 4.0) -> tuple[str, int, str]:
             payload = json.loads(response.read(65536).decode('utf-8', 'replace'))
             elapsed = round((time.monotonic() - started) * 1000)
             if response.status == 200 and isinstance(payload, dict) and payload.get('ok') is True:
-                return 'reachable', elapsed, 'HTTP 200'
+                warning = payload.get('node_budget_warning')
+                detail = 'HTTP 200'
+                if isinstance(warning, str) and warning.strip():
+                    detail += '; warning: ' + warning.strip()
+                return 'reachable', elapsed, detail
             return 'unexpected health response', elapsed, f'HTTP {response.status}'
     except urllib.error.HTTPError as exc:
         return 'HTTP error', round((time.monotonic() - started) * 1000), f'HTTP {exc.code}'
@@ -7496,7 +7577,9 @@ def _owner_admin_session(origin: str, password: str, timeout: float = 5.0):
     """
 
     jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar), _MCPNoRedirect(),
+    )
     request = urllib.request.Request(
         origin + '/admin/login',
         data=urllib.parse.urlencode({'password': password}).encode(),
@@ -7506,8 +7589,13 @@ def _owner_admin_session(origin: str, password: str, timeout: float = 5.0):
     try:
         with opener.open(request, timeout=timeout) as response:  # noqa: S310 - local admin API
             response.read(4096)
-    except Exception:
-        pass  # the redirect target may answer anything; the session cookie is the proof
+    except urllib.error.HTTPError as error:
+        # A successful admin login returns 302 with Set-Cookie. Do not follow it.
+        error.close()
+        if error.code != 302:
+            return None
+    except (OSError, ValueError):
+        return None
     sessions = [f'{cookie.name}={cookie.value}' for cookie in jar if cookie.value]
     return sessions[0] if sessions else None
 
@@ -11122,24 +11210,6 @@ def cmd_oauth_registration_status(args):
     print(json.dumps(public))
 
 
-def _mesh_command_peer(members, target, peer):
-    """The mesh identity for target, or the reason there is none."""
-    remote = [m for m in members if not m.get('local')]
-    if peer:
-        return (peer, None) if any(m.get('node_id') == peer for m in remote) else (None, 'узла с таким идентификатором нет в подписанном списке')
-    found = [m['node_id'] for m in remote if m.get('name') in (target, target.removeprefix('shell:'))]
-    if len(found) == 1:
-        return found[0], None
-    known = ', '.join(f"{m.get('name') or '?'}={m.get('node_id')}" for m in remote) or 'других узлов нет'
-    return None, f'узел не найден по имени, укажи --peer. В подписанном списке: {known}'
-
-
-def _mesh_command_routes(current, action, target, peer=None):
-    """The whole route setting after one change; no target disables every route."""
-    kept = {key: value for key, value in current.items() if target and key != target}
-    return {**kept, target: peer} if action == 'enable' else kept
-
-
 def _mesh_command_line(route):
     path = route.get('path') or {}
     where = {'direct': 'напрямую', 'relay': 'через релей'}.get(path.get('kind'), 'соединения пока нет')
@@ -11151,33 +11221,14 @@ def _mesh_command_line(route):
 def cmd_mesh_commands(args):
     client = _mcp_unified_client(resolve_executor=False)
     if client is None:
-        die('Команды через meshd настраиваются на установленном Full')
-    api = '/admin/api/mesh-commands'
-    status = client.request('GET', api)
-    if args.action != 'status':
-        target = args.target if not args.target or args.target.startswith('shell:') else 'shell:' + args.target
-        if args.action == 'enable':
-            if not target:
-                die('Укажи машину, например: bezhands mesh-commands enable home-pc')
-            if status.get('available') is not True:
-                die('На этом узле нет meshd, поэтому команды остаются на HTTPS')
-            peer, problem = _mesh_command_peer(status.get('members') or [], target, args.peer)
-            if problem:
-                die(problem)
-            # The client dies here when the peer cannot be reached: nothing changed yet.
-            client.request('POST', api, {'probe': peer})
-        else:
-            peer = None
-        current = {route['target']: route['node_id'] for route in status.get('routes') or []}
-        client.request('POST', '/admin/api/settings',
-                       {'settings': {'mesh_command_routes': _mesh_command_routes(current, args.action, target, peer)}})
-        status = client.request('GET', api)
+        die('Статус команд через meshd доступен на установленном Full')
+    status = client.request('GET', '/admin/api/mesh-commands')
     routes = status.get('routes') or []
+    reason = status.get('reason') or ''
     if getattr(args, 'json', False):
-        return {'available': status.get('available') is True, 'routes': routes}
-    print('\n'.join(map(_mesh_command_line, routes)) or 'Команды идут по прежнему маршруту, через meshd ничего не включено.')
-    if args.action == 'enable':
-        print(f'Вернуть как было: bezhands mesh-commands disable {target.removeprefix("shell:")}')
+        return {'available': status.get('available') is True, 'routes': routes, 'reason': reason}
+    print('\n'.join(map(_mesh_command_line, routes)) or
+          ('Команды идут по WebSocket или HTTPS.' + (f' Причина: {reason}' if reason else '')))
 
 
 def _set_server_install_defaults(env, directory, scope):
@@ -11851,9 +11902,7 @@ def _main(argv, receipt=None):
     ap_auth_diag.add_argument('--offline', action='store_true', help='Не запрашивать public OAuth metadata')
     ap_auth_diag.set_defaults(func=cmd_auth_diagnose)
     mesh_commands = sub.add_parser('mesh-commands', help='Команды другой машине через meshd с возвратом на HTTPS')
-    mesh_commands.add_argument('action', choices=['status', 'enable', 'disable'])
-    mesh_commands.add_argument('target', nargs='?', help='Имя машины; disable без имени выключает все')
-    mesh_commands.add_argument('--peer', help='Mesh-идентификатор узла, если имя в подписанном списке другое')
+    mesh_commands.add_argument('action', choices=['status'])
     mesh_commands.set_defaults(func=cmd_mesh_commands)
     connect = sub.add_parser('connect', help='Подключить сохранённый сервис через MCP stdio')
     connect.add_argument('target', metavar='machine/service')

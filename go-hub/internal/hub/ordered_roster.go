@@ -40,6 +40,7 @@ type verifiedRoster struct {
 
 type rosterNode struct {
 	ID    string   `json:"node_id"`
+	Name  string   `json:"name"`
 	Roles []string `json:"roles"`
 }
 

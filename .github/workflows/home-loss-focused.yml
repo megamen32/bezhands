@@ -3,7 +3,15 @@ name: Standby home loss stand
 # Node package once and runs the stand three times in a row. It publishes
 # nothing; the full CI runs the same stand once before a release.
 'on':
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Runtime stand to exercise
+        type: choice
+        options:
+        - home-loss
+        - default-on
+        default: home-loss
   push:
     branches:
     - bh-82-standby-apps
@@ -47,6 +55,7 @@ jobs:
     - name: Build the Linux Node package
       run: python3 tools/build_node.py --platform linux --arch amd64
     - name: Run the stand three times in a row
+      if: inputs.suite != 'default-on'
       timeout-minutes: 20
       run: |
         fixture="$(mktemp -d)"
@@ -59,3 +68,14 @@ jobs:
           echo "round $round passed in $(( $(date +%s) - start ))s"
           echo "::endgroup::"
         done
+
+    - name: Check watcher discovery, HTTPS entry and floating MCP admission on defaults
+      if: inputs.suite == 'default-on'
+      timeout-minutes: 12
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'sudo rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        sudo unshare -n timeout 90 python3 -B tests/e2e/node/entry_watch_default.py "$fixture/bin/gptadmin-node"
+        sudo unshare -n timeout 180 python3 -B tests/e2e/node/ordered_entry.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+        sudo unshare -n timeout 300 python3 -B tests/e2e/node/floating_mesh.py "$fixture/bin/gptadmin-node" "$fixture/bin"

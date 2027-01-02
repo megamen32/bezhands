@@ -99,8 +99,9 @@ type Config struct {
 	// Partial answers of one running call that the Hub keeps in memory.
 	PartialBytes int
 	// NodePublicURL is the routable origin this node advertises in membership.
-	NodePublicURL string
-	AuthMode      string
+	NodePublicURL     string
+	AuthMode          string
+	NodeBudgetWarning string
 	// Shared signer is opt-in because this node can also mint writer tokens.
 	ReaderOfflineSharedSigner bool
 	OfflineDurableBearer      bool
@@ -235,6 +236,7 @@ func FromEnv() Config {
 		PartialBytes:               positiveIntEnv("GPTADMIN_PARTIAL_BYTES", 64<<10),
 		NodePublicURL:              normalizePublicURL(env("GPTADMIN_NODE_PUBLIC_URL", "")),
 		AuthMode:                   strings.ToLower(strings.TrimSpace(env("GPTADMIN_AUTH_MODE", "legacy"))),
+		NodeBudgetWarning:          strings.TrimSpace(env("GPTADMIN_NODE_BUDGET_WARNING", "")),
 		ReaderOfflineSharedSigner:  truthyString(env("GPTADMIN_READER_OFFLINE_SHARED_SIGNER", "0")),
 		OfflineDurableBearer:       truthyString(env("GPTADMIN_OFFLINE_DURABLE_BEARER", "0")),
 		StandaloneAutoTrust:        truthyString(env("GPTADMIN_STANDALONE", "0")),
@@ -432,7 +434,7 @@ func intPtr(v int) *int { return &v }
 
 var hubSettingRegistry = []hubSettingDefinition{
 	{Key: "preferred_slots", Type: "object", Category: "mcp_registry", Title: "Кто выполняет возможности", Description: "Какой инструмент брать для браузера, экрана, секретов и памяти: общий выбор и отдельный для машины. Прав это не даёт.", Default: map[string]any{}, Order: 3},
-	{Key: meshCommandRoutesKey, Type: "object", Category: "transport", Title: "Команды через meshd", Description: "Соответствие shell:<имя> и mesh-идентификатора узла. Команды такому исполнителю идут через meshd (напрямую или через релей); если поток не открылся, используется прежний маршрут WebSocket или HTTPS. Пустой объект выключает маршрут.", Default: map[string]any{}, Advanced: true, Order: 45},
+	{Key: meshCommandRoutesKey, Type: "object", Category: "transport", Title: "Старые привязки команд через meshd", Description: "Переходные привязки shell:<имя> к mesh-идентификатору для старых подключений без привязки в списке узлов. Пустой объект оставляет автоматический выбор по подписанному списку.", Default: map[string]any{}, Advanced: true, Order: 45},
 	{Key: "public_app_bindings", Type: "object", Category: "mcp_registry", Title: "Public app bindings", Description: "Map public slugs to exact child MCP IDs; edit using the native settings_set API with expected_revision.", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 4},
 	{Key: connectionToolListsSetting, Type: "object", Category: "mcp_registry", Title: "Tool list per connection", Description: "Shorten tools/list for one connection: {\"<connection id from access_clients list>\": [\"discover\", \"schema\", \"exec\", \"job\"]}. Presentation only; permissions do not change. Edit with settings_set and expected_revision; {} restores the full list everywhere.", Default: map[string]any{}, Advanced: true, ReadOnly: true, Order: 5},
 	{Key: "request_ttl_seconds", Type: "integer", Category: "jobs", Title: "Срок запроса", Description: "Максимальное время от постановки запроса, включая очередь и выполнение. После истечения — штатная отмена; история сохраняется. Перезапуск не продлевает срок.", Default: 10800, Minimum: intPtr(60), Maximum: intPtr(604800), Unit: "seconds", RestartRequired: false, Order: 15},
@@ -593,6 +595,7 @@ type shellJob struct {
 	rootStored                bool                 // it waits for the owner in a file of its own
 	RootAllowed               bool                 `json:"root_allowed,omitempty"` // the owner was asked and stands behind root here
 	rootOnce                  bool                 // they answered for this very command, so a closed permission does not matter
+	awaited                   bool                 // an admitted synchronous caller still needs dispatch during drain
 	rootActor, rootChat       string               // who asked, for a second question; see rootQuestionLocked
 	ParentTaskID              string               `json:"parent_task_id,omitempty"`
 }
@@ -888,6 +891,10 @@ type Server struct {
 	// Node drain state; drainMu guards admission and the in-flight counter.
 	drainMu              sync.Mutex
 	nodeDrainActive      bool
+	nodeDrainReady       bool
+	nodeDrainTimedOut    bool
+	nodeDrainTimer       *time.Timer
+	nodeDrainBlockers    NodeDrainStatus
 	nodeDrainReason      string
 	nodeDrainSince       time.Time
 	nodeDrainSubmissions int
@@ -2531,6 +2538,9 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 			response["control_source"] = source
 		}
 		response["local_executor_gate_supported"] = true
+		if s.cfg.NodeBudgetWarning != "" {
+			response["node_budget_warning"] = s.cfg.NodeBudgetWarning
+		}
 		// Task persistence can hold mu across disk I/O. This diagnostic is immutable.
 		if dangling := s.danglingAccessProfiles.Load(); dangling != nil && len(*dangling) > 0 {
 			response["access_profiles_dangling"] = *dangling
@@ -2542,6 +2552,9 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := map[string]any{"ok": true}
+	if s.cfg.NodeBudgetWarning != "" {
+		response["node_budget_warning"] = s.cfg.NodeBudgetWarning
+	}
 	if problem := s.memberProblem.Load(); problem != nil {
 		response["membership_problem"] = *problem
 	}
@@ -3929,7 +3942,7 @@ func (s *Server) pollShellQueue(w http.ResponseWriter, r *http.Request, name str
 				if job == nil || job.Status != "queued" {
 					return nil, false, nil
 				}
-				if job.originalPush || job.pendingUnmaterialized && job.sequenceAdmissionSelector != "" {
+				if job.originalPush || job.pendingUnmaterialized || s.drainingPolls && !job.awaited && pendingShellSnapshot(job) {
 					return nil, false, errOriginalPushReserved
 				}
 				if !s.localShellReceiptMatchesLocked(r, job) {
@@ -4360,6 +4373,10 @@ func (s *Server) shellQueueResult(w http.ResponseWriter, r *http.Request, name s
 	}
 	if strings.HasSuffix(strings.TrimRight(r.URL.Path, "/"), "/accept") {
 		defer s.mu.Unlock()
+		if job.Status == "queued" && s.drainingPolls && !job.awaited && pendingShellSnapshot(job) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": nodeDrainRetryDetail, "retryable": true})
+			return
+		}
 		if job.RequestKey == "" || res.Result != nil || res.Error != nil || res.Process != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "invalid acceptance"})
 			return
@@ -7147,7 +7164,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 			args["_child_task_poll_only"] = true
 		}
 	}
-	job := &shellJob{ID: id, Server: server, ChildTaskPollOnly: pollOnly, ReceiptTarget: receiptTarget, Caller: taskCallerFromRequest(r), TraceID: traceID, TraceParent: traceParent, ToolName: toolName, Arguments: cloneMap(args), DisplayCmd: shellMarkDisplayCmd(shellMarkDisplayFromRequest(r)), DisplayArguments: shellMarkDisplayFromRequest(r), SecretValues: append([]string(nil), secretValues...), callRequest: callRequestFrom(r), VaultUse: s.snapshotVaultUse(r), echoLabels: requestEchoLabels(r), FilesystemACL: filesystemACL, CreatedAt: createdAt, Status: "queued"}
+	job := &shellJob{ID: id, Server: server, awaited: !background, ChildTaskPollOnly: pollOnly, ReceiptTarget: receiptTarget, Caller: taskCallerFromRequest(r), TraceID: traceID, TraceParent: traceParent, ToolName: toolName, Arguments: cloneMap(args), DisplayCmd: shellMarkDisplayCmd(shellMarkDisplayFromRequest(r)), DisplayArguments: shellMarkDisplayFromRequest(r), SecretValues: append([]string(nil), secretValues...), callRequest: callRequestFrom(r), VaultUse: s.snapshotVaultUse(r), echoLabels: requestEchoLabels(r), FilesystemACL: filesystemACL, CreatedAt: createdAt, Status: "queued"}
 	if job.FilesystemACL != nil {
 		job.FilesystemACL = cloneFilesystemACLPolicy(job.FilesystemACL)
 		job.FilesystemACL.JobID = job.ID
@@ -7288,6 +7305,7 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	}
 	if question != nil {
 		job.Status = taskAwaitingRoot
+		job.awaited = false
 	}
 	change := s.beginTaskMutationLocked(job.ID)
 	s.shellJobs[job.ID] = job
@@ -7339,7 +7357,10 @@ func (s *Server) callShellToolWithReceiptTargetForRequest(r *http.Request, targe
 	deadline := time.Now().Add(timeout)
 	stream, seen := progressStreamOf(r), 0
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		job.awaited = false
+		s.mu.Unlock()
+	}()
 	for {
 		if err := s.refreshTaskRecordsLocked(job.ID); err != nil {
 			return taskPersistenceFailure(err)
