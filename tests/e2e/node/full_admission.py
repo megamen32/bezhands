@@ -34,6 +34,11 @@ def http(origin, path, token=None, body=None, method=None, *, match=None):
         return response.status, json.load(response)
 
 
+def assert_admitted_receipt(joined, native_id, native_fingerprint):
+    assert (joined["status"], joined["request_id"], joined["fingerprint"]) == (
+        "admitted", native_id, native_fingerprint)
+
+
 def wait_ordered_health(origin, members, writable):
     """Prove the fixture's writer state, rather than treating every 503 as quorum loss."""
     deadline = time.monotonic() + 10
@@ -128,8 +133,8 @@ def exercise(root, origin, ctl, env, bezhands, cert, tools, *, native_only=False
         native_admitted = join("native-full", identity_dir="native/config/full-admission")
         assert native_admitted.returncode == 0, native_admitted.stderr
         joined = json.loads(native_admitted.stdout)
-        assert (joined["status"], joined["request_id"], joined["fingerprint"]) == (
-            "admitted", native_id, native_fingerprint)
+        assert joined["name"] == "native-full"
+        assert_admitted_receipt(joined, native_id, native_fingerprint)
         final = composition()
         assert final["candidates"][:-1] == after["candidates"]
         assert final["candidates"][-1]["fingerprint"] == native_fingerprint
