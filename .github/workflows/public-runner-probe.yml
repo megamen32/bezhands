@@ -1,27 +1,87 @@
-name: Public standard runner acceptance
-
+name: Focused 1281 acceptance on the exact #252 archive
+run-name: Focused 1281 acceptance (${{ inputs.operation_key }})
 on:
   workflow_dispatch:
-
+    inputs:
+      operation_key:
+        description: Unique evidence run key
+        required: true
+        type: string
 permissions:
+  actions: read
   contents: read
-
 concurrency:
-  group: public-standard-runner-probe
+  group: bh-1281-land-ready-focused-${{ github.ref }}
   cancel-in-progress: false
-
 jobs:
-  public-runner:
+  focused:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [oauth, full-admission]
+    env:
+      GOTOOLCHAIN: local
+      GOMAXPROCS: '2'
+      GOFLAGS: -p=2
     steps:
-      - name: Verify a real standard public runner
-        run: |
-          python3 - <<'PY'
-          import json, os
-          print(json.dumps({"public_runner_started": True,
-                            "repository": os.environ["GITHUB_REPOSITORY"],
-                            "source": os.environ["GITHUB_SHA"],
-                            "run_id": os.environ["GITHUB_RUN_ID"]}))
-          assert os.environ["GITHUB_REPOSITORY_ID"] == "1235588595"
-          PY
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: Materialize and verify the archive from the failing run
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        mkdir -p .tmp/node-attempts/gptadmin-node-linux-amd64-e4ae0135bfbd40a8ed448f4b6d13c7d2223f706b-1
+        gh api repos/megamen32/bezhands/actions/artifacts/18430921818/zip > "$RUNNER_TEMP/node.zip"
+        printf '%s  %s\n' 28c1f7f66b7e71525bfe8e4dd585f5dc00368e9b59c8c491bbb57dffa8b44994 "$RUNNER_TEMP/node.zip" | sha256sum --check
+        unzip -q "$RUNNER_TEMP/node.zip" -d .tmp/node-attempts/gptadmin-node-linux-amd64-e4ae0135bfbd40a8ed448f4b6d13c7d2223f706b-1
+        python3 tools/ci_newest_artifacts.py gptadmin-node-linux-amd64 --directory .tmp/node-attempts \
+          --source e4ae0135bfbd40a8ed448f4b6d13c7d2223f706b --attempt 1 --output .tmp/node-packages
+        PYTHONPATH=tools python3 -c 'from pathlib import Path; from ci_node_acceptance import archive_digest; print(archive_digest(Path(".tmp/node-packages/bezhands-full-linux-amd64.tar.gz"), "e4ae0135bfbd40a8ed448f4b6d13c7d2223f706b", 1281))'
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      if: matrix.scenario == 'full-admission'
+      with:
+        go-version: 1.27.2
+        cache: false
+    - name: Full admission (original failing invocation)
+      if: matrix.scenario == 'full-admission'
+      run: |
+        fixture="$(mktemp -d)"
+        trap 'sudo rm -rf -- "$fixture"' EXIT
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        go -C go-hub build -trimpath -o "$fixture/bin/bezhands" ./cmd/bezhands
+        sudo unshare -n sh -eu -c 'ip link set lo up; exec python3 -B "$@"' sh \
+          tests/e2e/node/full_admission.py "$fixture/bin/gptadmin-node" "$fixture/bin"
+    - name: Install the browser and system dependencies for OAuth acceptance
+      if: matrix.scenario == 'oauth'
+      timeout-minutes: 15
+      run: |
+        venv="$RUNNER_TEMP/gptadmin-oauth-venv"
+        python3 -m venv "$venv"
+        "$venv/bin/python" -m pip install 'playwright==1.61.0'
+        PLAYWRIGHT_SKIP_BROWSER_GC=1 "$venv/bin/python" -m playwright install --with-deps chromium --only-shell
+    - name: Gate publication on browser OAuth, delegated issuance and atomic access recovery
+      if: matrix.scenario == 'oauth'
+      timeout-minutes: 5
+      run: |
+        venv="$RUNNER_TEMP/gptadmin-oauth-venv"
+        fixture="$(mktemp -d)"
+        tar -xzf .tmp/node-packages/bezhands-full-linux-amd64.tar.gz -C "$fixture"
+        native_user="$(id -un)"
+        run_consent() {
+          sudo unshare -n -- /bin/sh -eu -c \
+            'ip link set lo up; actor="$1"; shift; exec sudo -H -u "$actor" -- "$@"' \
+            sh "$native_user" "$venv/bin/python" \
+            "$GITHUB_WORKSPACE/tests/e2e/node/oauth_onboarding_run.py" \
+            "$fixture/bin/gptadmin-node" "$fixture/bin/shellmcp" "$@"
+        }
+        run_consent
+        run_consent --issuance-only
+        run_consent --reconnect-app-owner
+        sudo unshare -n -- /bin/sh -eu -c \
+          'ip link set lo up; actor="$1"; shift; exec sudo -H -u "$actor" -- "$@"' \
+          sh "$native_user" "$venv/bin/python" \
+          "$GITHUB_WORKSPACE/tests/e2e/node/client_access_run.py" \
+          "$fixture/bin/gptadmin-node" "$fixture/bin/shellmcp"
