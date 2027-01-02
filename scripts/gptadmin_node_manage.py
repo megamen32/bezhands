@@ -28,6 +28,7 @@ import re
 import secrets
 import select
 import signal
+import shlex
 import shutil
 import socket
 import stat
@@ -57,6 +58,8 @@ FIXED_PACKAGE_FILES = frozenset((*REQUIRED_PACKAGE_FILES, 'cli.py',
 ADMIN_UI_INDEX = 'public/admin/index.html'
 ADMIN_UI_ASSET_RE = re.compile(r'public/admin/assets/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:js|css)\Z')
 HELPER_INSTALL_DIR = Path('/usr/local/lib/gptadmin')
+FULL_ROOT = Path('/opt/gptadmin-node')
+FULL_CLI_BIN = Path('/usr/local/bin')
 SHELLMCP_SERVICE = 'gptadmin-shellmcp-go.service'
 SHELLMCP_LEGACY_BINARY = Path('/opt/gptadmin/bin/shellmcp')
 SHELLMCP_ENV_FILE = Path('/etc/gptadmin/go-shellmcp.env')
@@ -372,7 +375,7 @@ def utc_now_iso() -> str:
 class Layout:
     """Filesystem roots of the Full lifecycle. Tests pass temp directories."""
 
-    def __init__(self, opt_root=Path('/opt/gptadmin-node'),
+    def __init__(self, opt_root=FULL_ROOT,
                  state_root=Path('/var/lib/gptadmin-node'),
                  config_root=Path('/etc/gptadmin-node'),
                  unit_path=Path('/etc/systemd/system/gptadmin-node@.service'),
@@ -381,8 +384,11 @@ class Layout:
                  shellmcp_env_file=SHELLMCP_ENV_FILE,
                  shellmcp_proc_root=Path('/proc'),
                  proxy_route_unit_path=Path('/etc/systemd/system') / PROXY_ROUTE_SERVICE,
-                 proxy_route_state_file=Path('/var/lib/gptadmin-node/proxy-route-relay02-package.json')):
+                 proxy_route_state_file=Path('/var/lib/gptadmin-node/proxy-route-relay02-package.json'),
+                 cli_bin=None):
         self.opt_root = Path(opt_root)
+        self.cli_bin = Path(cli_bin) if cli_bin is not None else (
+            FULL_CLI_BIN if self.opt_root == FULL_ROOT else None)
         self.state_root = Path(state_root)
         self.config_root = Path(config_root)
         self.unit_path = Path(unit_path)
@@ -474,6 +480,125 @@ def atomic_write(path: Path, contents: str | bytes, mode: int) -> None:
         handle.write(contents.encode('utf-8') if isinstance(contents, str) else contents)
     os.chmod(tmp, mode)
     os.replace(tmp, path)
+
+
+def cli_entry_action(observed, expected):
+    """Match only the expected managed entry or the former Python CLI."""
+    if observed == expected:
+        return 'keep'
+    if observed is None:
+        return 'replace'
+    if isinstance(observed, bytes) and observed.startswith(b'#!/usr/bin/env python3\n') and all(
+            marker in observed for marker in (
+                b"def _early_install_mode_user()",
+                b"CLI_PATH = Path(os.environ.get('GPTADMIN_CLI_PATH'",
+                b"INSTALLED_BUILD_FILE = INSTALL_DIR / 'gptadmin_installed_build.json'")):
+        return 'replace'
+    return 'foreign'
+
+
+def observe_cli_entry(path):
+    try:
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            return os.readlink(path)
+        if stat.S_ISREG(mode):
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+                return stream.read(16384)
+        return 'foreign'
+    except FileNotFoundError:
+        return None
+
+
+def publish_cli_entry(path, expected):
+    action = cli_entry_action(observe_cli_entry(path), expected)
+    if action == 'foreign':
+        return f'{path}: foreign entry left unchanged'
+    if action == 'replace':
+        with tempfile.TemporaryDirectory(prefix='.bezhands-cli-', dir=path.parent) as temp:
+            pending = Path(temp) / path.name
+            if isinstance(expected, bytes):
+                pending.write_bytes(expected)
+                pending.chmod(0o755)
+            else:
+                pending.symlink_to(expected)
+            os.replace(pending, path)
+    return None
+
+
+def install_full_cli(bin_dir, current):
+    launcher = ('#!/bin/sh\nrelease=$(cd ' + shlex.quote(str(current))
+                + ' && pwd -P) || exit 1\nexec /usr/bin/python3 -B "$release/cli.py" "$@"\n').encode()
+    try:
+        directories = (bin_dir.parent.parent, bin_dir.parent, bin_dir) if bin_dir == FULL_CLI_BIN else (bin_dir,)
+        for path in directories:
+            if path == bin_dir:
+                try:
+                    path.mkdir(mode=0o755)
+                except FileExistsError:
+                    pass  # Existing directory permissions are not ours to change.
+                else:
+                    path.chmod(0o755)  # Public entry directory created by this updater.
+            directory = path.lstat()
+            if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.geteuid()
+                    or directory.st_mode & 0o022):
+                return [f'{path}: CLI directory is not protected; left unchanged']
+    except OSError as error:
+        return [f'{bin_dir}: CLI directory unavailable ({error.strerror})']
+    for path, desired in ((bin_dir / 'bezhands', launcher), (bin_dir / 'gptadmin', 'bezhands')):
+        try:
+            warning = publish_cli_entry(path, desired)
+        except OSError as error:
+            warning = f'{path}: CLI not replaced ({error.strerror})'
+        if warning:
+            # Never redirect the compatibility name to an unmanaged launcher.
+            return [warning]
+    return []
+
+
+def refresh_full_cli(layout, runner, revision):
+    bin_dir = layout.cli_bin
+    if bin_dir is None:
+        return []
+    try:
+        mount_path = bin_dir if bin_dir.exists() else bin_dir.parent
+        if bin_dir != FULL_CLI_BIN or not os.statvfs(mount_path).f_flag & os.ST_RDONLY:
+            return install_full_cli(bin_dir, layout.current_link())
+        # 1279's installed updater has ProtectSystem=full, so it cannot make
+        # this rename itself. Ask systemd for a short job with just this
+        # writable directory; keep the lifecycle lock in the parent.
+        manager = layout.current_link() / 'scripts/gptadmin_node_manage.py'
+        result = runner.run([
+            '/usr/bin/systemd-run', '--quiet', '--wait', '--pipe', '--collect',
+            '--property=ProtectSystem=strict', '--property=ProtectHome=read-only',
+            '--property=ReadWritePaths=/usr/local/bin', '--property=RuntimeMaxSec=20',
+            '/usr/bin/python3', '-B', str(manager), 'refresh-cli', '--expected-revision', revision,
+        ], timeout=30)
+        if not result.returncode:
+            receipt = json.loads(result.stdout)
+            warnings = receipt.get('cli_warnings') if isinstance(receipt, dict) else None
+            if isinstance(warnings, list) and all(isinstance(item, str) for item in warnings):
+                return warnings
+    except (OSError, ValueError, subprocess.TimeoutExpired, RuntimeFailure):
+        pass
+    return [f'{bin_dir}: Full CLI refresh could not be completed']
+
+
+def cmd_refresh_cli(args, layout, runner):
+    require_root()
+    if layout.cli_bin != FULL_CLI_BIN:
+        raise PreflightError('refresh-cli requires the system Full layout')
+    require_current_revision(layout, args.expected_revision)
+    warnings = install_full_cli(layout.cli_bin, layout.current_link())
+    print(json.dumps({'ok': not warnings, 'cli_warnings': warnings}, sort_keys=True))
+
+
+def report_full_update(layout, runner, revision, result):
+    warnings = refresh_full_cli(layout, runner, revision)
+    if warnings:
+        result = {**result, 'cli_warnings': warnings}
+    print(json.dumps(result, sort_keys=True))
+    return warnings
 
 
 def write_secret_file(path: Path, secret: str) -> None:
@@ -785,6 +910,13 @@ def verify_and_extract(package: Path, expected_arch: str, dest: Path, *,
             with tar.extractfile(members[name]) as source, open(target, 'wb') as out:
                 shutil.copyfileobj(source, out)
             os.chmod(target, 0o755 if name.startswith('bin/') else 0o644)
+        if layout is not None and only is None:
+            # The exclusive new slot contains only digest-verified public package bytes.
+            # Keep its public CLI traversable even when the updater inherits umask 0077.
+            (dest / 'manifest.json').chmod(0o644)
+            directories = {parent for name in listed for parent in Path(name).parents}
+            for relative in sorted(directories, key=lambda path: len(path.parts), reverse=True):
+                (dest / relative).chmod(0o755)
     return manifest
 
 
@@ -4353,12 +4485,12 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
         # through the next serialized reservation after a fresh reference scan.
         raise RuntimeFailure(f'install failed: {error}') from None
 
-    print(json.dumps({
+    report_full_update(layout, runner, manifest['git_commit'], {
         'ok': True, 'command': 'install', 'name': args.name, 'unit': unit,
         'version_dir': final.name, 'git_commit': manifest.get('git_commit'),
         'build_version': manifest.get('build_version'), 'bind': f'{bind_host}:{bind_port}',
         'node_id': identity.get('node_id'), 'joined': joined is not None,
-    }, sort_keys=True))
+    })
 
 
 def cmd_status(args, layout: Layout, runner: Runner) -> None:
@@ -5199,7 +5331,7 @@ def require_startable_with_leftovers(runner: Runner, unit: str) -> None:
                              'remove that setting from its drop-ins and run systemctl daemon-reload')
 
 
-def cmd_update(args, layout: Layout, runner: Runner) -> None:
+def cmd_update(args, layout: Layout, runner: Runner) -> list[str] | None:
     require_planned_argument_pair(args)
     if getattr(args, 'package', None) is None:
         if getattr(args, 'ordered_invitation', None) is not None or getattr(args, 'ordered_domain_pubkey', None) is not None:
@@ -5213,7 +5345,9 @@ def cmd_update(args, layout: Layout, runner: Runner) -> None:
         args.turn = None
         try:
             with UpdateBudget(getattr(args, 'operation_deadline_secs', None)) as budget:
-                return update_with_budget(args, layout, runner, budget)
+                result = update_with_budget(args, layout, runner, budget)
+            if result is not None:
+                return report_full_update(layout, runner, result['git_commit'], result)
         finally:
             # Also after a failure: the former version runs again by now.
             if args.turn:
@@ -5221,7 +5355,7 @@ def cmd_update(args, layout: Layout, runner: Runner) -> None:
                     update_turn(*args.turn, 'release')
 
 
-def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudget) -> None:
+def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudget) -> dict | None:
     require_root()
     expected_revision = getattr(args, 'expected_revision', None)
     require_current_revision(layout, expected_revision)
@@ -5328,8 +5462,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
             layout, runner, name=name, staging=staging, manifest=manifest, current=current, env=env,
             token=token, profile=planned_profile, task_id=getattr(args, 'planned_receipt', None),
             expected_revision=expected_revision)
-        print(json.dumps(result, sort_keys=True))
-        return
+        return result
 
     # The host's helpers must match the package that is about to become
     # current. Refresh them from the verified staging before any live
@@ -5361,8 +5494,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
                                            manifest=manifest, env=env, token=token,
                                            expected_revision=expected_revision, invitation=ordered_invitation,
                                            budget=budget, outside=outside, **existing)
-        print(json.dumps(result, sort_keys=True))
-        return
+        return result
 
     # Existing primary installs also need lifecycle migration. Reload before
     # drain/restart so stopping the old process cannot invoke legacy HA hooks.
@@ -5493,13 +5625,13 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
     budget.cleanup()
     if not drain_cancel(origin, token):
         raise RuntimeFailure('new version healthy but drain cancel unverified; manual recovery required')
-    print(json.dumps({
+    return {
         'ok': True, 'command': 'update', 'name': name, 'unit': unit,
         'version_dir': final.name, 'previous_dir': current.name,
         'git_commit': new_commit, 'build_version': manifest.get('build_version'),
         'node_public_url': requested_node_url, 'admin_ui': ui_receipt, 'drain': drain_receipt,
         'outside_check': outside_receipt,
-    }, sort_keys=True))
+    }
 
 
 def last_update_check(path):
@@ -5747,20 +5879,21 @@ def wait_reader_recovery(layout: Layout, name: str, writer_origin: str, writer_t
         time.sleep(min(RECOVERY_POLL_INTERVAL_SECS, max(0.01, remaining)))
 
 
-def update_site_node(args, layout: Layout, runner: Runner, name: str, expected_revision: str, *, reader=False) -> None:
+def update_site_node(args, layout: Layout, runner: Runner, name: str, expected_revision: str, *, reader=False) -> list[str]:
     namespace = argparse.Namespace(package=args.package, expected_revision=expected_revision,
                                    name=name, wait_secs=args.wait_secs, require_drain=True,
                                    node_public_url=None, legacy_public_origins=None,
                                    ordered_invitation=None, site_reader_pending=reader,
                                    site_current_activation=expected_revision == args.target_revision,
                                    operation_deadline_secs=args.operation_deadline_secs)
-    cmd_update(namespace, layout, runner)
+    warnings = cmd_update(namespace, layout, runner) or []
     print(json.dumps({'step': 'updated', 'name': name, 'expected_revision': expected_revision},
                      sort_keys=True), flush=True)
+    return warnings
 
 
 def upgrade_reader_behind_writer(args, layout: Layout, runner: Runner,
-                                 reader: str, writer: str) -> None:
+                                 reader: str, writer: str) -> list[str]:
     """Fence the writer, update one reader, prove reconnection, release the fence.
 
     The fence is marked ours by entering the try: only a confirmed
@@ -5796,7 +5929,7 @@ def upgrade_reader_behind_writer(args, layout: Layout, runner: Runner,
         prior_slot = current_target(layout).name
         # The existing update switches and restores inside its own transaction: a
         # failure here is already undone (or nothing was switched), so it is re-raised as is.
-        update_site_node(args, layout, runner, reader, expected, reader=True)
+        warnings = update_site_node(args, layout, runner, reader, expected, reader=True)
         try:
             wait_reader_recovery(layout, reader, writer_origin, writer_token,
                                  writer_server_id=snapshot['writer_identity']['server_id'],
@@ -5822,6 +5955,7 @@ def upgrade_reader_behind_writer(args, layout: Layout, runner: Runner,
         if busy is not None:
             report_busy_drain(busy)
     print(json.dumps({'step': 'writer-released', 'writer': writer}, sort_keys=True), flush=True)
+    return warnings
 
 
 def cmd_site_upgrade(args, layout: Layout, runner: Runner) -> None:
@@ -5846,13 +5980,14 @@ def cmd_site_upgrade(args, layout: Layout, runner: Runner) -> None:
     if args.dry_run:
         print(json.dumps({'ok': True, **summary}, sort_keys=True), flush=True)
         return
+    warnings = set()
     for reader in plan['readers']:
-        upgrade_reader_behind_writer(args, layout, runner, reader, plan['writers'][0])
+        warnings.update(upgrade_reader_behind_writer(args, layout, runner, reader, plan['writers'][0]) or ())
     for writer in plan['writers']:
         expected = current_commit(layout)
         if not isinstance(expected, str):
             raise PreflightError('no current version installed; run install first')
-        update_site_node(args, layout, runner, writer, expected)
+        warnings.update(update_site_node(args, layout, runner, writer, expected) or ())
     for reader in plan['readers']:
         env = read_installed_env(layout, reader)
         identity = service_identity(runner, layout.unit_instance(reader))
@@ -5860,6 +5995,8 @@ def cmd_site_upgrade(args, layout: Layout, runner: Runner) -> None:
         if _manifest_for_dir(slot).get('git_commit') != args.target_revision:
             raise RuntimeFailure('reader no longer runs the target release')
         wait_ordered_observer(layout, reader, env, slot, origin_from_env(env), identity['pid'])
+    if warnings:
+        summary['cli_warnings'] = sorted(warnings)
     print(json.dumps({'ok': True, 'dry_run': False, **summary}, sort_keys=True), flush=True)
 
 
@@ -6723,6 +6860,10 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument('--planned-profile', type=Path, help='owner-private durable ingress profile (opt-in)')
     update.add_argument('--planned-receipt', help='existing completed task to prove unchanged after cutover')
     update.set_defaults(func=cmd_update)
+
+    refresh_cli = sub.add_parser('refresh-cli', help='repair command entry points for the verified current Full')
+    refresh_cli.add_argument('--expected-revision', required=True, metavar='SHA')
+    refresh_cli.set_defaults(func=cmd_refresh_cli)
 
     site_upgrade = sub.add_parser('site-upgrade',
                                   help='one guarded site upgrade: readers first behind a writer drain fence, writer last')

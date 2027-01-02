@@ -80,6 +80,20 @@ def index(**changes):
 
 
 class NodeAutoupdateTests(unittest.TestCase):
+    def test_cli_migration_classifies_only_known_entries(self):
+        launcher = b'#!/bin/sh\nexec managed\n'
+        legacy = (b'#!/usr/bin/env python3\n'
+                  b'def _early_install_mode_user() -> bool:\n'
+                  b"CLI_PATH = Path(os.environ.get('GPTADMIN_CLI_PATH', '/usr/local/bin/gptadmin'))\n"
+                  b"INSTALLED_BUILD_FILE = INSTALL_DIR / 'gptadmin_installed_build.json'\n")
+        for observed, desired, action in (
+                (None, launcher, 'replace'), (launcher, launcher, 'keep'),
+                (legacy, launcher, 'replace'), (legacy, 'bezhands', 'replace'),
+                ('bezhands', 'bezhands', 'keep'), ('/other/cli.py', 'bezhands', 'foreign'),
+                (b'#!/usr/bin/env python3\nprint("other")\n', launcher, 'foreign')):
+            with self.subTest(observed=observed, desired=desired):
+                self.assertEqual(manager.cli_entry_action(observed, desired), action)
+
     def test_update_budget_covers_selection_each_instance_and_rollback(self):
         self.assertEqual(update.RELEASE_SELECTION_BUDGET_SECS,90)
         self.assertEqual(update.NODE_UPDATE_BUDGET_SECS,275)
@@ -657,10 +671,7 @@ class NodeAutoupdateTests(unittest.TestCase):
             budget=SimpleNamespace(cleanup=unittest.mock.Mock())
             args=SimpleNamespace(name='primary',package='candidate.tar.gz',wait_secs=20,
                                  require_drain=True,node_public_url=None)
-            output=io.StringIO()
-            with patch.object(manager.sys,'stdout',output):
-                manager.update_with_budget(args,layout,manager.Runner(),budget)
-            receipt=json.loads(output.getvalue())
+            receipt=manager.update_with_budget(args,layout,manager.Runner(),budget)
             self.assertEqual(receipt['git_commit'],new_commit)
             self.assertEqual(receipt['admin_ui']['git_commit'],new_commit)
             self.assertEqual((public/'admin/index.html').read_text(),'candidate-ui')

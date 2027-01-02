@@ -24,6 +24,7 @@ import plistlib
 import re
 import secrets
 import ssl
+import stat
 import subprocess
 import sys
 import tarfile
@@ -44,6 +45,88 @@ def run(*argv, **options):
     return result.stdout
 
 
+# The previous updater records the new manager's stdout and stderr together.
+# Decode just its matching terminal JSON, never print an unparsed log or warning.
+CLI_LOG_LIMIT = 2 * 1024**2
+CLI_ENTRIES = {'/usr': 'usr', '/usr/local': 'local', '/usr/local/bin': 'bin',
+               '/usr/local/bin/bezhands': 'bezhands', '/usr/local/bin/gptadmin': 'gptadmin'}
+CLI_ERRORS = {'Read-only file system': 'read_only', 'Permission denied': 'permission_denied',
+              'Operation not permitted': 'operation_not_permitted', 'No such file or directory': 'missing',
+              'File exists': 'already_exists'}
+
+
+def cli_warning_code(warning):
+    if not isinstance(warning, str):
+        return {'entry': 'unknown', 'reason': 'unknown'}
+    path, _, message = warning.partition(': ')
+    entry = CLI_ENTRIES.get(path, 'unknown')
+    if entry == 'unknown':
+        return {'entry': entry, 'reason': 'unknown'}
+    codes = {'Full CLI refresh could not be completed': 'refresh_failed',
+             'CLI directory is not protected; left unchanged': 'directory_not_protected',
+             'foreign entry left unchanged': 'foreign_entry'}
+    reason = codes.get(message, 'unknown')
+    result = {'entry': entry, 'reason': reason}
+    for prefix, reason in [('CLI directory unavailable', 'directory_unavailable'),
+                           ('CLI not replaced', 'replace_failed')]:
+        if message.startswith(prefix + ' (') and message.endswith(')'):
+            detail = message[len(prefix) + 2:-1]
+            return {'entry': entry, 'reason': reason, 'error': CLI_ERRORS.get(detail, 'other')}
+    return result
+
+
+def summarize_cli_manager_log(raw, name, source):
+    for line in reversed(raw[-CLI_LOG_LIMIT:].splitlines()):
+        try:
+            receipt = json.loads(line)
+        except (ValueError, UnicodeError):
+            continue
+        if (not isinstance(receipt, dict) or receipt.get('ok') is not True
+                or receipt.get('command') != 'update' or receipt.get('name') != name
+                or receipt.get('git_commit') != source):
+            continue
+        warnings = receipt.get('cli_warnings', [])
+        return {'receipt_matched': True, 'warnings': [cli_warning_code(w) for w in warnings[:32]]
+                if isinstance(warnings, list) else [{'entry': 'unknown', 'reason': 'unknown'}]}
+    return {'receipt_matched': False, 'warnings': []}
+
+
+def cli_log_tail(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return b''
+            stream.seek(max(0, info.st_size - CLI_LOG_LIMIT))
+            return stream.read(CLI_LOG_LIMIT)
+    except OSError:
+        return b''
+
+
+def cli_directory_metadata(path):
+    try:
+        info = path.lstat()
+    except OSError as error:
+        return {'errno': error.errno}
+    result = {'mode': f'{stat.S_IMODE(info.st_mode):04o}', 'uid': info.st_uid,
+              'directory': stat.S_ISDIR(info.st_mode)}
+    if not result['directory']:
+        return result
+    try:
+        result['read_only'] = bool(os.statvfs(path).f_flag & os.ST_RDONLY)
+    except OSError as error:
+        result['statvfs_errno'] = error.errno
+    if hasattr(os, 'listxattr'):
+        try:
+            attrs = os.listxattr(path, follow_symlinks=False)
+            result['access_acl'] = 'system.posix_acl_access' in attrs
+            result['default_acl'] = 'system.posix_acl_default' in attrs
+        except OSError as error:
+            result['acl_errno'] = error.errno
+    return result
+
+
 class Systemd:
     name = 'self-update'
     check = Path('/var/lib/gptadmin-node/autoupdate/last-check.json')
@@ -51,9 +134,48 @@ class Systemd:
     units = Path('/etc/systemd/system')
     service = 'gptadmin-node-autoupdate.service'
     timer = 'gptadmin-node-autoupdate.timer'
+    cli = Path('/usr/local/bin/bezhands')
+    alias = cli.with_name('gptadmin')
+    current = Path('/opt/gptadmin-node/current')
+
+    def legacy_cli(self, old_source):
+        self.alias.write_bytes(old_source.read_bytes())
+        self.alias.chmod(0o755)
+
+    def cli_diagnostics(self, source):
+        manager = summarize_cli_manager_log(
+            cli_log_tail(self.check.with_name(self.name + '-last-private.log')), self.name, source
+        ) if source else {'receipt_matched': False, 'warnings': []}
+        try:
+            with (self.current / 'manifest.json').open('rb') as stream:
+                current = json.loads(stream.read(65536)).get('git_commit') == source
+        except (OSError, ValueError, AttributeError):
+            current = None
+        directories = {label: cli_directory_metadata(path) for label, path in (
+            ('usr', self.cli.parent.parent.parent), ('local', self.cli.parent.parent), ('bin', self.cli.parent))}
+        return json.dumps({'manager': manager, 'directories': directories,
+                           'current_revision_matches': current}, sort_keys=True)
+
+    def cli_version(self, version, source=None):
+        assert self.cli.is_file(), f'Full {version} did not install {self.cli}; {self.cli_diagnostics(source)}'
+        assert self.alias.is_symlink() and self.alias.resolve() == self.cli, self.cli_diagnostics(source)
+        for command in (self.cli, self.alias):
+            assert f'BezHands {version}' in run(command, 'version'), self.cli_diagnostics(source)
+            # A root success must not hide an inaccessible public release slot.
+            assert f'BezHands {version}' in run(
+                command, 'version', user=65534, group=65534, extra_groups=[], cwd='/',
+                env={'HOME': '/nonexistent', 'PATH': '/usr/bin:/bin'}), self.cli_diagnostics(source)
+
+    def update_finished(self, source):
+        try:
+            receipt = json.loads(self.check.with_name('last-update.json').read_text())
+        except (OSError, ValueError):
+            return None
+        return receipt if receipt.get('source') == source and receipt.get('updated') is True else None
 
     def fresh(self):
-        return not os.geteuid() and not self.config.exists() and not Path('/opt/gptadmin-node').exists()
+        return not os.geteuid() and not self.config.exists() and not self.current.parent.exists() \
+            and not os.path.lexists(self.cli) and not os.path.lexists(self.alias)
 
     def install(self, unpacked, package, certificate):
         # Start with a new, root-owned installation directory. Hosted runners
@@ -198,6 +320,9 @@ class Releases:
             'node_artifacts': [{'file': name, 'sha256': digest, 'size': package.stat().st_size}]}).encode()
         self.rows.insert(0, tag)
 
+    def withdraw(self, version):
+        self.rows.remove(f'v{version}')
+
     def answer(self, host, path):
         if host != 'github.com':
             return None  # An update must not need the API with its hourly limit.
@@ -227,6 +352,11 @@ def main(packages):
         archive.extractall(folder / 'first', filter='data')
     release(first, installed)
     SYSTEM.install(folder / 'first', first, releases.certificate)
+    if not MAC:
+        if installed['build_version'] < STARTS_ITSELF:
+            SYSTEM.legacy_cli(folder / 'first/cli.py')
+        else:
+            SYSTEM.cli_version(installed['build_version'], installed['git_commit'])
 
     def api(path):
         try:
@@ -243,8 +373,17 @@ def main(packages):
         return next((row for row in api('/admin/api/machines').get('machines', []) if row.get('client_update')), {})
 
     until('the first start', 60, lambda: running() == str(installed['build_version']))
-    for package, row in steps[1:]:
+    previous = None
+    for index, (package, row) in enumerate(steps[1:], start=1):
         version, before = row['build_version'], installed['build_version']
+        protect_alias = not MAC and index >= 2
+        if protect_alias:
+            link = SYSTEM.alias.readlink()
+            SYSTEM.alias.unlink()
+            foreign = '#!/bin/sh\necho independently managed\n'
+            SYSTEM.alias.write_text(foreign)
+            SYSTEM.alias.chmod(0o755)
+            foreign_inode = SYSTEM.alias.stat().st_ino
         release(package, row)
         if before < STARTS_ITSELF:
             assert SYSTEM.scheduled()
@@ -254,7 +393,16 @@ def main(packages):
             SYSTEM.restart()
         until(f'{before} -> {version}', 240, lambda: running() == str(version))
         print(f'PASS {before} took {version}' + (' by itself' if before >= STARTS_ITSELF else ' from the former schedule'), flush=True)
-        installed = row
+        if not MAC and version >= STARTS_ITSELF:
+            receipt = until('the update receipt', 90, lambda: SYSTEM.update_finished(row['git_commit']))
+            if protect_alias:
+                assert SYSTEM.alias.stat().st_ino == foreign_inode and SYSTEM.alias.read_text() == foreign
+                assert any(str(SYSTEM.alias) in warning for warning in receipt.get('cli_warnings', [])), receipt
+                SYSTEM.alias.unlink()
+                SYSTEM.alias.symlink_to(link)
+                print('PASS a foreign gptadmin is reported and left untouched', flush=True)
+            SYSTEM.cli_version(version, row['git_commit'])
+        previous, installed = installed, row
     if installed['build_version'] < STARTS_ITSELF:
         return
     seen = until('a good check in the machine list', 180, lambda: (machine().get('client_update') or {}).get('state') == 'checked' and machine())
@@ -268,6 +416,17 @@ def main(packages):
     assert re.search('digest', reason) and running() == str(installed['build_version']), reason
     print('PASS a damaged release changes nothing and is named:', reason)
     assert not [row for row in releases.seen if row.startswith('api.')], releases.seen
+
+    if not MAC:
+        # Keep the updater from repromoting the withdrawn successor on restart.
+        releases.withdraw(broken)
+        releases.withdraw(installed['build_version'])
+        manager = SYSTEM.current / 'scripts/gptadmin_node_manage.py'
+        run(sys.executable, manager, 'rollback', '--name', SYSTEM.name,
+            '--expected-revision', installed['git_commit'])
+        until('rollback', 120, lambda: running() == str(previous['build_version']))
+        SYSTEM.cli_version(previous['build_version'], previous['git_commit'])
+        print('PASS both Linux commands follow rollback', flush=True)
 
 
 if __name__ == '__main__':

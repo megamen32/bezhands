@@ -446,6 +446,24 @@ jobs:
         if-no-files-found: error
         retention-days: 1
         compression-level: 0
+    - name: Build unpublished successor for Linux CLI acceptance
+      if: matrix.platform == 'linux' && matrix.arch == 'amd64'
+      run: |
+        next="$(( $(cat VERSION) + 1 ))"
+        # A successor must have a different source SHA and an actual runtime
+        # of its own. This archive is never an input to release publication.
+        git -c user.name=CI -c user.email=ci@example.invalid commit --allow-empty -m 'CLI acceptance successor'
+        python3 tools/build_node.py --platform linux --arch amd64 --build-version "$next" --output .tmp/qa-cli-successor
+        git checkout --detach "$GITHUB_SHA"
+    - name: Retain the Linux CLI test successor
+      if: matrix.platform == 'linux' && matrix.arch == 'amd64'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: qa-cli-successor-${{ github.sha }}-${{ github.run_attempt }}
+        path: .tmp/qa-cli-successor/bezhands-full-linux-amd64.tar.gz*
+        if-no-files-found: error
+        retention-days: 1
+        compression-level: 0
     - name: Save reusable Go compilation cache without duplicate prefix clones
       if: (matrix.platform == 'linux' && matrix.arch == 'amd64' && steps.node-go-cache.outputs.cache-hit != 'true') || (!(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') && steps.node-go-cache.outputs.cache-matched-key == '')
       continue-on-error: true
@@ -483,6 +501,19 @@ jobs:
       run: |
         python3 tools/ci_newest_artifacts.py gptadmin-node-linux-amd64 --directory .tmp/node-attempts \
           --source "$GITHUB_SHA" --attempt "$GITHUB_RUN_ATTEMPT" --output .tmp/node-packages
+    - name: Download the unpublished Linux CLI successor from this run
+      if: matrix.suite == 'restart-upgrade'
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        pattern: qa-cli-successor-${{ github.sha }}-*
+        path: .tmp/qa-cli-successor-attempts
+        merge-multiple: false
+    - name: Select the CLI successor for the rolling upgrade scenario
+      if: matrix.suite == 'restart-upgrade'
+      run: |
+        python3 tools/ci_newest_artifacts.py qa-cli-successor --directory .tmp/qa-cli-successor-attempts \
+          --source "$GITHUB_SHA" --attempt "$GITHUB_RUN_ATTEMPT" --output .tmp/qa-cli-successor
+        (cd .tmp/qa-cli-successor && sha256sum --check bezhands-full-linux-amd64.tar.gz.sha256)
     - name: Verify the exact Node package before runtime acceptance
       run: |
         test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -775,9 +806,13 @@ jobs:
         python3 -B tests/e2e/node/planned_replacement_controller.py \
           "$old/bin/gptadmin-node" "$fixture/bin/gptadmin-node" "$candidate" \
           --previous-version "${tag##*v}" --candidate-version "$candidate_version" --exercise-rollback
+        # Supply a protected command directory: the runner image makes it world-writable.
+        test "$RUNNER_ENVIRONMENT" = github-hosted
+        sudo chmod go-w /usr/local/bin
         # Last, since it installs a real service here: the previous Full takes this one, which then updates by itself.
         sudo python3 -B tests/e2e/update/full_updates_itself.py \
-          "$old/previous.tar.gz" .tmp/node-packages/bezhands-full-linux-amd64.tar.gz
+          "$old/previous.tar.gz" .tmp/node-packages/bezhands-full-linux-amd64.tar.gz \
+          .tmp/qa-cli-successor/bezhands-full-linux-amd64.tar.gz
     - name: Install the browser and system dependencies for OAuth acceptance
       if: matrix.suite == 'general'
       timeout-minutes: 15

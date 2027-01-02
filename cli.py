@@ -195,6 +195,9 @@ if IS_MACOS:
     SVC_GREPMESH_LABEL = f'{SERVICE_PREFIX}.grepmesh'
     SVC_FRPC_LABEL  = f'{SERVICE_PREFIX}.tunnel-frpc'
     SVC_CLOUDFLARED_LABEL = f'{SERVICE_PREFIX}.cloudflared'
+    # REMOVE_AFTER(1280): retire CLI auto-update (including run_auto_update.sh,
+    # Linux units/timer and the auto-update command) after deployed split
+    # installs have a migration that keeps the whole installation current.
     SVC_AUTO_UPDATE_LABEL = f'{SERVICE_PREFIX}.auto-update'
     UNIT_PATH_HUB   = SERVICES_DIR / f'{SVC_HUB_LABEL}.plist'
     UNIT_PATH_SHELLMCP = SERVICES_DIR / f'{SVC_SHELLMCP_LABEL}.plist'
@@ -5801,12 +5804,31 @@ def cmd_config_shellmcp(args):
 cmd_config_shell = cmd_config_shellmcp  # legacy internal alias
 
 
+def _node_manifest_build(manifest):
+    if isinstance(manifest, dict) and manifest.get('schema') == 'gptadmin.node-package/v1':
+        build = manifest.get('build_version')
+        if type(build) is int and build > 0:
+            return str(build)
+    return None
+
+
+def _version_from_node_slot(directory):
+    try:
+        with (directory / 'manifest.json').open('rb') as stream:
+            return _node_manifest_build(json.loads(stream.read(1024 * 1024)))
+    except (OSError, ValueError):
+        return None
+
+
 def cmd_version(args):
     """Print version and build info."""
-    try:
-        v = (Path(__file__).parent / 'VERSION').read_text().strip()
-    except Exception:
-        v = _installed_build_info(env_read(), True).get('build_version') or 'unknown'
+    directory = Path(__file__).resolve().parent
+    v = _version_from_node_slot(directory)
+    if v is None:
+        try:
+            v = (directory / 'VERSION').read_text().strip()
+        except OSError:
+            v = _installed_build_info(env_read(), True).get('build_version') or 'unknown'
     import platform
     if getattr(args, 'json', False):
         return {'version': str(v), 'python': platform.python_version(), 'platform': platform.system(),
@@ -5881,10 +5903,24 @@ def _doctor_local_hub_health(host: str, port: str) -> tuple[str, str]:
     return 'ok', 'local Hub health passed'
 
 
+def _shadowing_home_cli(found, home_cli, is_regular_copy):
+    return home_cli if is_regular_copy and found == home_cli else None
+
+
 def _doctor_report() -> dict:
     """Collect service, configuration and local Hub readiness checks."""
     checks = []
     issues = 0
+
+    if sys.platform.startswith('linux'):
+        home_cli = USER_HOME / '.local' / 'bin' / 'gptadmin'
+        found = shutil.which('gptadmin')
+        shadow = _shadowing_home_cli(Path(os.path.abspath(found)) if found else None, home_cli,
+                                     not home_cli.is_symlink() and home_cli.is_file())
+        if shadow:
+            checks.append({'name': 'cli_path_shadow', 'status': 'warning',
+                           'message': f'{shadow} is selected first on PATH for gptadmin. '
+                                      'Use /usr/local/bin/bezhands or adjust PATH.'})
 
     units = installed_units()
     if not units:
@@ -11553,6 +11589,10 @@ def _node_machine(manager, args, env=None):
     fields = ('ok', 'enabled', 'updated', 'installed', 'managed', 'unchanged', 'prepared', 'active',
               'identity_present', 'launchd_loaded', 'joined', 'activated')
     summary = {k: result[k] for k in fields if isinstance(result.get(k), bool)}
+    warnings = result.get('cli_warnings')
+    if (isinstance(warnings, list) and 0 < len(warnings) <= 4
+            and all(isinstance(item, str) and len(item) <= 256 for item in warnings)):
+        summary['cli_warnings'] = warnings
     if 'build_version' in result:
         summary['build_version'] = _machine_version(result['build_version'])
     if isinstance(result.get('service'), dict):
@@ -11641,7 +11681,7 @@ def _main(argv, receipt=None):
             receipt['command'] = 'node'
             if node_args and node_args[0] in ('install', 'status', 'update', 'join', 'grant', 'autoupdate', 'uninstall',
                                               'client-access', 'instruction-set', 'shellmcp', 'proxy-route', 'site-upgrade',
-                                              'ui-publish', 'socket-prepare', 'rollback'):
+                                              'ui-publish', 'socket-prepare', 'rollback', 'refresh-cli'):
                 receipt['command'] += ' ' + node_args[0]
         if node_args[:2] == ['join', '--activate-user']:
             manager = _node_manager(Path(sys.argv[0]))

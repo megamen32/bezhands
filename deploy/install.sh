@@ -197,11 +197,10 @@ PY
   _resolved_full_version="$_version"
 }
 
-# A managed unified Node host (versioned slots under /opt/gptadmin-node) has no
-# split-copy markers: never install a second, split copy here — route to the
-# supported guarded upgrade instead.
+# A versioned Node without split-copy config/data uses the guarded updater.
+# The shared command path by itself is not evidence of a split installation.
 if [ ! -f "$ENV_FILE" ] && [ -x "${GPTADMIN_NODE_BIN:-/opt/gptadmin-node/current/bin/gptadmin-node}" ]; then
-  if [ -e "$CONFIG_DIR" ] || [ -e "$INSTALL_DIR" ] || [ -e "$CLI_PATH" ]; then
+  if [ -e "$CONFIG_DIR" ] || [ -e "$INSTALL_DIR" ]; then
     err "mixed layout: split BezHands and a managed Full on one host; coordinated upgrade required"
   fi
   [ "$(id -u)" -eq 0 ] || err "managed Full upgrade requires root"

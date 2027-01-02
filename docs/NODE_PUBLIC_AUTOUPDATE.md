@@ -28,38 +28,44 @@ privileges. It retains the previous version for rollback and refreshes the
 installed manager. Review the result before proceeding; do not retry an unknown
 outcome.
 
-Replace a pinned CLI entry atomically with the CLI from a verified public
-release containing the installed-helper selection fix. Create the temporary
-file in the entry's directory and use `os.replace`; never write through the old
-symlink. For example, after verifying `PUBLIC_CLI` against its release:
+A fixed-slot symlink is not a recognized legacy Python copy. From 1280 the
+manager preserves that symlink and reports it as foreign. Once the new Node
+and `/usr/local/bin/bezhands` are verified, an administrator can decide
+whether to move the old entry aside; rerun the launcher repair below if needed.
+
+## Linux commands follow the Full release
+
+A verified install or update writes `/usr/local/bin/bezhands`, which runs
+`/opt/gptadmin-node/current/cli.py`, and makes `/usr/local/bin/gptadmin` an
+alias of `bezhands`. The 1280 package manager recognizes the old standalone
+Python CLI even when upgrading from 1279. Replacements are atomic and do not
+write through symlinks. `bezhands version` reads the selected package's build
+number; rollback changes the `current` slot, not the command files.
+The verified public package directories and manifest keep explicit readable
+permissions even under the updater’s private umask; application state and
+credentials retain their existing private permissions.
+
+An unrelated file or symlink is kept unchanged and named in the manager's
+`cli_warnings` receipt. The verified Node update is still successful. The
+1279 updater retains the manager's result in its private update log; the
+1280 updater also includes these warnings in `last-update.json`. If
+`bezhands` is foreign, the manager does not redirect `gptadmin` to it.
+After resolving a conflict, the launcher can be repaired without restarting
+the Node by running the same version-guarded operation as the updater:
 
 ```sh
-sudo python3 - "$PUBLIC_CLI" /usr/local/bin/gptadmin <<'PY'
-import os, shutil, sys, tempfile
-src, dst = sys.argv[1:]
-fd, tmp = tempfile.mkstemp(prefix='.gptadmin-', dir=os.path.dirname(dst))
-try:
-    with os.fdopen(fd, 'wb') as out, open(src, 'rb') as inp:
-        shutil.copyfileobj(inp, out)
-    os.chmod(tmp, 0o755)
-    os.replace(tmp, dst)
-finally:
-    if os.path.exists(tmp):
-        os.unlink(tmp)
-PY
+sudo /usr/bin/python3 -B /opt/gptadmin-node/current/scripts/gptadmin_node_manage.py \\
+  refresh-cli --expected-revision INSTALLED_REVISION
 ```
 
-The corrected installed CLI selects
-`/usr/local/lib/gptadmin/gptadmin_node_manage.py`, while an explicitly invoked
-portable CLI keeps its bundled manager for bootstrap. The running Node starts
-the managed updater, which uses the same installed manager. The public bootstrap
-installer also atomically replaces an existing file or link. The legacy pinned
-CLI itself cannot acquire this fix until its entry is replaced.
+The existing 1279 systemd updater mounts `/usr` read-only. When necessary,
+the verified manager uses a short systemd job whose only writable system
+directory is `/usr/local/bin` for this operation. It does not change the
+update schedule, enrollment or rollback.
 
-The named-instance KVM transition was verified with an independently checked
-public 1145 CLI/manager and public 1147 archive, followed by rollback and another
-update using the refreshed helper. This does not establish socket-primary or a
-network timer migration; verify the relevant installed entry and timer locally.
+Home-directory copies are never changed. If `~/.local/bin/gptadmin` is an
+executable regular file selected first on `PATH`, `bezhands doctor` reports
+it. Call `/usr/local/bin/bezhands` explicitly or adjust `PATH`.
 
 ## Managed Linux Node updater
 
