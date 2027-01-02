@@ -1,7 +1,7 @@
 name: Full Linux CLI upgrade and rollback
 on:
   push:
-    branches: [qa/bh-121-cli-follows-node-runtime-747d4dff]
+    branches: [qa/bh-121-cli-follows-node-hosted-fixture]
 permissions:
   contents: read
 env:
@@ -11,7 +11,7 @@ env:
   CARGO_BUILD_JOBS: '1'
   NODE_OPTIONS: --max-old-space-size=1536
   GOTOOLCHAIN: local
-  CANDIDATE_SHA: 747d4dffb930637e7c5ef47819bae1dd9e8be54e
+  CANDIDATE_SHA: 428cf7b823b989518ba906179d0c62bf3af36f39
 jobs:
   cli-upgrade:
     runs-on: ubuntu-latest
@@ -20,7 +20,7 @@ jobs:
       - name: Check out the exact PR 215 candidate
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 747d4dffb930637e7c5ef47819bae1dd9e8be54e
+          ref: 428cf7b823b989518ba906179d0c62bf3af36f39
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
         with:
@@ -74,6 +74,8 @@ jobs:
         timeout-minutes: 15
         run: |
           test "$RUNNER_ENVIRONMENT" = github-hosted
+          # The installed CLI must be published under a protected directory.
+          sudo chmod go-w /usr/local/bin
           sudo python3 -B tests/e2e/update/full_updates_itself.py \
             "$RUNNER_TEMP/previous.tar.gz" .tmp/node-packages/bezhands-full-linux-amd64.tar.gz \
             .tmp/qa-cli-successor/bezhands-full-linux-amd64.tar.gz
