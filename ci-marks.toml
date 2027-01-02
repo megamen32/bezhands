@@ -1,0 +1,38 @@
+# VERSION stores the dotted 1.2.81 release as 1281.
+[version]
+file = "VERSION"
+pattern = '^(\d)(\d)(\d{2})\s*$'
+
+# This file is already frozen by the replaced-code gate.
+[[mark]]
+kind = "remove"
+id = "commands-past-meshd"
+paths = ["go-hub/internal/hub/node_peers.go"]
+to = "meshd (go-hub/internal/hub/mesh_commands.go)"
+size = "M"
+item = "bh-meshd-the-only-way"
+parent = "one-harness-interface"
+by = "version:1.2.81"
+text = "Retire the legacy outbound WebSocket and HTTP command routes."
+
+[[mark]]
+kind = "remove"
+id = "majority-vote"
+paths = ["go-hub/internal/hub/ordered_majority.go"]
+to = "authority sequence"
+size = "M"
+item = "bh-executor-owns-authority"
+parent = "one-harness-interface"
+by = "version:1.2.81"
+text = "Remove the old majority mechanism after authority is owned by the executor."
+
+[[mark]]
+kind = "no-new-use"
+id = "ops-without-sequence"
+count = '!sequenced|return nativeOperationSequenceBinding\{\}, nil'
+in = ["go-hub/internal/hub/native_operation_sequence.go", "go-hub/internal/hub/server.go"]
+to = "native operation sequence"
+size = "M"
+item = "bh-sequence-the-only-way"
+parent = "one-harness-interface"
+text = "No new operation without a sequence; remove the remaining fallback once the count is zero."
