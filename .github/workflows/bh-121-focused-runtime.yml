@@ -1,0 +1,79 @@
+name: Full Linux CLI upgrade and rollback
+on:
+  push:
+    branches: [qa/bh-121-cli-follows-node-runtime-747d4dff]
+permissions:
+  contents: read
+env:
+  GOMAXPROCS: '2'
+  GOFLAGS: -p=2
+  GOMEMLIMIT: 6GiB
+  CARGO_BUILD_JOBS: '1'
+  NODE_OPTIONS: --max-old-space-size=1536
+  GOTOOLCHAIN: local
+  CANDIDATE_SHA: 747d4dffb930637e7c5ef47819bae1dd9e8be54e
+jobs:
+  cli-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the exact PR 215 candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 747d4dffb930637e7c5ef47819bae1dd9e8be54e
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: 1.27.2
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin-ui/package-lock.json
+      - name: Set scoped Go cache directories
+        run: |
+          echo "GOCACHE=$RUNNER_TEMP/gptadmin-go-build" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$RUNNER_TEMP/gptadmin-go-mod" >> "$GITHUB_ENV"
+      - name: Restore Linux Node build cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ${{ runner.temp }}/gptadmin-go-build
+            ${{ runner.temp }}/gptadmin-go-mod
+          key: ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-node-linux-amd64-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-${{ env.CANDIDATE_SHA }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-node-linux-amd64-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
+      - name: Install native build and runtime dependencies
+        run: |
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -iname '*microsoft*' -delete 2>/dev/null || true
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools nginx-light iproute2 iptables socat
+          rustup toolchain install 1.96.1 --profile minimal --target x86_64-unknown-linux-musl
+      - name: Fetch and verify the official v1279 baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release=bezhands-full-linux-amd64.tar.gz
+          sha="$(gh api repos/megamen32/bezhands/releases/tags/v1279 |
+            jq -er --arg name "$release" '.assets[] | select(.name == $name) |
+            .digest | capture("^sha256:(?<sha>[a-f0-9]{64})$").sha')"
+          curl --fail --location --retry 2 --max-time 120 \
+            "https://github.com/megamen32/bezhands/releases/download/v1279/$release" \
+            --output "$RUNNER_TEMP/previous.tar.gz"
+          printf '%s  %s\n' "$sha" "$RUNNER_TEMP/previous.tar.gz" | sha256sum --check
+      - name: Build exact v1280 and an unpublished v1281 successor
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(cat VERSION)" = 1280
+          python3 tools/build_node.py --platform linux --arch amd64
+          git -c user.name=CI -c user.email=ci@example.invalid commit --allow-empty -m 'CLI acceptance successor'
+          python3 tools/build_node.py --platform linux --arch amd64 --build-version 1281 --output .tmp/qa-cli-successor
+          git checkout --detach "$CANDIDATE_SHA"
+      - name: Exercise the release-suite scenario on disposable Linux
+        timeout-minutes: 15
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo python3 -B tests/e2e/update/full_updates_itself.py \
+            "$RUNNER_TEMP/previous.tar.gz" .tmp/node-packages/bezhands-full-linux-amd64.tar.gz \
+            .tmp/qa-cli-successor/bezhands-full-linux-amd64.tar.gz
