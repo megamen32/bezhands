@@ -77,9 +77,7 @@ context change does not retroactively undo an effect.
 Human operator dashboard handlers and deterministic configured webhook actions
 are not LLM instruction consumers. Narrow private in-process markers preserve
 these existing workflows after their normal authentication/policy checks.
-CloudOS browser compatibility requires a valid admin cookie and no bearer
-Authorization header. Bearer CloudOS operations still require context. External
-headers/profile fields cannot enable the internal marker.
+External headers/profile fields cannot enable the internal marker.
 
 ## Output contract
 

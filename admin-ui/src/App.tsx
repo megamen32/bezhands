@@ -1454,7 +1454,7 @@ export default function App({ consent }: { consent?: ConsentScreenProps } = {}) 
           <LanguagePicker />
           <a className={`v2-nav-link ${settingsSection.views.includes(view) ? "active" : ""}`} aria-current={settingsSection.views.includes(view) ? "page" : undefined} href="#capabilities" onClick={(event) => { event.preventDefault(); navigate("capabilities"); }}><NavigationIcon name="settings" />{t("nav.settings")}</a>
           <details className="v2-utilities"><summary>{t("nav.extras")}</summary>
-            <a href="/cloudos/">{t("nav.cloudos-optional")}</a><a href="/admin/logout">{t("nav.sign-out")}</a>
+            <a href="/admin/logout">{t("nav.sign-out")}</a>
           </details>
         </div>
       </aside>

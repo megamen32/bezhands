@@ -105,20 +105,14 @@ def routes(directory):
                 name = 'inline'
                 body = text[match.start():match.end() + re.search(r'^\s*}\)', text[match.end():], re.M).end()]
                 location = file
-            elif expr.startswith('requirePOST('):
-                name = expr.split('(')[1]
-                location, body = funcs[name]
-                body += funcs['requirePOST'][1]
             else:
                 name = re.findall(r'(?:server|s)\.(\w+)', expr)[-1]
                 location, body = funcs[name]
-            for helper in ('cloudOSReadReq', 'adminProxyRouteWithController', 'serverMCPEndpoint', 'executorTarget'):
+            for helper in ('adminProxyRouteWithController', 'serverMCPEndpoint', 'executorTarget'):
                 if helper != name and helper + '(' in body:
                     body += '\n' + funcs[helper][1]
             methods = set()
             for line in body.splitlines():
-                if 'callDirectAgent(' in line:
-                    continue
                 if '.Method' in line or 'case ' in line or 'requireMethod' in line:
                     methods.update(m.upper() for m in re.findall(r'http\.Method(\w+)', line))
                     methods.update(re.findall(r'"(GET|HEAD|POST|DELETE|PUT|PATCH|OPTIONS)"', line))
@@ -135,8 +129,6 @@ def routes(directory):
                 if name in ('memberExecutorQueue', 'queue'):
                     suffixes = ['{executor}', '{executor}/durable-capability'] if method == 'GET' else [
                         '{executor}/' + action for action in ('accept', 'reject', 'progress', 'result', 'acl-check')]
-                if path == '/api/v1/cloud-os/computers/' and method == 'POST':
-                    suffixes = ['pair', '{id}/disconnect', '{id}/ticket', '{id}/heartbeat']
                 if path == '/admin/api/proxy-route/':
                     suffixes = re.findall(r'operation != "(\w+)"', body)
                     assert suffixes
@@ -259,7 +251,6 @@ LINKS = {
     'related: relay agents': link(http='* /mcp-relay/agents', mcp='discover'),
     'alias: authorization': link(http='GET /authorize;GET /oauth/authorize;POST /authorize;POST /oauth/authorize'),
     'alias: token exchange': link(http='POST /token;POST /oauth/token'),
-    'alias: browser tabs': link(http='POST /api/v1/cloud-os/browser/pages;POST /api/v1/cloud-os/browser/tabs'),
     'alias: executor manifest': link(http='* /artifacts/shellmcp.json'),
     'alias: executor download': link(http='* /artifacts/shellmcp.tar.gz'),
     'related: webhook list': link(http='GET /webhook-routes', mcp='webhook_routes_list'),
@@ -302,7 +293,7 @@ LINKS = {
     'related: client role': link(http='PUT /admin/api/client-roles/', mcp='access_clients set_role'),
     'related: client token': link(http='GET /admin/api/mcp/tokens/{id}/value', mcp='access_clients token'),
     'related: client revocation': link(http='DELETE /admin/api/clients/', mcp='access_clients revoke'),
-    'related: shell execution': link(http='POST /mcp-relay/shell_exec;POST /bulk/exec;POST /api/v1/cloud-os/shell/exec', mcp='shell_exec;fleetExec'),
+    'related: shell execution': link(http='POST /mcp-relay/shell_exec;POST /bulk/exec', mcp='shell_exec;fleetExec'),
     'related: file transfer': link(http='GET /_file-share/;PUT /_file-share/', mcp='file_share download_url;file_share upload_url;fleet_transfer'),
     'related: cleanup': link(http='GET /admin/api/registry-maintenance;POST /admin/api/registry-maintenance', mcp='stale_cleanup_preview;stale_cleanup_run'),
     'related: local vs remote status': link('status;server status;client status;full status;full shellmcp status', '* /admin/api/overview', 'status;system_info'),

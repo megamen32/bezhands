@@ -111,19 +111,6 @@ Catalog	control:hub	network-proxy	caller filtered	access,capabilities,id,notes,p
 Catalog	control:hub	node-shellmcp	caller filtered	access,id,notes,persistence,read_api,restart_required,schema,scope,title,unavailable,writable,writer	control_catalog.go	metadata: control_catalog
 Catalog	control:hub	operations	caller filtered	id,operations,title	control_catalog.go	metadata: control_catalog
 Catalog	control:hub	webhooks	caller filtered	access,capabilities,id,notes,persistence,read_api,restart_required,schema,scope,title,values,writable,writer	control_catalog.go	metadata: control_catalog
-HTTP	go-hub/internal/cloudos	GET /api/v1/cloud-os/computers	func(w http.ResponseWriter, r *http.Request)	router.go:inline	082c5fab30c57f70	no verified counterpart
-HTTP	go-hub/internal/cloudos	GET /api/v1/cloud-os/computers/	func(w http.ResponseWriter, r *http.Request)	router.go:inline	f6bbda870157a97b	no verified counterpart
-HTTP	go-hub/internal/cloudos	POST /api/v1/cloud-os/computers/pair	func(w http.ResponseWriter, r *http.Request)	router.go:inline	f6bbda870157a97b	no verified counterpart
-HTTP	go-hub/internal/cloudos	POST /api/v1/cloud-os/computers/{id}/disconnect	func(w http.ResponseWriter, r *http.Request)	router.go:inline	f6bbda870157a97b	no verified counterpart
-HTTP	go-hub/internal/cloudos	POST /api/v1/cloud-os/computers/{id}/heartbeat	func(w http.ResponseWriter, r *http.Request)	router.go:inline	f6bbda870157a97b	no verified counterpart
-HTTP	go-hub/internal/cloudos	POST /api/v1/cloud-os/computers/{id}/ticket	func(w http.ResponseWriter, r *http.Request)	router.go:inline	f6bbda870157a97b	no verified counterpart
-HTTP	go-hub/internal/cloudos	POST /api/v1/cloud-os/files/list	requirePOST(HandleFilesList(registry, tunnelMgr)))	handler.go:HandleFilesList	76a815f157889eae	no verified counterpart
-HTTP	go-hub/internal/cloudos	POST /api/v1/cloud-os/files/read	requirePOST(HandleFilesRead(registry, tunnelMgr)))	handler.go:HandleFilesRead	9e0148cd0c9b3c6e	no verified counterpart
-HTTP	go-hub/internal/cloudos	POST /api/v1/cloud-os/files/write	requirePOST(HandleFilesWrite(registry, tunnelMgr)))	handler.go:HandleFilesWrite	e5f54f08aea0353c	no verified counterpart
-HTTP	go-hub/internal/cloudos	POST /api/v1/cloud-os/network/connect	requirePOST(HandleNetworkConnect(registry, tunnelMgr)))	handler.go:HandleNetworkConnect	45b03c0e42a7c2ce	no verified counterpart
-HTTP	go-hub/internal/cloudos	POST /api/v1/cloud-os/processes/exec	requirePOST(HandleProcessesExec(registry, tunnelMgr)))	handler.go:HandleProcessesExec	5293bc11dac7b386	no verified counterpart
-HTTP	go-hub/internal/cloudos	POST /api/v1/cloud-os/processes/kill	requirePOST(HandleProcessesKill(registry, tunnelMgr)))	handler.go:HandleProcessesKill	8ea65e8b29f36960	no verified counterpart
-HTTP	go-hub/internal/cloudos	POST /api/v1/cloud-os/processes/list	requirePOST(HandleProcessesList(registry, tunnelMgr)))	handler.go:HandleProcessesList	b8c8b154ac02f22c	no verified counterpart
 HTTP	go-hub/internal/hub	* /.well-known/oauth-authorization-server	s.oauthAuthorizationServer)	server.go:oauthAuthorizationServer	29adb3e8fc806001	no verified counterpart
 HTTP	go-hub/internal/hub	* /.well-known/oauth-protected-resource	s.oauthProtectedResource)	server.go:oauthProtectedResource	46660616f95c8fd1	no verified counterpart
 HTTP	go-hub/internal/hub	* /_services/	s.httpServiceEndpoint)	server.go:httpServiceEndpoint	236293bfc142a954	no verified counterpart
@@ -143,8 +130,6 @@ HTTP	go-hub/internal/hub	* /artifacts/shellmcp-android-arm64.bin	s.requireArtifa
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp-android-arm64.json	s.requireArtifact(s.androidShellmcpArtifactManifest))	server.go:androidShellmcpArtifactManifest	ce99ad2b1647d5ae	no verified counterpart
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp.json	s.requireArtifact(s.shellmcpArtifactManifest))	server.go:shellmcpArtifactManifest	d1940ba9e8963aba	alias: executor manifest
 HTTP	go-hub/internal/hub	* /artifacts/shellmcp.tar.gz	s.requireArtifact(s.shellmcpArtifactDownload))	server.go:shellmcpArtifactDownload	0b98d042245e7416	alias: executor download
-HTTP	go-hub/internal/hub	* /cloudos	s.cloudOSUI)	server.go:cloudOSUI	ca78e234203b68d8	no verified counterpart
-HTTP	go-hub/internal/hub	* /cloudos/	s.cloudOSUI)	server.go:cloudOSUI	ca78e234203b68d8	no verified counterpart
 HTTP	go-hub/internal/hub	* /healthz	s.healthz)	server.go:healthz	ffa3d906c1fe6ff8	no verified counterpart
 HTTP	go-hub/internal/hub	* /livez	s.livez)	server.go:livez	e5c12542303c58eb	no verified counterpart
 HTTP	go-hub/internal/hub	* /mcp-relay/agents	s.requireCtl(s.mcpRelayAgents))	server.go:mcpRelayAgents	fde98b5b3c55d3e1	related: relay agents
@@ -206,8 +191,6 @@ HTTP	go-hub/internal/hub	GET /admin/api/webhook-jobs/	s.requireCtl(s.adminWebhoo
 HTTP	go-hub/internal/hub	GET /admin/login	s.adminLogin)	server.go:adminLogin	53428b97d5ecac5a	no verified counterpart
 HTTP	go-hub/internal/hub	GET /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
 HTTP	go-hub/internal/hub	GET /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
-HTTP	go-hub/internal/hub	GET /api/v1/cloud-os/browser/connectors	s.cloudOSBrowserConnectors)	cloudos_shell.go:cloudOSBrowserConnectors	16df58ad2cfbcfbf	no verified counterpart
-HTTP	go-hub/internal/hub	GET /api/v1/cloud-os/shell/computers	s.cloudOSShellComputers)	cloudos_shell.go:cloudOSShellComputers	b3fedd2379414a4d	no verified counterpart
 HTTP	go-hub/internal/hub	GET /authorize	s.oauthAuthorize)	server.go:oauthAuthorize	a19fa349b4fd2b52	alias: authorization
 HTTP	go-hub/internal/hub	GET /bootstrap/	bootstrapNoStore(s.externalBootstrap))	external_bootstrap.go:externalBootstrap	294b9568bc754cbf	no verified counterpart
 HTTP	go-hub/internal/hub	GET /connect	s.connectionPage)	connection_page.go:connectionPage	530ae826b81c4229	related: connection setup
@@ -289,16 +272,6 @@ HTTP	go-hub/internal/hub	POST /admin/api/update	s.requireCtl(s.adminTriggerUpdat
 HTTP	go-hub/internal/hub	POST /admin/login	s.adminLogin)	server.go:adminLogin	53428b97d5ecac5a	no verified counterpart
 HTTP	go-hub/internal/hub	POST /admin/root/	s.rootPage)	root_page.go:rootPage	d037e0e1b86bc058	no verified counterpart
 HTTP	go-hub/internal/hub	POST /api/browser/grepmesh/	s.browserGrepMeshEndpoint)	browser_grepmesh.go:browserGrepMeshEndpoint	1b4dad49ce80625f	no verified counterpart
-HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/browser/click	s.cloudOSBrowserClick)	cloudos_shell.go:cloudOSBrowserClick	2ff003371238c465	no verified counterpart
-HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/browser/navigate	s.cloudOSBrowserNavigate)	cloudos_shell.go:cloudOSBrowserNavigate	ab5935334ceb3936	no verified counterpart
-HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/browser/pages	s.cloudOSBrowserTabs)	cloudos_shell.go:cloudOSBrowserTabs	c2b5930895da3f1e	alias: browser tabs
-HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/browser/screenshot	s.cloudOSBrowserScreenshot)	cloudos_shell.go:cloudOSBrowserScreenshot	16773d0d2cde6949	no verified counterpart
-HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/browser/snapshot	s.cloudOSBrowserSnapshot)	cloudos_shell.go:cloudOSBrowserSnapshot	8fa35e81a1e06db0	no verified counterpart
-HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/browser/tabs	s.cloudOSBrowserTabs)	cloudos_shell.go:cloudOSBrowserTabs	c2b5930895da3f1e	alias: browser tabs
-HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/shell/exec	s.cloudOSShellExec)	cloudos_shell.go:cloudOSShellExec	356cd19df627e915	related: shell execution
-HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/shell/inspect	s.cloudOSShellInspect)	cloudos_shell.go:cloudOSShellInspect	dc79881424624153	no verified counterpart
-HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/shell/read	s.cloudOSShellRead)	cloudos_shell.go:cloudOSShellRead	576829cd93d88858	no verified counterpart
-HTTP	go-hub/internal/hub	POST /api/v1/cloud-os/shell/write	s.cloudOSShellWrite)	cloudos_shell.go:cloudOSShellWrite	d4c228784583bbd1	no verified counterpart
 HTTP	go-hub/internal/hub	POST /authorize	s.oauthAuthorize)	server.go:oauthAuthorize	a19fa349b4fd2b52	alias: authorization
 HTTP	go-hub/internal/hub	POST /bulk/exec	s.requireCtl(s.bulkExec))	server.go:bulkExec	10cb95b0fda59598	related: shell execution
 HTTP	go-hub/internal/hub	POST /connection/	s.connectionMCPEndpoint)	connection_sessions.go:connectionMCPEndpoint	5f89a7050d9ca5f2	no verified counterpart

@@ -2,8 +2,7 @@
 """Real isolated gptadmin-node + embedded executor + issued bearer acceptance.
 No production credentials, config, services, or external agents are used.
 """
-from http.cookiejar import CookieJar
-import argparse, hashlib, json, os, pathlib, secrets, signal, socket, subprocess, tempfile, time, urllib.request, urllib.error, urllib.parse
+import argparse, hashlib, json, os, pathlib, secrets, signal, socket, subprocess, tempfile, time, urllib.request, urllib.error
 
 HERE = pathlib.Path(__file__).resolve().parents[1] / '.tmp' / 'instruction-context'
 HERE.mkdir(parents=True, exist_ok=True)
@@ -22,14 +21,13 @@ def main():
     base=f'http://127.0.0.1:{port}'
     rules=root/'rules.md';rules.write_text('Fixture profile instructions version one.')
     ctl=secrets.token_urlsafe(40)
-    browser_password=secrets.token_urlsafe(40)
     env={'PATH':os.environ.get('PATH','/usr/bin:/bin'),'HOME':str(root/'home'),'USER':'admin',
          'TMPDIR':str(root/'tmp'),'GOMAXPROCS':'2','GPTADMIN_HUB_HOST':'127.0.0.1','GPTADMIN_HUB_PORT':str(port),
          'GPTADMIN_ROOT':str(root),'GPTADMIN_CONFIG_DIR':str(root/'config'),'GPTADMIN_PUBLIC_DIR':str(root/'public'),
          'GPTADMIN_ARTIFACT_DIR':str(root/'artifacts'),'GPTADMIN_OUTPUT_DIR':str(root/'output'),
          'GPTADMIN_STARTUP_INSTRUCTIONS_FILE':str(rules),'GPTADMIN_INSTRUCTION_CONTEXT_REQUIRED':'1',
          'GPTADMIN_ENV_FILE':str(root/'own.env'),'CTL_TOKEN':ctl,'SHELL_TOKEN':secrets.token_urlsafe(40),
-         'ADMIN_PASSWORD':browser_password,'OAUTH_CLIENT_SECRET':secrets.token_urlsafe(40),'PUBLIC_ORIGIN':base,'MCP_RESOURCE':base,
+         'ADMIN_PASSWORD':secrets.token_urlsafe(40),'OAUTH_CLIENT_SECRET':secrets.token_urlsafe(40),'PUBLIC_ORIGIN':base,'MCP_RESOURCE':base,
          'GPTADMIN_AUTH_MODE':'legacy','SHELL_NAME':'code-mode-local-canary','SHELL_DEFAULT_USER':'admin',
          'SHELL_DEFAULT_HOME':str(root/'home'),'SHELL_DEFAULT_CWD':str(root),'SHELL_IDENTITY_DIR':str(root/'identity'),
          'SHELL_SPOOL_DIR':str(root/'spool'),'SHELL_OUTBOX_DIR':str(root/'spool/outbox'),
@@ -240,28 +238,6 @@ return {incorrect_success:true};'''
             assert result.get('response',{}).get('status')=='pending',result
             return {'flat_metadata_not_forwarded_as_arguments':True}
         check('http_relay_flat_metadata',relay_flat_metadata)
-        def browser_cloudos():
-            jar=CookieJar()
-            opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-            form=urllib.parse.urlencode({'password':browser_password,'next':'/admin/'}).encode()
-            login=urllib.request.Request(base+'/admin/login',data=form,headers={'Content-Type':'application/x-www-form-urlencoded'})
-            try:
-                with opener.open(login,timeout=5) as response: response.read(2048)
-            except urllib.error.HTTPError:
-                pass
-            assert any(c.name=='gptadmin_admin_session' for c in jar),'candidate browser login did not establish its session'
-            body={'target':target,'cmd':'printf browser-context-ok','timeout':3}
-            request=urllib.request.Request(base+'/api/v1/cloud-os/shell/exec',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
-            with opener.open(request,timeout=15) as response: result=json.loads(response.read())
-            assert 'browser-context-ok' in json.dumps(result),result
-            refused=False
-            try: http('/api/v1/cloud-os/shell/exec',issued['access_token'],body)
-            except RuntimeError as exc: refused='HTTP 428' in str(exc) and 'instructions_required' in str(exc)
-            assert refused,'bearer CloudOS request bypassed instruction delivery'
-            current,_=http('/api/v1/cloud-os/shell/exec',issued['access_token'],body,headers={'X-GPTAdmin-Context':full.context})
-            assert 'browser-context-ok' in json.dumps(current),current
-            return {'authenticated_browser_works':True,'bearer_requires_context':True}
-        check('cloudos_browser_and_bearer_compatibility',browser_cloudos)
 
         def human_settings():
             result,_=http('/admin/api/settings',ctl,{'tool_output_verbose':False},method='PUT')
