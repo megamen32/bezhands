@@ -76,6 +76,7 @@ type updateTurns struct {
 	// to the former version, which is one more restart in the same turn.
 	started        time.Time
 	finished, back bool
+	awaited        updateWait
 	// When a voter was last there and not behind.
 	seen  map[string]time.Time
 	names map[string]string
@@ -125,6 +126,29 @@ func (t *updateTurns) finish() bool {
 		t.own, t.granted = time.Time{}, false
 	}
 	return t.back
+}
+
+// updateWait is the release a coordinator lets the others take first, and since when.
+type updateWait struct {
+	target updateRelease
+	since  time.Time
+}
+
+// next counts a new release anew and reports whether the coordinator still lets
+// the others go first. That only spares the role a move, so a voter that cannot
+// update at all holds the coordinator back no longer than one that is off.
+func (w updateWait) next(target updateRelease, after time.Duration, now time.Time) (updateWait, bool) {
+	if w.target != target {
+		w = updateWait{target, now}
+	}
+	return w, now.Sub(w.since) < after
+}
+
+func (t *updateTurns) last(target updateRelease, after time.Duration, now time.Time) (wait bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.awaited, wait = t.awaited.next(target, after, now)
+	return wait
 }
 
 func (t *updateTurns) absent(ids []string, after time.Duration, now time.Time) (gone []string) {
@@ -321,13 +345,14 @@ func (s *Server) takeUpdateTurn(ctx context.Context, target updateRelease) error
 	if s.stateLocks.stalled(now) {
 		return errors.New("диск этого сервера не отвечает")
 	}
+	leadsLast := writer == o.id && o.turns.last(target, o.absentAfter(), now)
 	for again := false; ; again = true {
 		if err := o.turns.begin(time.Now()); err != nil {
 			return err
 		}
 		answers := o.askUpdateTurn(ctx, group.ids, updateTurnAsk{Roster: group.fingerprint, Writer: writer, Target: target})
 		o.turns.saw(o.id, group.ids, answers, time.Now())
-		refusal := updateTurnRefusal(o.id, group, writer == o.id, target, answers, o.turns.absent(group.ids, o.absentAfter(), time.Now()), o.turns.name)
+		refusal := updateTurnRefusal(o.id, group, leadsLast, target, answers, o.turns.absent(group.ids, o.absentAfter(), time.Now()), o.turns.name)
 		if refusal == "" && !o.turns.grant() {
 			refusal = "одновременно с ним спросил другой сервер"
 		}

@@ -15,6 +15,7 @@ from io import StringIO
 from unittest.mock import patch
 
 from node_update_fixture import release_fixture, staged_update_package
+from scripts import gptadmin_node_autoupdate as autoupdate
 from scripts import gptadmin_node_manage as node
 
 OLD, CAND = '1' * 40, '2' * 40
@@ -243,6 +244,18 @@ class SiteUpgradeOrderTests(SiteUpgradeBase):
             self.run_cli(self.argv(), layout, runner)
         self.assertEqual(hub.calls, [])
         self.assertEqual(self.cas_seen, [])
+
+    def test_a_follower_alone_on_its_machine_is_updated_like_any_single_node(self):
+        hub, layout, runner = self.harness(readers=('b',), writer=None)
+        self.patched()
+        lines = self.run_cli(self.argv(extra=('--dry-run',)), layout, runner)
+        self.assertEqual(hub.calls, [])
+        # What the automatic update makes of this plan: no local order to keep.
+        plan = '\n'.join(map(json.dumps, lines)).encode()
+        self.assertEqual(autoupdate.site_upgrade_decision(plan, 0), ('unmanaged', None))
+        self.run_cli(self.argv(), layout, runner)
+        self.assertEqual(self.restarts(), [['systemctl', 'restart', 'gptadmin-node@b.service']])
+        self.assertEqual(node.manifest_summary(node.current_target(layout))['git_commit'], CAND)
 
     def test_e_writer_already_draining_refused_without_cancel(self):
         hub, layout, runner = self.harness()
