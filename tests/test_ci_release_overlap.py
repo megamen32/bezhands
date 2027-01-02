@@ -9,6 +9,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from test_standing_integration_ci_contract import PR_ADMISSION
+
 from tools import publish_full_release as release
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,7 +51,15 @@ def test_release_builds_overlap_ci_and_native_lifecycle_precedes_upload():
         "run": "sudo find /etc/apt/sources.list.d -maxdepth 1 -iname '*microsoft*' -delete 2>/dev/null || true\nsudo apt-get update\nsudo apt-get install -y musl-tools\nrustup toolchain install 1.96.1 --profile minimal --target x86_64-unknown-linux-musl\n",
     }
     assert rust not in profile["steps"]
-    critical = {**profile, "timeout-minutes": 40, "steps": [rust, *profile["steps"]]}
+    # The critical group is the only one with no upstream job to guard PR admission.
+    tier_if = profile["if"]
+    assert tier_if.startswith("${{ ") and tier_if.endswith(" }}")
+    critical = {
+        **profile,
+        "if": f"{PR_ADMISSION} && {tier_if[4:-3]}",
+        "timeout-minutes": 40,
+        "steps": [rust, *profile["steps"]],
+    }
     for group in groups:
         expected = critical if group is job else profile
         assert {key: value for key, value in group.items() if key not in {"needs", "strategy"}} == expected

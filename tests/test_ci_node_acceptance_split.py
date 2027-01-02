@@ -9,6 +9,8 @@ import tempfile
 import subprocess
 import sys
 import yaml
+
+from test_standing_integration_ci_contract import PR_ADMISSION
 from tools import ci_node_acceptance as acceptance
 from tools import publish_full_release as publisher
 
@@ -67,8 +69,12 @@ class NodeAcceptanceSplit(unittest.TestCase):
             if isinstance(limit,str): limit=int(re.search(r'\|\| (\d+) \}\}',limit).group(1))
             return min(count,limit)
         self.assertEqual(sum(expanded(job) for job in initial.values()),13)
-        self.assertEqual(self.jobs['node-runtime-acceptance']['if'],self.jobs['node-artifact']['if'])
-        self.assertEqual(self.jobs['desktop-installers']['if'],self.jobs['node-artifact']['if'])
+        # The producer guards top-level PR admission. Dependents inherit it
+        # through implicit success(), while keeping the same full-tier test.
+        runtime_if = self.jobs['node-runtime-acceptance']['if']
+        self.assertEqual(self.jobs['desktop-installers']['if'], runtime_if)
+        self.assertTrue(runtime_if.startswith('${{ ') and runtime_if.endswith(' }}'))
+        self.assertEqual(self.jobs['node-artifact']['if'], f"{PR_ADMISSION} && {runtime_if[4:-3]}")
         script=self.jobs['ci-gate']['steps'][0]['run']
         results={name:{'result':'success'} for name in self.jobs['ci-gate']['needs']}
         results['changes']={'result':'skipped'}
