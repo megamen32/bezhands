@@ -291,7 +291,7 @@ func drainingReceiptPeer(m *nodeMember, q ownerRead, now time.Time) (lookupPeer,
 func (s *Server) forwardOwnerRead(r *http.Request, q ownerRead, peer lookupPeer, conn *nodeConn) ownerReadReply {
 	q.Hint = forwardedOwnerHint(q, peer)
 	q.RO = readOnlyExecRequest(r)
-	q.Principal = operationPrincipal(r)
+	q.Principal = ownerReadPrincipal(r, q.Action)
 	body, err := json.Marshal(q)
 	if err != nil {
 		return ownerReadReply{Failure: &readInvalid}
@@ -330,6 +330,25 @@ func forwardedOwnerHint(q ownerRead, peer lookupPeer) ownerHint {
 		hint.OwnerEndpoint = ""
 	}
 	return hint
+}
+
+// REMOVE_AFTER(1280): v1279 hashes the unscoped connection without Reopen.
+// Keep that wire format for ordinary task reads while v1279 is supported.
+// Do not change the digest for other reads, retained operations, or a scoped caller.
+func ownerReadPrincipal(r *http.Request, action string) string {
+	scope, _ := r.Context().Value(connectionContextKey{}).(connectionScope)
+	if action != "task" || scope.Target != "" || scope.Key != "" || scope.Instance != "" ||
+		scope.Reopen || scope.AppsMeta != nil {
+		return operationPrincipal(r)
+	}
+	profile, _ := AccessProfileFromRequest(r)
+	legacyScope := struct {
+		Target   string
+		Key      string
+		Instance string
+		AppsMeta map[string]any
+	}{}
+	return connectionDigest(connectionPrincipal(r), r.Header.Get("Authorization"), profile, legacyScope)
 }
 
 func taskOwnerReadReply(status int, body []byte, id, ownerID string, requestErr error) ownerReadReply {
@@ -389,7 +408,8 @@ func (s *Server) ownerReadHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	here := s.localLookupPeer()
-	if !q.Hint.matches(here) || q.Principal == "" || q.Principal != operationPrincipal(r) {
+	if !q.Hint.matches(here) || q.Principal == "" || (q.Principal != ownerReadPrincipal(r, q.Action) &&
+		q.Principal != operationPrincipal(r)) {
 		writeJSON(w, http.StatusServiceUnavailable, readOffline)
 		return
 	}
