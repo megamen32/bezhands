@@ -456,6 +456,7 @@ func (s *Server) forwardNodePeerRequest(w http.ResponseWriter, r *http.Request, 
 	if meshPeer != "" && s.forwardOverMesh(w, r, meshPeer, target, origin, body, endpoint, readingJob) {
 		return true
 	}
+	// CI-MARK remove commands-past-meshd size=M to=meshd item=bh-meshd-the-only-way parent=one-harness-interface by=version:1.2.81 -- retire the legacy outbound WebSocket and HTTP command routes after meshd is the only way
 	// The live outbound connection wins over the advertised-origin dial:
 	// it reaches members behind NAT or with unreachable origins. A frame
 	// that was actually written is never retried over HTTP — the call may
@@ -500,6 +501,7 @@ func (s *Server) forwardNodePeerRequest(w http.ResponseWriter, r *http.Request, 
 	}
 	s.writeNodePeerReceipt(w, response, receipt, target, origin, endpoint)
 	return true
+	// CI-MARK-END commands-past-meshd
 }
 
 // newNodePeerUpstream rebuilds the call for its owner. Only the headers the

@@ -142,6 +142,10 @@ jobs:
         if [ "$base" = 0000000000000000000000000000000000000000 ]; then base="origin/main"; fi
         if [ -z "$base" ]; then base="HEAD^"; fi
         python3 tools/ci_test_shards.py file-size --base "$base"
+    - name: Check shared CI marks
+      uses: megamen32/agent-herder/.github/actions/ci-marks@d3b7eed59a0623e22483daf8fab8b0d47355ddba
+      with:
+        base: ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
     - name: No replaced code past its removal term
       run: python3 scripts/check_remove_after.py
     - name: Check replaced code
