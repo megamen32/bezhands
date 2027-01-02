@@ -194,7 +194,7 @@ func TestSilentSetupWithoutRoleRefusesAndChangesNothing(t *testing.T) {
 }
 
 func TestWizardCancelLeavesSystemUnchanged(t *testing.T) {
-	for _, answer := range []string{"q\n", "\n", "1\n\n\nn\n"} {
+	for _, answer := range []string{"q\n", "\n", "1\n\nn\n"} {
 		f := newFixture(t)
 		pkg := f.bundle("bezhands-ubuntu-x64-full.tar.gz", map[string]string{"bin/gptadmin-node": "\x7fELFnode"})
 		f.publish(1281, pkg)
@@ -211,13 +211,13 @@ func TestWizardFullStandaloneIsTheDefaultShape(t *testing.T) {
 	server := healthServer(t)
 	pkg := f.bundle("bezhands-ubuntu-x64-full.tar.gz", map[string]string{"bin/gptadmin-node": "\x7fELFnode", "public/index.html": "hello"})
 	f.publish(1281, pkg)
-	code, out, errOut := f.bezhands("1\n\n\n\n", "setup", "--hub-port", portOf(server), "--pkg-all", pkg)
+	code, out, errOut := f.bezhands("1\n\n\n", "setup", "--hub-port", portOf(server), "--pkg-all", pkg)
 	f.expect(code, out, errOut, 0, "Full установлен", "Дальше:")
 	env := f.env()
 	local := "http://127.0.0.1:" + portOf(server)
 	for key, want := range map[string]string{
 		"GPTADMIN_INSTALL_ROLE": "node", "GPTADMIN_INSTALL_MODE": "user", "INSTALL_HUB": "true", "INSTALL_SHELLMCP": "false",
-		"HUB_URL": local, "PUBLIC_ORIGIN": local, "MCP_RESOURCE": local, "HUB_PORT": portOf(server), "HUB_BIND": "127.0.0.1",
+		"HUB_URL": local, "PUBLIC_ORIGIN": local, "MCP_RESOURCE": local, "HUB_PORT": portOf(server), "HUB_BIND": "127.0.0.1", "GPTADMIN_MESH_MODE": "off",
 		"TUNNEL_MODE": "none", "FRP_ENABLE": "false", "CLOUDFLARE_TUNNEL_ENABLE": "false", "GPTADMIN_AUTO_UPDATE": "true",
 		"GPTADMIN_PUBLIC_DIR": filepath.Join(f.home, "public"), "GPTADMIN_SLOT_BROWSER_USE": "inherit", "SHELLMCP_SELF_REPAIR_DISABLE": "1",
 	} {
@@ -292,7 +292,7 @@ func TestWizardFullOwnDomain(t *testing.T) {
 	server := healthServer(t)
 	pkg := f.bundle("bezhands-ubuntu-x64-full.tar.gz", map[string]string{"bin/gptadmin-node": "\x7fELFnode"})
 	f.publish(1281, pkg)
-	code, out, errOut := f.bezhands("1\nn\ny\nhttps://my.example\n\n", "setup", "--hub-port", portOf(server), "--pkg-all", pkg)
+	code, out, errOut := f.bezhands("1\ny\nhttps://my.example\n\n", "setup", "--hub-port", portOf(server), "--pkg-all", pkg)
 	f.expect(code, out, errOut, 0, "отдельный Server", "my.example")
 	env := f.env()
 	if env["HUB_URL"] != "https://my.example" || env["HUB_PUBLIC_URL"] != "https://my.example" || env["TUNNEL_MODE"] != "none" || env["FRP_ENABLE"] != "false" {

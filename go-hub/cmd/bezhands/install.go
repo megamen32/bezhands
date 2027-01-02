@@ -8,12 +8,19 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/megamen32/gptadmin/go-hub/internal/executorcutover"
 )
 
 // installRole replaces the program files of the role, writes env and units,
 // starts the service and proves it works; on any failure the previous state
 // is restored. It is the one pipeline behind setup and update.
 func installRole(l layout, env map[string]string, o *setupOptions, stdout io.Writer) error {
+	if o.role == "node" {
+		if err := executorcutover.Check(env["GPTADMIN_MESH_MODE"], l.configDir, env["GPTADMIN_ORDERED_CONFIG_FILE"]); err != nil {
+			return err
+		}
+	}
 	pkg := o.pkgHub
 	edition := "full"
 	if o.role == "executor" {

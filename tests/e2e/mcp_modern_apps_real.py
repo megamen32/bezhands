@@ -17,7 +17,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "node"))
 from topology_fixture import Hub, wait
-from unified_mcp_cli_real import Consumer, native_call, payload, wait_for_writer
+from unified_mcp_cli_real import Consumer, native_call, payload
 
 VERSION = "2026-07-28"
 EXT = "io.modelcontextprotocol/ui"
@@ -85,14 +85,11 @@ def run(binary):
         parent = Hub(stack, root, "apps-parent", binary)
         child = Hub(stack, root, "apps-child", binary)
         for node in (parent, child):
-            config = node.path / "ordered.json"
-            config.write_text(json.dumps({"node_id": node.name}))
             node.env.update(GPTADMIN_AUTH_MODE="writer", GPTADMIN_NODE_PEERS="{}",
-                            GPTADMIN_MESH_MODE="ordered", GPTADMIN_ORDERED_CONFIG_FILE=str(config),
+                            GPTADMIN_MESH_MODE="off",
                             SHELL_HOST="127.0.0.1", SHELL_PORT="0", HB_INTERVAL_S="1", POLL_INTERVAL_S="1",
                             GOMAXPROCS="2", ROOTD_AUTO_UPDATE="0")
             node.start()
-            wait_for_writer(node)
 
         profile = "apps-test-owner"
         parent.api("/admin/api/access-profiles/" + profile,

@@ -233,7 +233,6 @@ func (s *Server) adminLogicalConnections(w http.ResponseWriter, r *http.Request)
 		writeClientAccessFailure(w, failure, "")
 		return
 	}
-	page.StandbyWarning = s.standbyNotice()
 	writeJSON(w, 200, page)
 }
 

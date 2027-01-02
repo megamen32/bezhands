@@ -88,9 +88,7 @@ func (s *Server) serveClientAccess(w http.ResponseWriter, r *http.Request, id st
 	// Upgrade only after the authenticated request body has been consumed.
 	// All authority checks are repeated against the image held by the exclusive gate.
 	releaseAuthAdmission(r)
-	if s.routeOrderedAccess(w, r, id, input, owner) {
-		return
-	}
+
 	s.authMu.Lock()
 	accessProfilesProcessMu.Lock()
 	s.mu.Lock()
@@ -113,25 +111,11 @@ func (s *Server) serveClientAccess(w http.ResponseWriter, r *http.Request, id st
 		}
 	}
 	if changed && r.Method == http.MethodDelete {
-		s.revokeReply(reply)
 	}
 	writeJSON(w, http.StatusOK, reply)
 }
 func (s *Server) clientAccessLocked(r *http.Request, id string, input clientAccessRequest, owner bindingOwner, canInspect bool) (map[string]any, *clientAccessError, string, bool) {
-	if o := s.ordered; o != nil {
-		_, forwarded := r.Context().Value(orderedAccessContext{}).(uint64)
-		localRead := !forwarded && r.Method == http.MethodGet && o.RosterState().Limited
-		if !localRead {
-			writer := o.id
-			if o.mesh != nil {
-				writer = o.liveWriter(r.Context())
-			}
-			if writer != o.id || o.mesh != nil && s.authWriteErrorLocked() != nil ||
-				r.Context().Err() != nil || !o.rosterWriterAllowed(r.Context(), writer) {
-				return nil, accessChangeError(503, "authority_unavailable", "ordered writer unavailable"), "", false
-			}
-		}
-	}
+
 	if !s.authInitialized || s.authState.Pending || s.authState.Generation == 0 {
 		return nil, accessChangeError(503, "authority_unavailable", "auth snapshot is not ready"), "", false
 	}
@@ -207,15 +191,7 @@ func (s *Server) clientAccessLocked(r *http.Request, id string, input clientAcce
 		current, _ := clientAccessCurrent(bundle, id, now.Unix())
 		return clientAccessReply(decision.Receipt, current, true), nil, operation, false
 	}
-	if s.ordered != nil {
-		// A deleted ordered profile must not be silently resurrected by a preset.
-		// Fresh scoped copies have an operation-derived ID and no independent row.
-		for _, record := range s.ordered.Records("policy") {
-			if bundle.Profiles.Profiles[record.Key].ID == "" && decision.Bundle.Profiles.Profiles[record.Key].ID != "" {
-				return nil, accessChangeError(409, "profile_conflict", "a profile with this identity has ordered history; reload and review it"), operation, false
-			}
-		}
-	}
+
 	if err := s.validateAuthSnapshot(decision.Bundle); err != nil {
 		return nil, accessChangeError(409, "access_state_not_committed", "no access change was committed: "+err.Error()), operation, false
 	}

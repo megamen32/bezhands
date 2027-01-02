@@ -466,7 +466,6 @@ func authorizeReadOnlyIdentityAction(r *http.Request, target, tool string, args 
 //	system_inspect   read_file/list_directory read only
 var readActionTools = map[string]map[string]bool{
 	"instruction_sets": {"list": true, "get": true},
-	fullAdmissionTool:  {"list": true},
 	"file_transfer":    {"download_begin": true, "download_chunk": true, "download_abort": true, "stat": true, "list": true},
 	"file_editor":      {"view": true},
 	"file_checkpoint":  {"list": true, "diff": true},

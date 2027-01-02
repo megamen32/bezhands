@@ -65,7 +65,6 @@ row; port it natively to all three surfaces before lowering the limits in the te
 | Tombstones | bridge | agent_tombstones | bridge | bridge | |
 | Pending servers and approvals | GET /admin/api/approvals;POST /admin/api/approvals/{} | pending;approve_pending_server | bridge | bridge | |
 | Handover controls | GET /admin/api/handover;POST /admin/api/handover | bridge | bridge | bridge | Handover uses the same Hub authorization on all three surfaces. |
-| Mesh commands | bridge | bridge | mesh-commands status;mesh-commands enable;mesh-commands disable | bridge | admin_api GET and POST /admin/api/mesh-commands. |
 | Owner OAuth registration status | bridge | bridge | oauth-registration-status | bridge | |
 | Registry cleanup (preview, run) | GET /admin/api/registry-maintenance;POST /admin/api/registry-maintenance | stale_cleanup_preview;stale_cleanup_run | bridge | bridge | |
 | Hub self-update | POST /admin/api/update | bridge | update | bridge | |

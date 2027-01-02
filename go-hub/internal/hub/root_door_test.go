@@ -654,9 +654,8 @@ func TestRootStateDecisions(t *testing.T) {
 		}
 	}
 	state := with(rootModeWindow, session, all)
-	records := state.records()
-	if len(records) != 3 || !maps.Equal(state.Modes, map[string]rootMode{"box": rootModeWindow}) {
-		t.Fatalf("records %v", records)
+	if !maps.Equal(state.Modes, map[string]rootMode{"box": rootModeWindow}) {
+		t.Fatalf("modes %v", state.Modes)
 	}
 	next, err := state.withMode("box", rootModeEvery, now)
 	if err != nil || len(next.Grants) != 0 || len(state.Grants) != 2 {

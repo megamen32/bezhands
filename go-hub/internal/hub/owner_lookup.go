@@ -243,29 +243,9 @@ const ownerReadStageTimeout = 500 * time.Millisecond
 // Only exact, scoped receipts can consult an independently verified draining
 // member. Mutations and discovery continue using the ordinary ready routes.
 func (s *Server) drainingTaskOwner(q ownerRead) (lookupPeer, *nodeConn) {
-	if s.ordered == nil || !s.ordered.coordinator() || q.Action != "task" {
-		return lookupPeer{}, nil
-	}
-	h, scoped, err := decodeOwnerHandle(q.ID)
-	if err != nil || !scoped || h.Kind != "task" || h.OwnerID != q.Hint.OwnerID {
-		return lookupPeer{}, nil
-	}
-	now := s.now()
-	s.membershipMu.Lock()
-	defer s.membershipMu.Unlock()
-	if s.membership == nil || s.membership.WriterID == h.OwnerID {
-		return lookupPeer{}, nil
-	}
-	m := s.membership.Nodes[h.OwnerID]
-	peer, eligible := drainingReceiptPeer(m, q, now)
-	if !eligible {
-		return lookupPeer{}, nil
-	}
-	conn := s.nodeConns.get(m.Name)
-	if conn == nil || conn.memberID != m.NodeID || conn.memberKeyHash != m.KeyHash {
-		return lookupPeer{}, nil
-	}
-	return peer, conn
+
+	return lookupPeer{}, nil
+
 }
 
 func drainingReceiptPeer(m *nodeMember, q ownerRead, now time.Time) (lookupPeer, bool) {

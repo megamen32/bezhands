@@ -3374,7 +3374,7 @@ def setup_interactive(args):
         env.setdefault('GPTADMIN_SECURITY_MODE', 'normal')
     env.setdefault('SHELLMCP_TOKEN', gen_hex())
     if install_hub:
-        env.setdefault('GPTADMIN_MESH_MODE', 'ordered')
+        env.setdefault('GPTADMIN_MESH_MODE', 'off')
         env.setdefault('ADMIN_PASSWORD', gen_hex())
         env.setdefault('OAUTH_CLIENT_SECRET', gen_hex(32))
     if role == 'node':
@@ -3412,7 +3412,6 @@ def setup_interactive(args):
     env.setdefault('SHELLMCP_PORT', '25900')
 
     if install_hub:
-        env.setdefault('GPTADMIN_MESH_MODE', 'ordered')
         if silent:
             mode = (getattr(args, 'tunnel', None) or 'frp').strip().lower()
         else:
@@ -8604,7 +8603,7 @@ def cmd_update(args):
     env.setdefault('SHELLMCP_TOKEN', gen_hex())
     if install_hub:
         _set_server_install_defaults(env, INSTALL_DIR, INSTALL_SCOPE)
-        env.setdefault('GPTADMIN_MESH_MODE', 'ordered')
+        env.setdefault('GPTADMIN_MESH_MODE', 'off')
         env.setdefault('ADMIN_PASSWORD', gen_hex())
         env.setdefault('OAUTH_CLIENT_SECRET', gen_hex(32))
     else:
@@ -11041,64 +11040,6 @@ def cmd_oauth_registration_status(args):
     print(json.dumps(public))
 
 
-def _mesh_command_peer(members, target, peer):
-    """The mesh identity for target, or the reason there is none."""
-    remote = [m for m in members if not m.get('local')]
-    if peer:
-        return (peer, None) if any(m.get('node_id') == peer for m in remote) else (None, 'узла с таким идентификатором нет в подписанном списке')
-    found = [m['node_id'] for m in remote if m.get('name') in (target, target.removeprefix('shell:'))]
-    if len(found) == 1:
-        return found[0], None
-    known = ', '.join(f"{m.get('name') or '?'}={m.get('node_id')}" for m in remote) or 'других узлов нет'
-    return None, f'узел не найден по имени, укажи --peer. В подписанном списке: {known}'
-
-
-def _mesh_command_routes(current, action, target, peer=None):
-    """The whole route setting after one change; no target disables every route."""
-    kept = {key: value for key, value in current.items() if target and key != target}
-    return {**kept, target: peer} if action == 'enable' else kept
-
-
-def _mesh_command_line(route):
-    path = route.get('path') or {}
-    where = {'direct': 'напрямую', 'relay': 'через релей'}.get(path.get('kind'), 'соединения пока нет')
-    state = 'meshd недоступен, идёт запасной путь' if route.get('down') else where
-    return (f"{route['target']}: {state}; доставлено {route.get('delivered', 0)}, запасным путём {route.get('fallback', 0)}, "
-            f"без ответа {route.get('unanswered', 0)}")
-
-
-def cmd_mesh_commands(args):
-    client = _mcp_unified_client(resolve_executor=False)
-    if client is None:
-        die('Команды через meshd настраиваются на установленном Full')
-    api = '/admin/api/mesh-commands'
-    status = client.request('GET', api)
-    if args.action != 'status':
-        target = args.target if not args.target or args.target.startswith('shell:') else 'shell:' + args.target
-        if args.action == 'enable':
-            if not target:
-                die('Укажи машину, например: bezhands mesh-commands enable home-pc')
-            if status.get('available') is not True:
-                die('На этом узле нет meshd, поэтому команды остаются на HTTPS')
-            peer, problem = _mesh_command_peer(status.get('members') or [], target, args.peer)
-            if problem:
-                die(problem)
-            # The client dies here when the peer cannot be reached: nothing changed yet.
-            client.request('POST', api, {'probe': peer})
-        else:
-            peer = None
-        current = {route['target']: route['node_id'] for route in status.get('routes') or []}
-        client.request('POST', '/admin/api/settings',
-                       {'settings': {'mesh_command_routes': _mesh_command_routes(current, args.action, target, peer)}})
-        status = client.request('GET', api)
-    routes = status.get('routes') or []
-    if getattr(args, 'json', False):
-        return {'available': status.get('available') is True, 'routes': routes}
-    print('\n'.join(map(_mesh_command_line, routes)) or 'Команды идут по прежнему маршруту, через meshd ничего не включено.')
-    if args.action == 'enable':
-        print(f'Вернуть как было: bezhands mesh-commands disable {target.removeprefix("shell:")}')
-
-
 def _set_server_install_defaults(env, directory, scope):
     # Services have no guaranteed working directory or installer environment.
     if not env.get('GPTADMIN_ROOT'):
@@ -11768,11 +11709,6 @@ def _main(argv, receipt=None):
     ap_auth_diag.add_argument('--token', help='JWT для локальной диагностики; значение не выводится')
     ap_auth_diag.add_argument('--offline', action='store_true', help='Не запрашивать public OAuth metadata')
     ap_auth_diag.set_defaults(func=cmd_auth_diagnose)
-    mesh_commands = sub.add_parser('mesh-commands', help='Команды другой машине через meshd с возвратом на HTTPS')
-    mesh_commands.add_argument('action', choices=['status', 'enable', 'disable'])
-    mesh_commands.add_argument('target', nargs='?', help='Имя машины; disable без имени выключает все')
-    mesh_commands.add_argument('--peer', help='Mesh-идентификатор узла, если имя в подписанном списке другое')
-    mesh_commands.set_defaults(func=cmd_mesh_commands)
     connect = sub.add_parser('connect', help='Подключить сохранённый сервис через MCP stdio')
     connect.add_argument('target', metavar='machine/service')
     connect.add_argument('--json', action='store_true', help='JSON status on stderr; stdout carries MCP only')

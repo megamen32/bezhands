@@ -45,6 +45,7 @@ var GitCommit = "go-shellmcp"
 
 type Config struct {
 	OriginalTransport   OriginalTransportConfig
+	EmbeddedAddressed   bool // Set by Node composition, not by shellmcp-go settings.
 	OperationSequenceV1 bool
 	V06AuthorityAnchor  string
 	V06RightsSync       string
@@ -637,6 +638,9 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) ListenAndServe() error { return s.ListenAndServeContext(context.Background()) }
 
 func (s *Server) ListenAndServeContext(ctx context.Context) error {
+	if c := s.cfg.OriginalTransport; c.Enabled && c.Addressed {
+		return s.serveAddressedExecutor(ctx, c)
+	}
 	if s.cfg.V06RightsSync != "" {
 		return s.serveWithRightsSync(ctx)
 	}

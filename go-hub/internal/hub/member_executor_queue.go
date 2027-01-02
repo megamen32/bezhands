@@ -38,9 +38,7 @@ func (s *Server) markIdleQueueRouteLocked(w http.ResponseWriter, r *http.Request
 func (s *Server) memberWriterRoute(ordinary *http.Client) (string, *http.Client) {
 	// An ordered coordinator serves authority locally. Keep both maintenance
 	// loops alive across role changes, but never sync it from its former writer.
-	if s.ordered != nil && s.effectiveAuthMode() == "writer" {
-		return "", nil
-	}
+
 	return s.memberWriterURL(), ordinary
 }
 

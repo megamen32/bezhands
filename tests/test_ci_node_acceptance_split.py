@@ -15,15 +15,14 @@ from tools import publish_full_release as publisher
 ROOT = Path(__file__).resolve().parents[1]
 OVERLAY = ROOT / '.gitpublic/public/.github/workflows/public-ci.yml'
 WORKFLOW = OVERLAY if OVERLAY.is_file() else ROOT / '.github/workflows/public-ci.yml'
-SUITES = ('general', 'ordered', 'restart-upgrade')
+SUITES = ('general', 'executor-authority', 'restart-upgrade')
 GATES = {
     'Gate Linux Node on uninterrupted MCP handoff and isolated 1 GiB Hub budget': 'general',
     'Gate publication on OAuth and direct MCP on the packaged Node': 'general',
     'Gate publication on authority-store outage and same-credential recovery': 'general',
-    'Gate publication on ordered member outage, WebSocket recovery and restart': 'ordered',
+    'Gate package on addressed authority through surviving gateways and 1280 cutover': 'executor-authority',
+    'Exercise packaged direct and guest MeshD transport without a Hub': 'executor-authority',
     'Verify packaged CLI and SDK across two outbound-only NATs': 'general',
-    'Verify ordered task transport isolation': 'ordered',
-    'Gate publication on ordered writer restart recovery': 'restart-upgrade',
     'Gate publication on rolling upgrade from the previous published Node': 'restart-upgrade',
     'Gate publication on browser OAuth, delegated issuance and atomic access recovery': 'general',
     'Validate named and guided CLI against the exact Node package': 'general',
@@ -96,7 +95,7 @@ class NodeAcceptanceSplit(unittest.TestCase):
             for consumer in gate_names:
                 prefix = before(lane, consumer)
                 script = next(step['run'] for step in lane if step['name'] == consumer)
-                if consumer in ('Gate publication on ordered member outage, WebSocket recovery and restart',
+                if consumer in ('Exercise packaged direct and guest MeshD transport without a Hub',
                                 'Verify packaged CLI and SDK across two outbound-only NATs'):
                     self.assertTrue(any(step.get('uses', '').startswith('actions/setup-go@') and
                                         step['with']['go-version'] == '1.27.2' for step in prefix))
@@ -116,18 +115,10 @@ class NodeAcceptanceSplit(unittest.TestCase):
                                         step.get('run','') for step in prefix))
                     if '--nat' in script:
                         self.assertIn('GOMODCACHE="$GOMODCACHE"', script)
-                if consumer in ('Gate publication on ordered member outage, WebSocket recovery and restart',
-                                'Verify ordered task transport isolation',
-                                'Gate publication on ordered writer restart recovery',
-                                'Gate publication on rolling upgrade from the previous published Node',
+                if consumer in ('Gate publication on rolling upgrade from the previous published Node',
                                 'Verify packaged CLI and SDK across two outbound-only NATs'):
                     self.assertTrue(any('nginx-light iproute2 iptables socat' in
                                         step.get('run','') for step in prefix))
-                if 'gptadmin-ordered-browser' in script:
-                    producer = next(step['run'] for step in prefix if 'gptadmin-ordered-browser' in step.get('run',''))
-                    for part in ('python3 -m venv "$venv"', "playwright==1.61.0",
-                                 'PLAYWRIGHT_BROWSERS_PATH="$venv/browser"', 'install --with-deps chromium --only-shell'):
-                        self.assertIn(part, producer)
                 if 'gptadmin-oauth-venv' in script:
                     producer = next(step for step in prefix if 'gptadmin-oauth-venv' in step.get('run', ''))
                     self.assertTrue(active(producer, suite))

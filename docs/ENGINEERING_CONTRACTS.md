@@ -199,9 +199,9 @@ GPTAdmin Node объединяет Hub и локальный клиент-исп
 
 ## Architecture invariants
 
-For an addressed command the executor alone owns admission, execution state and the durable outcome. A Hub may relay and cache a receipt but cannot infer completion from a disconnect. During an executor update, close admission locally and account for accepted polls, callbacks and pending results there. No remote writer approval or cluster-wide pause is required for this decision. Ordered changes to shared state remain separate.
+For an addressed command the executor alone owns admission, execution state and the durable outcome. A Hub may relay and cache a receipt but cannot infer completion from a disconnect. During an executor update, close admission locally and account for accepted polls, callbacks and pending results there. No remote writer approval or cluster-wide pause is required for this decision.
 
-- GPTAdmin node-100 production authority is Order It ID (ordered mesh). Verify `mesh_mode` and `ordered` at the live `/healthz`, the supervised `meshd` process, and the affected real consumer flow; `/version` capability flags do not establish active authority. See [Ordered mesh](ORDERED_MESH.md). Do not switch the production authority mode or route around it to certify recovery.
+- From 1281 use [executor-owned authority](adr/0006-executor-authority.md). 1280 ordered state remains under its original binary until separately fenced and retired. Do not route an old shared name to a new executor or use a health response as proof of command or revocation delivery.
 - Architecture decisions are recorded in [docs/adr/](adr/README.md).
 - GPTAdmin Node is the unified control plane, router and embedded executor.
   Its role is selected by configuration.

@@ -409,20 +409,12 @@ func (s *Server) updateAccessProfiles(mutator func(map[string]AccessProfile) err
 		_ = ReleaseUpdateLock(lock)
 		return nil, err
 	}
-	var before map[string]AccessProfile
-	if s.ordered != nil {
-		before = cloneAccessProfiles(profiles)
-	}
+
 	if err := mutator(profiles); err != nil {
 		_ = ReleaseUpdateLock(lock)
 		return nil, err
 	}
-	if s.ordered != nil {
-		if err := writeOrderedChanges(s.ordered, "policy", before, profiles); err != nil {
-			_ = ReleaseUpdateLock(lock)
-			return nil, err
-		}
-	}
+
 	// Serialize the profile file with token and client writes.
 	s.mu.Lock()
 	if err := s.authWriteErrorLocked(); err != nil {
@@ -439,7 +431,7 @@ func (s *Server) updateAccessProfiles(mutator func(map[string]AccessProfile) err
 	if s.authContinuityEnabled() {
 		s.authState.ProfilesPresent = true
 		if err := writeAccessStateJSON(s.authStatePath(), s.authState, 4096); err != nil {
-			s.markAuthPendingLocked()
+			s.authState.Pending = true
 			s.mu.Unlock()
 			_ = ReleaseUpdateLock(lock)
 			return nil, err
@@ -1371,8 +1363,6 @@ func (s *Server) accessProfileBinding(claims map[string]any) (AccessProfile, str
 
 func (s *Server) readControlProfiles(path string) (map[string]AccessProfile, error) {
 	profiles, err := loadAccessProfilesFile(&s.accessFiles, path, s.now())
-	if err == nil && s.ordered != nil {
-		err = overlayOrdered(s.ordered, "policy", profiles)
-	}
+
 	return profiles, accessStateError("profiles", err)
 }

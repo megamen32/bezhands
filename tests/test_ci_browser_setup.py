@@ -49,7 +49,8 @@ class BrowserSetupTests(unittest.TestCase):
         oauth = next(i for i,s in enumerate(node) if 'oauth_onboarding_run.py' in s.get('run',''))
         self.assertIn('install --with-deps chromium --only-shell', node[oauth-1]['run'])
         self.assertEqual(node[oauth-1]['if'], node[oauth]['if'])
-        self.assertTrue(any('ordered_mesh.py' in s.get('run','') and '--client-access' in s['run'] for s in node))
+        self.assertIn('client_access_run.py', node[oauth]['run'])
+        self.assertFalse(node[oauth].get('continue-on-error', False))
 
     def test_full_check_runs_every_browser_test_and_forbids_skips(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']

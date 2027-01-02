@@ -13,8 +13,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 func TestDirectWriterRecovery(t *testing.T) {
@@ -87,44 +85,6 @@ func TestDirectWriterRecovery(t *testing.T) {
 	}
 }
 
-// A client sends its key to an address from the list, so only a candidate of
-// the signed list gets one in, and only its own.
-func TestOnlySignedCandidatesNameAddressesForClients(t *testing.T) {
-	a, b, c := newExchangeNode(t, "a"), newExchangeNode(t, "b"), newExchangeNode(t, "c")
-	for _, n := range []exchangeNode{a, b, c} {
-		n.cfg.NodePublicURL = "https://" + n.ordered.id + ".example"
-		n.store.BindRoster(func() controlstore.RosterState {
-			return controlstore.RosterState{Serial: 1, Members: map[string]bool{"a": true, "b": true, "c": true}}
-		})
-	}
-	a.membership = &nodeMembershipState{Nodes: map[string]*nodeMember{"mac": {NodeID: "mac", State: nodeStateReady,
-		LeaseExpires: time.Now().Add(time.Hour), Endpoints: []string{"https://mac.example"}}}}
-	var traffic exchangeTraffic
-	meet := func(from exchangeNode, id string, to exchangeNode, name string) {
-		t.Helper()
-		if err := from.exchangeOrdered(t.Context(), id, to.link(name, &traffic)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	meet(a, "b", b, "a")
-	if got := a.memberWriterCandidates(); got != nil {
-		t.Fatalf("c is not heard yet, clients must keep their list: %v", got)
-	}
-	meet(c, "a", a, "c") // the answering side learns the address as well
-	if got := a.memberWriterCandidates(); !slices.Equal(got, []string{"https://a.example", "https://b.example", "https://c.example"}) {
-		t.Fatal(got)
-	}
-	// 1.2.7.8 sends no address. It is heard, and simply absent from the list.
-	b.cfg.NodePublicURL = ""
-	meet(a, "b", b, "a")
-	if got := a.memberWriterCandidates(); !slices.Equal(got, []string{"https://a.example", "https://c.example"}) {
-		t.Fatal(got)
-	}
-	if got := (&Server{}).memberWriterCandidates(); got != nil {
-		t.Fatal(got)
-	}
-}
-
 // The leader may name a new address at any time. It outranks the one the
 // client found by itself, or a planned move would not reach that client.
 func TestAddressFromTheLeaderReplacesTheFoundOne(t *testing.T) {
@@ -142,8 +102,12 @@ func TestAddressFromTheLeaderReplacesTheFoundOne(t *testing.T) {
 	cfg.NodeIdentityFile = filepath.Join(cfg.ConfigDir, "node-identity.json")
 	cfg.AuthMode, cfg.AuthSourceID, cfg.MeshMode = "reader", "home", "standalone"
 	known := []string{"https://a.example", "https://b.example"}
-	if err := os.WriteFile(cfg.NodeIdentityFile, orderedJSON(nodeIdentity{NodeID: "client", NodeKey: "fixture", WriterID: "home",
-		WriterURL: "https://old.example", WriterCandidates: known}), 0600); err != nil {
+	data, err := json.Marshal(nodeIdentity{NodeID: "client", NodeKey: "fixture", WriterID: "home",
+		WriterURL: "https://old.example", WriterCandidates: known})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.NodeIdentityFile, data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	s := New(cfg)
@@ -162,20 +126,5 @@ func TestAddressFromTheLeaderReplacesTheFoundOne(t *testing.T) {
 	// A leader of the previous release sends no list; the saved one stays.
 	if saved := loadNodeIdentityFile(cfg.NodeIdentityFile); saved.WriterURL != moved || !slices.Equal(saved.WriterCandidates, known) {
 		t.Fatalf("%+v", saved)
-	}
-}
-
-// The role came to this node while it was still looking for the former
-// coordinator at the next address.
-func TestNewCoordinatorSurvivesItsOwnSearch(t *testing.T) {
-	writer, _, _, _ := bearerAdmissionNodes(t)
-	orderedMemberFixtureView(t, writer, "member-mesh")
-	if origin, client := writer.memberWriterRoute(http.DefaultClient); origin != "" || client != nil {
-		t.Fatal("the fixture does not lead")
-	}
-	writer.memberCandidate = "https://former.example"
-	writer.membershipMemberTick(http.DefaultClient, false)
-	if writer.memberCandidate != "" {
-		t.Fatal("the coordinator will ask the former one after its own term")
 	}
 }

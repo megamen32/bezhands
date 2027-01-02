@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"encoding/json"
 	"errors"
 	"maps"
 	"path/filepath"
@@ -10,8 +9,6 @@ import (
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
-
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 // Root replaces the sudo password: the owner confirms it with a passkey, most
@@ -215,59 +212,6 @@ func (s rootState) withMode(machine string, mode rootMode, now time.Time) (rootS
 }
 
 // records is the shared form: one record for each mode, grant and device.
-func (s rootState) records() map[string]any {
-	out := map[string]any{}
-	for machine, mode := range s.Modes {
-		out["mode/"+machine] = mode
-	}
-	for id, grant := range s.Grants {
-		out["grant/"+id] = grant
-	}
-	for id, device := range s.Devices {
-		out["device/"+id] = device
-	}
-	return out
-}
-
-// rootStateFromRecords refuses a record it cannot read: guessing a mode could
-// open a machine.
-func rootStateFromRecords(records []controlstore.ControlRecord) (rootState, error) {
-	state := emptyRootState()
-	for _, record := range records {
-		if record.Deleted {
-			continue
-		}
-		var err error
-		switch kind, id := splitRootKey(record.Key); kind {
-		case "mode":
-			var mode rootMode
-			err = json.Unmarshal(record.Value, &mode)
-			state.Modes[id] = mode
-		case "grant":
-			var grant rootGrant
-			err = json.Unmarshal(record.Value, &grant)
-			state.Grants[id] = grant
-		case "device":
-			var device webpush.Subscription
-			err = json.Unmarshal(record.Value, &device)
-			state.Devices[id] = device
-		}
-		if err != nil {
-			return rootState{}, errors.New("root settings cannot be read")
-		}
-	}
-	return state, nil
-}
-
-func splitRootKey(key string) (kind, id string) {
-	for i := range key {
-		if key[i] == '/' {
-			return key[:i], key[i+1:]
-		}
-	}
-	return "", key
-}
-
 func (s *Server) rootAccessPath() string {
 	if s.cfg.ConfigDir == "" {
 		return ""
@@ -278,12 +222,7 @@ func (s *Server) rootAccessPath() string {
 // loadRootState reads the shared records, or the file of a Hub that stands
 // alone. Without either the state lives in memory, as in a test server.
 func (s *Server) loadRootState() (rootState, error) {
-	if s.ordered != nil {
-		if s.ordered.OrderedLwwStore == nil {
-			return rootState{}, errors.New("root settings are not loaded yet")
-		}
-		return rootStateFromRecords(s.ordered.Records(rootAccessDomain))
-	}
+
 	if s.rootAccessPath() == "" {
 		s.root.mu.Lock()
 		defer s.root.mu.Unlock()
@@ -311,9 +250,7 @@ func (s *Server) changeRootState(change func(rootState) (rootState, error)) erro
 	if err != nil {
 		return err
 	}
-	if s.ordered != nil {
-		return writeOrderedChanges(s.ordered, rootAccessDomain, before.records(), after.records())
-	}
+
 	if path := s.rootAccessPath(); path != "" {
 		return writeAccessStateJSON(path, after, rootAccessBytes)
 	}

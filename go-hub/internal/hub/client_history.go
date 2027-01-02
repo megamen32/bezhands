@@ -254,12 +254,8 @@ func (s *Server) exactLocalHistoryReader(name, id string) exactLocalHistoryReade
 		return nil
 	}
 	mode := s.effectiveAuthMode()
-	orderedReader := s.ordered != nil && mode == "reader"
-	standaloneDrainedWriter := draining && s.ordered == nil &&
-		mode == "writer" && s.authInitialized && s.authRuntimeLock != nil &&
-		!s.authState.Pending && !s.authState.ReadOnly && s.authLocalID == h.OwnerID &&
-		pin.ID == s.authLocalID
-	if !orderedReader && !standaloneDrainedWriter {
+	standaloneDrainedWriter := draining && mode == "writer" && s.authInitialized && s.authRuntimeLock != nil && !s.authState.Pending && !s.authState.ReadOnly && s.authLocalID == h.OwnerID && pin.ID == s.authLocalID
+	if !standaloneDrainedWriter {
 		return nil
 	}
 	reader, _ := s.nodeRuntime.(exactLocalHistoryReader)

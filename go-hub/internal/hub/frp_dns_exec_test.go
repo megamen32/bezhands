@@ -45,7 +45,7 @@ print(json.dumps({"ok": True, "values": [pool.read_text()]}))
 	t.Setenv("GPTADMIN_FRP_DNS_NAME", "FRP.relay.test.")
 	t.Setenv("GPTADMIN_FRP_DNS_CREDENTIALS_FILE", "")
 	t.Setenv("FRP_TEST_UNRELATED_SECRET", "fixture")
-	leader := orderedCoordinatorHub(t)
+	leader := membershipWriterNode(t, "relay-owner")
 	leader.cfg.CtlToken = "fixture-owner"
 	granted := membershipHTTP(leader, http.MethodPost, "/admin/api/nodes/grant", "fixture-owner",
 		[]byte(`{"name":"shell:exec-relay","frp_relay_ipv4":"192.0.2.50"}`))

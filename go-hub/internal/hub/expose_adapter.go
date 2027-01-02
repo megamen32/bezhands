@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -74,7 +75,7 @@ func (t *exposeTunnels) close() {
 }
 
 // exposeOpener is "<node>/<process>" for this Hub process.
-func (s *Server) exposeOpener() string { return s.orderedNodeID() + "/" + s.exposeTunnels.opener() }
+func (s *Server) exposeOpener() string { return s.exposureNodeID() + "/" + s.exposeTunnels.opener() }
 
 // publishRoute resolves the publish slot of one machine.
 func (s *Server) publishRoute(target string) string {
@@ -172,4 +173,13 @@ func (s *Server) dropDeadTunnels() {
 		}
 		return nil
 	})
+}
+func (s *Server) exposureNodeID() string {
+	if s.nodeIdentity != nil && s.nodeIdentity.NodeID != "" {
+		return s.nodeIdentity.NodeID
+	}
+	if host, err := os.Hostname(); err == nil && host != "" {
+		return host
+	}
+	return "local"
 }

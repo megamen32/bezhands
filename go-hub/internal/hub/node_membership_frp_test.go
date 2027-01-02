@@ -13,7 +13,7 @@ import (
 
 func TestFRPRelayJoinRecoversPowerDNSFailure(t *testing.T) {
 	t.Setenv("GPTADMIN_FRP_DNS_PROVIDER", "")
-	leader := orderedCoordinatorHub(t)
+	leader := membershipWriterNode(t, "relay-owner")
 
 	var patches atomic.Int32
 	var rrsets []frpDNSRRset
@@ -111,24 +111,6 @@ func TestFRPRelayJoinRecoversPowerDNSFailure(t *testing.T) {
 		t.Fatalf("heartbeat: HTTP %d: %s, patches=%d", heartbeat.Code, heartbeat.Body, patches.Load())
 	}
 
-}
-
-func TestFRPRelayJoinRequiresCoordinator(t *testing.T) {
-	writer := membershipWriterNode(t, "frp-writer")
-	response := membershipHTTP(writer, http.MethodPost, "/admin/api/nodes/grant", "fixture-owner",
-		[]byte(`{"name":"shell:frp-member","frp_relay_ipv4":"127.0.0.22"}`))
-	if response.Code != http.StatusOK {
-		t.Fatalf("grant HTTP %d", response.Code)
-	}
-	var grant struct{ Grant string }
-	if json.Unmarshal(response.Body.Bytes(), &grant) != nil || grant.Grant == "" {
-		t.Fatal("missing grant")
-	}
-	payload := membershipJoin(t, writer, grant.Grant, strings.Repeat("ab", 16), strings.Repeat("cd", 32),
-		"shell:frp-member", "http://127.0.0.22")
-	if payload["__status"] != http.StatusServiceUnavailable || payload["detail"] != errFRPJoinLeader.Error() {
-		t.Fatalf("unexpected response outside the coordinator: %v", payload)
-	}
 }
 
 func TestFRPPowerDNSAPITransport(t *testing.T) {

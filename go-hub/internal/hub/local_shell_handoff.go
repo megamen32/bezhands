@@ -37,13 +37,22 @@ func (s *Server) localShellEligibleLocked(target string) bool {
 	if agent == nil || agent.Status == "disabled" || agent.Status == "awaiting_approval" || !truthyAny(agent.Meta["approved"]) {
 		return false
 	}
+	pin := s.localShellIdentityLocked(target)
+	if pin == nil {
+		return false
+	}
 	owner, err := s.executorEnrollmentLocked(target)
-	return err == nil && owner != nil && owner.bound() && owner.NodeID == s.localExecutorAuthorityID() && owner.State != nodeStateDraining
+	if err != nil {
+		return false
+	}
+	if owner == nil {
+		return s.servesExecutorQueues()
+	}
+	return owner.bound() && owner.matches(pin.ID, pin.Fingerprint) && owner.State != nodeStateDraining &&
+		(owner.NodeID == s.selfNodeIDLocked() || (!owner.voter && owner.NodeID == pin.ID))
 }
 
-// Move the majority/term fence to the admission of an exact addressable
-// command. Its publishing transaction still binds any cross-Hub retry key.
-// Only this live task owner holds the inputs and can hand them to its executor.
+// Bind admission and retries to the exact executor that owns the command.
 func (s *Server) fenceLocalShellHandoffLocked(r *http.Request, target string, job *shellJob) error {
 	if offlineShellMCP(r) {
 		return s.fenceMemberOfflineShellLocked(r, target, job)

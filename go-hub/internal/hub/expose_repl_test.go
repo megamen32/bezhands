@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/megamen32/gptadmin/go-hub/internal/hub/controlstore"
 )
 
 // Without a mesh the store stays a plain local file (fail-open) and a stored
@@ -33,8 +31,8 @@ func TestExposeStoreBaseDomainFromState(t *testing.T) {
 	exposeBaseFromState.Store("")
 }
 
-// Use the real local/ordered persistence paths with an isolated process cache.
-func configureExposeBaseDomainTest(t *testing.T, s *Server, mode string) string {
+// Use the real local persistence path with an isolated process cache.
+func configureExposeBaseDomainTest(t *testing.T, s *Server) string {
 	t.Helper()
 	t.Setenv("GPTADMIN_EXPOSE_BASE_DOMAIN", "")
 	previous, _ := exposeBaseFromState.Load().(string)
@@ -43,23 +41,14 @@ func configureExposeBaseDomainTest(t *testing.T, s *Server, mode string) string 
 	root := t.TempDir()
 	writeDir := filepath.Join(root, "store")
 	s.exposures.path = filepath.Join(writeDir, "exposures.json")
-	if mode == "ordered" {
-		store, err := controlstore.OpenOrderedLwwStore(filepath.Join(writeDir, "ordered.json"), "n1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.ordered = &orderedControl{OrderedLwwStore: store, id: "n1"}
-		s.exposures.srv = s
-		s.exposures.path = filepath.Join(root, "local-exposures.json")
-	}
 	return writeDir
 }
 
 func TestExposeFirstCreateUsesBaseDomain(t *testing.T) {
-	for _, mode := range []string{"local", "ordered"} {
+	for _, mode := range []string{"local"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _, port := exposeFixture(t)
-			configureExposeBaseDomainTest(t, s, mode)
+			configureExposeBaseDomainTest(t, s)
 			for _, domain := range []string{"first.example.test", "changed.example.test"} {
 				out := exposeCreate(t, s, port, map[string]any{"base_domain": domain, "private": false})
 				link := out["url"].(string)
@@ -75,10 +64,10 @@ func TestExposeFirstCreateUsesBaseDomain(t *testing.T) {
 }
 
 func TestExposeStorePublishesBaseDomainAfterUpdate(t *testing.T) {
-	for _, mode := range []string{"local", "ordered"} {
+	for _, mode := range []string{"local"} {
 		t.Run(mode, func(t *testing.T) {
 			s := &Server{}
-			configureExposeBaseDomainTest(t, s, mode)
+			configureExposeBaseDomainTest(t, s)
 			for _, domain := range []string{"first.example.test", "changed.example.test"} {
 				if err := s.exposures.update(func(state *exposeState) error {
 					state.BaseDomain = domain
@@ -95,10 +84,10 @@ func TestExposeStorePublishesBaseDomainAfterUpdate(t *testing.T) {
 }
 
 func TestExposeFailedWriteKeepsBaseDomain(t *testing.T) {
-	for _, mode := range []string{"local", "ordered"} {
+	for _, mode := range []string{"local"} {
 		t.Run(mode, func(t *testing.T) {
 			s := &Server{}
-			writeDir := configureExposeBaseDomainTest(t, s, mode)
+			writeDir := configureExposeBaseDomainTest(t, s)
 			exposeBaseFromState.Store("previous.example.test")
 			err := s.exposures.update(func(state *exposeState) error {
 				state.BaseDomain = "uncommitted.example.test"
@@ -120,7 +109,7 @@ func TestExposeFailedWriteKeepsBaseDomain(t *testing.T) {
 }
 
 func TestExposeIngressRestoresDomainAfterRestart(t *testing.T) {
-	for _, mode := range []string{"local", "ordered"} {
+	for _, mode := range []string{"local"} {
 		for _, private := range []bool{false, true} {
 			name := mode + "/public"
 			if private {
@@ -128,7 +117,7 @@ func TestExposeIngressRestoresDomainAfterRestart(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				s, _, port := exposeFixture(t)
-				writeDir := configureExposeBaseDomainTest(t, s, mode)
+				configureExposeBaseDomainTest(t, s)
 				out := exposeCreate(t, s, port, map[string]any{
 					"base_domain": "saved.example.test", "private": private,
 				})
@@ -138,13 +127,6 @@ func TestExposeIngressRestoresDomainAfterRestart(t *testing.T) {
 				// view/list/create call may warm the cache before ingress.
 				reopened := &Server{cfg: s.cfg, localExecutors: s.localExecutors}
 				reopened.exposures = exposeStore{path: s.exposures.path, srv: reopened}
-				if mode == "ordered" {
-					store, err := controlstore.OpenOrderedLwwStore(filepath.Join(writeDir, "ordered.json"), "n1")
-					if err != nil {
-						t.Fatal(err)
-					}
-					reopened.ordered = &orderedControl{OrderedLwwStore: store, id: "n1"}
-				}
 				exposeBaseFromState.Store("")
 				t.Cleanup(func() { reopened.stopExposeRun(id) })
 
@@ -169,16 +151,13 @@ func TestExposeIngressRestoresDomainAfterRestart(t *testing.T) {
 }
 
 func TestExposeColdIngressPreservesHostRoutingWithoutWritingState(t *testing.T) {
-	for _, mode := range []string{"local", "ordered"} {
+	for _, mode := range []string{"local"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _, port := exposeFixture(t)
-			writeDir := configureExposeBaseDomainTest(t, s, mode)
+			configureExposeBaseDomainTest(t, s)
 			out := exposeCreate(t, s, port, map[string]any{"base_domain": "saved.example.test"})
 			link, _ := url.Parse(out["url"].(string))
 			persistedPath := s.exposures.path
-			if mode == "ordered" {
-				persistedPath = filepath.Join(writeDir, "ordered.json")
-			}
 			before, err := os.ReadFile(persistedPath)
 			if err != nil {
 				t.Fatal(err)
@@ -189,13 +168,6 @@ func TestExposeColdIngressPreservesHostRoutingWithoutWritingState(t *testing.T) 
 			}
 			reopened := &Server{cfg: s.cfg, localExecutors: s.localExecutors}
 			reopened.exposures = exposeStore{path: s.exposures.path, srv: reopened}
-			if mode == "ordered" {
-				store, err := controlstore.OpenOrderedLwwStore(persistedPath, "n1")
-				if err != nil {
-					t.Fatal(err)
-				}
-				reopened.ordered = &orderedControl{OrderedLwwStore: store, id: "n1"}
-			}
 			for _, host := range []string{
 				"hub.test", "saved.example.test", "preview.saved.example.test",
 				"a." + link.Host, strings.Replace(link.Host, ".saved.example.test", ".foreign.test", 1),
@@ -217,11 +189,6 @@ func TestExposeColdIngressPreservesHostRoutingWithoutWritingState(t *testing.T) 
 			}
 			if string(after) != string(before) || !afterInfo.ModTime().Equal(beforeInfo.ModTime()) {
 				t.Fatal("host classification rewrote durable exposure state")
-			}
-			if mode == "ordered" {
-				if _, err := os.Stat(reopened.exposures.path); !os.IsNotExist(err) {
-					t.Fatalf("host classification materialized a local exposure file: %v", err)
-				}
 			}
 			for _, host := range []string{
 				"1-missing-aaaaaaaaaaaa.saved.example.test",

@@ -27,12 +27,7 @@ def main(node, executor, *, include_jobs=True):
     with tempfile.TemporaryDirectory(prefix="client-access-", dir=node.parent) as tmp, sync_playwright() as pw, ExitStack() as stack:
         root = Path(tmp)
         hub = Hub(stack, root, "access-primary", node)
-        ordered_config = hub.path / "ordered.json"
-        ordered_config.write_text(json.dumps({"node_id": hub.name}))
-        ordered_config.chmod(0o600)
-        hub.env.update(GPTADMIN_MESH_MODE="ordered", GPTADMIN_NODE_PEERS="{}",
-                       GPTADMIN_ORDERED_CONFIG_FILE=str(ordered_config))
-        password = secret()
+        hub.env.update(GPTADMIN_MESH_MODE="off", GPTADMIN_NODE_PEERS="{}")
         hub.env.update(ADMIN_PASSWORD=password, GPTADMIN_AUTH_MODE="writer",
                        GPTADMIN_PUBLIC_DIR=str(node.parent.parent / "public"), SHELLMCP_INSPECT_ROOTS=str(root))
         callback = hub.origin + "/connect/callback"
@@ -40,7 +35,6 @@ def main(node, executor, *, include_jobs=True):
         (hub.path / "oauth_clients_state.json").write_text(json.dumps({"clients": {
             legacy: {"role": "client", "redirect_uris": [callback], "created_at": int(time.time())}}}))
         hub.start()
-        wait("standalone ordered writer", lambda: hub.api("/healthz").get("role") == "writer")
         worker = hub.worker(root, "access-worker", executor)
         private = root / "reviewed"
         private.mkdir()

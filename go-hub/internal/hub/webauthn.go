@@ -129,9 +129,7 @@ func saveWebAuthnState(path string, state webAuthnState) error {
 }
 
 func (s *Server) saveWebAuthnState(state webAuthnState) error {
-	if err := s.confirmAuthorityImage("webauthn", state); err != nil {
-		return fmt.Errorf("confirm WebAuthn credentials: %w", err)
-	}
+
 	return saveWebAuthnState(s.webauthnPath, state)
 }
 

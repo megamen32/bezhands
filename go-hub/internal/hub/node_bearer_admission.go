@@ -128,9 +128,7 @@ func (s *Server) nodeBearerAdmissionHTTP(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 401, map[string]any{"detail": "node credential required", "next_step": secretCredentialHint})
 		return
 	}
-	waitForLease := s.ordered != nil && (member.State == nodeStateOffline ||
-		(member.State == nodeStateReady && !member.LeaseExpires.After(s.now())))
-	if !waitForLease && (member.State != nodeStateReady || !member.LeaseExpires.After(s.now())) {
+	if member.State != nodeStateReady || !member.LeaseExpires.After(s.now()) {
 		writeJSON(w, 403, map[string]any{"detail": "ready enrolled node required"})
 		return
 	}
@@ -164,30 +162,7 @@ func (s *Server) nodeBearerAdmissionHTTP(w http.ResponseWriter, r *http.Request)
 	}
 	// Leases are local to each writer. Wait inside the bounded admission pool
 	// for this member's heartbeat, never borrowing the previous writer's lease.
-	if waitForLease {
-		ctx, cancel := context.WithTimeout(r.Context(), orderedIngressBudget)
-		defer cancel()
-		for delay := 25 * time.Millisecond; ; delay = min(delay*2, 200*time.Millisecond) {
-			select {
-			case <-ctx.Done():
-				writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "member heartbeat pending"})
-				return
-			case <-time.After(delay):
-			}
-			fresh := s.nodeMemberAuth(r)
-			if fresh == nil || fresh.NodeID != member.NodeID || (fresh.State != nodeStateReady && fresh.State != nodeStateOffline) {
-				writeJSON(w, http.StatusForbidden, map[string]any{"detail": "ready enrolled node required"})
-				return
-			}
-			if fresh.State == nodeStateReady && fresh.LeaseExpires.After(s.now()) {
-				break
-			}
-		}
-		if s.effectiveAuthMode() != "writer" {
-			writeJSON(w, http.StatusConflict, map[string]any{"detail": "writer required"})
-			return
-		}
-	}
+
 	data, status := s.nodeBearerAdmissionResult(r, input.Token)
 	if status != http.StatusOK {
 		writeJSON(w, status, map[string]any{"detail": "scoped writer bearer admission rejected or unavailable"})
@@ -235,7 +210,7 @@ func (s *Server) nodeBearerAdmissionResult(r *http.Request, token string) ([]byt
 	}
 	// Match the exact control snapshot sent to readers, which intentionally
 	// excludes legacy/control credentials even when the writer retains them.
-	authorityDigest := slot.memberDigest(s.memberControlSourceID(s.authLocalID), s.cfg.CtlToken)
+	authorityDigest := slot.memberDigest(s.authLocalID, s.cfg.CtlToken)
 	origin := s.cfg.PublicOrigin
 	if origin == "" {
 		return nil, http.StatusServiceUnavailable
@@ -268,7 +243,7 @@ func (s *Server) nodeBearerAdmissionResult(r *http.Request, token string) ([]byt
 	if currentErr != nil {
 		return nil, http.StatusServiceUnavailable
 	}
-	writerID := s.memberControlSourceID(s.authLocalID)
+	writerID := s.authLocalID
 	if current.memberDigest(writerID, s.cfg.CtlToken) != authorityDigest {
 		return nil, http.StatusServiceUnavailable
 	}

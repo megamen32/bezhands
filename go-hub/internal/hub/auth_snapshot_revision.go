@@ -54,7 +54,7 @@ func (s *Server) unchangedWriterControlBundle() (authSnapshot, bool) {
 	if err != nil {
 		return authSnapshot{}, false
 	}
-	bundle, ok := unchangedControlBundle(before, s.observeControlState(), slot, s.authLocalID, s.orderedControlSourceID(slot.bundle.WriterID))
+	bundle, ok := unchangedControlBundle(before, s.observeControlState(), slot, s.authLocalID, slot.bundle.WriterID)
 	if !ok {
 		return authSnapshot{}, false
 	}
@@ -83,15 +83,12 @@ func (s *Server) numberOwnRightsLocked() (authSnapshot, error) {
 	if bundle.WriterID != s.authLocalID || bundle.Generation == 0 {
 		return authSnapshot{}, errors.New("invalid writer auth identity")
 	}
-	bundle.WriterID = s.orderedControlSourceID(bundle.WriterID)
 	if authSnapshotDigest(bundle) != s.authState.Digest || toolSwitchDigest(bundle) != s.authState.ToolSwitchDigest {
 		if bundle.Generation == math.MaxUint64 {
 			return authSnapshot{}, errors.New("auth generation exhausted")
 		}
-		commit := s.startAuthorityChange(false)
-		bundle.Generation = s.ownGenerationLocked(bundle.Generation + 1)
+		bundle.Generation = bundle.Generation + 1
 		next := s.authState
-		next.TakenOver = false
 		next.Generation = bundle.Generation
 		next.Digest = authSnapshotDigest(bundle)
 		next.ToolSwitchDigest = toolSwitchDigest(bundle)
@@ -102,10 +99,9 @@ func (s *Server) numberOwnRightsLocked() (authSnapshot, error) {
 		if err := s.validateAuthSnapshot(clean); err != nil {
 			return authSnapshot{}, accessStateError("snapshot", err)
 		}
-		if err := s.finishAuthorityChangeLocked(commit, s.authState, next); err != nil {
+		if err := s.writeAuthStateLocked(next); err != nil {
 			return authSnapshot{}, err
 		}
-		s.publishAdmissionLocked()
 	}
 	s.excludeSnapshotControlCredentials(&bundle)
 	return bundle, nil

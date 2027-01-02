@@ -19,6 +19,7 @@ import (
 )
 
 type nativeAdmission struct {
+	addressed   bool
 	command     originalenvelope.NativeCommand
 	version     uint64
 	job         string

@@ -185,11 +185,8 @@ def stand(node, client, dist, root, *, neutral_names=False):
         public = root / "public"
         public.mkdir()
         shutil.copytree(dist, public / "admin")
-        config = hub.path / "ordered.json"
-        config.write_text(json.dumps({"node_id": hub.name}))
-        config.chmod(0o600)
         site, certificate = serve(stack, root, int(hub.env["GPTADMIN_HUB_PORT"]))
-        hub.env.update(PUBLIC_ORIGIN=site, GPTADMIN_MESH_MODE="ordered", GPTADMIN_NODE_PEERS="{}", GPTADMIN_ORDERED_CONFIG_FILE=str(config),
+        hub.env.update(PUBLIC_ORIGIN=site, GPTADMIN_MESH_MODE="off", GPTADMIN_NODE_PEERS="{}",
                        GPTADMIN_AUTH_MODE="writer", ADMIN_PASSWORD=PASSWORD, GPTADMIN_PUBLIC_DIR=str(public), LANG="C.UTF-8")
         # All programs here share one computer. Give each its own, so that the panel
         # shows several machines, except for the second client of the hub's machine.
@@ -200,7 +197,6 @@ def stand(node, client, dist, root, *, neutral_names=False):
         computers["home-server-admin"] = computers["home-server"]
         hub.env["GPTADMIN_MACHINE_ID_FILE"] = str(computers["home-server"])
         hub.start()
-        wait("writer", lambda: hub.api("/healthz").get("role") == "writer")
         workers = [hub.worker(root, name, client) for name in ("macbook", "build-server", "old-laptop", "home-server-admin")]
         for worker in workers:  # the fixture default is silent clients; a panel shows living ones
             worker.stop()

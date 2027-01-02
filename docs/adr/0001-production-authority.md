@@ -1,6 +1,6 @@
 # Production authority: Order It ID
 
-**Status:** Accepted. Raft, which this decision set aside, was removed in 1279.
+**Status:** Historical, applies through 1280 only. Superseded by [ADR 0006](0006-executor-authority.md). Raft was removed in 1279.
 
 ## Decision
 

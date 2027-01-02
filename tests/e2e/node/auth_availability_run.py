@@ -32,16 +32,11 @@ def main(binary):
         hub = Hub(stack, root, "availability-node", binary)
         password, client = secret(), "availability-legacy"
         callback = hub.origin + "/connect/callback"
-        ordered_config = hub.path / "ordered.json"
-        ordered_config.write_text(json.dumps({"node_id": hub.name}))
-        ordered_config.chmod(0o600)
         hub.env.update(ADMIN_PASSWORD=password, GPTADMIN_AUTH_MODE="writer", MCP_RESOURCE=hub.origin,
-                       GPTADMIN_MESH_MODE="ordered", GPTADMIN_NODE_PEERS="{}",
-                       GPTADMIN_ORDERED_CONFIG_FILE=str(ordered_config))
+                       GPTADMIN_MESH_MODE="off", GPTADMIN_NODE_PEERS="{}")
         (hub.path / "oauth_clients_state.json").write_text(json.dumps({"clients": {
             client: {"role": "client", "redirect_uris": [callback], "created_at": int(time.time())}}}))
         hub.start()
-        wait("standalone ordered writer", lambda: hub.api("/healthz").get("role") == "writer")
         pid = hub.proc.pid
         opener = build_opener(NoRedirect())
 

@@ -45,7 +45,7 @@ func buildEnv(l layout, env map[string]string, o *setupOptions) map[string]strin
 	defaultUser(out)
 	if o.role == "node" {
 		out["INSTALL_HUB"], out["INSTALL_SHELLMCP"] = "true", "false"
-		set("GPTADMIN_MESH_MODE", "ordered")
+		set("GPTADMIN_MESH_MODE", "off")
 		set("GPTADMIN_INSTRUCTION_EDITION", "bezhands")
 		set("GPTADMIN_PUBLIC_DIR", l.publicDir())
 		set("ADMIN_PASSWORD", randomHex(16))

@@ -23,34 +23,6 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 )
 
-func TestCandidateDuringElection(t *testing.T) {
-	s := ingressServer(t, &ingressMesh{coordinator: "b", roster: ingressRoster}, "c", 7)
-	s.localExecutors = map[string]map[string]string{"shell:c": {"server_id": "id", "public_key": "key", "fingerprint": "pin"}}
-	s.localExecutorTokens = map[string]string{"shell:c": "local"}
-	if w := admit(s, "/register"); w.Code != 403 || w.Header().Get("X-GPTAdmin-Writer-Reason") == "" {
-		t.Fatal("isolated candidate must refuse registration with a reason")
-	}
-	for _, tc := range []struct {
-		path, body string
-		want       int
-	}{
-		{"/mcp", `{"method":"tools/call","params":{"name":"exec","arguments":{}}}`, 204},
-		{"/mcp", `{"method":"tools/call","params":{"name":"job","arguments":{"id":"x"}}}`, 204},
-		{"/mcp-relay/call", `{"target":"shell:c","tool":"shell_exec","arguments":{"argv":["true"]}}`, 204},
-		{"/mcp-relay/call", `{"target":"shell:c","tool":"shell_exec","arguments":{}}`, 503},
-		{"/mcp", `{"method":"tools/call","params":{"name":"approve_pending_server"}}`, 503},
-		{"/register", `{}`, 503},
-	} {
-		r := httptest.NewRequest("POST", "https://hub.example"+tc.path, strings.NewReader(tc.body))
-		r.Header.Set("X-GPTAdmin-Expected-Writer", "independent")
-		w := httptest.NewRecorder()
-		s.withLocalIngressReadiness(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })).ServeHTTP(w, r)
-		if w.Code != tc.want || tc.want == 503 && !strings.Contains(w.Body.String(), "reason") {
-			t.Errorf("%s: %d %s", tc.path, w.Code, w.Body.String())
-		}
-	}
-}
-
 func TestOriginDNSRenewal(t *testing.T) {
 	dir := t.TempDir()
 	hook := dir + "/dns"

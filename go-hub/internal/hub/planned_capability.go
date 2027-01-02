@@ -111,63 +111,14 @@ func (s *Server) plannedCapabilityHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) servingPlannedCapability(ctx context.Context) (plannedCapabilityIdentity, bool) {
 	id := plannedCapabilityIdentity{PID: os.Getpid(), Invocation: os.Getenv("INVOCATION_ID"), Commit: GitCommit, Build: BuildVersion}
-	if s.ordered == nil || s.ordered.mesh == nil || s.cfg.AuthMode != "reader" {
-		return id, false
-	}
+
+	return id, false
+
 	// No fallback to a cached file for this proof: the status must come from
 	// the current local observer over the existing authenticated mesh daemon.
-	bounded, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
-	defer cancel()
-	status, err := s.ordered.mesh.Status(bounded)
-	if err != nil || status == nil {
-		return id, false
-	}
-	var view meshRoleView
-	if json.Unmarshal(status["owners"], &view.Roles) != nil {
-		return id, false
-	}
-	id.Coordinator = view.Roles["coordinator"].Owner
-	if id.Coordinator == "" || id.Coordinator == s.ordered.id {
-		return id, false
-	}
-	s.authMu.RLock()
-	state := s.authState
-	initialized := s.authInitialized
-	s.authMu.RUnlock()
-	if !initialized || state.Pending || !state.ReadOnly || state.WriterID == "" {
-		return id, false
-	}
-	id.Generation = state.Generation
-	name, localID, fingerprint := s.memberLocalExecutorIdentity()
-	s.mu.Lock()
-	id.Node = s.selfNodeIDLocked()
-	writer, _ := s.writerHeartbeatContextLocked()
-	_, compiled := s.nodeRuntime.(exactLocalHistoryReader)
-	s.mu.Unlock()
-	if name == "" || localID == "" || fingerprint == "" || !compiled || writer != state.WriterID {
-		return id, false
-	}
+
 	// Ordered mode always requires its live verified daemon above plus
 	// the authenticated membership pin and lease below. Deployments with
 	// the additional route verifier must also pass that verifier.
-	if s.meshCoreErr != nil || (s.meshCore != nil && s.meshCore.Verify(bounded, strings.TrimPrefix(name, "shell:")) != nil) {
-		return id, false
-	}
-	s.membershipMu.Lock()
-	defer s.membershipMu.Unlock()
-	enrolled := s.membershipView
-	now := s.now()
-	if enrolled == nil || enrolled.WriterID != writer || enrolled.FetchedAt.After(now) ||
-		!enrolled.FetchedAt.Add(nodeLeaseTTL).After(now) {
-		return id, false
-	}
-	for _, member := range enrolled.Nodes {
-		if member != nil && member.NodeID == id.Node && member.Name == name && member.LocalID == localID &&
-			member.LocalFingerprint == fingerprint && member.LeaseExpires.After(now) &&
-			(member.State == nodeStateReady || member.State == nodeStateDraining) &&
-			containsString(member.Capabilities, "executor") && member.OutboundWS {
-			return id, true
-		}
-	}
-	return id, false
+
 }

@@ -14,7 +14,7 @@ func TestLegacyHeartbeatWithoutPhysicalID(t *testing.T) {
 	s := New(Config{ConfigDir: t.TempDir()})
 	defer s.Close()
 	network := "test-network"
-	s.controlSource.Store(&network)
+	s.localExecutors = map[string]map[string]string{"shell:local": {"server_id": network}}
 	w := httptest.NewRecorder()
 	s.heartbeat(w, httptest.NewRequest("POST", "/heartbeat", strings.NewReader(`{"name":"legacy","build_version":1278}`)))
 	if w.Code != 200 || w.Header().Get(machineid.NetworkHeader) != network {
@@ -67,7 +67,7 @@ func TestAdminMachineMultipleInstallationsAcrossHostnameRename(t *testing.T) {
 	}
 	root := t.TempDir()
 	hub := New(Config{CtlToken: "compact-admin", ConfigDir: filepath.Join(root, "hub")})
-	hub.controlSource.Store(&network)
+	hub.authLocalID = network
 	defer hub.Close()
 	type identities struct {
 		machine   [2]string

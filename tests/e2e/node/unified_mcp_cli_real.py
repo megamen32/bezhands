@@ -142,19 +142,6 @@ class Consumer:
             assert response.status in (200, 204, 404), "consumer close rejected"
 
 
-def wait_for_writer(node):
-    def ready():
-        health = node.api("/healthz")
-        ordered = health.get("ordered") or {}
-        return (health.get("ok") is True and health.get("mesh_mode") == "ordered"
-                and health.get("role") == "writer"
-                and health.get("node_id") == node.name
-                and health.get("writer_id") == node.name
-                and ordered.get("observer") == "none"
-                and ordered.get("writable") is True)
-    wait(node.name + " isolated authority writer", ready)
-
-
 def run(binary, cli, scratch, evidence, *, guided=False):
     with TemporaryDirectory(prefix="unified-mcp-cli-real-", dir=scratch) as temporary, ExitStack() as stack:
         root = Path(temporary).resolve()
@@ -162,15 +149,8 @@ def run(binary, cli, scratch, evidence, *, guided=False):
         parent = Hub(stack, root, "cli-parent", binary)
         upstream = Hub(stack, root, "cli-upstream", binary)
         for node in (parent, upstream):
-            # Packaged Nodes include mesh observers; explicitly configure the
-            # supported standalone ordered store for these independent writers.
-            # This avoids auto-enrolling the disposable fixtures into a mesh.
-            ordered_config = node.path / "ordered.json"
-            ordered_config.write_text(json.dumps({"node_id": node.name}) + "\n")
-            ordered_config.chmod(0o600)
             node.env.update(GPTADMIN_AUTH_MODE="writer", GPTADMIN_NODE_PEERS="{}",
-                            GPTADMIN_MESH_MODE="ordered",
-                            GPTADMIN_ORDERED_CONFIG_FILE=str(ordered_config),
+                            GPTADMIN_MESH_MODE="off",
                             SHELL_HOST="127.0.0.1", SHELL_PORT="0",
                             HB_INTERVAL_S="1", POLL_INTERVAL_S="1",
                             GOMAXPROCS="2", ROOTD_AUTO_UPDATE="0",
@@ -182,11 +162,6 @@ def run(binary, cli, scratch, evidence, *, guided=False):
         parent.start()
         original_pid = parent.proc.pid
         evidence.passed("two real candidate Node processes")
-        evidence.phase = "verify isolated authority writers"
-        for node in (parent, upstream):
-            wait_for_writer(node)
-        evidence.passed("explicit standalone ordered writers verified by real health readback")
-
         evidence.phase = "create isolated profile and upstream credential"
         profile_id = "cli-acceptance-owner"
         parent.api("/admin/api/access-profiles/" + profile_id,
@@ -327,7 +302,6 @@ for line in sys.stdin:
         evidence.phase = "persistence through actual process restart"
         parent.stop()
         parent.start()
-        wait_for_writer(parent)
         assert parent.proc.pid != original_pid
         command("status", ref)
         persistent = next(item for item in native_call(parent, "mcp_manage", {"action": "list"})["agents"]

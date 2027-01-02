@@ -35,6 +35,15 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) > 1 && os.Args[1] == "executor-relay" {
+		if len(os.Args) != 2 {
+			log.Fatal("usage: gptadmin-node executor-relay (set BEZHANDS_EXECUTOR_RELAYS)")
+		}
+		if err := node.RunExecutorRelay(ctx, os.Getenv("BEZHANDS_EXECUTOR_RELAYS")); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--mesh-pair" {
 		if err := meshPair(ctx, os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			if len(os.Args) > 4 && os.Args[4] == "json" {
@@ -67,6 +76,10 @@ func main() {
 		}
 		return
 	}
+	cfg := hub.FromEnv()
+	if err := cfg.CheckStandaloneAuthority(); err != nil {
+		log.Fatal(err)
+	}
 	if err := shell.EnableNodeBudget(); err != nil {
 		log.Fatalf("configure Node resource budget: %v", err)
 	}
@@ -92,7 +105,6 @@ func main() {
 			}
 		}()
 	}
-	cfg := hub.FromEnv()
 	if len(os.Args) > 1 && os.Args[1] == "provision-sequence" {
 		if len(os.Args) != 3 {
 			log.Fatal("usage: gptadmin-node provision-sequence SIGNED_MANIFEST")
@@ -104,19 +116,8 @@ func main() {
 	}
 	executor := shell.FromEnv()
 	executor = applyExecutorDefaults(cfg, executor)
-	maintain := node.StartLegacyClientRetirement
-	if socket, err := hub.StartOrderedLeaf(ctx, cfg); err != nil {
-		log.Fatal(err)
-	} else if socket != "" {
-		live := shell.New(executor)
-		defer live.Close()
-		closeDirect, err := startDirect(ctx, live, executor, cfg.ConfigDir, hub.LeafService, socket)
-		if err != nil {
-			log.Fatal(err)
-		}
-		defer closeDirect()
-		<-ctx.Done()
-		return
+	if os.Getenv("BEZHANDS_EXECUTOR_RELAYS") != "" {
+		log.Fatal("BEZHANDS_EXECUTOR_RELAYS belongs to the dedicated gptadmin-node executor-relay process")
 	}
 	listener, activated, err := hub.AdoptSystemdTCPListener()
 	if err != nil {
@@ -147,7 +148,7 @@ func main() {
 			return startDirect(ctx, live, executor, cfg.ConfigDir, service, os.Getenv("GPTADMIN_MESH_CORE_SOCKET"))
 		}
 	}
-	if err := node.RunWithDirect(ctx, listener, activated, cfg, executor, start, maintain); err != nil {
+	if err := node.RunWithDirect(ctx, listener, activated, cfg, executor, start, node.StartLegacyClientRetirement); err != nil {
 		log.Fatal(err)
 	}
 }

@@ -3499,66 +3499,15 @@ def verified_membership(tool, path, pin):
         raise PreflightError('invalid verified ordered roster') from exc
 
 
-def preflight_ordered_upgrade(slot, config, env, invitation=None, supplied_pin=None):
-    if env.get('GPTADMIN_MESH_MODE', 'ordered') != 'ordered':
-        if invitation is not None:
-            raise PreflightError('ordered invitation requires ordered mode')
-        return
-    settings = Path(env.get('GPTADMIN_ORDERED_CONFIG_FILE') or config / 'ordered.json')
-    for variable, name in (('GPTADMIN_MESHD_BIN', 'meshd'), ('GPTADMIN_MESH_NODE_BIN', 'mesh-node'),
-                           ('GPTADMIN_MESH_ROSTER_BIN', 'mesh-roster')):
-        if env.get(variable) and Path(env[variable]) != slot.parent.parent / 'current' / 'bin' / name:
-            raise PreflightError(f'{variable} bypasses the managed Full release; remove the override')
-    if not os.path.lexists(settings) and not os.path.lexists(config / 'ordered-mesh') and invitation is None:
-        if env.get('GPTADMIN_ORDERED_CONFIG_FILE') or env.get('GPTADMIN_ORDERED_INVITATION'):
-            raise PreflightError('configured ordered installation is missing; restore it before upgrading')
-        return
-    for name in ORDERED_PACKAGE_FILES:
-        verify_elf_binary(slot / name)
-    tool = slot / 'bin/mesh-roster'
-    pin, key, node_id, installed = ordered_installation(config, supplied_pin, env)
-    if not pin or (installed is None and (invitation is None or os.path.lexists(settings))):
-        raise PreflightError('restore the installed ordered observer and independent domain pin before upgrading')
-    old = None
-    if installed:
-        cfg, source, observer = installed
-        if not cfg.get('observer_config'):
-            raise PreflightError('external ordered observer has no managed observer configuration')
-        if not all(isinstance(observer.get(k), str) and observer[k] for k in ('key_path', 'roster_file', 'roster_cache')):
-            raise PreflightError('ordered upgrade requires explicit key, signed roster and cache paths')
-        if installed_public_key(tool, key) != node_id:
-            raise PreflightError('installed ordered key differs from configured node identity')
-        path, cache = Path(observer['roster_file']), Path(observer['roster_cache'])
-        floor = source.with_name('roster.confirmed.json')
-        if len({p.resolve() for p in (path, cache, floor)}) != 3:
-            raise PreflightError('ordered roster, cache and confirmation must be distinct')
-        old = verified_membership(tool, path, pin)
-        if not any(row['node_id'] == node_id for row in old['nodes']) and invitation is None:
-            raise PreflightError('installed identity is absent from signed ordered membership')
-        for prior in (cache, floor):
-            if os.path.lexists(prior):
-                evidence = verified_membership(tool, prior, pin)
-                if evidence['domain_id'] != old['domain_id']:
-                    raise PreflightError('installed ordered cache belongs to a different domain')
-        # The Hub migrates under its publication lock. Readers recover the signed
-        # revision over enrolled transports; never publish a local candidate list.
-        signer = path.with_name('domain.key')
-        if 'version' in old and os.path.lexists(signer) and installed_public_key(tool, signer) != pin:
-            raise PreflightError('legacy ordered signer differs from independently pinned domain')
-    if invitation is not None:
-        try:
-            invite = json.loads(invitation)
-            if ordered_key(invite['domain_pubkey']) != pin:
-                raise PreflightError('ordered invitation differs from independently pinned domain')
-            with tempfile.TemporaryDirectory(prefix='node-invitation-') as tmp:
-                signed = Path(tmp) / 'signed.json'
-                signed.write_text(json.dumps(invite['envelope']))
-                new = verified_membership(tool, signed, pin)
-        except (ValueError, KeyError, TypeError) as exc:
-            raise PreflightError('invalid signed ordered invitation') from exc
-        if (new.get('format') != 'mesh-roster/2' or (old and old['domain_id'] != new['domain_id'])
-                or (node_id and not any(row['node_id'] == node_id for row in new['nodes']))):
-            raise PreflightError('expected a signed v2 invitation for this domain and identity')
+def preflight_executor_authority(config: Path, env: dict, invitation=None, supplied_pin=None):
+    if (env.get('GPTADMIN_MESH_MODE', '').strip().lower() in {'ordered', 'raft'}
+            or invitation is not None or supplied_pin is not None):
+        raise PreflightError('ordered authority is retired; migrate each executor with independent state')
+    paths = [config / name for name in ('ordered.json', 'ordered-mesh', 'ordered-control.json')]
+    if env.get('GPTADMIN_ORDERED_CONFIG_FILE'):
+        paths.append(Path(env['GPTADMIN_ORDERED_CONFIG_FILE']))
+    if any(os.path.lexists(path) for path in paths):
+        raise PreflightError('retained ordered authority; prepare independent executor state before upgrade')
 
 
 def save_ordered_pin(config: Path, pin: str) -> bool:
@@ -3627,7 +3576,7 @@ def stage_socket_invitation(layout, name, env, invitation):
     return undo
 
 
-def post_join(url: str, grant: str | None, body: dict):
+def post_join(url: str, grant: str, body: dict):
     """Send a join; repeat it while the hubs are only choosing their coordinator."""
     deadline = time.monotonic() + JOIN_ELECTION_WAIT_SECS
     while True:
@@ -3645,7 +3594,7 @@ def post_join(url: str, grant: str | None, body: dict):
 def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoints: list[str],
                  connect_to: str | None, manifest: dict | None,
                  ordered_node_id: str | None = None, *, config: Path | None = None,
-                 pin: str | None = None, ordered_role: str | None = None, full_admission=False) -> dict:
+                 pin: str | None = None, ordered_role: str | None = None) -> dict:
     """Join via the hub; on 409 writer redirect retry once against writer_url and persist it."""
     identity = ensure_identity(identity_path)
     body = build_join_body(identity, membership_target(name), endpoints, connect_to, manifest, ordered_node_id)
@@ -3663,9 +3612,7 @@ def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoi
             raise PreflightError('ordered join requires an installed node configuration')
         if pin:
             body['ordered_domain_pubkey'] = pin
-        if full_admission and not pin:
-            raise PreflightError('Full admission did not establish the network pin')
-        if not full_admission and urllib.parse.urlsplit(final_origin).scheme == 'https':
+        if urllib.parse.urlsplit(final_origin).scheme == 'https':
             for attempt in range(2):
                 status, probe = post_join(final_origin + JOIN_ENDPOINT + '-preflight', grant, body)
                 if attempt or status != 409 or not isinstance(probe, dict) or not probe.get('writer_url'):
@@ -3701,7 +3648,7 @@ def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoi
         final_origin = validate_origin(str(payload['writer_url']), 'writer_url redirect')
         status, payload = post_join(final_origin + JOIN_ENDPOINT, grant, body)
     if not 200 <= status < 300:
-        raise RuntimeFailure(f'join failed: HTTP {status}')
+        raise RuntimeFailure(f'join at {final_origin} failed: HTTP {status} {payload!r}')
     invitation = payload.get('ordered_invitation') if isinstance(payload, dict) else None
     if pin and (not isinstance(invitation, str) or not invitation.strip()):
         raise RuntimeFailure('ordered join did not return a signed invitation')
@@ -3714,70 +3661,6 @@ def perform_join(origin: str, grant: str, identity_path: Path, name: str, endpoi
         updates['writer_id'] = str(payload['writer_id'])
     merge_identity(identity_path, updates)
     return payload if isinstance(payload, dict) else {}
-
-
-def read_full_invitation(enabled: bool) -> str | None:
-    if not enabled:
-        return None
-    line = sys.stdin.readline(2049).strip()
-    if not line or len(line) > 2048:
-        raise UsageError('expected a bounded Full invitation link on stdin')
-    return line
-
-
-def full_admission_origin(value: str, invitation_line: str | None = None) -> tuple[str, str | None]:
-    # The opaque invitation lives in a fragment, never in the request URI.
-    try:
-        selected = urllib.parse.urlsplit(invitation_line or value)
-        origin = selected._replace(fragment='').geturl().rstrip('/')
-        expected = urllib.parse.urlsplit(value)._replace(fragment='').geturl().rstrip('/')
-        invalid = selected.scheme != 'https' or origin != expected
-    except ValueError:
-        raise UsageError('Full admission requires an HTTPS hub origin') from None
-    if invalid:
-        raise UsageError('Full invitation must use the same HTTPS hub origin')
-    validate_origin(origin, 'Full admission hub')
-    if not selected.fragment and invitation_line is None:
-        return origin, None
-    if not re.fullmatch(r'full-invitation=[0-9a-f]{64}', selected.fragment):
-        raise UsageError('invalid Full invitation link')
-    return origin, selected.fragment.split('=', 1)[1]
-
-
-def prepare_full_admission(origin, invitation, identity_path, name, endpoints, connect_to, manifest,
-                           ordered_id, config, pin):
-    if not ordered_id:
-        raise PreflightError('Full admission needs the packaged mesh-roster tool')
-    identity = ensure_identity(identity_path)
-    body = build_join_body(identity, membership_target(name), endpoints, connect_to, manifest, ordered_id)
-    body['ordered_role'] = 'candidate'
-    status, payload = post_join(origin + '/admin/api/nodes/full-admission', invitation, body)
-    if status != 200 or not isinstance(payload, dict):
-        raise RuntimeFailure(f'Full admission request refused: HTTP {status}')
-    if payload.get('fingerprint') != ordered_id or payload.get('request_id') != identity['node_id']:
-        raise RuntimeFailure('Full admission response does not match this device')
-    remote = ordered_key(payload.get('ordered_domain_pubkey'))
-    if pin and remote != pin:
-        raise PreflightError('Full admission domain differs from the pinned network')
-    if payload.get('status') == 'pending':
-        save_ordered_pin(config, remote)
-        return {'status': 'pending', 'request_id': identity['node_id'], 'fingerprint': ordered_id,
-                'next_step': 'Ask a network owner to approve this exact ID and fingerprint in full_admission, then rerun the same command.'}
-    if payload.get('status') != 'approved':
-        raise RuntimeFailure('Full admission did not return a pending or approved request')
-    joined = perform_join(origin, 'full:' + identity['node_key'], identity_path,
-                          name, endpoints, connect_to, manifest, ordered_id, config=config, pin=remote,
-                          ordered_role='candidate', full_admission=True)
-    save_ordered_invitation(config, {}, joined['ordered_invitation'])
-    return {**joined, 'status': 'admitted', 'request_id': identity['node_id'], 'fingerprint': ordered_id}
-
-
-def install_join_address(origin, bind_port):
-    parsed = urllib.parse.urlsplit(origin)
-    port = parsed.port or (443 if parsed.scheme == 'https' else 80)
-    lan_ip = local_lan_ip(parsed.hostname, port) or fallback_lan_ip()
-    endpoint_host = f'[{lan_ip}]' if lan_ip and ':' in lan_ip else (lan_ip or '127.0.0.1')
-    return [f'http://{endpoint_host}:{bind_port}'], lan_ip
 
 
 def manifest_summary(version_dir: Path) -> dict | None:
@@ -4108,17 +3991,8 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
         if args.join_grant is not None:
             raise UsageError('--join-grant and --join-grant-stdin are mutually exclusive')
         args.join_grant = read_join_grant_stdin()
-    admission = bool(args.join_url and not args.join_grant)
-    if args.join_grant and not args.join_url:
-        raise UsageError('--join-grant requires --join-url')
-    invitation = None
-    invitation_stdin = getattr(args, 'invitation_stdin', False)
-    if invitation_stdin and not admission:
-        raise UsageError('--invitation-stdin requires Full admission to an existing network')
-    if admission:
-        if getattr(args, 'ordered_role', None) not in (None, 'candidate'):
-            raise UsageError('token-free Full admission enrolls a candidate')
-        args.join_url, invitation = full_admission_origin(args.join_url, read_full_invitation(invitation_stdin))
+    if bool(args.join_url) != bool(args.join_grant):
+        raise UsageError('--join-url and --join-grant must be given together')
     if getattr(args, 'ordered_domain_pubkey', None) is not None and not args.join_url:
         raise UsageError('--ordered-domain-pubkey requires --join-url')
     if getattr(args, 'ordered_role', None) and not args.join_url:
@@ -4150,38 +4024,12 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
 
     installed = read_installed_env(layout, args.name) if existing_env else None
     if installed:
-        preflight_ordered_upgrade(staging, Path(installed.get('GPTADMIN_CONFIG_DIR') or layout.config(args.name)), installed)
+        preflight_executor_authority(Path(installed.get('GPTADMIN_CONFIG_DIR') or layout.config(args.name)), installed)
+    refresh_installed_helpers(staging)
     if not confirm(args.yes, f'Install BezHands Full {args.name!r} (commit {manifest.get("git_commit")})? [y/N] '):
         shutil.rmtree(staging, ignore_errors=True)
         raise UsageError('install aborted; pass --yes for non-interactive installs')
 
-    joined = None
-    if admission:
-        if installed:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise PreflightError('Full admission is for a fresh instance; update the installed instance instead')
-        config = layout.config(args.name)
-        identity_path = layout.identity_file(args.name)
-        endpoints, lan_ip = install_join_address(args.join_url, bind_port)
-        try:
-            ordered_id, pin = ordered_join_keys(staging, config, {}, args.ordered_domain_pubkey)
-            previous = ensure_identity(identity_path)
-            receipt = config / 'ordered-invitation.json'
-            if receipt.is_file() and previous.get('writer_url') == args.join_url and previous.get('writer_id'):
-                joined = {'status': 'admitted', 'writer_id': previous['writer_id'],
-                          'ordered_invitation': receipt.read_text(encoding='utf-8')}
-            else:
-                joined = prepare_full_admission(args.join_url, invitation, identity_path, args.name, endpoints,
-                                                lan_ip, manifest, ordered_id, config, pin)
-        except Exception:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise
-        if joined['status'] == 'pending':
-            shutil.rmtree(staging, ignore_errors=True)
-            print(json.dumps(joined))
-            return
-
-    refresh_installed_helpers(staging)
     prior_target = current_target(layout)
     final = next_version_dir(versions_root, manifest['git_commit'])
     os.rename(staging, final)
@@ -4232,14 +4080,17 @@ def install_locked(args, layout: Layout, runner: Runner) -> None:
         # writer identity the join writes into node-identity.json. The env file
         # is rewritten after join so GPTADMIN_AUTH_SOURCE_ID lands, then the
         # service restarts to pick it up.
+        joined = None
         if args.join_url:
+            parsed = urllib.parse.urlsplit(args.join_url)
+            join_host, join_port = parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80)
+            lan_ip = local_lan_ip(join_host, join_port) or fallback_lan_ip()
+            endpoints = [f'http://{lan_ip}:{bind_port}'] if lan_ip else []
             config = Path(values.get('GPTADMIN_CONFIG_DIR') or layout.config(args.name))
-            if joined is None:
-                endpoints, lan_ip = install_join_address(args.join_url, bind_port)
-                ordered_node_id, pin = ordered_join_keys(final, config, values, args.ordered_domain_pubkey)
-                joined = perform_join(args.join_url, args.join_grant, layout.identity_file(args.name),
-                                      args.name, endpoints, lan_ip, manifest, ordered_node_id, config=config, pin=pin,
-                                      ordered_role=getattr(args, 'ordered_role', None))
+            ordered_node_id, pin = ordered_join_keys(final, config, values, getattr(args, 'ordered_domain_pubkey', None))
+            joined = perform_join(args.join_url, args.join_grant, layout.identity_file(args.name),
+                                  args.name, endpoints, lan_ip, manifest, ordered_node_id, config=config, pin=pin,
+                                  ordered_role=getattr(args, 'ordered_role', None))
             post_env = read_installed_env(layout, args.name)
             writer_id = str((joined or {}).get('writer_id') or '').strip()
             if writer_id:
@@ -5207,7 +5058,7 @@ def update_with_budget(args, layout: Layout, runner: Runner, budget: UpdateBudge
         extraction = {'staging_owner': staging_owner} if snapshot is not None else {}
         manifest = verify_and_extract(Path(args.package), arch, staging, layout=layout, **extraction)
         verify_elf_binary(staging / 'bin' / 'gptadmin-node')
-        preflight_ordered_upgrade(staging, config, env, ordered_invitation, supplied_pin)
+        preflight_executor_authority(config, env, ordered_invitation, supplied_pin)
         if getattr(args, 'site_reader_pending', False) and env.get('GPTADMIN_AUTH_MODE') == 'reader':
             env = {**env, '_SITE_READER_PENDING': True}
         new_commit = manifest['git_commit']
@@ -5445,7 +5296,7 @@ def rollback_locked(args, layout, runner):
     if target_manifest.get('schema') != PACKAGE_SCHEMA or not parse_build_version(target_manifest.get('build_version')):
         raise PreflightError('invalid rollback release identity')
     config = Path(env.get('GPTADMIN_CONFIG_DIR') or layout.config(name))
-    preflight_ordered_upgrade(target, config, env)
+    preflight_executor_authority(config, env)
     planned_profile = getattr(args, 'planned_profile', None)
     if planned_profile is not None:
         result = update_planned_process_owned(
@@ -5992,17 +5843,6 @@ def activation_candidate(stage: Path, cfg: Path, install: Path):
 
 
 def cmd_join(args, layout: Layout, runner: Runner) -> None:
-    if args.identity_file and getattr(args, 'request_admission', False):
-        identity = Path(args.identity_file)
-        identity.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(identity.parent / '.full-admission.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return join_node(args, layout)
-        except BlockingIOError:
-            raise PreflightError('another Full admission command is using this identity directory') from None
-        finally:
-            os.close(fd)
     if getattr(args, 'stage_user', False) or args.identity_file:
         return join_node(args, layout)
     with lifecycle_lock(layout):
@@ -6011,17 +5851,7 @@ def cmd_join(args, layout: Layout, runner: Runner) -> None:
 
 def join_node(args, layout: Layout) -> None:
     validate_name(args.name)
-    admission = getattr(args, 'request_admission', False)
-    invitation_stdin = getattr(args, 'invitation_stdin', False)
-    invitation = None
-    if admission:
-        if args.grant or args.join_grant_stdin or args.stage_user or args.ordered_role not in (None, 'candidate'):
-            raise UsageError('--request-admission is for Full Candidate without a join grant')
-        origin, invitation = full_admission_origin(args.url, read_full_invitation(invitation_stdin))
-    else:
-        if invitation_stdin:
-            raise UsageError('--invitation-stdin requires --request-admission')
-        origin = validate_origin(args.url, '--url')
+    origin = validate_origin(args.url, '--url')
     supplied_pin = getattr(args, 'ordered_domain_pubkey', None)
     if supplied_pin is not None and (args.identity_file or getattr(args, 'stage_user', False)):
         raise UsageError('--ordered-domain-pubkey requires an installed node')
@@ -6031,8 +5861,8 @@ def join_node(args, layout: Layout) -> None:
         if args.grant:
             raise UsageError('--grant and --join-grant-stdin are mutually exclusive')
         args.grant = read_join_grant_stdin()
-    if not args.grant and not admission:
-        raise UsageError('--grant, --join-grant-stdin or --request-admission is required')
+    if not args.grant:
+        raise UsageError('--grant or --join-grant-stdin is required')
 
     env = {} if args.identity_file else read_installed_env(layout, args.name)
     bind_port = int(args.bind_port or env.get('GPTADMIN_HUB_PORT') or DEFAULT_BIND[1])
@@ -6062,25 +5892,10 @@ def join_node(args, layout: Layout) -> None:
     env_path = layout.env_file(args.name) if not args.identity_file else None
     installed_env = parse_env_file(env_path) if env_path and env_path.is_file() else None
     config = Path(env.get('GPTADMIN_CONFIG_DIR') or layout.config(args.name)) if installed_env is not None else None
-    if admission and args.identity_file:
-        # Provisioning can stage Full before registering a system service.
-        tool = shutil.which('mesh-roster')
-        if not tool:
-            raise PreflightError('Full admission requires mesh-roster on PATH when staging an identity')
-        current, config = Path(tool).parent.parent, identity_path.parent
-        if Path(tool) != current / 'bin' / 'mesh-roster':
-            raise PreflightError('use the Full package bin directory on PATH')
     ordered_id, pin = ordered_join_keys(current, config, env, supplied_pin) if config else (None, None)
-    if admission:
-        payload = prepare_full_admission(origin, invitation, identity_path, args.name, endpoints, connect_to,
-                                         manifest, ordered_id, config, pin)
-        if payload['status'] == 'pending':
-            print(json.dumps(payload))
-            return
-    else:
-        payload = perform_join(origin, args.grant, identity_path, args.name,
-                               endpoints, connect_to, manifest, ordered_id, config=config, pin=pin,
-                               ordered_role=getattr(args, 'ordered_role', None))
+    payload = perform_join(origin, args.grant, identity_path, args.name,
+                           endpoints, connect_to, manifest, ordered_id, config=config, pin=pin,
+                           ordered_role=getattr(args, 'ordered_role', None))
     identity = json.loads(identity_path.read_text(encoding='utf-8'))
     if installed_env is not None:
         writer_id = str(identity.get('writer_id') or '').strip()
@@ -6093,7 +5908,6 @@ def join_node(args, layout: Layout) -> None:
             save_ordered_invitation(config, installed_env, payload['ordered_invitation'])
         write_env_file(env_path, installed_env)
     print(json.dumps({'ok': True, 'command': 'join', 'name': args.name,
-                      **({'status': 'admitted', 'request_id': payload['request_id']} if admission else {}),
                       'writer_url': identity.get('writer_url'),
                       'writer_id': identity.get('writer_id'),
                       'membership': payload}, sort_keys=True))
@@ -6589,10 +6403,7 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument('--public-origin', default=None, metavar='URL')
     install.add_argument('--node-public-url', default=None, metavar='HTTPS-URL',
                          help='public HTTPS URL used by mesh peers; separate from PUBLIC_ORIGIN')
-    install.add_argument('--join-url', default=None, metavar='ORIGIN',
-                         help='existing HTTPS network (request Full Candidate admission); omit to start a new network')
-    install.add_argument('--invitation-stdin', action='store_true',
-                         help='read an optional preapproved Full invitation link instead of passing it as an argument')
+    install.add_argument('--join-url', default=None, metavar='ORIGIN')
     install.add_argument('--join-grant', default=None, metavar='GRANT')
     install.add_argument('--join-grant-stdin', action='store_true',
                          help='read one-time join grant from stdin instead of process arguments')
@@ -6733,10 +6544,6 @@ def build_parser() -> argparse.ArgumentParser:
     join.add_argument('--name', required=True, metavar='NAME')
     join.add_argument('--url', required=True, metavar='ORIGIN')
     join.add_argument('--grant', default=None, metavar='GRANT')
-    join.add_argument('--request-admission', action='store_true',
-                      help='request Full Candidate access from the network owner without a grant')
-    join.add_argument('--invitation-stdin', action='store_true',
-                      help='read an optional preapproved Full invitation link without exposing it in argv')
     join.add_argument('--stage-user', action='store_true',
                       help='consume an owner grant and stage a user Full identity without activating its service')
     join.add_argument('--join-grant-stdin', action='store_true',

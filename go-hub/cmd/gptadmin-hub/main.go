@@ -9,6 +9,9 @@ import (
 
 func main() {
 	cfg := hub.FromEnv()
+	if err := cfg.CheckStandaloneAuthority(); err != nil {
+		log.Fatal(err)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "provision-sequence" {
 		if len(os.Args) != 3 {
 			log.Fatal("usage: gptadmin-hub provision-sequence SIGNED_MANIFEST")

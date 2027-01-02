@@ -80,32 +80,6 @@ def test_probe_signals_completed_post_switch_request(tmp_path):
     assert after.is_set()
 
 
-def test_socket_preflight_checks_canonical_length_and_visibility(tmp_path):
-    alias = tmp_path / 'alias'
-    long_dir = tmp_path / ('x' * 90)
-    long_dir.mkdir()
-    alias.symlink_to(long_dir, target_is_directory=True)
-    with pytest.raises(RuntimeError, match='socket.*too long'):
-        continuity.socket_preflight(alias, tmp_path)
-    with pytest.raises(RuntimeError, match='service.*namespace'):
-        continuity.socket_preflight(tmp_path, tmp_path / 'missing')
-
-
-def test_observer_wait_is_bounded_and_reports_timeout(tmp_path):
-    with pytest.raises(RuntimeError, match='observer.*did not become ready'):
-        continuity.wait_observer(tmp_path / 'missing', timeout=0)
-    status = tmp_path / 'status'
-    status.write_text('{}')
-    continuity.wait_observer(status, timeout=1)
-
-
-def test_socket_preflight_rejects_short_symlink_even_when_target_fits(tmp_path):
-    alias = tmp_path.parent / (tmp_path.name + '-link')
-    alias.symlink_to(tmp_path, target_is_directory=True)
-    with pytest.raises(RuntimeError, match='socket.*symlink'):
-        continuity.socket_preflight(alias, alias)
-
-
 @pytest.mark.parametrize("terminal", ["completed", "working", "failed"])
 def test_write_probe_reads_durable_receipt_without_resubmitting(tmp_path, terminal):
     import json

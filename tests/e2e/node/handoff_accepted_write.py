@@ -30,7 +30,7 @@ def run(binary):
     assert __debug__ and sys.platform == 'linux'
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         hub = Hub(stack, Path(tmp), 'fixture', binary)
-        hub.env.update(GPTADMIN_MESH_MODE='ordered', GPTADMIN_SHUTDOWN_GRACE_SECS='70', MCP_RELAY_AGENT_TOKEN=secret())
+        hub.env.update(GPTADMIN_MESH_MODE='off', GPTADMIN_SHUTDOWN_GRACE_SECS='70', MCP_RELAY_AGENT_TOKEN=secret())
         addr = urlsplit(hub.origin)
         listener = stack.enter_context(socket.socket())
         listener.bind((addr.hostname, addr.port))

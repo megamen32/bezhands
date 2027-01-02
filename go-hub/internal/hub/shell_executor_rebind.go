@@ -1,12 +1,10 @@
 package hub
 
 import (
-	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"log"
 	"net/http"
 	"strings"
@@ -79,8 +77,7 @@ func (s *Server) standaloneExecutorRebindAllowedLocked(target string, agent *Age
 	name, ok := strings.CutPrefix(target, "shell:")
 	if !ok || name == "" || name != canonicalShellQueueName(name) || strings.ContainsAny(name, "/\\") ||
 		agent == nil || agent.Kind != "virtual_shell" || agent.Status == "disabled" || agent.Status == "awaiting_approval" ||
-		!truthyAny(agent.Meta["approved"]) || agent.Transport != "long_poll" || s.localExecutors[target] != nil || (s.ordered != nil && s.ordered.writable() != nil) ||
-		(s.authContinuityEnabled() && s.effectiveAuthMode() != "writer") {
+		!truthyAny(agent.Meta["approved"]) || agent.Transport != "long_poll" || s.localExecutors[target] != nil || (s.authContinuityEnabled() && s.effectiveAuthMode() != "writer") {
 		return false
 	}
 	pin := pendingShellPin(agent)
@@ -146,31 +143,19 @@ func (s *Server) handleShellExecutorRebindLocked(w http.ResponseWriter, r *http.
 	delete(s.localExecutorTokens, target)
 	if err := s.saveRegistryStateLocked(); err != nil {
 		log.Printf("executor rebind persistence failed for %s: %v", target, err)
-		// Ordered enrollment may have committed before its local projection failed.
-		if !s.orderedExecutorRebindCommitted(target, pending.digest) {
-			*agent = previous
-			if previousToken != "" {
-				s.localExecutorTokens[target] = previousToken
-			}
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "executor rebind could not be persisted"})
-			return true
+		*agent = previous
+		if previousToken != "" {
+			s.localExecutorTokens[target] = previousToken
 		}
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"detail": "executor rebind could not be persisted"})
+		return true
+
 	}
 	delete(s.shellExecutorRebinds, target)
 	s.cond.Broadcast()
 	s.addAuditLocked("shell_executor_rebound", map[string]any{"agent_id": target})
 	writeJSON(w, http.StatusOK, map[string]any{"identity_accepted": true})
 	return true
-}
-
-func (s *Server) orderedExecutorRebindCommitted(target, digest string) bool {
-	if s.ordered == nil {
-		return false
-	}
-	record, ok, err := s.ordered.Get(context.Background(), "enrollment", target)
-	var enrollment orderedEnrollment
-	return err == nil && ok && json.Unmarshal(record.Value, &enrollment) == nil &&
-		pendingShellPin(&enrollment.Agent).credentialHash == digest
 }
 
 // Under the Hub lock, rule out credentials shared across physical executors.

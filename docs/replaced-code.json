@@ -12,7 +12,7 @@
     },
     {
       "old": "go-hub/internal/hub/node_peers.go",
-      "replacement": "go-hub/internal/hub/mesh_commands.go",
+      "replacement": "go-hub/internal/hub/addressed_peer_routes.go",
       "remove_in": "1282"
     }
   ]

@@ -10,7 +10,7 @@ import (
 )
 
 func TestFRPRelayJoinSpaceWebHelper(t *testing.T) {
-	leader := orderedCoordinatorHub(t)
+	leader := membershipWriterNode(t, "relay-owner")
 	root := t.TempDir()
 	helper := filepath.Join(root, "helper")
 	creds := filepath.Join(root, "gptadmin-spaceweb")

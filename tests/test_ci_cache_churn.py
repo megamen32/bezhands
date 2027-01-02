@@ -32,7 +32,7 @@ def test_node_cache_preserves_exact_same_run_linux_acceptance():
                           + NONMAIN_MANUAL + " && steps.node-go-cache.outputs.cache-matched-key == '')")
     assert "node-${{ matrix.platform }}-${{ matrix.arch }}-" in restore["with"]["key"]
     assert jobs["node-runtime-acceptance"]["needs"] == ["node-artifact"]
-    assert jobs["node-runtime-acceptance"]["strategy"]["matrix"]["suite"] == ["general","ordered","restart-upgrade"]
+    assert jobs["node-runtime-acceptance"]["strategy"]["matrix"]["suite"] == ["general","executor-authority","restart-upgrade"]
     upload=next(s for s in jobs["node-artifact"]["steps"] if s.get("uses","").startswith("actions/upload-artifact@"))
     assert upload["with"]["name"] == "gptadmin-node-${{ matrix.platform }}-${{ matrix.arch }}-${{ github.sha }}-${{ github.run_attempt }}"
 

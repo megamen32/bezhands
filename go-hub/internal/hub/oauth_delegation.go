@@ -281,7 +281,6 @@ func (s *Server) writeDelegatedConnectionChange(w http.ResponseWriter, r *http.R
 	} else {
 		reply := map[string]any{"ok": true, "id": id, "profile_id": profileID, "revoked": revoke}
 		if revoke {
-			s.revokeReply(reply)
 		}
 		writeJSON(w, status, reply)
 	}

@@ -124,7 +124,7 @@ func (s *Server) nodeSecretResolveHTTP(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusUnprocessableEntity)
 		return
 	}
-	bundle.WriterID = s.memberControlSourceID(s.authLocalID)
+	bundle.WriterID = s.authLocalID
 	s.excludeSnapshotControlCredentials(&bundle)
 	response := map[string]any{"value": value, "writer_id": bundle.WriterID, "generation": state.Generation, "authority_digest": authSnapshotDigest(bundle), "token_digest": hashNodeSecret(input.Token)}
 	if r.Header.Get("X-GPTAdmin-Vault-IDs") == "1" {

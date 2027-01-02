@@ -124,9 +124,7 @@ func (s *Server) withOriginTLS(ctx context.Context, listener net.Listener, handl
 		cache := filepath.Join(s.cfg.ConfigDir, "origin-tls")
 		tlsConfig, err = config.tlsConfig(cache)
 		if err == nil && config.CertFile == "" {
-			if s.ordered != nil {
-				config.dnsWriter = s.agreedWriter
-			}
+
 			go config.maintainOrigins(ctx, autocert.DirCache(cache))
 		}
 	}
@@ -136,10 +134,6 @@ func (s *Server) withOriginTLS(ctx context.Context, listener net.Listener, handl
 	}
 	log.Printf("origin TLS ready addr=%s hosts=%s", listener.Addr(), strings.Join(config.Hosts, ","))
 	l := newTLSOrPlainListener(listener, tlsConfig)
-	if entryEnabled() && s.meshHubSocket != "" && s.ordered != nil && s.ordered.signedRoster != nil {
-		if err := s.listenEntry(ctx, l, config.Hosts); err != nil {
-			log.Printf("HTTPS entry unavailable: %v", err)
-		}
-	}
+
 	return l, originTLSHandler(config.Hosts, handler)
 }

@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"context"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -62,12 +61,6 @@ func resetCodexCallerBanCache() {
 	codexCallerBanState.Lock()
 	codexCallerBanState.loadedAt = time.Time{}
 	codexCallerBanState.Unlock()
-}
-
-// health reports the decision inputs behind the write gate so ingress and
-// update admission can tell a fenced reader from a node without an observer.
-func (o *orderedControl) health() map[string]any {
-	return o.healthContext(context.Background())
 }
 
 // rewriteShellMarks turns each mark in script into a reference to an

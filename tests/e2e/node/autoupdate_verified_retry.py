@@ -309,7 +309,7 @@ def run(previous, candidate):
         node.refresh_installed_helpers(accepted)
 
         hub = Hub(stack, root, name, old_slot / "bin/gptadmin-node")
-        hub.env["GPTADMIN_MESH_MODE"] = "ordered"
+        hub.env["GPTADMIN_MESH_MODE"] = "off"
         hub.env["MCP_RELAY_AGENT_TOKEN"] = secrets.token_hex(32)
         # The drain waits for the open queue poll, 55 s by default: end it inside DEADLINE.
         hub.env.update(QUEUE_LONG_POLL_TIMEOUT_S="3", MCP_RELAY_POLL_MAX_TIMEOUT="5")
@@ -470,7 +470,7 @@ def run_primary_deadlines(previous, candidate):
         hub = Hub(stack, root, name, old_slot / "bin/gptadmin-node")
         hub.origin = "http://127.0.0.1:9001"
         hub.env.update(GPTADMIN_HUB_PORT="9001", PUBLIC_ORIGIN=hub.origin,
-                       GPTADMIN_MESH_MODE="ordered", MCP_RELAY_AGENT_TOKEN=secrets.token_hex(32))
+                       GPTADMIN_MESH_MODE="off", MCP_RELAY_AGENT_TOKEN=secrets.token_hex(32))
         # The drain waits for the open queue poll, 55 s by default: end it inside DEADLINE.
         hub.env.update(QUEUE_LONG_POLL_TIMEOUT_S="3", MCP_RELAY_POLL_MAX_TIMEOUT="5")
         node.write_env_file(layout.env_file(name), hub.env)

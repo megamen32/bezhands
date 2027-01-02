@@ -17,15 +17,12 @@ func TestExecutorEnrollmentNamesOnePhysicalOwner(t *testing.T) {
 		peers[id] = meshPeer{ID: id, NodeKeyHash: hashNodeSecret(id)}
 	}
 	s.peerTLS = &peerTLS{peers: peers}
-	s.ordered = &orderedControl{id: "n0"}
-	defer func() { s.ordered = nil }()
 	nodes := map[string]*nodeMember{}
 	add := func(id, target, state, localID, fingerprint string) *nodeMember {
 		m := &nodeMember{NodeID: id, Name: target, State: state, LocalID: localID, LocalFingerprint: fingerprint, Capabilities: []string{"executor"}, KeyHash: peers[id].NodeKeyHash}
 		nodes[id] = m
 		return m
 	}
-	add("n0", local, nodeStateOffline, "executor-44", "fp44")
 	alias44 := add("executor-44", local, nodeStateReady, "executor-44", "fp44")
 	peer88 := add("n1", remote, nodeStateReady, "executor-88", "fp88")
 	add("archive", remote, nodeStateDisabled, "", "")
@@ -48,7 +45,7 @@ func TestExecutorEnrollmentNamesOnePhysicalOwner(t *testing.T) {
 		}
 	}
 	t.Run("pinned local and enrolled remote", func(t *testing.T) {
-		owner(t, local, "n0")
+		owner(t, local, "executor-44")
 		owner(t, remote, "n1")
 	})
 	t.Run("conflicting live owner", func(t *testing.T) {
@@ -88,7 +85,6 @@ func TestExecutorEnrollmentNamesOnePhysicalOwner(t *testing.T) {
 		defer delete(nodes, alias.NodeID)
 		alias.KeyHash = hashNodeSecret("historical-node-fixture")
 		owner(t, remote, "n1")
-		namedCoordinator(t, s)
 		request := httptest.NewRequest(http.MethodPost, memberQueuePrefix+"node-88/result", strings.NewReader("{}"))
 		request.Header.Set("Authorization", "Bearer historical-node-fixture")
 		response := httptest.NewRecorder()
