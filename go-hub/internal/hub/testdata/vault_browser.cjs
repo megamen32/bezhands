@@ -12,7 +12,7 @@ async function main() {
   const checks = [];
   let bodies = 0;
   try {
-    const page = await browser.newPage({ ignoreHTTPSErrors: true });
+    const page = await browser.newPage({ locale: 'ru-RU', ignoreHTTPSErrors: true });
     page.setDefaultTimeout(6000);
     const button = name => page.getByRole('button', { name, exact: true });
     page.on('console', message => checks.push(Promise.resolve(!message.text().includes(marker))));
