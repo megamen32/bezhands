@@ -20,6 +20,8 @@ type nodePeerRoute struct {
 	NodeID    string `json:"node_id,omitempty"`
 	URL       string `json:"url"`
 	ConnectTo string `json:"connect_to,omitempty"`
+	// OrderedNodeID is the enrolled mesh identity, not the membership NodeID.
+	OrderedNodeID string `json:"-"`
 	// LocalID pins the route to a previously approved shell identity.
 	LocalID          string `json:"-"`
 	LocalFingerprint string `json:"-"`
@@ -64,7 +66,7 @@ func (s *Server) forwardRememberedRemoteJob(w http.ResponseWriter, r *http.Reque
 	s.mu.Lock()
 	owner, ok := s.remoteJobOwners[jobID]
 	route, routed := s.nodePeerRouteLocked(owner.Target)
-	meshPeer := s.meshCommandPeerLocked(owner.Target)
+	legacyPeer := s.meshCommandOverrideLocked(owner.Target)
 	if ok && time.Since(owner.Recorded) > remoteJobOwnerTTL {
 		delete(s.remoteJobOwners, jobID)
 		ok = false
@@ -73,6 +75,7 @@ func (s *Server) forwardRememberedRemoteJob(w http.ResponseWriter, r *http.Reque
 	if !ok || !routed || route.URL != owner.Endpoint {
 		return false
 	}
+	meshPeer := s.meshCommandPeer(owner.Target, route.OrderedNodeID, legacyPeer)
 	path := "/mcp-relay/job/" + url.PathEscape(jobID)
 	query := url.Values{}
 	if detail != "" {
@@ -397,8 +400,8 @@ func (s *Server) forwardNodePeerRequestPinned(w http.ResponseWriter, r *http.Req
 		s.mu.Unlock()
 		return false
 	}
-	meshPeer := s.meshCommandPeerLocked(target)
-	approved := local || routed || meshPeer != "" || s.nodeConns.get(target) != nil
+	legacyPeer := s.meshCommandOverrideLocked(target)
+	approved := local || routed || legacyPeer != "" || s.nodeConns.get(target) != nil
 	if a := s.agents[target]; a != nil && truthy(a.Meta["approved"]) {
 		approved = true
 	}
@@ -444,6 +447,10 @@ func (s *Server) forwardNodePeerRequestPinned(w http.ResponseWriter, r *http.Req
 	// A static route can never replace the process's pinned local executor.
 	if local {
 		return false
+	}
+	meshPeer := ""
+	if approved {
+		meshPeer = s.meshCommandPeer(target, route.OrderedNodeID, legacyPeer)
 	}
 	if !routed && meshPeer == "" && s.nodeConns.get(target) == nil {
 		return false

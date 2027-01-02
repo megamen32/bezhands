@@ -170,30 +170,29 @@ Node host.
 ### Outside check after the switch
 
 `/healthz`, `/version`, the executable of the slot and the meshd state prove only
-that the new build runs. Before the drain the manager also asks, through the
-common address (`PUBLIC_ORIGIN`, else the local listener), for one owner login
-(`POST /admin/login` with `ADMIN_PASSWORD`; 302 means it worked) and one harmless
-command (`printf <marker>`) to this machine's own client (`shell:<SHELL_NAME>`;
-it worked only when the command completed and the marker came back). Every answer
-is one of three: it worked; `refused`, the entry answered below 500 and did not
-do what was asked; `unreachable`, nobody answered or the answer was 5xx.
+that the new build runs. Before the drain the manager asks the common address
+(PUBLIC_ORIGIN, else the local listener) for one owner login
+(POST /admin/login with ADMIN_PASSWORD; 302 means it worked), and asks the
+updating node's own Hub listener for one harmless command using that node's
+CTL_TOKEN (printf <marker> to shell:<SHELL_NAME>; success requires the
+completed command and its marker). A different Hub at the common address
+does not receive the updating node's command token. Each answer is ok,
+refused, or unreachable (no answer or 5xx).
 
-After the switch the manager repeats through the common address, every 5 seconds
-for 30 seconds, only what worked before. What is still lost decides:
+After the switch the manager repeats only previous successes, each at the
+same address, every 5 seconds for 30 seconds.
 
-- a `refused` answer: the update takes its ordinary rollback; no second mechanism
-  rolls anything back;
-- only `unreachable` answers: the manager asks this machine's own Hub directly
-  once. When the new build answers there, the common entry or another node is
-  down: nothing is rolled back and one warning goes to stderr. Otherwise it rolls
-  back.
+- A new refusal takes the ordinary rollback; no second mechanism rolls
+  anything back.
+- If the remaining failures are unreachable, the manager tries once directly.
+  A public login that works on the updating node despite a silent common
+  address does not roll back; a command that fails on the updating node does.
 
-What did not work before is never required after it, so an entry or another node
-that is already down never causes a rollback. An install without `ADMIN_PASSWORD`
-has no login to lose, so only the command can be required. Where the common
-address is another Hub that refuses this node's own token, the command reads as
-refused before the update and is never required. The check is always on and has no
-switch. Planned updates and the explicit `rollback` command are not covered.
+A probe that did not work before is not required after it. The command's
+skipped check is explicit in the stderr warning and in the update result's
+outside_check.command object (before and after, where after is skipped).
+Login results are recorded in the same object. There is no
+switch. Planned updates and the explicit rollback command are not covered.
 
 ### What rolls back outside a Linux Full node
 

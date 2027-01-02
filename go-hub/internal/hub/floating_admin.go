@@ -124,6 +124,25 @@ func (s *Server) floatingPrints(ctx context.Context) ([]string, error) {
 	return prints, nil
 }
 
+// Check all possible leaders at admission, even for servers without headers.
+func (s *Server) checkFloatingLeaderKeys(ctx context.Context) error {
+	prints, err := s.floatingPrints(ctx)
+	if err != nil {
+		return err
+	}
+	return floatingLeaderKeyProblem(floating.KeyPrint(s.cfg.OAuthClientSecret), prints)
+}
+
+func floatingLeaderKeyProblem(local string, peers []string) error {
+	if local == "" {
+		return errors.New("floating MCP requires OAUTH_CLIENT_SECRET on every voting Hub")
+	}
+	if slices.ContainsFunc(peers, func(peer string) bool { return peer != local }) {
+		return errors.New("the voting Hubs hold different OAUTH_CLIENT_SECRET values or a key is missing; configure the same value on every voting Hub")
+	}
+	return nil
+}
+
 func (s *Server) changeFloating(r *http.Request, args map[string]any) (map[string]any, error) {
 	from := firstString(args, "from")
 	record := floating.Record{Name: firstString(args, "name"), Title: firstString(args, "title"), URL: firstString(args, "url"),
@@ -152,12 +171,9 @@ func (s *Server) changeFloating(r *http.Request, args map[string]any) (map[strin
 	if s.floatingOwnerUnknown(record.Owner) {
 		return nil, fmt.Errorf("there is no access profile %q", record.Owner)
 	}
-	prints, err := s.floatingPrints(r.Context())
-	if err != nil {
+	if err := s.checkFloatingLeaderKeys(r.Context()); err != nil {
+		log.Printf("floating MCP: leaving configuration unchanged: %v", err)
 		return nil, err
-	}
-	if len(headers) > 0 && slices.ContainsFunc(prints, func(p string) bool { return p != floating.KeyPrint(s.cfg.OAuthClientSecret) }) {
-		return nil, errors.New("the voting Hubs hold different OAUTH_CLIENT_SECRET values, so some of them could not open the headers; make the values equal first")
 	}
 	if record, err = record.Seal(headers, s.cfg.OAuthClientSecret); err != nil {
 		return nil, err

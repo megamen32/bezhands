@@ -10,14 +10,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-OWNER, LOCAL, PEER, OTHER = 'fixture-owner', 'a' * 64, 'b' * 64, 'c' * 64
+OWNER, LOCAL, PEER = 'fixture-owner', 'a' * 64, 'b' * 64
 
 
 @pytest.fixture
 def full(tmp_path):
-    state = {'routes': {}, 'reachable': {PEER}, 'available': True, 'writes': [],
-             'members': [{'name': 'vps', 'node_id': LOCAL, 'local': True},
-                         {'name': 'home-pc', 'node_id': PEER}, {'name': 'laptop', 'node_id': OTHER}]}
+    state = {'routes': {'shell:home-pc': PEER}, 'available': True, 'reason': ''}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -32,18 +30,9 @@ def full(tmp_path):
 
         def do_GET(self):
             assert self.headers['Authorization'] == 'Bearer ' + OWNER and self.path == '/admin/api/mesh-commands'
-            self.reply(200, {'available': state['available'], 'node_id': LOCAL, 'members': state['members'], 'routes': [
+            self.reply(200, {'available': state['available'], 'node_id': LOCAL, 'reason': state['reason'], 'routes': [
                 {'target': target, 'node_id': peer, 'path': {'kind': 'relay'}, 'delivered': 3, 'fallback': 1, 'unanswered': 0, 'down': False}
                 for target, peer in state['routes'].items()]})
-
-        def do_POST(self):
-            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            if self.path == '/admin/api/mesh-commands':
-                return self.reply(200 if body['probe'] in state['reachable'] else 502, {'ok': body['probe'] in state['reachable']})
-            assert self.path == '/admin/api/settings' and list(body['settings']) == ['mesh_command_routes']
-            state['routes'] = body['settings']['mesh_command_routes']
-            state['writes'].append(state['routes'])
-            self.reply(200, {'ok': True})
 
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -61,33 +50,16 @@ def full(tmp_path):
     server.server_close()
 
 
-def test_enable_status_and_rollback(full):
-    state, run = full
-    assert 'ничего не включено' in run('status').stdout
-    done = run('enable', 'home-pc')
+def test_status_lists_automatic_route(full):
+    _, run = full
+    done = run('status')
     assert done.returncode == 0, done.stderr
-    assert state['routes'] == {'shell:home-pc': PEER}
-    assert 'через релей; доставлено 3, запасным путём 1' in done.stdout
-    assert 'bezhands mesh-commands disable home-pc' in done.stdout
-    state['reachable'].add(OTHER)
-    assert run('enable', 'shell:laptop').returncode == 0
-    assert state['routes'] == {'shell:home-pc': PEER, 'shell:laptop': OTHER}
-    assert run('disable', 'laptop').returncode == 0 and state['routes'] == {'shell:home-pc': PEER}
-    assert run('disable').returncode == 0 and state['routes'] == {}
+    assert 'shell:home-pc: через релей; доставлено 3, запасным путём 1' in done.stdout
 
 
-def test_nothing_changes_unless_the_peer_answers(full):
+def test_status_explains_fallback(full):
     state, run = full
-    for args, reason in ((('enable',), 'Укажи машину'), (('enable', 'vps'), '--peer'), (('enable', 'missing'), 'home-pc=' + PEER),
-                         (('enable', 'home-pc', '--peer', 'd' * 64), 'подписанном списке'), (('enable', 'laptop'), 'HTTP 502')):
-        done = run(*args)
-        assert done.returncode != 0 and reason in done.stderr, (args, done.stderr)
-    state['available'] = False
-    assert 'нет meshd' in run('enable', 'home-pc').stderr
-    assert state['writes'] == []
-
-
-def test_explicit_peer_names_a_member_with_another_name(full):
-    state, run = full
-    assert run('enable', 'desktop', '--peer', PEER).returncode == 0
-    assert state['routes'] == {'shell:desktop': PEER}
+    state.update(routes={}, available=False, reason='meshd is not configured')
+    done = run('status')
+    assert done.returncode == 0, done.stderr
+    assert 'WebSocket или HTTPS' in done.stdout and state['reason'] in done.stdout

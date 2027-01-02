@@ -348,6 +348,8 @@ func (s *Server) startOrdered(ctx context.Context) error {
 	}
 	if cfg.MeshSocket != "" {
 		s.meshRouter, s.meshHubSocket = meshlink.NewRouter(cfg.MeshSocket), meshPeerSocket(cfg)
+	} else {
+		log.Print("mesh commands: no meshd socket configured; using WebSocket or HTTPS")
 	}
 	if err := registerMeshStreamService(cfg); err != nil {
 		log.Printf("mesh command service was not registered: %v", err)
@@ -366,9 +368,9 @@ func (s *Server) startOrdered(ctx context.Context) error {
 		s.ordered.admission = s.admissionState.Load
 	}
 	s.peerTLS = transport
-	watch, err := prepareEntryWatch(&cfg)
+	watch, err := prepareEntryWatch(&cfg, entryWatchPath(s.cfg.ConfigDir, os.Getenv("BEZHANDS_ENTRY_WATCH")))
 	if err != nil {
-		return err
+		log.Printf("entry watcher: using the original meshd configuration: %v", err)
 	}
 	s.ordered.entry = watch
 	if cfg.ObserverConfig != "" {

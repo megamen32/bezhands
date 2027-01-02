@@ -481,7 +481,7 @@ func (s *Server) rebuildMembershipRoutes() {
 			endpoint = member.Endpoints[0]
 		}
 		routes[member.Name] = nodePeerRoute{NodeID: member.NodeID, URL: endpoint, ConnectTo: member.ConnectTo, OutboundWS: writer && member.OutboundWS,
-			LocalID: member.LocalID, LocalFingerprint: member.LocalFingerprint, CatalogFresh: member.CatalogFresh}
+			OrderedNodeID: member.OrderedNodeID, LocalID: member.LocalID, LocalFingerprint: member.LocalFingerprint, CatalogFresh: member.CatalogFresh}
 		if len(member.ExecutorMeta) > 0 || member.ExecutorCatalogSet {
 			meta := cloneMap(member.ExecutorMeta)
 			if member.ExecutorCatalogSet {
