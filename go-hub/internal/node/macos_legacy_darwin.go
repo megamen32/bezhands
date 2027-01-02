@@ -380,16 +380,15 @@ func inspectOtherLegacyJobs(ctx context.Context, p legacyPaths, jobs []legacyJob
 		if int(st.Uid) != os.Geteuid() {
 			continue
 		}
-		if !legacyOwnedPath(path, false) {
+		if !legacyOwnedLaunchAgent(path) {
 			return fmt.Errorf("cannot verify launch agent %q", entry.Name())
 		}
-		// plutil accepts both XML and binary plists. Neither its output nor
-		// parser errors (which could contain credentials) belong in the log.
-		parseCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		raw, err := exec.CommandContext(parseCtx, "/usr/bin/plutil", "-convert", "json", "-o", "-", path).Output()
-		cancel()
-		var agent launchAgentDefinition
-		if err != nil || json.Unmarshal(raw, &agent) != nil || agent.Label == "" {
+		// plutil accepts both XML and binary plists. Read only the fields the
+		// dependency check uses, so unrelated data/date values do not fail it.
+		// Neither plutil output nor parser errors (which could contain
+		// credentials) belong in the log.
+		agent, err := readLaunchAgentDefinition(ctx, path)
+		if err != nil || agent.Label == "" {
 			return fmt.Errorf("cannot inspect launch agent %q", entry.Name())
 		}
 		if referencesLegacyPaths(p, agent.Program, agent.WorkingDirectory, agent.ProgramArguments, agent.EnvironmentVariables) {
@@ -397,6 +396,74 @@ func inspectOtherLegacyJobs(ctx context.Context, p legacyPaths, jobs []legacyJob
 		}
 	}
 	return nil
+}
+
+// Other launch agents may be symlinks to another user-owned plist. Keep the
+// stricter legacyOwnedPath for the client's own files, but allow that here.
+func legacyOwnedLaunchAgent(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !(info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0) {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != os.Geteuid() {
+		return false
+	}
+	target, err := os.Stat(path)
+	if err != nil || !target.Mode().IsRegular() {
+		return false
+	}
+	st, ok = target.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Geteuid()
+}
+
+func readLaunchAgentDefinition(ctx context.Context, path string) (launchAgentDefinition, error) {
+	parseCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	extract := func(key, format string) ([]byte, bool, error) {
+		raw, err := exec.CommandContext(parseCtx, "/usr/bin/plutil", "-extract", key, format, "-o", "-", path).Output()
+		if err != nil {
+			if parseCtx.Err() != nil {
+				return nil, false, err
+			}
+			return nil, false, nil
+		}
+		return raw, true, nil
+	}
+	text := func(key string) (string, bool, error) {
+		raw, present, err := extract(key, "raw")
+		return strings.TrimSuffix(string(raw), "\n"), present, err
+	}
+	var agent launchAgentDefinition
+	var err error
+	var present bool
+	if agent.Label, present, err = text("Label"); err != nil || !present || agent.Label == "" {
+		return launchAgentDefinition{}, errors.New("cannot read launch agent")
+	}
+	if agent.Program, _, err = text("Program"); err != nil {
+		return launchAgentDefinition{}, err
+	}
+	if agent.WorkingDirectory, _, err = text("WorkingDirectory"); err != nil {
+		return launchAgentDefinition{}, err
+	}
+	for _, field := range []struct {
+		key string
+		out any
+	}{
+		{"ProgramArguments", &agent.ProgramArguments},
+		{"EnvironmentVariables", &agent.EnvironmentVariables},
+	} {
+		raw, present, err := extract(field.key, "json")
+		if err != nil {
+			return launchAgentDefinition{}, err
+		}
+		if present {
+			if err := json.Unmarshal(raw, field.out); err != nil {
+				return launchAgentDefinition{}, err
+			}
+		}
+	}
+	return agent, nil
 }
 
 func legacyPlistUses(ctx context.Context, plist, label, wrapper string) bool {
