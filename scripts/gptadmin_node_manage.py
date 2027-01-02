@@ -5660,6 +5660,10 @@ def classify_site_roles(layout: Layout, names: list[str]) -> dict[str, str]:
 def site_upgrade_order(roles: dict[str, str]) -> dict:
     readers = sorted(name for name, role in roles.items() if role == 'reader')
     writers = sorted(name for name, role in roles.items() if role == 'writer')
+    if len(readers) == 1 and not writers:
+        # Its leader runs on another machine, so there is no local writer to fence.
+        # The update itself asks the other voters for its turn.
+        return {'readers': [], 'writers': readers}
     if readers and len(writers) != 1:
         raise PreflightError('no authorized local writer fence; coordinated upgrade required')
     return {'readers': readers, 'writers': writers}

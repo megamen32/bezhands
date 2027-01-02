@@ -93,6 +93,28 @@ func TestWhoHasToAgree(t *testing.T) {
 	}
 }
 
+func TestTheCoordinatorWaitsADayForOneThatCannotUpdate(t *testing.T) {
+	now, day := time.Unix(1_800_000_000, 0), 24*time.Hour
+	target, next := updateRelease{Build: 1280, Commit: "y"}, updateRelease{Build: 1281, Commit: "z"}
+	began := updateWait{target, now}
+	for name, tc := range map[string]struct {
+		from    updateWait
+		target  updateRelease
+		at      time.Time
+		want    updateWait
+		waiting bool
+	}{
+		"the first question":           {updateWait{}, target, now, began, true},
+		"a minute before the day":      {began, target, now.Add(day - time.Minute), began, true},
+		"after a day":                  {began, target, now.Add(day), began, false},
+		"the next release starts anew": {began, next, now.Add(day), updateWait{next, now.Add(day)}, true},
+	} {
+		if got, waiting := tc.from.next(tc.target, day, tc.at); got != tc.want || waiting != tc.waiting {
+			t.Errorf("%s: %v %v, want %v %v", name, got, waiting, tc.want, tc.waiting)
+		}
+	}
+}
+
 func TestAbsenceIsCountedWithoutGaps(t *testing.T) {
 	now, day, ids := time.Unix(1_800_000_000, 0), 24*time.Hour, []string{"a", "b", "c"}
 	turns := newTurns()
