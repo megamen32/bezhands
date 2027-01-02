@@ -93,6 +93,20 @@ func TestWhoHasToAgree(t *testing.T) {
 	}
 }
 
+func TestTheCoordinatorWaitsADayForOneThatCannotUpdate(t *testing.T) {
+	now, day := time.Unix(1_800_000_000, 0), 24*time.Hour
+	turns, target, next := newTurns(), updateRelease{Build: 1280, Commit: "y"}, updateRelease{Build: 1281, Commit: "z"}
+	if !turns.last(target, day, now) || !turns.last(target, day, now.Add(day-time.Minute)) {
+		t.Fatal("the coordinator goes before the others")
+	}
+	if turns.last(target, day, now.Add(day)) {
+		t.Fatal("one that is there and cannot update holds the coordinator back for ever")
+	}
+	if !turns.last(next, day, now.Add(day)) {
+		t.Fatal("the next release is counted anew")
+	}
+}
+
 func TestAbsenceIsCountedWithoutGaps(t *testing.T) {
 	now, day, ids := time.Unix(1_800_000_000, 0), 24*time.Hour, []string{"a", "b", "c"}
 	turns := newTurns()
