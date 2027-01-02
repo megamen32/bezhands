@@ -1908,7 +1908,8 @@ esac
             node = env.get('GPTADMIN_INSTALL_ROLE') == 'node'
             unit = UNIT_HUB.replace(f'ExecStart={BIN_DIR}/gptadmin_hub', f'ExecStart={BIN_DIR}/gptadmin-node') if node else UNIT_HUB
             if node:
-                unit = unit.replace('[Service]\n', '[Service]\nDelegate=cpu memory\nEnvironment=GPTADMIN_NODE_BUDGET=1\n', 1)
+                unit = unit.replace('[Service]\n', '[Service]\nDelegate=cpu memory\n'
+                                    'Environment=GPTADMIN_NODE_BUDGET=1\nRestartPreventExitStatus=78\n', 1)
             UNIT_PATH_HUB.write_text(render_unit_with_hardening(unit, process_hardening_for_env(env)))
             if not IS_USER_INSTALL and not node:
                 UNIT_PATH_HUB_STANDBY.write_text(render_unit_with_hardening(UNIT_HUB_STANDBY, process_hardening_for_env(env_read())))
@@ -3299,6 +3300,21 @@ def _user_client_to_move(args, silent):
     return client
 
 
+def require_node_memory_controller():
+    """Fail before installation if Linux cannot enforce the Node's hard limit."""
+    if sys.platform != 'linux':
+        return
+    path = Path('/sys/fs/cgroup/cgroup.controllers')
+    try:
+        controllers = path.read_text().split()
+    except OSError as exc:
+        die(f'cgroup v2 memory controller is unavailable: cannot read {path}: {exc}. '
+            'See docs/GPTADMIN_RUNTIME_BUDGET.md; no boot changes were made.')
+    if 'memory' not in controllers:
+        die('cgroup v2 memory controller is unavailable; Full requires kernel memory limits. '
+            'See docs/GPTADMIN_RUNTIME_BUDGET.md; no boot changes were made.')
+
+
 def setup_interactive(args):
     need_root()
     for c in REQUIRED_CMDS:
@@ -3312,6 +3328,8 @@ def setup_interactive(args):
     fresh_desktop = not env and not ENV_FILE.exists()
     reader_enabled = env.get('FRP_READER') == '1' and env.get('FRP_ENABLE') == 'true'
     role = selected_install_role(args, env)
+    if role == 'node':
+        require_node_memory_controller()
     _refuse_standalone_client_on_mac_full(role in ('executor', 'legacy-split'))
     if args.stage_only and (not fresh_desktop or not IS_USER_INSTALL or os.geteuid() == 0 or role not in ('node', 'executor') or BIN_DIR.exists()):
         die('--stage-only requires a fresh unprivileged user installation')
@@ -11312,6 +11330,9 @@ def _run_server_update(args, path):
 
 
 def _run_install_command(args):
+    if args.func is setup_interactive and selected_install_role(args, env_read()) == 'node':
+        # The installation lock creates ETC_DIR; refuse an incompatible host first.
+        require_node_memory_controller()
     if args.func is setup_interactive and _mac_full_installation() is not None:
         role = selected_install_role(args, env_read())
         _refuse_standalone_client_on_mac_full(role in ('executor', 'legacy-split'))

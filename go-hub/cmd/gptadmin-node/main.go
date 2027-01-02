@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -68,7 +69,11 @@ func main() {
 		return
 	}
 	if err := shell.EnableNodeBudget(); err != nil {
-		log.Fatalf("configure Node resource budget: %v", err)
+		log.Printf("configure Node resource budget: %v", err)
+		if errors.Is(err, shell.ErrMemoryController) {
+			os.Exit(78) // EX_CONFIG: restarting cannot make a kernel controller appear.
+		}
+		os.Exit(1)
 	}
 	standby := os.Getenv("GPTADMIN_NODE_STANDBY")
 	if standby != "" && (standby != "1" || os.Getenv("BEZHANDS_READER_PROVISIONAL") != "" ||

@@ -31,7 +31,7 @@ func roleUnit(role string) string {
 
 func (l layout) hubUnitText() string {
 	return fmt.Sprintf("\n[Unit]\nDescription=BezHands Server Proxy\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\n"+
-		"Delegate=cpu memory\nEnvironment=GPTADMIN_NODE_BUDGET=1\nType=simple\nEnvironmentFile=%s\nExecStart=%s\nRestart=always\nRestartSec=3\n\n"+
+		"Delegate=cpu memory\nEnvironment=GPTADMIN_NODE_BUDGET=1\nType=simple\nEnvironmentFile=%s\nExecStart=%s\nRestart=always\nRestartPreventExitStatus=78\nRestartSec=3\n\n"+
 		"[Install]\nWantedBy=%s\n", l.envFile(), filepath.Join(l.binDir(), "gptadmin-node"), l.wantedBy())
 }
 

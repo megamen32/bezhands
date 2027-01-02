@@ -904,11 +904,13 @@ def test_linux_node_install_writes_delegated_budget_unit(tmp_path):
     assert f"ExecStart={g['BIN_DIR']}/gptadmin-node" in unit
     assert "Delegate=cpu memory" in unit
     assert "Environment=GPTADMIN_NODE_BUDGET=1" in unit
+    assert "RestartPreventExitStatus=78" in unit
     g["IS_USER_INSTALL"] = True
     write_hub(True, False)
     unit = g["UNIT_PATH_HUB"].read_text()
     assert "Delegate=cpu memory" in unit
     assert "Environment=GPTADMIN_NODE_BUDGET=1" in unit
+    assert "RestartPreventExitStatus=78" in unit
 
 
 def test_android_installer_fails_closed_without_registered_hub_credential():
