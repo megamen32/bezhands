@@ -90,6 +90,13 @@ class Systemd:
     def restart(self):
         run('systemctl', 'restart', f'gptadmin-node@{self.name}')
 
+    def follow(self):
+        """From now on its leader is another machine, as at every voter but one."""
+        env = self.config / self.name / 'gptadmin.env'
+        if 'GPTADMIN_NODE_SEED=https' not in env.read_text():
+            rows = [row for row in env.read_text().splitlines() if not row.startswith('GPTADMIN_NODE_SEED=')]
+            env.write_text('\n'.join([*rows, 'GPTADMIN_NODE_SEED=https://leader.invalid', '']))
+
     def former_turn(self):
         run('systemctl', 'start', self.service)
 
@@ -119,6 +126,9 @@ class Launchd:
 
     def restart(self):
         run('launchctl', 'kickstart', '-k', f'{self.domain}/com.gptadmin.node')
+
+    def follow(self):
+        pass  # A Mac has one Full and makes no plan for the machine.
 
     def former_turn(self):
         run('launchctl', 'kickstart', f'{self.domain}/{self.agent.stem}')
@@ -250,6 +260,7 @@ def main(packages):
             assert SYSTEM.scheduled()
             SYSTEM.former_turn()  # The schedule of 1279, without the wait for its next turn.
         else:
+            SYSTEM.follow()
             # A start of the node begins with a check. Otherwise the next one comes within ten minutes.
             SYSTEM.restart()
         until(f'{before} -> {version}', 240, lambda: running() == str(version))

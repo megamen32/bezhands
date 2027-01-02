@@ -76,9 +76,7 @@ type updateTurns struct {
 	// to the former version, which is one more restart in the same turn.
 	started        time.Time
 	finished, back bool
-	// The release this Hub waits for the others to take first, and since when.
-	awaited updateRelease
-	since   time.Time
+	awaited        updateWait
 	// When a voter was last there and not behind.
 	seen  map[string]time.Time
 	names map[string]string
@@ -130,16 +128,27 @@ func (t *updateTurns) finish() bool {
 	return t.back
 }
 
-// last reports whether a coordinator still lets the others take this release
-// first. That only spares the role a move, so one that cannot take it at all
-// holds the coordinator back no longer than one that is off.
-func (t *updateTurns) last(target updateRelease, after time.Duration, now time.Time) bool {
+// updateWait is the release a coordinator lets the others take first, and since when.
+type updateWait struct {
+	target updateRelease
+	since  time.Time
+}
+
+// next counts a new release anew and reports whether the coordinator still lets
+// the others go first. That only spares the role a move, so a voter that cannot
+// update at all holds the coordinator back no longer than one that is off.
+func (w updateWait) next(target updateRelease, after time.Duration, now time.Time) (updateWait, bool) {
+	if w.target != target {
+		w = updateWait{target, now}
+	}
+	return w, now.Sub(w.since) < after
+}
+
+func (t *updateTurns) last(target updateRelease, after time.Duration, now time.Time) (wait bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.awaited != target {
-		t.awaited, t.since = target, now
-	}
-	return now.Sub(t.since) < after
+	t.awaited, wait = t.awaited.next(target, after, now)
+	return wait
 }
 
 func (t *updateTurns) absent(ids []string, after time.Duration, now time.Time) (gone []string) {
