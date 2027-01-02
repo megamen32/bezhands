@@ -35,6 +35,8 @@ type NodeDrainStatus struct {
 	ReadyToStop       bool              `json:"ready_to_stop"`
 	Since             string            `json:"since,omitempty"`
 	Counters          NodeDrainCounters `json:"counters"`
+	BlockingMachines  map[string]int    `json:"blocking_machines,omitempty"`
+	TimedOut          bool              `json:"timed_out,omitempty"`
 }
 
 // NodeRuntimeCounters lets drain read the in-process executor's in-flight
@@ -42,6 +44,14 @@ type NodeDrainStatus struct {
 type NodeRuntimeCounters interface {
 	ActiveCallbacks() int
 	OutboxPending() int
+}
+
+// A ready drain remains fenced for the planned stop. Only waiting for
+// readiness has a deadline; it must not depend on the manager staying alive.
+const nodeDrainWaitLimit = 15 * time.Second
+
+func drainWaitExpired(since, now time.Time, ready bool) bool {
+	return !since.IsZero() && !ready && !now.Before(since.Add(nodeDrainWaitLimit))
 }
 
 const nodeDrainRetryDetail = "node is draining; retry after drain completes"
@@ -85,6 +95,21 @@ func (s *Server) beginPermittedNodeSubmission(target, tool string, permits ...*n
 func (s *Server) EnableNodeDrain(reason string) {
 	s.drainMu.Lock()
 	defer s.drainMu.Unlock()
+	if !s.nodeDrainActive {
+		s.nodeDrainActive = true
+		s.nodeDrainReady, s.nodeDrainTimedOut = false, false
+		s.nodeDrainBlockers = NodeDrainStatus{}
+		s.nodeDrainSince = time.Now()
+		since := s.nodeDrainSince
+		s.nodeDrainTimer = time.AfterFunc(nodeDrainWaitLimit, func() {
+			s.drainMu.Lock()
+			defer s.drainMu.Unlock()
+			if s.nodeDrainSince == since {
+				s.expireNodeDrainLocked(time.Now())
+			}
+		})
+	}
+	s.nodeDrainReason = reason
 	s.mu.Lock()
 	hook := s.nodeRuntime
 	s.drainingPolls = true
@@ -97,24 +122,36 @@ func (s *Server) EnableNodeDrain(reason string) {
 	if gate, ok := hook.(interface{ SetQueueDrainPending(bool) }); ok {
 		gate.SetQueueDrainPending(s.nodeDrainSubmissions > 0 || s.unfinishedExecutionCount() > 0)
 	}
-	if !s.nodeDrainActive {
-		s.nodeDrainActive = true
-		s.nodeDrainSince = time.Now()
+}
+
+func (s *Server) expireNodeDrainLocked(now time.Time) {
+	if s.nodeDrainActive && drainWaitExpired(s.nodeDrainSince, now, s.nodeDrainReady) {
+		s.cancelNodeDrainLocked(true)
 	}
-	s.nodeDrainReason = reason
 }
 
 // CancelNodeDrain returns the node to normal admission.
 func (s *Server) CancelNodeDrain() {
 	s.drainMu.Lock()
 	defer s.drainMu.Unlock()
+	s.cancelNodeDrainLocked(false)
+}
+
+func (s *Server) cancelNodeDrainLocked(timedOut bool) {
+	if s.nodeDrainTimer != nil {
+		s.nodeDrainTimer.Stop()
+		s.nodeDrainTimer = nil
+	}
+	s.nodeDrainActive, s.nodeDrainReady, s.nodeDrainTimedOut = false, false, timedOut
+	if !timedOut {
+		s.nodeDrainReason = ""
+		s.nodeDrainSince = time.Time{}
+	}
 	s.mu.Lock()
 	hook := s.nodeRuntime
 	s.drainingPolls = false
+	s.cond.Broadcast()
 	s.mu.Unlock()
-	s.nodeDrainActive = false
-	s.nodeDrainReason = ""
-	s.nodeDrainSince = time.Time{}
 	if gate, ok := hook.(interface{ SetQueueDraining(bool) }); ok {
 		gate.SetQueueDraining(false)
 	}
@@ -124,17 +161,33 @@ func (s *Server) CancelNodeDrain() {
 func (s *Server) NodeDrainStatus() NodeDrainStatus {
 	s.drainMu.Lock()
 	defer s.drainMu.Unlock()
-	draining, reason, since, submissions := s.nodeDrainActive, s.nodeDrainReason, s.nodeDrainSince, s.nodeDrainSubmissions
-	counters := NodeDrainCounters{ActiveSubmissions: submissions, UnfinishedExecutions: s.unfinishedExecutionCount()}
+	submissions := s.nodeDrainSubmissions
+	count, machines := s.unfinishedExecutionSnapshot()
+	counters := NodeDrainCounters{ActiveSubmissions: submissions, UnfinishedExecutions: count}
 	s.mu.Lock()
 	hook := s.nodeRuntime
 	s.mu.Unlock()
-	if gate, ok := hook.(interface{ SetQueueDrainPending(bool) }); ok {
-		gate.SetQueueDrainPending(draining && (submissions > 0 || counters.UnfinishedExecutions > 0))
-	}
 	counters.ActiveCallbacks, counters.OutboxPending = s.nodeRuntimeCounterValues()
+	if s.nodeDrainActive && !counters.allZero() {
+		s.nodeDrainReady = false
+		s.nodeDrainBlockers = NodeDrainStatus{Counters: counters, BlockingMachines: machines}
+	}
+	s.expireNodeDrainLocked(time.Now())
+	draining := s.nodeDrainActive
+	ready := draining && counters.allZero()
+	if ready {
+		s.nodeDrainReady = true
+	}
+	if gate, ok := hook.(interface{ SetQueueDrainPending(bool) }); ok {
+		gate.SetQueueDrainPending(draining && (submissions > 0 || count > 0))
+	}
+	if held := s.nodeDrainBlockers; s.nodeDrainTimedOut && !held.Counters.allZero() {
+		counters, machines = held.Counters, held.BlockingMachines
+	}
 	_, localGate := hook.(interface{ SetQueueDraining(bool) })
-	return NodeDrainStatus{LocalExecutorGate: localGate, Draining: draining, Reason: reason, Since: drainTimestamp(since), ReadyToStop: draining && counters.allZero(), Counters: counters}
+	return NodeDrainStatus{LocalExecutorGate: localGate, Draining: draining, Reason: s.nodeDrainReason,
+		Since: drainTimestamp(s.nodeDrainSince), ReadyToStop: ready, Counters: counters,
+		BlockingMachines: machines, TimedOut: s.nodeDrainTimedOut}
 }
 
 func drainTimestamp(when time.Time) string {
@@ -187,10 +240,16 @@ func (s *Server) detachedCommands() map[string]bool {
 // unfinishedExecutionCount counts locally owned non-terminal shell and relay
 // tasks, mirroring the task store's kinds ('shell','relay') with done=0.
 func (s *Server) unfinishedExecutionCount() int {
+	count, _ := s.unfinishedExecutionSnapshot()
+	return count
+}
+
+func (s *Server) unfinishedExecutionSnapshot() (int, map[string]int) {
 	detached := s.detachedCommands()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	count := 0
+	machines := map[string]int{}
 	ownerID := ""
 	if s.taskOwner != nil {
 		ownerID = s.taskOwner.id
@@ -198,6 +257,7 @@ func (s *Server) unfinishedExecutionCount() int {
 	for _, job := range s.shellJobs {
 		if job != nil && !taskTerminal(job.Status) && s.drainOwnedLocallyLocked(job.OwnerID, ownerID) && !detached[job.ID] && !job.rootStored && !s.durablePendingShellLocked(job) {
 			count++
+			machines["shell:"+job.Server]++
 		}
 	}
 	for _, job := range s.relayJobs {
@@ -208,9 +268,10 @@ func (s *Server) unfinishedExecutionCount() int {
 			job.StartedAt == 0 && job.DoneAt == 0 && job.Result == nil && job.Error == nil && job.ParentTaskID == ""
 		if job != nil && !taskTerminal(job.Status) && !queuedDiscovery && s.drainOwnedLocallyLocked(job.OwnerID, ownerID) {
 			count++
+			machines[job.AgentID]++
 		}
 	}
-	return count
+	return count, machines
 }
 
 // drainOwnedLocallyLocked avoids the alive-check I/O of taskOwnedElsewhereLocked:
@@ -224,6 +285,7 @@ func (s *Server) drainOwnedLocallyLocked(ownerID, localOwnerID string) bool {
 func (s *Server) nodeDrainBlocked() bool {
 	s.drainMu.Lock()
 	defer s.drainMu.Unlock()
+	s.expireNodeDrainLocked(time.Now())
 	return s.nodeDrainActive
 }
 
@@ -238,6 +300,7 @@ func (s *Server) beginNodeSubmission(target, toolName string) (func(), bool) {
 	}
 	s.drainMu.Lock()
 	defer s.drainMu.Unlock()
+	s.expireNodeDrainLocked(time.Now())
 	if s.nodeDrainActive {
 		return nil, false
 	}

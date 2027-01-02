@@ -792,6 +792,28 @@ def safely_deferred_for_busy_node(result):
             and 'cancel is unverified' not in detail and 'ROLLBACK ALSO FAILED' not in detail)
 
 
+def drain_blockers(result):
+    # Read only the metadata receipt, not the free-form log.
+    for line in reversed(result.stderr.splitlines()):
+        if not line.startswith(b'{"blocking_machines":'):
+            continue
+        try:
+            obj = json.loads(line)
+        except (ValueError, UnicodeError):
+            continue
+        if obj.get('event') != 'node_drain_deferred':
+            continue
+        fields = {}
+        for key in ('blocking_machines', 'counters'):
+            values = obj.get(key)
+            if not isinstance(values, dict) or any(type(v) is not int or v < 0 for v in values.values()):
+                break
+            fields[key] = values
+        else:
+            return {'drain': fields}
+    return {}
+
+
 def refresh_installed_helpers(verified_root):
     """Keep the host's updater/control scripts on the same verified public package."""
     destination = HELPER_INSTALL_DIR
@@ -1864,7 +1886,7 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
                 try:
                     result=subprocess.run(['python3',str(controller),'site-upgrade',
                                            '--package',str(package),'--target-revision',source,
-                                           '--wait-secs','130','--operation-deadline-secs','180'],
+                                           '--operation-deadline-secs','180'],
                                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                                           timeout=max(60,deadline-time.monotonic()))
                 except subprocess.TimeoutExpired:
@@ -1877,6 +1899,20 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
                     raise RuntimeError('manager cleanup unverified; no further automatic update') from None
                 (STATE/'site-upgrade-last-private.log').write_bytes(result.stdout+result.stderr)
                 if result.returncode:
+                    blockers = drain_blockers(result)
+                    if blockers and safely_deferred_for_busy_node(result):
+                        receipt = {'complete':False, 'deferred':True, 'source':source,
+                                   'reason':'busy_drain_cancelled_retry_on_next_timer', **blockers}
+                        # No writer-fenced step means the very first drain
+                        # failed before any reader or writer was replaced.
+                        rows = result.stdout.splitlines()
+                        if len(rows) == 1 and site_upgrade_decision(rows[0], 0) == ('guarded', readers):
+                            receipt = persist_safe_deferral({**receipt, 'updated':False}, source)
+                            restore_helpers(source)
+                            clear_hold()
+                            print(json.dumps(receipt));return
+                        record(STATE/'last-deferred.json', {**receipt, 'retryable':False,
+                               'reason':'busy_drain_site_recovery_required'})
                     write_hold({'complete':False,'source':source,'tag':release['tag_name'],'verified_instances':[],
                         'reason':'manager_update_failed_review_required','instance':','.join(readers)})
                     if settle_failed_update(manager,names,source,release['tag_name']):
@@ -1912,9 +1948,8 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
                              'verified_instances':results,'reason':'rollback_reserve_unavailable'}
                     record(STATE/'partial-update.json',receipt)
                     print(json.dumps(receipt));return
-                # An accepted queue poll may remain open for up to 120s. Wait
-                # longer than that before deciding that drain is busy. The
-                # manager raises a catchable deadline and retains 80s to
+                # The manager caps drain separately and raises a catchable
+                # operation deadline with 80s reserved to
                 # roll back. Parent timeout includes an additional 15s margin;
                 # never SIGKILL it at the ordinary operation deadline.
                 write_hold({'complete':False,'source':source,'tag':release['tag_name'],
@@ -1922,7 +1957,7 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
                 try:
                     update_argv=['python3',str(controller),'update','--name',name,'--package',str(package),
                                  '--expected-revision',live_versions[name]['git_commit'],
-                                 '--wait-secs','130','--require-drain','--operation-deadline-secs',str(operation_deadline_secs)]
+                                 '--require-drain','--operation-deadline-secs',str(operation_deadline_secs)]
                     result=subprocess.run(update_argv,
                                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                                           timeout=NODE_UPDATE_BUDGET_SECS)
@@ -1947,7 +1982,7 @@ def update(*, shadow=None, admitted_voter=None, operation_deadline_secs=180):
                     if safely_deferred_for_busy_node(result):
                         receipt={'updated':bool(results),'complete':False,'source':source,
                                  'verified_instances':results,'instance':name,
-                                 'reason':'busy_drain_cancelled_retry_on_next_timer'}
+                                 'reason':'busy_drain_cancelled_retry_on_next_timer', **drain_blockers(result)}
                         receipt = persist_safe_deferral(receipt, source)
                         restore_helpers(source)
                         record(STATE/'partial-update.json',receipt)

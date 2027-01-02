@@ -103,6 +103,11 @@ func acceptFixtureJob(t *testing.T, s *Server, poll *http.Request, id string) {
 func completeLocalJob(t *testing.T, s *Server, jobID string) {
 	t.Helper()
 	dispatchLocalJob(t, s, jobID)
+	postLocalJobResult(t, s, jobID)
+}
+
+func postLocalJobResult(t *testing.T, s *Server, jobID string) {
+	t.Helper()
 	r := httptest.NewRequest(http.MethodPost, "/queue/local/result", strings.NewReader(`{"id":"`+jobID+`","result":{"return_code":0,"stdout":"done"}}`))
 	r.Header.Set("Authorization", "Bearer "+strings.Repeat("l", 32))
 	w := httptest.NewRecorder()
@@ -145,6 +150,7 @@ func TestNodeDrainRejectsSubmissionsAndKeepsReads(t *testing.T) {
 		t.Fatal("local job was not enqueued")
 	}
 
+	dispatchLocalJob(t, s, localJobID)
 	if st := s.NodeDrainStatus(); st.Draining || st.ReadyToStop || st.Counters.UnfinishedExecutions != 1 {
 		t.Fatalf("unexpected pre-drain status: %+v", st)
 	}
@@ -249,6 +255,7 @@ func TestNodeDrainCountersTrackRealLocalJob(t *testing.T) {
 		jobID = id
 	}
 	s.mu.Unlock()
+	dispatchLocalJob(t, s, jobID)
 	st := waitForDrainCondition(t, s, "runtime callbacks", func(st NodeDrainStatus) bool {
 		return st.Counters.ActiveCallbacks == 2 && st.Counters.UnfinishedExecutions == 1
 	})
@@ -257,9 +264,9 @@ func TestNodeDrainCountersTrackRealLocalJob(t *testing.T) {
 	}
 	s.EnableNodeDrain("counter test")
 	if st := s.NodeDrainStatus(); st.ReadyToStop {
-		t.Fatalf("ready_to_stop true with queued work: %+v", st)
+		t.Fatalf("ready_to_stop true with started work: %+v", st)
 	}
-	completeLocalJob(t, s, jobID)
+	postLocalJobResult(t, s, jobID)
 	st = waitForDrainCondition(t, s, "counters settled", func(st NodeDrainStatus) bool {
 		return st.Counters.UnfinishedExecutions == 0 && st.Counters.ActiveSubmissions == 0
 	})

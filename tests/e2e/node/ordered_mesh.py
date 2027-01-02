@@ -39,6 +39,24 @@ def wait(label, predicate):
     raise AssertionError(label)
 
 
+def assert_heartbeat_not_dispatched(root, token, body, probe_id):
+    from ordered_ingress import routed
+
+    # A 503 may also come from an upstream. Attribute the nginx receipt to
+    # this request, not the last request to finish, and never retry the POST.
+    uri = f"/admin/api/nodes/heartbeat?ordered_probe={probe_id}"
+    assert routed(uri, token, body)[0] == 503
+
+    def receipt_logged():
+        for line in (root / "writer-probes.log").read_text().splitlines():
+            if line.split()[0] == probe_id:
+                assert line == f"{probe_id} - 503", ("request dispatched without agreement", line)
+                return True
+        return False
+
+    wait("missing nginx receipt for denied heartbeat", receipt_logged)
+
+
 def stop(proc):
     proc.terminate()
     try:
@@ -504,8 +522,7 @@ http {{
         line = (root/'writer.log').read_text().splitlines()[-1]
         if routing_writer != binary:
             assert admission == 403 and status == 503 and line == '127.0.0.1:4301 /mcp-relay/call 503', (admission, status, line)
-            assert routed('/admin/api/nodes/heartbeat', identity['node_key'], {'state':'ready'})[0] == 503
-            assert (root/'writer.log').read_text().splitlines()[-1].startswith('- ')
+            assert_heartbeat_not_dispatched(root, identity['node_key'], {'state':'ready'}, secrets.token_hex(12))
             print('Mixed writer: admission 403, independent reader rejects shell 503, heartbeat not dispatched')
             return
         assert admission == 204 and status == 200 and line.startswith('192.0.2.2:4300 '), (admission, status, line)
@@ -788,8 +805,7 @@ http {{
         assert auth_state(0)['generation'] == auth_state(1)['generation'] == generation_before
         stop(processes[0][1])
         access.writer_down()
-        assert routed(heartbeat, identity['node_key'], {'state':'ready'})[0] == 503
-        assert (root/'writer.log').read_text().splitlines()[-1].startswith('- '), 'request dispatched without agreement'
+        assert_heartbeat_not_dispatched(root, identity['node_key'], {'state':'ready'}, secrets.token_hex(12))
     for p in processes[0]: stop(p)
     wait("alternate owner",lambda:owner(1)==nodes[1]["node_id"])
     assert [x["id"] for x in ingress(dict(action="list"))["exposures"]].count(route)==1
@@ -838,8 +854,7 @@ http {{
         os.utime(d/'status', (1, 1))
         launch([binary],d,configs[0])
         wait('returning Hub reachable', lambda: http_json('GET', 'https://localhost:4444/healthz', timeout=5)[0] == 200)
-        assert routed(heartbeat, identity['node_key'], heartbeat_body)[0] == 503
-        assert (root/'writer.log').read_text().splitlines()[-1].startswith('- ')
+        assert_heartbeat_not_dispatched(root, identity['node_key'], heartbeat_body, secrets.token_hex(12))
         assert access.request(4444, access.path, extra={'X-GPTAdmin-Expected-Writer':nodes[0]['node_id']})[0] == 503
         assert auth_state(0)['generation'] == auth_state(1)['generation'] == generation_before
         print('Stale returning writer denied at ingress and destination before dispatch', flush=True)

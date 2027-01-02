@@ -15,6 +15,22 @@ clients = importlib.util.module_from_spec(CLIENT_SPEC)
 CLIENT_SPEC.loader.exec_module(clients)
 
 
+class ExistingRegistrationTests(unittest.TestCase):
+    def test_any_existing_grepmesh_registration_is_authoritative(self):
+        cases = [
+            ([], {}, False, False),
+            ([{"ref": "custom"}], {"mcpServers": {"other": {}}}, False, False),
+            ([{"ref": "gRePmEsH"}], {}, False, True),
+            ([], {"mcpServers": {"GrepMesh": {}}}, False, True),
+            ([], {"mcpServers": {"mesh-search": {"agent_id": "GrepMesh"}}}, False, True),
+            ([], {"mcpServers": {"mesh-search": {"name": " GrepMesh "}}}, False, True),
+            ([], {}, True, True),
+        ]
+        for supervisor, registry, agent_present, expected in cases:
+            with self.subTest(supervisor=supervisor, registry=registry, agent_present=agent_present):
+                self.assertEqual(installer.registered_grepmesh(supervisor, registry, agent_present), expected)
+
+
 class ReplaceInstructionSectionTests(unittest.TestCase):
     def test_first_install_and_rerun_are_idempotent(self):
         original = "Other startup guidance.\n"

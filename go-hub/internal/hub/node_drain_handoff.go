@@ -23,7 +23,7 @@ func (s *Server) stageLocalDrain(hook NodeRuntimeCounters) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, j := range s.shellJobs {
-		if j == nil || j.Status != "queued" || j.StartedAt != 0 || j.DoneAt != 0 || j.drainOperation != "" ||
+		if j == nil || j.Status != "queued" || j.StartedAt != 0 || j.DoneAt != 0 || j.drainOperation != "" || pendingShellSnapshot(j) ||
 			j.ToolName != "shell_exec" || j.RequestKey == "" || strings.HasPrefix(j.RequestKey, operationwire.Prefix) || !j.ClientOperation || j.ClientHistory ||
 			j.FilesystemACL != nil || len(j.SecretValues) != 0 || j.ApprovalID != "" || j.ParentTaskID != "" ||
 			s.taskOwner == nil || j.OwnerID != s.taskOwner.id || j.ReceiptTarget != "shell:"+j.Server {

@@ -33,21 +33,21 @@ func TestDrainPreservesDurableQueueAndClosesPollGate(t *testing.T) {
 	}
 	s.EnableNodeDrain("durable")
 	status := s.NodeDrainStatus()
-	if !gate.draining || !gate.pending || status.ReadyToStop {
-		t.Fatalf("ADR 0005: undelivered route must hold drain open: %+v %+v", gate, status)
+	if !gate.draining || gate.pending || !status.ReadyToStop {
+		t.Fatalf("durably queued delivery must not hold drain open: %+v %+v", gate, status)
 	}
 	after, err := s.readTaskRecords(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(before.Shell) != 0 || len(after.Shell) != 0 || s.shellJobs[id].Status != "queued" || s.shellJobs[id].StartedAt != 0 {
+	if len(before.Shell) != 1 || len(after.Shell) != 1 || before.Shell[id].Revision != after.Shell[id].Revision ||
+		len(after.Shell[id].SealedPending) == 0 || s.shellJobs[id].Status != "queued" || s.shellJobs[id].StartedAt != 0 {
 		t.Fatal("drain changed or lost pending work")
 	}
 	if release, ok := s.beginNodeSubmission("shell:local", "system_inspect"); ok {
 		release()
 		t.Fatal("admitted during drain")
 	}
-	completeLocalJob(t, s, id)
 	// Work without a proven durable snapshot must still keep polling enabled.
 	s.mu.Lock()
 	s.shellJobs["volatile"] = &shellJob{ID: "volatile", Server: "local", Status: "queued"}
@@ -66,6 +66,11 @@ func TestDrainPreservesDurableQueueAndClosesPollGate(t *testing.T) {
 	s.CancelNodeDrain()
 	if gate.draining || gate.pending {
 		t.Fatal("cancel did not reopen admission")
+	}
+	completeLocalJob(t, s, id)
+	state, err := s.readTaskRecords(id)
+	if err != nil || len(state.Shell) != 0 {
+		t.Fatal("executor-owned history was retained in the delivery queue", err)
 	}
 }
 
