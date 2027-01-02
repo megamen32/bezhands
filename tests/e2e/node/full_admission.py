@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import ssl
 import subprocess as sp
 import sys
 import tempfile
@@ -27,13 +28,38 @@ def http(origin, path, token=None, body=None, method=None, *, match=None):
     req = urllib.request.Request(origin + path, json.dumps(body).encode() if body is not None else None,
                                  headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=5) as response:
+        with urllib.request.urlopen(req, timeout=5, context=ssl.create_default_context(cafile=os.environ["SSL_CERT_FILE"])) as response:
             return response.status, json.load(response)
     except urllib.error.HTTPError as response:
         return response.status, json.load(response)
 
 
-def exercise(root, origin, ctl, env, bezhands, cert, tools):
+def assert_admitted_receipt(joined, native_id, native_fingerprint):
+    assert joined["ok"] is True and joined["command"] == "join"
+    assert (joined["status"], joined["request_id"]) == ("admitted", native_id)
+    membership = joined["membership"]
+    assert (membership["status"], membership["request_id"], membership["fingerprint"]) == (
+        "admitted", native_id, native_fingerprint)
+
+
+def wait_ordered_health(origin, members, writable):
+    """Prove the fixture's writer state, rather than treating every 503 as quorum loss."""
+    deadline = time.monotonic() + 10
+    observed = {}
+    while time.monotonic() < deadline:
+        status, body = http(origin, "/healthz")
+        ordered = body.get("ordered", {})
+        observed = {key: ordered.get(key) for key in
+                    ("roster_members", "write_majority", "writable", "write_error")}
+        if status == 200 and observed["roster_members"] == members and observed["writable"] is writable:
+            if writable or (observed["write_majority"] == members // 2 + 1 and
+                            observed["write_error"] in ("ordered majority unavailable", "ordered majority timed out")):
+                return
+        time.sleep(.2)
+    raise AssertionError(("ordered fixture writer/quorum state", members, writable, observed))
+
+
+def exercise(root, origin, ctl, env, bezhands, cert, tools, *, native_only=False):
     def issue(role, label, **extra):
         status, reply = http(origin, "/admin/api/mcp/issue-token", ctl,
                              {"client_id": "stand-" + label, "role": role, "ttl_days": 1, **extra})
@@ -76,15 +102,6 @@ def exercise(root, origin, ctl, env, bezhands, cert, tools):
         assert not invite or invite not in proc.stderr, "invitation leaked to stderr"
         return proc
 
-    first = join("new-full")
-    assert first.returncode == 0, ("installer request did not open a pending admission", first.stderr.strip())
-    pending = json.loads(first.stdout)
-    assert pending["status"] == "pending"
-    request_id = pending["request_id"]
-    fingerprint = pending["fingerprint"]
-    assert request_id and len(fingerprint) == 64
-    advertised = rpc("tools/list")["tools"]
-    assert "full_admission" in {tool["name"] for tool in advertised}, "owner discovery"
     def composition():
         page = call("list")
         if "next_call" not in page:
@@ -94,6 +111,56 @@ def exercise(root, origin, ctl, env, bezhands, cert, tools):
         expanded = rpc("tools/call", next_call)["structuredContent"]
         assert "data" in expanded, "composition did not fit the recovery page"
         return expanded["data"]
+
+
+    def native_admission(after):
+        native_home = root / "native"
+        native_id, native_fingerprint = receipt(run_join(bezhands, native_home, origin, cert), "pending")
+        native_pending = composition()
+        matches = [row for row in native_pending["requests"] if row["request_id"] == native_id]
+        assert len(matches) == 1 and matches[0]["status"] == "pending"
+        assert (matches[0]["name"], matches[0]["fingerprint"]) == ("shell:native-full", native_fingerprint)
+        assert native_pending["candidates"] == after["candidates"], "pending request joined without owner"
+        seed = native_home / "config" / "full-admission" / "ordered-mesh" / "node.key"
+        roster_key = sp.run([tools / "mesh-roster", "keygen", "--key", seed],
+                            check=True, capture_output=True, text=True, timeout=5).stdout.strip()
+        assert roster_key == native_fingerprint, "staged identity is not usable by the packaged roster tool"
+        for bearer in (client, limited, revoked):
+            denied(bearer, request_id=native_id, fingerprint=native_fingerprint)
+        assert call("approve", request_id=secrets.token_hex(16), fingerprint=native_fingerprint)["status"] == "failed"
+        assert call("approve", request_id=native_id, fingerprint=secrets.token_hex(32))["status"] == "failed"
+        assert call("approve", request_id=native_id, fingerprint=native_fingerprint)["status"] == "approved"
+        assert call("approve", request_id=native_id, fingerprint=native_fingerprint)["status"] == "failed"
+        assert receipt(run_join(bezhands, native_home, origin, cert), "approved") == (native_id, native_fingerprint)
+        assert composition()["candidates"] == after["candidates"], "request command joined or changed the roster"
+        native_admitted = join("native-full", identity_dir="native/config/full-admission")
+        assert native_admitted.returncode == 0, native_admitted.stderr
+        joined = json.loads(native_admitted.stdout)
+        assert joined["name"] == "native-full"
+        assert_admitted_receipt(joined, native_id, native_fingerprint)
+        final = composition()
+        assert final["candidates"][:-1] == after["candidates"]
+        assert final["candidates"][-1]["fingerprint"] == native_fingerprint
+        assert final["roster"]["serial"] == after["roster"]["serial"] + 1
+        print("Full admission: native HTTPS request visible to owner; pending identity, single approval, candidate last")
+
+
+    if native_only:
+        after = composition()
+        assert len(after["candidates"]) == 1, "native success needs a fresh one-member roster"
+        wait_ordered_health(origin, 1, True)
+        native_admission(after)
+        return
+
+    first = join("new-full")
+    assert first.returncode == 0, ("installer request did not open a pending admission", first.stderr.strip())
+    pending = json.loads(first.stdout)
+    assert pending["status"] == "pending"
+    request_id = pending["request_id"]
+    fingerprint = pending["fingerprint"]
+    assert request_id and len(fingerprint) == 64
+    advertised = rpc("tools/list")["tools"]
+    assert "full_admission" in {tool["name"] for tool in advertised}, "owner discovery"
 
     before = composition()
     row, = [item for item in before["requests"] if item["request_id"] == request_id]
@@ -143,32 +210,23 @@ def exercise(root, origin, ctl, env, bezhands, cert, tools):
     assert after["candidates"][-1]["priority"] > max(x["priority"] for x in before["candidates"])
     assert after["roster"]["serial"] == before["roster"]["serial"] + 1
 
-    native_home = root / "native"
-    native_id, native_fingerprint = receipt(run_join(bezhands, native_home, origin, cert), "pending")
-    native_pending = composition()
-    matches = [row for row in native_pending["requests"] if row["request_id"] == native_id]
-    assert len(matches) == 1 and matches[0]["status"] == "pending"
-    assert (matches[0]["name"], matches[0]["fingerprint"]) == ("shell:native-full", native_fingerprint)
-    assert native_pending["candidates"] == after["candidates"], "pending request joined without owner"
-    seed = native_home / "config" / "full-admission" / "ordered-mesh" / "node.key"
-    roster_key = sp.run([tools / "mesh-roster", "keygen", "--key", seed],
-                        check=True, capture_output=True, text=True, timeout=5).stdout.strip()
-    assert roster_key == native_fingerprint, "staged identity is not usable by the packaged roster tool"
-    assert call("approve", request_id=native_id, fingerprint=native_fingerprint)["status"] == "approved"
-    assert receipt(run_join(bezhands, native_home, origin, cert), "approved") == (native_id, native_fingerprint)
-    assert composition()["candidates"] == after["candidates"], "request command joined or changed the roster"
-    native_admitted = join("native-full", identity_dir="native/config/full-admission")
-    assert native_admitted.returncode == 0, native_admitted.stderr
-    joined = json.loads(native_admitted.stdout)
-    assert (joined["status"], joined["request_id"], joined["fingerprint"]) == (
-        "admitted", native_id, native_fingerprint)
-    assert composition()["candidates"][-1]["fingerprint"] == native_fingerprint
-
-    print("Full admission: native HTTPS request visible to owner; pending identity, owner only, single approval, candidate last, one-use invitation; replay/revoked/expired/wrong identity refused")
+    # The invited and approved off-line fixture candidates are still signed
+    # members. With three members but just one running Node, another write
+    # must be refused. Prove the exact majority state instead of accepting an
+    # arbitrary HTTP 503 or weakening ordered writer authorization.
+    members = len(after["candidates"])
+    assert members >= 3, ("expected signed candidates", members)
+    wait_ordered_health(origin, members, False)
+    refused = run_join(bezhands, root / "no-majority", origin, cert, name="no-majority")
+    assert refused.returncode != 0 and "HTTP 503" in refused.stderr, "admission without the majority"
+    unchanged = composition()
+    assert unchanged["candidates"] == after["candidates"]
+    assert unchanged["roster"]["serial"] == after["roster"]["serial"]
+    assert all(row["name"] != "shell:no-majority" for row in unchanged["requests"])
+    print("Full admission: owner only, single approval, candidate last, one-use invitation; replay/revoked/expired/wrong identity and no majority refused")
 
 
-def main():
-    node, tools = map(lambda value: Path(value).resolve(), sys.argv[1:3])
+def run_fixture(node, tools, *, native_only):
     with tempfile.TemporaryDirectory(prefix="full-admission-") as work:
         root = Path(work)
         cert, key = root / "tls.crt", root / "tls.key"
@@ -207,7 +265,7 @@ def main():
                     time.sleep(.25)
                 else:
                     raise AssertionError("HTTPS Node did not become ready")
-                exercise(root, origin, ctl, env, node.with_name("bezhands"), cert, tools)
+                exercise(root, origin, ctl, env, node.with_name("bezhands"), cert, tools, native_only=native_only)
             finally:
                 proc.terminate()
                 try:
@@ -215,6 +273,12 @@ def main():
                 except sp.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+
+
+def main():
+    node, tools = map(lambda value: Path(value).resolve(), sys.argv[1:3])
+    run_fixture(node, tools, native_only=False)
+    run_fixture(node, tools, native_only=True)
 
 
 if __name__ == "__main__":

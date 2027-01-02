@@ -76,6 +76,45 @@ func TestPlanLegacyChildren(t *testing.T) {
 			}
 		})
 	}
+	for _, test := range []struct {
+		name                       string
+		sourceEnabled, fullEnabled bool
+		wantError                  string
+	}{
+		{"enabled client MCP disabled in full", true, false, "disabled in full"},
+		{"matching enabled entries", true, true, ""},
+		{"disabled client entry", false, false, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := shell.LegacyChild{Ref: "old", Command: "/bin/cat", Enabled: test.sourceEnabled}
+			prior := shell.LegacyChild{Ref: "old", Command: "/bin/cat", Enabled: test.fullEnabled}
+			_, err := planLegacyChildren(legacyPaths{etc: "/legacy/etc", install: "/legacy/install"},
+				[]shell.LegacyChild{prior}, []shell.LegacyChild{source}, nil, nil)
+			if test.wantError == "" && err != nil ||
+				test.wantError != "" && (err == nil || !strings.Contains(err.Error(), test.wantError) || !strings.Contains(err.Error(), `"old"`)) {
+				t.Fatalf("error=%v, want %q naming old", err, test.wantError)
+			}
+		})
+	}
+	for _, test := range []struct {
+		name, priorCwd, sourceCwd string
+		wantError                 bool
+	}{
+		{"same working directory", "/work/one", "/work/one", false},
+		{"different working directory", "/work/one", "/work/two", true},
+		{"both working directories unset", "", "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			prior := shell.LegacyChild{Ref: "old", Command: "/bin/cat", Cwd: test.priorCwd, Enabled: true}
+			source := shell.LegacyChild{Ref: "old", Command: "/bin/cat", Cwd: test.sourceCwd, Enabled: true}
+			_, err := planLegacyChildren(legacyPaths{etc: "/legacy/etc", install: "/legacy/install"},
+				[]shell.LegacyChild{prior}, []shell.LegacyChild{source}, nil, nil)
+			if (err != nil) != test.wantError ||
+				err != nil && (!strings.Contains(err.Error(), `"old"`) || !strings.Contains(err.Error(), "working directory")) {
+				t.Fatalf("error=%v, wantError=%t", err, test.wantError)
+			}
+		})
+	}
 }
 
 func TestPlanLegacyChildrenPathDependencies(t *testing.T) {

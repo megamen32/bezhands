@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
   try {
-    const page = await browser.newPage({ ignoreHTTPSErrors: true });
+    const page = await browser.newPage({ locale: 'ru-RU', ignoreHTTPSErrors: true });
     page.setDefaultTimeout(10000);
     await page.goto(process.env.QA_URL + '/');
     await page.locator('input[name=password]').fill('synthetic-login');
