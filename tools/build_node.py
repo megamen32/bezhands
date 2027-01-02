@@ -35,7 +35,7 @@ PROXY_ROUTE_UNIT_SOURCE = 'scripts/systemd/gptadmin-proxy-route-relay02.service'
 PROXY_ROUTE_UNIT_PACKAGE_PATH = 'systemd/gptadmin-proxy-route-relay02.service'
 SECRET_INPUT_PAGE = 'public/secret-input/index.html'
 MESH_COMMIT = Path(__file__).with_name('mesh_core_commit.txt').read_text().strip()
-MESH_SOURCE_SHA256 = 'b40d71e0250679bba887ebed5e505b31f9400cf956bf672c28f8c6243234b194'
+MESH_SOURCE_SHA256 = 'a06fe1029c5d4504cc9a147cb997591aee0b94f11413cdcb0b7c9dd367022fb9'
 MESH_TOOLS = ('meshd', 'mesh-node', 'mesh-roster')
 
 
