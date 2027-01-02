@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
       - name: Confirm only the test and probe differ from the artifact source
         run: |
-          test "$(git diff --name-only "$BASE" HEAD)" = "$(printf '%s\n' '.github/workflows/full-admission-quorum-probe.yml' 'tests/e2e/node/full_admission.py' 'tests/test_full_admission_fixture_tls.py')"
+          test "$(git diff --name-only "$BASE" HEAD)" = "$(printf '%s\n' '.github/workflows/full-admission-quorum-probe.yml' 'tests/e2e/node/full_admission.py' 'tests/test_full_admission_fixture_receipt.py' 'tests/test_full_admission_fixture_tls.py')"
       - name: Download exact already-built immutable public Node artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -59,6 +59,8 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-go-1.27.2-node-linux-amd64-${{ hashFiles('go-*/go.sum', 'go-hub/third_party/qjs/go.sum', 'bezhook/go.sum') }}-
       - name: Check fresh TLS CA and refuse unrelated certificates
         run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_full_admission_fixture_tls.py
+      - name: Check actual manager receipt and refuse altered envelopes
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -B tests/test_full_admission_fixture_receipt.py
       - name: Exercise only isolated Full admission on the exact packaged Node
         run: |
           fixture="$(mktemp -d)"
