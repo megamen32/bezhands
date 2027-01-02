@@ -10,3 +10,22 @@ location = /_gptadmin/resolve-writer {
     proxy_pass http://@LOCAL_ADDR@/_gptadmin/ingress-readyz?role=coordinator;
 }
 location @gptadmin_no_writer { return 503; }
+
+# Match before any broader regex location. Only public, configuration-only
+# metadata may skip the writer resolver/pause and try another Node.
+location ~ ^/\.well-known/oauth-(authorization-server|protected-resource)\z {
+    if ($request_method !~ ^(GET|HEAD|OPTIONS)$) { return 405; }
+    proxy_pass_request_headers off;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-GPTAdmin-Expected-Writer independent;
+    proxy_connect_timeout 1s;
+    proxy_send_timeout 1s;
+    proxy_read_timeout 1s;
+    proxy_next_upstream error timeout invalid_header http_502 http_503 http_504;
+    proxy_next_upstream_timeout 3s;
+    # Pass only the normalized, matched path, not the original URI.
+    proxy_pass http://gptadmin_oauth_discovery$uri;
+}
