@@ -35,7 +35,10 @@ def http(origin, path, token=None, body=None, method=None, *, match=None):
 
 
 def assert_admitted_receipt(joined, native_id, native_fingerprint):
-    assert (joined["status"], joined["request_id"], joined["fingerprint"]) == (
+    assert joined["ok"] is True and joined["command"] == "join"
+    assert (joined["status"], joined["request_id"]) == ("admitted", native_id)
+    membership = joined["membership"]
+    assert (membership["status"], membership["request_id"], membership["fingerprint"]) == (
         "admitted", native_id, native_fingerprint)
 
 
