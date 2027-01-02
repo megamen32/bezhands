@@ -1,0 +1,96 @@
+name: BezHands stranger install path
+'on':
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+    inputs:
+      diagnose_project_relay:
+        description: Also diagnose the documented FRP route (does not satisfy the independent gate)
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/stranger-install.yml
+      - tests/e2e/install/stranger_path.py
+permissions:
+  contents: read
+concurrency:
+  group: stranger-install-${{ github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  ubuntu:
+    name: A stranger on a plain Ubuntu machine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      # A desktop session starts the user's service manager by itself; a fresh
+      # virtual machine without an open session does not.
+      - name: Give the user the session a desktop has
+        if: inputs.diagnose_project_relay == true
+        run: |
+          set -euo pipefail
+          test "$(ps -p 1 -o comm=)" = systemd
+          test "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl start "user@$(id -u)"
+      - name: Resolve the highest published Full release
+        if: inputs.diagnose_project_relay == true
+        id: published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api --paginate 'repos/megamen32/bezhands/releases?per_page=100' --jq '
+            .[] | select((.draft or .prerelease) | not) | .tag_name | select(test("^v[1-9][0-9]*$"))
+          ' | sort -V | tail -n 1)"
+          test -n "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: inputs.diagnose_project_relay == true
+        with:
+          node-version: 24
+      - name: Install the browser that plays the person
+        if: inputs.diagnose_project_relay == true
+        run: |
+          set -euo pipefail
+          venv="$RUNNER_TEMP/venv"
+          python3 -m venv "$venv"
+          "$venv/bin/python" -m pip install 'playwright==1.61.0'
+          PLAYWRIGHT_SKIP_BROWSER_GC=1 "$venv/bin/python" -m playwright install --with-deps chromium --only-shell
+      # No contact with the project's relay unless explicitly requested.
+      - name: Check the route and report any published-release diagnostics
+        env:
+          EXPECTED_RELEASE: ${{ steps.published.outputs.tag }}
+          DIAGNOSE_PROJECT_RELAY: ${{ inputs.diagnose_project_relay }}
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+          work="$RUNNER_TEMP/stranger"
+          mkdir -p "$work"
+          status=0
+          args=(--work "$work")
+          python=python3
+          if [ "$DIAGNOSE_PROJECT_RELAY" = true ]; then
+            python="$RUNNER_TEMP/venv/bin/python"
+            args+=(--diagnose-project-relay "${EXPECTED_RELEASE:?published Full tag missing}")
+          fi
+          "$python" tests/e2e/install/stranger_path.py "${args[@]}" || status=$?
+          if [ -f "$work/stranger-report.md" ]; then cat "$work/stranger-report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: stranger-report
+          path: |
+            ${{ runner.temp }}/stranger/stranger-report.md
+            ${{ runner.temp }}/stranger/stranger-report.json
+            ${{ runner.temp }}/stranger/install.log
+            ${{ runner.temp }}/stranger/install-github.log
+            ${{ runner.temp }}/stranger/uninstall.log
+            ${{ runner.temp }}/stranger/inspector.log
+            ${{ runner.temp }}/stranger/hub.log
+          if-no-files-found: error
+          retention-days: 14
