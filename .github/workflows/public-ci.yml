@@ -6,8 +6,8 @@ name: Public Product CI
     - release/**
   pull_request:
     branches:
-    - main
     - release/**
+  workflow_call: {}
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -121,7 +121,12 @@ jobs:
         base="${PR_BASE:-$PUSH_BASE}"
         # The first push of a release/<VERSION> branch has no previous tip:
         # compare it with public main, which it will be merged into.
-        if [ "$base" = 0000000000000000000000000000000000000000 ]; then base="origin/main"; fi
+        # The previous integration tip is a different batch, not this batch's base.
+        if [ "$GITHUB_REF" = refs/heads/integration ]; then
+          base="$(git merge-base HEAD origin/main)"
+        elif [ "$base" = 0000000000000000000000000000000000000000 ]; then
+          base="origin/main"
+        fi
         if [ -z "$base" ]; then base="HEAD^"; fi
         python3 tools/ci_test_shards.py file-size --base "$base"
     - name: No replaced code past its removal term

@@ -1,0 +1,32 @@
+name: Standing integration CI
+
+# Agent Herder dispatcher contract: docs/project-ci.md at
+# megamen32/agent-herder@d9cc856cd15cb905b42fcb23c0e24bbd99bd7305.
+# Use our own full product check at the batch SHA. This lane checks only;
+# Public Product CI on main and the release coordinator remain independent.
+'on':
+  push:
+    branches: [integration]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+
+concurrency:
+  group: ${{ github.ref == 'refs/heads/integration' && format('project-integration-{0}', github.repository) || format('project-ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  public-product:
+    if: >-
+      (github.event_name == 'push' && vars.INTEGRATION_CI != 'off') ||
+      (github.event_name == 'pull_request' &&
+      (github.event.pull_request.head.repo.full_name != github.repository || vars.INTEGRATION_CI == 'off'))
+    uses: ./.github/workflows/public-ci.yml
+
+  memory:
+    if: github.event_name == 'push' && vars.INTEGRATION_CI != 'off'
+    uses: ./.github/workflows/node-memory.yml
